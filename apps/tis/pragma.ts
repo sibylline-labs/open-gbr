@@ -1,17 +1,31 @@
-import { defineDoor, defineDurableObject, defineService } from "@sibylline-labs/pragma";
+import {
+  defineClient,
+  defineDoor,
+  defineDurableObject,
+  defineKey,
+  defineObject,
+  defineService,
+} from "@sibylline-labs/pragma";
 import { OrgTenant } from "@sibylline-labs/pragma/arch";
 import { FinancialWorker } from "@sibylline-labs/pragma/finance";
 import { RailTicket } from "../../pragma.ts";
+
+export const TisSettlement = defineObject({
+  id: "srn:obj:tis/settlement",
+  domain: "tis",
+  states: { quoted: "entry", reserved: "minted", settled: "minted" },
+});
 
 export default defineService("open-gbr-tis", {
   archetype: FinancialWorker,
   tenant: OrgTenant,
   owns: {
-    objects: [RailTicket],
+    objects: [RailTicket, TisSettlement],
     durableObjects: [
       defineDurableObject({ binding: "TisLedger", className: "TisLedger", jurisdiction: "us" }),
     ],
   },
+  keys: [defineKey({ name: "TIS_ATTESTATION_KEY", category: "signing" })],
   doors: {
     issue: defineDoor({
       door: "srn:door:open-gbr-tis/issue",
@@ -20,6 +34,41 @@ export default defineService("open-gbr-tis", {
       allowedCallers: ["open-gbr-gateway"],
       money: true,
       mandateScope: { family: "rail:ticket:issue", predicates: ["max_pence", "crs_route"] },
+    }),
+    delayRepay: defineDoor({
+      door: "srn:door:open-gbr-tis/delay-repay",
+      entrypoint: "TisEntrypoint",
+      accepts: ["srn:obj:tis/ticket#issued", "srn:obj:tis/mandate#verified"],
+      allowedCallers: ["open-gbr-gateway", "open-gbr-darwin-ingest"],
+      money: true,
+      mandateScope: { family: "rail:delay_repay:payout", predicates: ["max_pence", "ticket_utn"] },
+    }),
+  },
+  clients: {
+    rars2: defineClient({
+      to: "srn:res:rdg/service/rars2",
+      via: "https",
+      maxRetries: 0,
+    }),
+    rcs: defineClient({
+      to: "srn:res:rdg/service/rcs",
+      via: "https",
+    }),
+    tod: defineClient({
+      to: "srn:res:rdg/service/tod",
+      via: "https",
+      maxRetries: 0,
+    }),
+    rspSigning: defineClient({
+      to: "srn:res:rsp/service/signing",
+      via: "https",
+    }),
+    lennonExport: defineClient({
+      to: "srn:res:rsp/service/lennon",
+      via: "https",
+      paymentRail: true,
+      maxRetries: 0,
+      amountFrom: "srn:obj:tis/settlement#reserved",
     }),
   },
 });

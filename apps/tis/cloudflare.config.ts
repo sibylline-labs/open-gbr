@@ -5,5 +5,12 @@ export default defineConfig({
     name: "open-gbr-tis",
     compatibilityDate: "2026-07-01",
     entrypoint: "src/index.ts",
+    workersDev: false,
+    exports: {
+      TisLedger: { type: "durable-object", storage: "sqlite" },
+    },
+    env: {
+      TisLedger: { type: "durable-object", worker: "open-gbr-tis", exportName: "TisLedger" },
+    },
   },
 });

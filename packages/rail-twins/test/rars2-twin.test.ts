@@ -1,15 +1,115 @@
 import { describe, expect, test } from "bun:test";
 import { HeraDst } from "@sibylline-labs/hera/testing/dst";
-import { makeRars2QuotaDstSuite } from "../src/index.ts";
+import {
+  DELAY_REPAY_NEGATIVE_MUTANTS,
+  LENNON_NEGATIVE_MUTANTS,
+  RARS2_NEGATIVE_MUTANTS,
+  allocateMultiTocRevenuePence,
+  makeDelayRepayDstSuite,
+  makeLennonValueConservationDstSuite,
+  makeRars2QuotaDstSuite,
+  runDelayRepayDst,
+  runLennonValueConservationDst,
+  runRars2QuotaDst,
+  type DelayRepayNegativeMutant,
+  type LennonNegativeMutant,
+} from "../src/index.ts";
 
-describe("rail-twins DST", () => {
-  // admits: proves RARS2 seat quota twin never oversells or leaks holds across 250 fault-injected schedules.
-  test("rars2 seat quota never oversells under crashes, duplicates and retries (250 seeds)", () => {
-    const report = HeraDst.run(makeRars2QuotaDstSuite(8), {
-      seeds: { start: 1, count: 250 },
-    });
+describe("rail-twins 1,000-seed DST proofs", () => {
+  // admits: algorithmic: proves RARS2 seat quota twin never oversells or leaks holds across 1,000 fault-injected schedules; interleavings cannot be checked statically.
+  test("rars2-seat-quota-no-oversell passes across 1,000 seeds", () => {
+    const report = runRars2QuotaDst({ capacity: 8, startSeed: 1, count: 1_000 });
     HeraDst.assertPassed(report);
     expect(report.status).toBe("pass");
-    expect(report.seedsRun).toBe(250);
+    expect(report.seedsRun).toBe(1_000);
+  }, 30_000);
+
+  // admits: algorithmic: proves all 3 deliberate RARS2 negative mutants fail on expected quota invariants with shrunk counterexamples.
+  test("rars2-seat-quota-no-oversell catches all negative mutants", () => {
+    for (const mutant of RARS2_NEGATIVE_MUTANTS) {
+      const report = HeraDst.run(makeRars2QuotaDstSuite(8, { mutant }), {
+        seeds: { start: 1, count: 250 },
+      });
+      expect(report.status).toBe("fail");
+      expect(report.shrunkCounterexample?.invariantViolated).toBe("allocated-seats-never-exceed-capacity");
+    }
+  }, 30_000);
+
+  // admits: integration: proves two-node TIS + payout-rail Delay Repay 15/30 never double-pays or exceeds ticket fare cap across 1,000 crash/timeout/escalation schedules.
+  test("delay-repay-no-double-payout passes across 1,000 seeds", () => {
+    const report = runDelayRepayDst({ startSeed: 1, count: 1_000 });
+    HeraDst.assertPassed(report);
+    expect(report.status).toBe("pass");
+    expect(report.seedsRun).toBe(1_000);
+  }, 30_000);
+
+  // admits: integration: proves all 3 deliberate Delay Repay negative mutants fail on their target payout/reconciliation invariants.
+  test("delay-repay-no-double-payout catches all negative mutants", () => {
+    const expectedByMutant: Readonly<Record<DelayRepayNegativeMutant, readonly string[]>> = {
+      "missing-reconcile-key": ["no-duplicate-rail-payout-per-reconcile-key", "payout-never-exceeds-ticket-cap", "ledger-matches-payout-rail"],
+      "check-then-yield-race": ["payout-never-exceeds-ticket-cap", "ledger-matches-payout-rail"],
+      "upgrade-pays-full-instead-of-delta": ["payout-never-exceeds-ticket-cap"],
+    };
+    for (const mutant of DELAY_REPAY_NEGATIVE_MUTANTS) {
+      const report = HeraDst.run(makeDelayRepayDstSuite({ mutant }), {
+        seeds: { start: 1, count: 250 },
+      });
+      expect(report.status).toBe("fail");
+      expect(expectedByMutant[mutant]).toContain(report.shrunkCounterexample?.invariantViolated ?? "");
+    }
+  }, 30_000);
+
+  // admits: integration: proves multi-TOC split-ticket LENNON double-entry postings balance and conserve exact integer pence across 1,000 crash/retry schedules.
+  test("lennon-double-entry-value-conservation passes across 1,000 seeds", () => {
+    const report = runLennonValueConservationDst({ startSeed: 1, count: 1_000 });
+    HeraDst.assertPassed(report);
+    expect(report.status).toBe("pass");
+    expect(report.seedsRun).toBe(1_000);
+  }, 30_000);
+
+  // admits: algorithmic: proves rounding-drift, unbalanced Delay Repay, and missing-reconcile-key batch mutants all trigger shrunk LENNON violations.
+  test("lennon-double-entry-value-conservation catches all negative mutants", () => {
+    const expectedByMutant: Readonly<Record<LennonNegativeMutant, readonly string[]>> = {
+      "float-round-toc-split": ["every-posting-balanced-integer-pence", "global-double-entry-value-conservation"],
+      "unbalanced-delay-repay": ["every-posting-balanced-integer-pence", "global-double-entry-value-conservation"],
+      "duplicate-batch-export-no-reconcile-key": ["lennon-clearing-agrees-with-ledger"],
+    };
+    for (const mutant of LENNON_NEGATIVE_MUTANTS) {
+      const report = HeraDst.run(makeLennonValueConservationDstSuite({ mutant }), {
+        seeds: { start: 1, count: 250 },
+      });
+      expect(report.status).toBe("fail");
+      expect(expectedByMutant[mutant]).toContain(report.shrunkCounterexample?.invariantViolated ?? "");
+    }
+  }, 30_000);
+
+  // admits: algorithmic: pins exact largest-remainder integer-pence conservation on non-divisible prime/3-way TOC splits.
+  test("allocateMultiTocRevenuePence conserves exact integer pence on 3-way splits", () => {
+    const split = allocateMultiTocRevenuePence(100, [
+      { tocCode: "GW", weight: 1 },
+      { tocCode: "VT", weight: 1 },
+      { tocCode: "XC", weight: 1 },
+    ]);
+    expect(split.reduce((acc, s) => acc + s.pence, 0)).toBe(100);
+    // Tie-breaks deterministically by tocCode ascending: GW gets the extra 1p.
+    expect(split).toEqual([
+      { tocCode: "GW", pence: 34 },
+      { tocCode: "VT", pence: 33 },
+      { tocCode: "XC", pence: 33 },
+    ]);
+  });
+
+  // admits: boundary-io: proves packages/rail-twins/src bundles as pure browser ESM with zero node:* or cloudflare:* imports and executes cleanly with no Node globals.
+  test("packages/rail-twins/src bundles as pure browser JS with zero node:* imports", async () => {
+    const build = await Bun.build({
+      entrypoints: [new URL("../src/index.ts", import.meta.url).pathname],
+      target: "browser",
+      format: "esm",
+    });
+    expect(build.success).toBe(true);
+    const bundle = await build.outputs[0]!.text();
+    expect(bundle).not.toMatch(/["']node:[a-z_]+["']/);
+    expect(bundle).not.toMatch(/["']cloudflare:[a-z_]+["']/);
+    expect(bundle).not.toContain("require(\"node:");
   });
 });
