@@ -12,6 +12,7 @@ import {
 } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import type { Pence } from "@open-gbr/rail-core";
+import type { JourneyBinding } from "../src/index.ts";
 
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { default: tisWorker } = await import("../../tis/src/index.ts");
@@ -57,7 +58,7 @@ function makeEnv(tis: Fetcher, signingKey = TEST_SIGNING_KEY) {
   return {
     SESSION_SIGNING_KEY: signingKey,
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
-    JOURNEY: undefined as unknown as Fetcher,
+    JOURNEY: undefined as unknown as JourneyBinding,
     TIS: tis,
   };
 }
