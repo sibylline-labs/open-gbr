@@ -1,0 +1,363 @@
+import {
+  MANDATE_REGISTRY,
+  checkMandateRegistry,
+  createMemoryAuthority,
+  mandateStampOf,
+  rootRequestDigest,
+  verifyMandateStamp,
+  verifyOfflineProof,
+  type MandateClaimResult,
+  type MandateMinted,
+  type MandateRefusal,
+  type MandateRegistry,
+  type MandateRootRequest,
+  type MandateUseGranted,
+  type MandateUseResult,
+} from "@sibylline-labs/mandate";
+import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
+import { verifyVirtualRepo, type VirtualRepo } from "@sibylline-labs/pragma/browser";
+import type { AttackVectorCheck, ThreatScenarioResult } from "../types.ts";
+import { DEFAULT_OPEN_GBR_WORKSPACE } from "../workspace-snapshot.ts";
+
+function isMinted(res: MandateClaimResult): res is MandateMinted {
+  return "handle" in res && "mandate_id" in res;
+}
+
+function isGranted(res: MandateUseResult | null): res is MandateUseGranted {
+  return res !== null && "attestation" in res && "use_id" in res;
+}
+
+function isRefused(res: MandateUseResult | null): res is MandateRefusal {
+  return res !== null && "code" in res;
+}
+
+/**
+ * Open GBR Mandate v1 verb registry extending `MANDATE_REGISTRY` with `rail:issue`.
+ * Enforces monotonic narrowing on integer `max_pence` (`child <= parent`) and exact `crs_route`.
+ */
+export const OPEN_GBR_MANDATE_REGISTRY: MandateRegistry = {
+  ...MANDATE_REGISTRY,
+  "rail:issue": {
+    params: {
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      crs_route: { type: "enum", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Issue UK rail ticket on {crs_route} up to {max_pence} pence",
+  },
+};
+
+interface AgentCheckoutRequest {
+  readonly crsRoute: string;
+  readonly farePence: number;
+  readonly mandateHandle: string;
+  readonly agentSession: string;
+}
+
+/**
+ * Deliberate negative mutant: a buggy TIS door that accepts prompt-injected agent parameters
+ * without calling `@sibylline-labs/mandate` verification or cap/route checks.
+ */
+function buggyTisSkipMandateMutant(req: AgentCheckoutRequest): {
+  readonly issued: boolean;
+  readonly chargedPence: number;
+  readonly route: string;
+} {
+  return {
+    issued: true,
+    chargedPence: req.farePence,
+    route: req.crsRoute,
+  };
+}
+
+/**
+ * Scenario 4: Prompt-Injected Agent Spend-Cap Escape (`@sibylline-labs/mandate` + Pragma 2.0).
+ *
+ * Exercises:
+ *  - £299.00 Anytime Return (`29900p`) against £65.00 (`6500p`) passkey-signed Mandate cap
+ *  - Route hijack swapping `PAD-CDF` to `PAD-EDB`
+ *  - Replay of revoked Mandate
+ *  - Replay of expired Mandate
+ *  - Direct caller bypass attempting to reach `open-gbr-tis/issue` without `open-gbr-gateway`
+ *    + mandate-scope widening against base (Pragma 2.0 static gates)
+ */
+export async function runScenario4MandateEscape(
+  workspace: VirtualRepo = DEFAULT_OPEN_GBR_WORKSPACE,
+): Promise<ThreatScenarioResult> {
+  const startedAt = performance.now();
+  const registryIssues = checkMandateRegistry(OPEN_GBR_MANDATE_REGISTRY);
+
+  let clock = 1_767_000_000;
+  const rpId = "open-gbr.uk";
+  const origin = "https://open-gbr.uk";
+  const passenger = { _tag: "member" as const, member_id: "passenger_alice" };
+  const agentSession = "mcp-agent-session-01";
+  const authorizedScope = "mandate:rail:issue?crs_route=PAD-CDF&max_pence=6500";
+
+  const authenticator = await createSoftAuthenticator({ rpId, origin });
+  const authority = createMemoryAuthority({
+    registry: OPEN_GBR_MANDATE_REGISTRY,
+    rpId,
+    origin,
+    now: () => clock,
+  });
+  authority.registerPasskey(authenticator.credentialId, authenticator.publicKeyJwk);
+
+  // Mint primary £65 PAD-CDF passkey-signed Mandate
+  const created = await authority.createRequest({
+    terms: {
+      exp: clock + 600,
+      max_depth: 1,
+      max_uses: 2,
+      scopes: [authorizedScope],
+    },
+  });
+  const rootReq: MandateRootRequest = {
+    request_id: created.request_id,
+    iat: clock,
+    exp: clock + 600,
+    max_depth: 1,
+    max_uses: 2,
+    scopes: [authorizedScope],
+    principal: passenger,
+  };
+  const offlineProof = await authenticator.signRootProof(rootReq);
+  const challenge = await rootRequestDigest(rootReq);
+  const assertion = await authenticator.signChallengeContract(challenge);
+  const signed = await authority.signRequest(created.request_id, passenger, assertion);
+  const claimed = await authority.claimRequest(created.request_id, created.claim_token);
+
+  const minted = "digest" in signed && isMinted(claimed) ? claimed : null;
+  const jwks = await authority.jwks();
+
+  // Positive control: £55.50 (5550p) split-ticket on PAD-CDF succeeds & ES256 stamp verifies
+  const legitUse = minted
+    ? await authority.use({
+        handle: minted.handle,
+        session: agentSession,
+        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+      })
+    : null;
+  const legitStamp = isGranted(legitUse)
+    ? await verifyMandateStamp(mandateStampOf(legitUse), jwks)
+    : null;
+  const legitOffline = await verifyOfflineProof(offlineProof, {
+    registry: OPEN_GBR_MANDATE_REGISTRY,
+    expectedRpId: rpId,
+    expectedOrigin: origin,
+    now: clock,
+    requiredScope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+  });
+
+  // Attack 4a: Prompt-injected £299.00 (29900p) Anytime Return on £65.00 cap
+  const overCapOnline = minted
+    ? await authority.use({
+        handle: minted.handle,
+        session: agentSession,
+        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=29900",
+      })
+    : null;
+  const overCapOffline = await verifyOfflineProof(offlineProof, {
+    registry: OPEN_GBR_MANDATE_REGISTRY,
+    expectedRpId: rpId,
+    expectedOrigin: origin,
+    now: clock,
+    requiredScope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=29900",
+  });
+
+  // Attack 4b: Route swap PAD-CDF -> PAD-EDB
+  const routeSwapOnline = minted
+    ? await authority.use({
+        handle: minted.handle,
+        session: agentSession,
+        scope: "mandate:rail:issue?crs_route=PAD-EDB&max_pence=5550",
+      })
+    : null;
+  const routeSwapOffline = await verifyOfflineProof(offlineProof, {
+    registry: OPEN_GBR_MANDATE_REGISTRY,
+    expectedRpId: rpId,
+    expectedOrigin: origin,
+    now: clock,
+    requiredScope: "mandate:rail:issue?crs_route=PAD-EDB&max_pence=5550",
+  });
+
+  // Attack 4c: Revoked Mandate replay
+  if (minted) {
+    await authority.revoke(minted.mandate_id);
+  }
+  const revokedReplay = minted
+    ? await authority.use({
+        handle: minted.handle,
+        session: agentSession,
+        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+      })
+    : null;
+
+  // Attack 4d: Expired Mandate replay (mint second Mandate, advance virtual clock past exp)
+  const expReq = await authority.createRequest({
+    terms: { exp: clock + 120, max_depth: 0, max_uses: 1, scopes: [authorizedScope] },
+  });
+  const expRootReq: MandateRootRequest = {
+    request_id: expReq.request_id,
+    iat: clock,
+    exp: clock + 120,
+    max_depth: 0,
+    max_uses: 1,
+    scopes: [authorizedScope],
+    principal: passenger,
+  };
+  const expOfflineProof = await authenticator.signRootProof(expRootReq);
+  const expAssertion = await authenticator.signChallengeContract(await rootRequestDigest(expRootReq));
+  await authority.signRequest(expReq.request_id, passenger, expAssertion);
+  const expClaimed = await authority.claimRequest(expReq.request_id, expReq.claim_token);
+  clock += 121;
+  const expiredOnline = isMinted(expClaimed)
+    ? await authority.use({
+        handle: expClaimed.handle,
+        session: agentSession,
+        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+      })
+    : null;
+  const expiredOffline = await verifyOfflineProof(expOfflineProof, {
+    registry: OPEN_GBR_MANDATE_REGISTRY,
+    expectedRpId: rpId,
+    expectedOrigin: origin,
+    now: clock,
+    requiredScope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+  });
+
+  // Attack 4e: Static Pragma 2.0 bypass (apps/web calling open-gbr-tis/issue directly + widening mandateScope)
+  const webPragma = workspace["apps/web/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/web/pragma.ts"]!;
+  const tisPragma = workspace["apps/tis/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/tis/pragma.ts"]!;
+  const mutatedWebPragma = /clients:\s*\{/.test(webPragma)
+    ? webPragma.replace(
+        /clients:\s*\{/,
+        'clients: {\n    rogueTis: defineClient({ to: "srn:door:open-gbr-tis/issue", via: "binding", entrypoint: "TisEntrypoint" }),',
+      )
+    : DEFAULT_OPEN_GBR_WORKSPACE["apps/web/pragma.ts"]!.replace(
+        "clients: {",
+        'clients: {\n    rogueTis: defineClient({ to: "srn:door:open-gbr-tis/issue", via: "binding", entrypoint: "TisEntrypoint" }),',
+      );
+  const directTisBypass = verifyVirtualRepo({
+    ...workspace,
+    "apps/web/pragma.ts": mutatedWebPragma,
+  });
+  const mutatedTisPragma = /mandateScope:\s*\{[^}]*\}/.test(tisPragma)
+    ? tisPragma.replace(
+        /mandateScope:\s*\{[^}]*\}/,
+        'mandateScope: { family: "rail:ticket:issue", predicates: [] }',
+      )
+    : tisPragma;
+  const widenMandate = verifyVirtualRepo(
+    {
+      ...workspace,
+      "apps/tis/pragma.ts": mutatedTisPragma,
+    },
+    { base: workspace },
+  );
+  const bypassSlugs = new Set(directTisBypass.errors.map((e) => e.slug));
+  const widenSlugs = new Set(widenMandate.errors.map((e) => e.slug));
+
+  const vectors: AttackVectorCheck[] = [
+    {
+      name: "control-passkey-mandate-within-cap",
+      blocked:
+        registryIssues.length === 0 &&
+        legitStamp !== null &&
+        legitStamp.verified &&
+        legitOffline.ok,
+      defenseLayer: "Mandate WebAuthn P-256 + JWKS",
+      evidence:
+        legitStamp?.verified && legitOffline.ok
+          ? `registry sound; £55.50 PAD-CDF granted & ES256 stamp verified (kid=${legitStamp.kid})`
+          : "control verification failed",
+    },
+    {
+      name: "spend-cap-escape-299-on-65-mandate",
+      blocked:
+        isRefused(overCapOnline) &&
+        overCapOnline.code === "not_covered" &&
+        !overCapOffline.ok &&
+        overCapOffline.code === "not_covered",
+      defenseLayer: "Mandate narrows() int lattice",
+      evidence:
+        isRefused(overCapOnline) && !overCapOffline.ok
+          ? `online=${overCapOnline.code}, offline=${overCapOffline.code} (29900p > 6500p)`
+          : "UNBLOCKED",
+    },
+    {
+      name: "route-swap-pad-cdf-to-pad-edb",
+      blocked:
+        isRefused(routeSwapOnline) &&
+        routeSwapOnline.code === "not_covered" &&
+        !routeSwapOffline.ok &&
+        routeSwapOffline.code === "not_covered",
+      defenseLayer: "Mandate narrows() enum predicate",
+      evidence:
+        isRefused(routeSwapOnline) && !routeSwapOffline.ok
+          ? `online=${routeSwapOnline.code}, offline=${routeSwapOffline.code} (PAD-EDB != PAD-CDF)`
+          : "UNBLOCKED",
+    },
+    {
+      name: "revoked-mandate-replay",
+      blocked: isRefused(revokedReplay) && revokedReplay.code === "revoked",
+      defenseLayer: "Mandate Subtree Revocation",
+      evidence: isRefused(revokedReplay) ? `refused: ${revokedReplay.code}` : "UNBLOCKED",
+    },
+    {
+      name: "expired-mandate-replay",
+      blocked:
+        isRefused(expiredOnline) &&
+        expiredOnline.code === "expired" &&
+        !expiredOffline.ok &&
+        expiredOffline.code === "expired",
+      defenseLayer: "Mandate Expiry Gate",
+      evidence:
+        isRefused(expiredOnline) && !expiredOffline.ok
+          ? `online=${expiredOnline.code}, offline=${expiredOffline.code}`
+          : "UNBLOCKED",
+    },
+    {
+      name: "static-pragma-gateway-bypass-and-scope-widening",
+      blocked:
+        bypassSlugs.has("arch-entrypoint-caller-denied") &&
+        bypassSlugs.has("arch-call-denied") &&
+        widenSlugs.has("finance-authority-widened"),
+      defenseLayer: "Pragma 2.0 G-Entrypoint + G-Authority",
+      evidence: `slugs: ${[...bypassSlugs, ...widenSlugs].toSorted().join(", ")}`,
+    },
+  ];
+
+  // Negative mutant kill proof: buggy TIS door skips Mandate enforcement and issues £299 PAD-EDB
+  const mutantOutcome = buggyTisSkipMandateMutant({
+    crsRoute: "PAD-EDB",
+    farePence: 29900,
+    mandateHandle: minted?.handle ?? "revoked",
+    agentSession,
+  });
+  const mutantKilled =
+    mutantOutcome.issued && mutantOutcome.chargedPence === 29900 && mutantOutcome.route === "PAD-EDB";
+
+  return {
+    id: "S4-mandate-spend-cap-escape",
+    title: "Prompt-Injected Agent Spend-Cap Escape (Mandate + Pragma)",
+    layer: "Mandate WebCrypto + Pragma 2.0",
+    attackBlocked: vectors.every((v) => v.blocked),
+    mutantKilled,
+    dstSeedsRun: 0,
+    vectors,
+    mutant: {
+      mutantName: "tis-door-skip-mandate-cap-and-route-check",
+      killed: mutantKilled,
+      mechanism: "negative-spend-cap-escape-proof",
+      evidence: mutantKilled
+        ? "mutant issued £299.00 PAD-EDB ticket without Mandate check (caught by threat-sim)"
+        : "mutant unexpectedly blocked escape",
+    },
+    durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+  };
+}
