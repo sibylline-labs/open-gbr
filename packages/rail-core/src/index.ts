@@ -1,4 +1,7 @@
 export * from "./money.ts";
+export * from "./restrictions.ts";
+export * from "./railcards.ts";
+export * from "./routeing.ts";
 export * from "./split-ticket.ts";
 export * from "./delay-repay.ts";
 export * from "./rsps3001.ts";

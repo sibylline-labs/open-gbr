@@ -1,10 +1,10 @@
 # `@open-gbr/rail-core`
 
-Pure UK rail domain code: no I/O, no clock, no randomness, money only as integer pence. It is built on [Hera](https://docs.sibylline.group/hera/) core (Effect v4 LTS) and checked by [Pragma 2.0](https://docs.sibylline.group/pragma/).
+Pure UK rail domain code: no I/O, no clock, no randomness, money only as integer pence (`Minted<Pence>`). It is built on [Hera](https://docs.sibylline.group/hera/) core (Effect v4 LTS) and checked by [Pragma 2.0](https://docs.sibylline.group/pragma/).
 
 ## Feed files
 
-`buildRailDataset(feeds)` takes whole feed files as text and returns a `RailDataset`. `planJourneys`, `findFares`, `searchStations` and `tripsOn` read from it.
+`buildRailDataset(feeds)` takes whole feed files as text and returns a `RailDataset`. `planJourneys`, `findFares`, `searchStations`, `tripsOn`, and `optimizeJourneySplit` read from it.
 
 | Feed | Files read | Specification |
 |---|---|---|
@@ -16,18 +16,25 @@ The specifications are on the [RSP public documentation page](https://www.rspacc
 
 A record that does not match its layout fails with a `FeedParseError` naming the file, line and field. Files must be full refreshes: update records, and files shorter than their declared record count, are refused.
 
+## Evaluators
+
+All evaluators are pure zero-I/O Effect v4 `Hera.fn` operations using exact integer pence (`Minted<Pence>`) with zero floating-point currency arithmetic:
+
+- **2-character restriction codes (`evaluateRestriction`):** Evaluates RSPS5045 `.RST` (`RD`/`RH`/`HD`/`TR`/`TD`) outward/return time windows, departure/arrival/via station targeting and station exceptions, year-wrapping date bands, weekend & UK bank-holiday lifting, and `minimumFareOnly` rules; fails closed on unknown or unverified codes.
+- **Railcard discounts & minimum fares (`evaluateRailcardDiscount`):** Evaluates 16-25 (`YNG`), 26-30 (`TSU`), Two Together (`2TR`), Network (`NEW`), Senior (`SRN`), and Family & Friends (`FAM`) using RSPS7001 exact integer 5p-floor math, including the £12.00 morning minimum before 10:00 Mon–Fri with July/August exemption on 16-25 (and non-exemption on 26-30), weekend/bank-holiday/Advance exemptions, and `.RLC`/`.RCM`/`.DIS`/`.RST RR` feed overrides.
+- **National Routeing Guide (`evaluatePermittedRoute`):** Checks direct trains, shortest route + 3.00 miles (`300` integer hundredths of a mile), `.RGS`/`.RGR`/`.RGL` ordered map chains without doubleback, London (`LO` / `G01`) split chains + Maltese Cross (`+`) cross-London transfer validation, and `.RGF` positive/negative easements.
+- **NRCoT Condition 19 split-ticket optimizer (`findCheapestCondition19Split`, `optimizeJourneySplit`):** Splits only at scheduled public calling points (strictly excluding non-stop pass-through and pick-up/set-down-only stations), validates restrictions, Railcards, and permitted routes per segment, and returns exact `throughPence`, `splitPence`, `savingsPence`, and `bookingFeePence: 0` in `Minted<Pence>`.
+
 Not modelled yet:
 
 - Train associations (portions that join or divide) and fixed links such as the Tube between London terminals.
 - Non-derivable fare overrides (`.NFO`).
-- Whether a restricted fare is valid on a given train. `findFares` returns the restriction with its published text and does not evaluate it.
-- Railcard discounts and Routeing Guide validation. The files are parsed, but nothing applies them.
 
 ## Seed pack
 
 `seedFeeds()` returns a small set of feed files for three corridors, so everything runs with no Rail Data Marketplace account. It goes through the same parsers as a live feed.
 
-**Do not use it to plan a real journey.** It holds 18 weekday trains, trimmed to the corridor, and a selection of adult walk-up fares.
+**Do not use it to plan a real journey.** It holds 18 weekday trains, trimmed to the corridor, walk-up fares (including intermediate corridor legs for Condition 19 split-ticketing), RSPS5045 restriction time bands and Railcard tables, and RSPS5047 corridor routeing maps and mileage links.
 
 | Values | Source |
 |---|---|
@@ -42,4 +49,4 @@ What is not from a published source:
 - Where a timetable prints one time for a call, the seed uses it for both arrival and departure.
 - Working times are set equal to public times.
 - No trains run in the seed on 24 December to 3 January, 26 to 29 March, or 3 May, because the weekday timetable does not apply then.
-- A restriction code with no published text comes back with an empty description.
+- Seed restriction time bands (`TR`/`TD`), Railcard tables, corridor Routeing Guide map links, and intermediate split-leg fares are synthetic fixtures derived from published UK rail rules.

@@ -10,14 +10,20 @@ import {
   parseClusters,
   parseFlows,
   parseLocations,
+  parseRailcardMinimumFares,
+  parseRailcards,
   parseRestrictions,
   parseRoutes,
+  parseStatusDiscounts,
   parseTicketTypes,
   type Dated,
   type FareLocation,
   type Flow,
   type FlowFare,
+  type Railcard,
+  type RailcardMinimumFare,
   type Restriction,
+  type StatusDiscount,
   type TicketType,
 } from "./feeds/rsps5045.ts";
 import {
@@ -26,7 +32,16 @@ import {
   type Schedule,
   type ScheduleCall,
 } from "./feeds/rsps5046.ts";
+import {
+  parseEasements,
+  parseMapLinks,
+  parsePermittedRoutes,
+  parseRouteingStations,
+} from "./feeds/rsps5047.ts";
 import type { Pence } from "./money.ts";
+import type { RailcardFeedData } from "./railcards.ts";
+import type { RestrictionTable } from "./restrictions.ts";
+import type { DistanceLink, RouteingGuideData } from "./routeing.ts";
 
 /** Whole feed files as text, keyed by their published extension. */
 export interface RailFeeds {
@@ -38,6 +53,22 @@ export interface RailFeeds {
   readonly tty: string;
   readonly rte: string;
   readonly rst: string;
+  /** Optional RSPS5045 railcard definitions (`.RLC`). */
+  readonly rlc?: string;
+  /** Optional RSPS5045 railcard minimum fares (`.RCM`). */
+  readonly rcm?: string;
+  /** Optional RSPS5045 status discounts (`.DIS`). */
+  readonly dis?: string;
+  /** Optional RSPS5047 routeing stations (`.RGS`). */
+  readonly rgs?: string;
+  /** Optional RSPS5047 routeing map links (`.RGL`). */
+  readonly rgl?: string;
+  /** Optional RSPS5047 permitted route sequences (`.RGR`). */
+  readonly rgr?: string;
+  /** Optional RSPS5047 routeing easements (`.RGF`). */
+  readonly rgf?: string;
+  /** Optional station-to-station mileage links in integer hundredths of a mile. */
+  readonly distanceLinks?: readonly DistanceLink[];
 }
 
 export interface Station {
@@ -64,7 +95,7 @@ export interface FareQuote {
   readonly ticket: Pick<TicketType, "code" | "description" | "travelClass" | "kind">;
   readonly route: { readonly code: string; readonly description: string };
   readonly toc: string;
-  /** Present when the ticket is not valid on every train; its times are not evaluated here. */
+  /** Present when the ticket carries a 2-char restriction code. */
   readonly restriction: Pick<Restriction, "code" | "description" | "outward" | "return"> | null;
 }
 
@@ -82,6 +113,12 @@ export interface RailDataset {
   readonly tickets: ReadonlyMap<string, readonly TicketType[]>;
   readonly routes: ReadonlyMap<string, readonly (Dated & { description: string })[]>;
   readonly restrictions: ReadonlyMap<string, readonly (Dated & { detail: Restriction })[]>;
+  /** Full parsed RSPS5045 restriction table (`RD`, `RH`, `HD`, `TR`, `TD`, `RR`). */
+  readonly restrictionTable: RestrictionTable;
+  /** Parsed RSPS5045 railcard, minimum-fare, status-discount, and railcard-restriction records. */
+  readonly railcardData: RailcardFeedData;
+  /** Parsed RSPS5047 Routeing Guide data (`RGS`, `RGL`, `RGR`, `RGF`) and mileage links. */
+  readonly routeingGuide: RouteingGuideData;
 }
 
 const SUBSIDIARY_TIMING_POINT = 9;
@@ -98,7 +135,23 @@ function nlcOfUic(uic: string): string {
 }
 
 export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (feeds: RailFeeds) {
-  const { names, timetable, places, clusters, prices, tickets, routes, rules } = yield* Effect.all({
+  const {
+    names,
+    timetable,
+    places,
+    clusters,
+    prices,
+    tickets,
+    routes,
+    rules,
+    railcards,
+    minimumFares,
+    statusDiscounts,
+    routeingStations,
+    mapLinks,
+    permittedRoutes,
+    easements,
+  } = yield* Effect.all({
     names: parseStationNames(feeds.msn),
     timetable: parseTimetable(feeds.mca),
     places: parseLocations(feeds.loc),
@@ -107,6 +160,25 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
     tickets: parseTicketTypes(feeds.tty),
     routes: parseRoutes(feeds.rte),
     rules: parseRestrictions(feeds.rst),
+    railcards: feeds.rlc ? parseRailcards(feeds.rlc) : Effect.succeed([] as readonly Railcard[]),
+    minimumFares: feeds.rcm
+      ? parseRailcardMinimumFares(feeds.rcm)
+      : Effect.succeed([] as readonly RailcardMinimumFare[]),
+    statusDiscounts: feeds.dis
+      ? parseStatusDiscounts(feeds.dis)
+      : Effect.succeed([] as readonly StatusDiscount[]),
+    routeingStations: feeds.rgs
+      ? parseRouteingStations(feeds.rgs)
+      : Effect.succeed([] as readonly import("./feeds/rsps5047.ts").RouteingStation[]),
+    mapLinks: feeds.rgl
+      ? parseMapLinks(feeds.rgl)
+      : Effect.succeed([] as readonly import("./feeds/rsps5047.ts").MapLink[]),
+    permittedRoutes: feeds.rgr
+      ? parsePermittedRoutes(feeds.rgr)
+      : Effect.succeed([] as readonly import("./feeds/rsps5047.ts").PermittedRoute[]),
+    easements: feeds.rgf
+      ? parseEasements(feeds.rgf)
+      : Effect.succeed([] as readonly import("./feeds/rsps5047.ts").Easement[]),
   });
 
   const aliases = new Map<string, string[]>();
@@ -161,6 +233,34 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
     if (validTo === null || runsTo > validTo) validTo = runsTo;
   }
 
+  const stationNames = new Map<string, string>();
+  for (const [crs, station] of stations) stationNames.set(crs, station.name);
+
+  const restrictionTable: RestrictionTable = {
+    periods: rules.periods,
+    restrictions: rules.restrictions,
+    dateBands: rules.dateBands,
+    times: rules.times,
+    timeDateBands: rules.timeDateBands,
+    railcards: rules.railcards,
+  };
+
+  const railcardData: RailcardFeedData = {
+    railcards,
+    minimumFares,
+    statusDiscounts,
+    railcardRestrictions: rules.railcards,
+  };
+
+  const routeingGuide: RouteingGuideData = {
+    stations: routeingStations,
+    mapLinks,
+    permittedRoutes,
+    easements,
+    stationNames,
+    ...(feeds.distanceLinks ? { distanceLinks: feeds.distanceLinks } : {}),
+  };
+
   return {
     stations,
     schedules: timetable.schedules,
@@ -175,6 +275,9 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
     tickets: ticketsByCode,
     routes: routesByCode,
     restrictions,
+    restrictionTable,
+    railcardData,
+    routeingGuide,
   } satisfies RailDataset;
 });
 
