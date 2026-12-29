@@ -25,14 +25,22 @@ export const mintPence = heraFn("RailCore.mintPence")(function* (amount: number)
   if (!Number.isSafeInteger(amount) || amount < 0) {
     return yield* new InvalidPenceError({ value: amount });
   }
+  return amount as Pence;
+});
+
+/** Mints a non-negative integer amount as a nominal `Minted<Pence>`. */
+export const mintMintedPence = heraFn("RailCore.mintMintedPence")(function* (amount: number) {
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    return yield* new InvalidPenceError({ value: amount });
+  }
   return amount as Minted<Pence>;
 });
 
-/** Reads an unsigned decimal digit string (an RSPS pence field) as `Minted<Pence>`; `null` for anything else. */
-export function parsePenceDigits(digits: string): Minted<Pence> | null {
+/** Reads an unsigned decimal digit string (an RSPS pence field) as `Pence`; `null` for anything else. */
+export function parsePenceDigits(digits: string): Pence | null {
   if (!/^\d+$/.test(digits)) return null;
   const amount = Number(digits);
-  return Number.isSafeInteger(amount) ? (amount as Minted<Pence>) : null;
+  return Number.isSafeInteger(amount) ? (amount as Pence) : null;
 }
 
 export function addPence(a: Pence, b: Pence): Minted<Pence> {
