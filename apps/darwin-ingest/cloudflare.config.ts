@@ -1,12 +1,18 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, triggers } from "cf/config";
 
 export default defineConfig({
   worker: {
     name: "open-gbr-darwin-ingest",
     compatibilityDate: "2026-07-01",
     entrypoint: "src/index.ts",
+    workersDev: false,
+    previewUrls: false,
     env: {
       RAIL_EVENTS: bindings.queue({ name: "rail-events" }),
     },
+    triggers: [
+      triggers.scheduled({ schedule: "*/5 * * * *" }),
+      triggers.queue({ name: "rail-events", deadLetterQueue: "rail-events-dlq" }),
+    ],
   },
 });

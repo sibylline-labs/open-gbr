@@ -6,6 +6,7 @@ export default defineConfig({
     compatibilityDate: "2026-07-01",
     entrypoint: "src/index.ts",
     env: {
+      DARWIN: bindings.worker({ worker: "open-gbr-darwin-ingest", exportName: "DarwinEntrypoint" }),
       JOURNEY: bindings.worker({ worker: "open-gbr-journey", exportName: "JourneyEntrypoint" }),
       TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisEntrypoint" }),
     },

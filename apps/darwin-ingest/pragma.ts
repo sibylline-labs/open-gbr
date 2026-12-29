@@ -1,17 +1,34 @@
-import { defineClient, defineDoor, defineKey, defineService } from "@sibylline-labs/pragma";
+import { defineClient, defineDoor, defineKey, defineObject, defineService } from "@sibylline-labs/pragma";
 import { IngestWorker } from "@sibylline-labs/pragma/arch";
 import { DarwinEvent } from "../../pragma.ts";
 
+export const DarwinBoardQuery = defineObject({
+  id: "srn:obj:darwin/board-query",
+  domain: "darwin",
+  states: { raw: "entry" },
+});
+
 export default defineService("open-gbr-darwin-ingest", {
   archetype: IngestWorker,
-  owns: { objects: [DarwinEvent] },
+  owns: { objects: [DarwinEvent, DarwinBoardQuery] },
   keys: [defineKey({ name: "RDM_DARWIN_API_KEY", category: "vendor" })],
   vendors: ["national-rail/service/darwin"],
   doors: {
-    webhook: defineDoor({
-      door: "srn:door:open-gbr-darwin-ingest/feed",
-      exposure: "webhook",
+    poll: defineDoor({
+      door: "srn:door:open-gbr-darwin-ingest/poll",
+      exposure: "cron",
       accepts: ["srn:obj:darwin/event#raw"],
+    }),
+    board: defineDoor({
+      door: "srn:door:open-gbr-darwin-ingest/board",
+      entrypoint: "DarwinEntrypoint",
+      accepts: ["srn:obj:darwin/board-query#raw"],
+      allowedCallers: ["open-gbr-gateway"],
+    }),
+    delays: defineDoor({
+      door: "srn:door:open-gbr-darwin-ingest/delays",
+      exposure: "queue",
+      accepts: ["srn:obj:darwin/event#recorded"],
     }),
   },
   clients: {

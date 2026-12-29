@@ -8,10 +8,15 @@ export default defineService("open-gbr-gateway", {
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",
       exposure: "public",
-      accepts: ["srn:obj:journey/query#raw"],
+      accepts: ["srn:obj:journey/query#raw", "srn:obj:darwin/board-query#raw"],
     }),
   },
   clients: {
+    darwin: defineClient({
+      to: "srn:door:open-gbr-darwin-ingest/board",
+      via: "binding",
+      entrypoint: "DarwinEntrypoint",
+    }),
     journey: defineClient({
       to: "srn:door:open-gbr-journey/search",
       via: "binding",

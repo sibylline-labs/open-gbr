@@ -2,5 +2,9 @@
   "name": "@open-gbr/gateway",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@open-gbr/darwin-ingest": "workspace:*",
+    "@open-gbr/rail-core": "workspace:*"
+  }
 }
