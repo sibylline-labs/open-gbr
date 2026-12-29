@@ -21,10 +21,17 @@
     "apps/darwin-ingest": {
       "name": "@open-gbr/darwin-ingest",
       "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/rail-core": "workspace:*",
+      },
     },
     "apps/gateway": {
       "name": "@open-gbr/gateway",
       "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/darwin-ingest": "workspace:*",
+        "@open-gbr/rail-core": "workspace:*",
+      },
     },
     "apps/journey": {
       "name": "@open-gbr/journey",

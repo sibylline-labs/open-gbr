@@ -1,46 +1,77 @@
-import { Hera } from "@sibylline-labs/hera";
-import { defineClient, defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { Hera, HeraError, type HeraRpcInvokeMeta } from "@sibylline-labs/hera";
+import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import { BoardQuery, type DarwinBoardBinding } from "./contract.ts";
+import { makeDelaysDoor, makeLogger, POLLED_STATIONS, publishDelays } from "./events.ts";
+import { FIXTURE_CRS } from "./fixture.ts";
+import { type BoardSource, makeBoardSource } from "./source.ts";
+
+const SERVICE = "open-gbr-darwin-ingest";
 
 export interface DarwinIngestEnv {
   /** @pragma:key srn:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY */
-  readonly RDM_DARWIN_API_KEY: string;
+  readonly RDM_DARWIN_API_KEY?: string;
   readonly RAIL_EVENTS: Queue;
 }
 
-/** @pragma:obj srn:obj:darwin/event#raw (entry) */
-export type RawDarwinEvent = unknown;
+/** @pragma:obj srn:obj:darwin/board-query#raw (entry) */
+export type RawBoardQuery = BoardQuery;
 
-export const darwinFeedDoor = defineDoor({
-  door: "srn:door:open-gbr-darwin-ingest/feed",
-  exposure: "webhook",
-  accepts: ["srn:obj:darwin/event#raw"],
-  open: { because: "ingest webhook authenticated via RDM subscription token before queueing" },
+export const boardDoor = defineDoor({
+  door: "srn:door:open-gbr-darwin-ingest/board",
+  accepts: ["srn:obj:darwin/board-query#raw"],
+  open: { because: "read-only public train times, reachable only over the gateway's service binding" },
 });
 
-export const darwinFeedClient = defineClient({
-  to: "srn:res:national-rail/service/darwin",
-  via: "https",
-});
+const sources = new WeakMap<DarwinIngestEnv, BoardSource>();
+/** One source per environment object, so its board cache outlives a single request. */
+function sourceFor(env: DarwinIngestEnv): BoardSource {
+  const existing = sources.get(env);
+  if (existing !== undefined) return existing;
+  const source = makeBoardSource(env);
+  sources.set(env, source);
+  return source;
+}
 
-export const railEventsClient = defineClient({
-  to: "srn:res:cloudflare/queue/rail-events",
-  via: "queue:push",
-});
+export class DarwinEntrypoint extends WorkerEntrypoint<DarwinIngestEnv> implements DarwinBoardBinding {
+  board(query: BoardQuery, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({
+      name: "board",
+      service: SERVICE,
+      input: BoardQuery,
+      handler: (input) => sourceFor(this.env)(input),
+    })(query, meta);
+  }
+}
 
-export default Hera.worker<DarwinIngestEnv, { fetch(req: Request, env: DarwinIngestEnv): Response }>(
+const logger = makeLogger();
+const delaysDoor = makeDelaysDoor(logger);
+
+export default Hera.worker(
   {
-    fetch(request, env) {
-      const url = new URL(request.url);
-      if (url.pathname === "/healthz") {
+    fetch(request: Request, env: DarwinIngestEnv): Response {
+      if (new URL(request.url).pathname === "/healthz") {
         return Response.json({
           ok: true,
-          service: "open-gbr-darwin-ingest",
+          service: SERVICE,
           darwinConfigured: Boolean(env.RDM_DARWIN_API_KEY),
           queueBound: Boolean(env.RAIL_EVENTS),
         });
       }
-      return Response.json({ ok: true, service: "open-gbr-darwin-ingest" });
+      return HeraError.toResponse(HeraError.notFound());
     },
+    async scheduled(_controller: ScheduledController, env: DarwinIngestEnv): Promise<void> {
+      const stations = env.RDM_DARWIN_API_KEY ? POLLED_STATIONS : [FIXTURE_CRS];
+      const result = await Hera.rpcMethod({
+        name: "poll",
+        service: SERVICE,
+        handler: () => publishDelays(stations, sourceFor(env), env.RAIL_EVENTS, logger),
+      })();
+      if (!result.ok || result.value.failed === stations.length) {
+        throw HeraError.serviceUnavailable("Darwin poll failed for every station");
+      }
+    },
+    queue: (batch: MessageBatch, env: DarwinIngestEnv) => delaysDoor(batch, env),
   },
-  { service: "open-gbr-darwin-ingest" },
+  { service: SERVICE },
 );

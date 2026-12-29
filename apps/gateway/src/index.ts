@@ -1,9 +1,12 @@
 import { Hera } from "@sibylline-labs/hera";
+import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
+import { makeDepartureRoutes } from "./departures.ts";
 import { defineClient, defineDoor, defineTransition } from "@sibylline-labs/hera/v1/descriptors";
 
 export interface GatewayEnv {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
+  readonly DARWIN: DarwinBoardBinding;
   readonly JOURNEY: Fetcher;
   readonly TIS: Fetcher;
 }
@@ -22,8 +25,8 @@ export interface VerifiedMandate {
 
 export const apiDoor = defineDoor({
   door: "srn:door:open-gbr-gateway/api",
-  accepts: ["srn:obj:journey/query#raw", "srn:obj:tis/mandate#presented"],
-  open: { because: "public national rail timetable search and mandate submission entrypoint" },
+  accepts: ["srn:obj:journey/query#raw", "srn:obj:tis/mandate#presented", "srn:obj:darwin/board-query#raw"],
+  open: { because: "public national rail timetable search, live departures and mandate submission entrypoint" },
 });
 
 export const verifyMandate = defineTransition({
@@ -43,7 +46,7 @@ export const tisClient = defineClient({
   in: ["srn:obj:tis/mandate#verified"],
 });
 
-export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): Response }>(
+export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): Response | Promise<Response> }>(
   {
     fetch(request, env) {
       const url = new URL(request.url);
@@ -52,9 +55,13 @@ export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): R
           ok: true,
           service: "open-gbr-gateway",
           signingConfigured: Boolean(env.SESSION_SIGNING_KEY),
+          darwinBound: Boolean(env.DARWIN),
           journeyBound: Boolean(env.JOURNEY),
           tisBound: Boolean(env.TIS),
         });
+      }
+      if (url.pathname.startsWith("/v1/stations/")) {
+        return makeDepartureRoutes(() => env.DARWIN)(request);
       }
       return Response.json(
         {
