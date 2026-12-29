@@ -2,82 +2,146 @@
 
 Welcome, disgruntled taxpayers, rail-data veterans, Effect/TypeScript builders, and accessibility nerds. Every PR that makes UK rail ticketing simpler, faster, more transparent, or better tested is warmly welcomed.
 
-Before writing code, read **[`NOTICE.md`](NOTICE.md)** and the two core stack references below — **Pragma 2.0** and **Hera** enforce the repository's architecture and runtime guarantees automatically in CI.
+Before writing code, read **[`NOTICE.md`](NOTICE.md)** and the three core stack references below — **Hera**, **Pragma 2.0**, and **Mandate** enforce this repository's runtime, architectural, and financial guarantees automatically in CI.
 
 ---
 
-## 1. Required Reading: Hera & Pragma 2.0
+## 1. Required Reading: Hera, Pragma 2.0 & Mandate
 
-This repo is built on two open-source Sibylline Labs foundations. Keep both docs open when adding routes, Workers, Durable Objects, money flows, or external rail ports:
+This repo is built on three open-source Sibylline Labs foundations. Keep their live docs open when adding routes, Workers, Durable Objects, money flows, MCP tools, or external rail ports:
 
-### Hera (`@sibylline-labs/hera` — Effect v4 LTS Runtime)
-* **Docs:** [https://docs.sibylline.group/hera/](https://docs.sibylline.group/hera/)
-* **Source & Guides:** [https://github.com/sibylline-labs/hera](https://github.com/sibylline-labs/hera)
+### Hera (`@sibylline-labs/hera` — Effect v4 LTS Runtime & DST)
+
+* **Live Docs:** [Overview](https://docs.sibylline.group/hera/) · [Quickstart](https://docs.sibylline.group/hera/quickstart/) · [Workers, Routes & RPC](https://docs.sibylline.group/hera/workers-routes-and-rpc/) · [SQLite DOs & Outbox](https://docs.sibylline.group/hera/durable-objects-and-outbox/) · [Deterministic Testing (DST)](https://docs.sibylline.group/hera/testing/) · [Errors & Logging](https://docs.sibylline.group/hera/errors-and-logging/)
+* **Source:** [github.com/sibylline-labs/hera](https://github.com/sibylline-labs/hera)
 * **Key rules in this repo:**
   * **Effect v4 LTS only (`effect@4.2+`)** — never write Effect v3 idioms (`Context.Tag`, `catchAll`, `fork`, `@effect/platform`). Verify imports against `node_modules/effect` and the Hera docs.
   * Domain operations use `Hera.fn("Domain.op")(function* (...) { ... })` with Effect `Schema` validation and `HeraError.define(...)` RFC 7807 errors.
-  * Tests use `HeraTest` and **`@sibylline-labs/hera/testing/dst`** for seeded deterministic simulation and shrinking.
+  * Stateful ledgers (`apps/tis/src/tis-ledger.ts`) extend `TenantDurableObject` with lazy initialization and an atomic transactional outbox.
+  * Concurrency and money invariants are proven with `HeraTest` and **`@sibylline-labs/hera/testing/dst`** across 1,000 deterministic seeds with negative-mutant shrinking:
+
+```text
+$ bun test packages/rail-twins/test/rars2-twin.test.ts
+bun test v1.5.0 (9749a871a)
+
+ 8 pass
+ 0 fail
+ 30 expect() calls
+Ran 8 tests across 1 file. [618.00ms]
+```
+
+Those 8 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-node Delay Repay 15/30 payouts, and `LENNON` double-entry integer-pence conservation — plus 9 deliberate negative mutants that must fail and shrink to minimal counterexamples.
 
 ### Pragma 2.0 (`@sibylline-labs/pragma` — Typed `pragma.ts` Architecture & Financial Gates)
-* **Docs:** [https://docs.sibylline.group/pragma/](https://docs.sibylline.group/pragma/) · [Quickstart](https://docs.sibylline.group/pragma/quickstart/) · [Boundaries](https://docs.sibylline.group/pragma/boundaries/) · [Pragmas](https://docs.sibylline.group/pragma/pragmas/)
-* **Source:** [https://github.com/sibylline-labs/pragma](https://github.com/sibylline-labs/pragma)
-* **Key rules in this repo:**
-  * Architecture lives in directory-level **`pragma.ts`** files (`defineEstate`, `defineService`, `defineObject`, `defineDoor`, `defineClient`) using `@sibylline-labs/pragma`, `@sibylline-labs/pragma/arch`, and `@sibylline-labs/pragma/finance`.
-  * **Zero YAML manifests:** never add `pragma.yaml` or `eris.yaml` (Pragma 2.0 fails closed with `yaml-manifest-deprecated`).
-  * **Zero home-rolled Pragma shims:** import all `define*` constructors and archetypes directly from `@sibylline-labs/pragma*`.
-  * Useful authoring verbs:
-    ```bash
-    bunx pragma lint . --strict              # verify all 6 static + financial gates
-    bunx pragma inspect open-gbr-tis         # <=10-line slice of a service/door/object
-    bunx pragma graph . --format mermaid     # render current architecture graph
-    ```
 
-### Mandate (`@sibylline-labs/mandate`)
-* **Docs:** [https://docs.sibylline.group/mandate/](https://docs.sibylline.group/mandate/) · [Playground](https://docs.sibylline.group/mandate/playground/)
-* **Source:** [https://github.com/sibylline-labs/mandate](https://github.com/sibylline-labs/mandate)
+* **Live Docs:** [Overview](https://docs.sibylline.group/pragma/) · [Quickstart](https://docs.sibylline.group/pragma/quickstart/) · [Authoring Reference](https://docs.sibylline.group/pragma/pragmas/) · [Gates, Posture & Pins](https://docs.sibylline.group/pragma/boundaries/) · [Graph & Dash](https://docs.sibylline.group/pragma/graph-and-dash/) · [CLI & Errors](https://docs.sibylline.group/pragma/cli-and-errors/)
+* **Source:** [github.com/sibylline-labs/pragma](https://github.com/sibylline-labs/pragma)
+* **Key rules in this repo:**
+  * Architecture lives in directory-level **`pragma.ts`** files (`defineEstate`, `defineService`, `defineObject`, `defineDoor`, `defineClient`, `defineDurableObject`, `defineKey`) using `@sibylline-labs/pragma`, `@sibylline-labs/pragma/arch`, and `@sibylline-labs/pragma/finance`.
+  * **Zero YAML manifests:** never add `pragma.yaml` or `eris.yaml` (Pragma 2.0 and `scripts/ci.ts` fail closed).
+  * **Zero home-rolled Pragma shims:** import all `define*` constructors and archetypes directly from `@sibylline-labs/pragma*`.
+  * Useful authoring verbs with live expected output:
+
+```text
+$ bunx pragma lint . --strict
+pragma: clean (0 findings)
+
+$ bunx pragma inspect open-gbr-tis
+service open-gbr-tis (apps/tis/pragma.ts:19)
+archetype FinancialWorker · tenant OrgTenant
+owns objects=[RailTicket, TisSettlement] dos=[TisLedger:us]
+keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money)
+clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
+
+$ bunx pragma graph . --format mermaid
+# Renders the live Mermaid architecture graph embedded in README.md
+```
+
+### Mandate (`@sibylline-labs/mandate` — Passkey-Signed Spend Authority)
+
+* **Live Docs:** [Overview](https://docs.sibylline.group/mandate/) · [Quickstart & CLI](https://docs.sibylline.group/mandate/quickstart/) · [Passkey & Edge PoP Playground](https://docs.sibylline.group/mandate/playground/) · [Executor & MCP Middleware](https://docs.sibylline.group/mandate/executor-and-mcp/) · [HTTP Edge PoP](https://docs.sibylline.group/mandate/http-edge/) · [Scopes & `narrows()` Lattice](https://docs.sibylline.group/mandate/narrows-lattice/)
+* **Source:** [github.com/sibylline-labs/mandate](https://github.com/sibylline-labs/mandate)
+* **Key rules in this repo:**
+  * Ticket issuance (`POST /v1/tickets/issue` and MCP tool `rail_book_with_mandate` in `apps/gateway/src/mandate.ts`) enforces the `rail:ticket_issue` scope registry with `crs_route` (set of `CRS-CRS` station pairs) and integer `max_pence` spend caps via Mandate's monotonic `narrows()` lattice.
+  * Verification fails closed (`HTTP 403`) **before** `open-gbr-gateway` ever touches the `TIS` service binding.
 
 ---
 
-## 2. Development Setup
+## 2. Development Setup & 2-Minute Rail Data Marketplace Guide
 
 Requirements: [Bun](https://bun.sh) (`>= 1.4`) and [`ast-grep`](https://ast-grep.github.io) (enforced in CI).
 
 ```bash
 bun install --frozen-lockfile
-bun run ci
+bun run ci                    # full 8-gate check (scrub, tsc, oxlint, ast-grep, pragma, 90 tests, 7/7 threat-sim)
+bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
+bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
+bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds
 ```
 
 Cloudflare Workers use the GA **`cf` CLI** (`cloudflare.config.ts`) — **never add `wrangler`, `wrangler.jsonc`, or `wrangler.toml`**.
+
+### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
+
+Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packages/rail-core/src/seed/`) and `apps/darwin-ingest` serves an offline London Paddington (`PAD`) departure fixture covering every Delay Repay band. To test against live National Rail trains across Great Britain:
+
+1. Register a free [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) developer account at **[Rail Data Marketplace](https://raildata.org.uk/)**.
+2. Subscribe to **Live Departure Board (`LDBWS` JSON)** (schema: [`ldbws.json`](https://realtime.nationalrail.co.uk/LDBWS/static/ldbws.json)) and copy your consumer key (`x-apikey`).
+3. **For local Worker dev (`cf dev`):** create `apps/darwin-ingest/.dev.vars` (gitignored — never commit secrets):
+   ```dotenv
+   RDM_DARWIN_API_KEY=your-rdm-darwin-api-key
+   ```
+4. **For a deployed Cloudflare Worker:** place the key in a local untracked file and bind it with the GA `cf` CLI:
+   ```bash
+   bunx cf workers secrets update RDM_DARWIN_API_KEY \
+     --worker open-gbr-darwin-ingest \
+     --text:file ./rdm-darwin-key.txt
+   ```
+5. Confirm `GET /healthz` on `open-gbr-darwin-ingest` reports `"darwinConfigured": true`. Remember to delete any temporary key file afterward and never pass secrets on public issue threads or logs.
 
 ---
 
 ## 3. Non-Negotiable Engineering Invariants
 
-1. **Integer pence only (`Minted<Pence>`):** Never represent money, fares, Railcard discounts, split-ticket savings, or Delay Repay payouts as floating-point GBP. All money moves through branded integer minor units enforced by `@sibylline-labs/pragma/finance`.
-2. **Pure zero-I/O rail core:** `packages/rail-core/` must never import `node:fs`, `fetch`, `Date.now`, or `Math.random` directly — keep fare/routeing/split-ticket/barcode math deterministic so it runs identically in Cloudflare Workers, Bun CI, and the browser DST Seed Lab.
-3. **Strict boundary separation:** Public search (`apps/gateway`, `apps/web`) never touches settlement state or external vendor keys; TIS money doors (`apps/tis`) require explicit payment/mandate verification and reconcile keys before calling external rails.
-4. **Watermarked test eTickets only:** Any `RSPS3001` Type 06 Aztec output produced without an accredited RDG key must carry an explicit `TEST / UNACCREDITED` marker and never impersonate a live TOC issuer ID.
+1. **Integer pence only (`Minted<Pence>`):** Never represent money, fares, Railcard discounts, split-ticket savings, or Delay Repay payouts as floating-point GBP. Enforced by `rules/no-float-currency-literal.yml` (`ast-grep`) and `@sibylline-labs/pragma/finance`.
+2. **Pure zero-I/O rail core & browser-safe proof packages:** `packages/rail-core/`, `packages/rail-twins/src/`, and `packages/threat-sim/src/` must never import `node:*`, `fetch`, `Date.now`, or `Math.random` directly — keep fare, routeing, split-ticket, barcode, and DST logic deterministic across Cloudflare Workers, Bun CI, and the browser DST Seed Lab.
+3. **Strict Pragma 2.0 boundary separation:** Public search (`apps/gateway`, `apps/web`) never holds vendor settlement keys or owned ledger state; TIS money doors (`apps/tis`) require explicit Mandate verification and reconcile keys before calling external rails.
+4. **Watermarked test eTickets only:** Any `RSPS3001` Type 06 Aztec output produced without an accredited RDG key must carry `IssuingSystemID = "ZZ"` and the `TEST / UNACCREDITED ISSUER` watermark, and must reject live TOC issuer IDs fail-closed.
 5. **Supply-chain hardening:** Never weaken `.npmrc` or `bunfig.toml` (`minimumReleaseAge`, `ignore-scripts=true`).
+6. **Public repository hygiene:** Never commit private tracker keys, internal URLs or paths, planning scratch directories, or retired config files (`wrangler.*`, `eris.yaml`, `pragma.yaml`). `scripts/ci.ts` fails closed on every PR.
 
 ---
 
-## 4. High-Impact Contribution Lanes
+## 4. Good First Issues & Contribution Lanes
 
-Pick a lane and open a focused PR:
+Looking for a focused, self-contained first PR? Pick one of these starter tasks (or check open [GitHub Issues](https://github.com/sibylline-labs/open-gbr/issues)):
+
+| Good First Issue | Starting Files | Spec / Context | Verification |
+|---|---|---|---|
+| **Add a UK corridor to the seed pack** (e.g. Euston ↔ Manchester `EUS`–`MAN` or Waterloo ↔ Exeter `WAT`–`EXD`) | `packages/rail-core/src/seed/corridors.ts`, `apps/web/src/lib/corridors.ts` | National Rail Timetable + `RSPS5045`/`RSPS5046`/`RSPS5047` | `bun test packages/rail-core/test/ && bun run ci` |
+| **Add TOC-specific Delay Repay 15 vs 30 operator mapping** (e.g. GWR/Avanti/LNER DR15 vs ScotRail/CrossCountry DR30) | `packages/rail-core/src/delay-repay.ts`, `apps/darwin-ingest/src/events.ts` | Published TOC Passenger Charters | `bun test packages/rail-core/test/ apps/darwin-ingest/test/` |
+| **Parse `.NFO` non-derivable fare overrides** in the `RSPS5045` feed reader | `packages/rail-core/src/feeds/rsps5045.ts` | `RSPS5045` P-02-04 ([RSP public specs](https://www.rspaccreditation.org/publicDocumentation.php)) | `bun test packages/rail-core/test/feeds.test.ts` |
+| **Model train associations (split/join portions) & fixed London Tube links** | `packages/rail-core/src/planner.ts`, `packages/rail-core/src/feeds/rsps5046.ts` | `RSPS5046` P-04-02 `AA` association records | `bun test packages/rail-core/test/journeys.test.ts` |
+| **Add additional FOIA `RSPS3001` Type 06 golden vectors** (Season, Railcard-discounted, cross-London `+` Maltese Cross) | `packages/rail-core/src/rsps3001-vectors.ts`, `packages/rail-core/test/rsps3001.test.ts` | FOIA `RSPS3001` v03-00 Appendix F | `bun test packages/rail-core/test/rsps3001.test.ts` |
+| **Expand Welsh (`cy-GB`) copy & station names + WCAG 2.2 AA tests** | `apps/web/src/lib/i18n.ts`, `apps/web/test/accessibility-i18n.test.ts` | Welsh Language Standards & WCAG 2.2 AA (`axe-core`) | `bun test apps/web/test/accessibility-i18n.test.ts` |
+| **Add an adversarial scenario + negative mutant** (e.g. cross-org DO tenant escape or replay attack) | `packages/threat-sim/src/scenarios/`, `packages/threat-sim/src/runner.ts` | Must stay zero-Node (`packages/threat-sim/README.md`) | `bun run threat-sim && bun run ci` |
+
+### Broader Domain Lanes
 
 * **Fares & Routeing (`packages/rail-core`, `apps/journey`):** `RSPS5045` flat-file parsers, 2-char restriction codes, Railcard minimum fares, Routeing Guide map-chain evaluator, NRCoT Condition 19 split-ticketing edge cases.
-* **Live Trains & Delay Repay (`apps/darwin-ingest`):** Rail Data Marketplace Darwin `LDBWS` / PubSub ingestion, TOC-specific Delay Repay thresholds (15/30/60/120 min), cancellation & missed-connection attribution.
-* **Barcode & Wallet Fulfilment (`packages/rail-core`, `apps/tis`):** FOIA `RSPS3001` v03-00 Type 06 bitfield golden vectors, Aztec SVG/PNG renderer, `RSPS3030` PDF & Apple Wallet `.pkpass` generator.
-* **Rail Twins & DST (`packages/rail-twins`):** Fault-injected `Rars2Twin`, `RcsTwin`, and `LennonTwin` schedules with 1,000-seed `@sibylline-labs/hera/testing/dst` invariants.
+* **Live Trains & Delay Repay (`apps/darwin-ingest`):** Rail Data Marketplace Darwin `LDBWS` / `RSPS5053` PubSub ingestion, TOC-specific Delay Repay thresholds (15/30/60/120 min), cancellation & missed-connection attribution.
+* **Barcode & Wallet Fulfilment (`packages/rail-core`, `apps/tis`):** FOIA `RSPS3001` v03-00 Type 06 bitfield golden vectors, ISO/IEC 24778 Aztec SVG/PNG renderer, `RSPS3030` PDF 1.4 & Apple Wallet `.pkpass` generator.
+* **Rail Twins, DST & Threat Sim (`packages/rail-twins`, `packages/threat-sim`):** Fault-injected `Rars2Twin`, `RcsTwin`, `TodTwin`, and `LennonTwin` schedules with 1,000-seed `@sibylline-labs/hera/testing/dst` invariants and negative-mutant kill proofs.
 * **Passenger UX, Accessibility & Welsh (`apps/web`):** WCAG 2.2 AA compliance, `cy-GB` Welsh translations, offline PWA ticket wallet, interactive Aztec inspector, and browser DST Seed Lab.
-* **Agent-Native Retail (`apps/gateway`):** MCP tools + `@sibylline-labs/mandate` passkey checkout and automatic Delay Repay workflows.
+* **Agent-Native Retail (`apps/gateway`):** Streamable HTTP `/mcp` tools + `@sibylline-labs/mandate` passkey checkout and automatic Delay Repay workflows.
 
 ---
 
 ## 5. Submitting a Pull Request
 
-1. Branch from `main` with a clear descriptive name (e.g. `feat/rsps3001-type06-encoder`).
-2. Run `bun run ci` locally — typecheck, `oxlint`, `ast-grep`, tests, and `pragma lint . --strict` must all pass.
-3. Open a PR explaining the rail spec/behaviour covered, test vectors or DST seeds added, and any `pragma.ts` boundary changes.
+1. Branch from `main` with a clear descriptive name (e.g. `feat/rsps5045-nfo-parser` or `fix/railcard-july-exemption`).
+2. Run `bun run ci` locally — public scrub, `tsc --noEmit`, `oxlint --deny-warnings`, `ast-grep`, `pragma lint . --strict`, all unit & 1,000-seed DST tests, and `threat-sim` (7/7 + 7/7) must all pass.
+3. Open a PR explaining the UK rail spec or behaviour covered, test vectors or DST seeds added, and any `pragma.ts` boundary changes.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
