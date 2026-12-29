@@ -5,15 +5,23 @@ import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
 import { publicRoute } from "@sibylline-labs/hera/routes";
 import {
   CrsCode,
+  RailcardQuerySchema,
+  evaluateRailcardDiscount,
   findFares,
   formatGbp,
+  normalizeRailcardCode,
+  optimizeJourneySplit,
   planJourneys,
   searchStations,
   toIsoDate,
   type FareQuote,
   type IsoDate,
   type Journey,
+  type JourneySplitResult,
+  type Minted,
+  type Pence,
   type RailDataset,
+  type RailcardDiscountResult,
 } from "../../../packages/rail-core/src/index.ts";
 import { currentDataset } from "./dataset.ts";
 
@@ -35,6 +43,7 @@ const Limit = Schema.String.check(Schema.isPattern(/^([1-9]|1\d|20)$/));
 
 const DEFAULT_JOURNEYS = 5;
 const DEFAULT_STATIONS = 10;
+const DEFAULT_FARES_DEPART_MINUTES = 600;
 
 const requireStation = heraFn("Journey.requireStation")(function* (
   dataset: RailDataset,
@@ -48,6 +57,11 @@ const requireStation = heraFn("Journey.requireStation")(function* (
 /** The `TravelDate` check has already accepted the text. */
 function travelDate(text: string): IsoDate {
   return text as IsoDate;
+}
+
+function parseClockMinutes(text: string): number {
+  const [hours = "0", minutes = "0"] = text.split(":");
+  return Number(hours) * 60 + Number(minutes);
 }
 
 function clock(minutes: number): string {
@@ -65,12 +79,85 @@ function optionalMoment(minutes: number | null) {
   return minutes === null ? null : moment(minutes);
 }
 
-function fareBody(fare: FareQuote) {
+function fareBody(fare: FareQuote, discount?: RailcardDiscountResult) {
   const { pence, ...rest } = fare;
-  return { amountPence: pence, display: formatGbp(pence), ...rest };
+  if (!discount) {
+    return { amountPence: pence, display: formatGbp(pence), ...rest };
+  }
+  return {
+    amountPence: discount.discountedPence,
+    display: formatGbp(discount.discountedPence),
+    originalPence: discount.originalPence,
+    discountPence: discount.discountPence,
+    railcard: {
+      code: discount.railcard,
+      eligible: discount.eligible,
+      reason: discount.reason,
+      minimumFarePence: discount.minimumFarePence,
+      minimumFareApplied: discount.minimumFareApplied,
+      julyAugustExempt: discount.julyAugustExempt,
+    },
+    ...rest,
+  };
 }
 
-function journeyBody(dataset: RailDataset, journey: Journey) {
+function splitTicketBody(dataset: RailDataset, split: JourneySplitResult) {
+  const name = (crs: string) => ({ crs, name: dataset.stations.get(crs)?.name ?? crs });
+  const throughPence: Minted<Pence> | null = split.throughPence;
+  const splitPence: Minted<Pence> | null = split.splitPence;
+  const savingsPence: Minted<Pence> = split.savingsPence;
+  const bookingFeePence: Minted<Pence> = split.bookingFeePence;
+
+  return {
+    throughPence,
+    throughDisplay: throughPence !== null ? formatGbp(throughPence) : null,
+    splitPence,
+    splitDisplay: splitPence !== null ? formatGbp(splitPence) : null,
+    savingsPence,
+    savingsDisplay: formatGbp(savingsPence),
+    bookingFeePence,
+    bookingFeeDisplay: formatGbp(bookingFeePence),
+    isSplit: split.isSplit,
+    splitStations: split.splitStations,
+    railcard: split.railcard,
+    routeing: {
+      permitted: split.routeing.permitted,
+      reason: split.routeing.reason,
+      matchedMaps: split.routeing.matchedMaps,
+      crossLondonTransfer: split.routeing.crossLondonTransfer,
+      malteseCrossRequired: split.routeing.malteseCrossRequired,
+    },
+    legs: split.legs.map((leg) => ({
+      from: name(leg.from),
+      to: name(leg.to),
+      amountPence: leg.farePence,
+      originalPence: leg.originalPence,
+      display: formatGbp(leg.farePence),
+      ticket: leg.ticket,
+      route: leg.route,
+      toc: leg.toc,
+      restriction: {
+        code: leg.restriction.code,
+        valid: leg.restriction.valid,
+        reason: leg.restriction.reason,
+        description: leg.restriction.description,
+      },
+      railcard: leg.railcard
+        ? {
+            code: leg.railcard.railcard,
+            eligible: leg.railcard.eligible,
+            reason: leg.railcard.reason,
+            discountPence: leg.railcard.discountPence,
+            minimumFarePence: leg.railcard.minimumFarePence,
+            minimumFareApplied: leg.railcard.minimumFareApplied,
+            julyAugustExempt: leg.railcard.julyAugustExempt,
+          }
+        : null,
+    })),
+  };
+}
+
+function journeyBody(dataset: RailDataset, journey: Journey, split: JourneySplitResult) {
   const name = (crs: string) => ({ crs, name: dataset.stations.get(crs)?.name ?? crs });
   return {
     departure: moment(journey.departure),
@@ -91,6 +178,7 @@ function journeyBody(dataset: RailDataset, journey: Journey) {
         platform: call.platform,
       })),
     })),
+    splitTicket: splitTicketBody(dataset, split),
   };
 }
 
@@ -120,14 +208,48 @@ export const faresRoute = publicRoute({
   path: "/v1/fares",
   service,
   strictQuery: true,
-  query: Schema.Struct({ from: CrsCode, to: CrsCode, date: TravelDate }),
+  query: Schema.Struct({
+    from: CrsCode,
+    to: CrsCode,
+    date: TravelDate,
+    railcard: Schema.optionalKey(RailcardQuerySchema),
+    departAt: Schema.optionalKey(ClockTime),
+  }),
   handler: ({ query }) =>
     heraFn("Journey.findFares")(function* () {
       const dataset = yield* currentDataset;
       const from = yield* requireStation(dataset, query.from);
       const to = yield* requireStation(dataset, query.to);
-      const fares = findFares(dataset, from.crs, to.crs, travelDate(query.date));
-      return { from, to, date: query.date, fares: fares.map(fareBody) };
+      const date = travelDate(query.date);
+      const fares = findFares(dataset, from.crs, to.crs, date);
+      if (!query.railcard) {
+        return { from, to, date: query.date, fares: fares.map((fare) => fareBody(fare)) };
+      }
+      const departureMinutes = query.departAt
+        ? parseClockMinutes(query.departAt)
+        : DEFAULT_FARES_DEPART_MINUTES;
+      const priced = [];
+      for (const fare of fares) {
+        const discount = yield* evaluateRailcardDiscount({
+          railcard: query.railcard,
+          farePence: fare.pence,
+          date,
+          departureMinutes,
+          ticketCode: fare.ticket.code,
+          travelClass: fare.ticket.travelClass,
+          routeCode: fare.route.code,
+          originCrs: from.crs,
+          feedData: dataset.railcardData,
+        });
+        priced.push(fareBody(fare, discount));
+      }
+      return {
+        from,
+        to,
+        date: query.date,
+        railcard: normalizeRailcardCode(query.railcard),
+        fares: priced,
+      };
     })(),
 });
 
@@ -143,6 +265,7 @@ export const journeySearchRoute = publicRoute({
     date: TravelDate,
     departAfter: Schema.optionalKey(ClockTime),
     limit: Schema.optionalKey(Limit),
+    railcard: Schema.optionalKey(RailcardQuerySchema),
   }),
   handler: ({ query }) =>
     heraFn("Journey.searchJourneys")(function* () {
@@ -150,24 +273,57 @@ export const journeySearchRoute = publicRoute({
       const from = yield* requireStation(dataset, query.from);
       const to = yield* requireStation(dataset, query.to);
       const date = travelDate(query.date);
-      const [hours = "0", minutes = "0"] = (query.departAfter ?? "00:00").split(":");
+      const departAfterMinutes = parseClockMinutes(query.departAfter ?? "00:00");
       const journeys = planJourneys(dataset, {
         from: from.crs,
         to: to.crs,
         date,
-        departAfter: Number(hours) * 60 + Number(minutes),
+        departAfter: departAfterMinutes,
         limit: Number(query.limit ?? DEFAULT_JOURNEYS),
       });
+
+      const evaluatedJourneys = [];
+      for (const journey of journeys) {
+        const split = yield* optimizeJourneySplit({
+          dataset,
+          journey,
+          date,
+          ...(query.railcard ? { railcard: query.railcard } : {}),
+        });
+        evaluatedJourneys.push(journeyBody(dataset, journey, split));
+      }
+
       const oneWay = findFares(dataset, from.crs, to.crs, date).filter(
         ({ ticket }) => ticket.kind === "single",
       );
+      const fareList = [];
+      if (query.railcard) {
+        const refDeparture = journeys[0]?.departure ?? departAfterMinutes;
+        for (const fare of oneWay) {
+          const discount = yield* evaluateRailcardDiscount({
+            railcard: query.railcard,
+            farePence: fare.pence,
+            date,
+            departureMinutes: refDeparture,
+            ticketCode: fare.ticket.code,
+            travelClass: fare.ticket.travelClass,
+            routeCode: fare.route.code,
+            originCrs: from.crs,
+            feedData: dataset.railcardData,
+          });
+          fareList.push(fareBody(fare, discount));
+        }
+      } else {
+        for (const fare of oneWay) fareList.push(fareBody(fare));
+      }
+
       return {
         from,
         to,
         date: query.date,
         timetable: coverage(dataset),
-        journeys: journeys.map((journey) => journeyBody(dataset, journey)),
-        fares: oneWay.map(fareBody),
+        journeys: evaluatedJourneys,
+        fares: fareList,
       };
     })(),
 });

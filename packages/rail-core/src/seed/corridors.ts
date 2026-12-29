@@ -2,6 +2,7 @@
  * Corridor facts for the seed pack. `packages/rail-core/README.md` gives the source of every value
  * and lists the identifiers that are synthetic.
  */
+import type { DistanceLink } from "../routeing.ts";
 
 /** TIPLOC, CRS, NLC, name, OS grid easting and northing (0.1 km), minimum change time. */
 export const STATIONS = [
@@ -119,16 +120,203 @@ export const FLOWS = [
   ["1072", "2771", "00000", "IWC", "FOS 28000, SOR 38600, SOS 19300, SVR 11350 9I, SVS 7940 9I"],
   ["1072", "2774", "00000", "IWC", "FOS 25800, SOR 36600, SOS 18300, SVR 11080 9I, SVS 7750 9I"],
   ["1072", "2968", "00000", "IWC", "FOS 28000, SOR 38600, SOS 19300, SVR 11400 9I, SVS 7980 9I"],
+  // Intermediate corridor flows for NRCoT Condition 19 split-ticketing (BPW -> CDF stays absent).
+  ["3333", "3899", "00000", "GWR", "SDS 4120, SVS 2990 WV, SSS 2410 YV"],
+  ["8263", "7745", "00000", "XCC", "SDS 2650, CDS 2140 JD"],
+  ["6133", "9328", "00000", "IEC", "SOS 11500"],
+  ["8263", "9328", "00000", "IEC", "SOS 7200"],
+  ["1243", "2968", "00000", "IWC", "SDS 1840, CDS 1420 JD"],
 ] as const;
 
 const PEAK = "PEAK TRAVEL RESTRICTIONS APPLY MON-FRI";
 
-/** Code, description, outward text, return text. Codes with no published text are left out. */
+/** Code, description, outward text, return text. */
 export const RESTRICTIONS = [
   ["9I", "OFF-PEAK", "NO DEP FROM EUS PRE 0926 OR 1501-1844 Mon-Thurs", "NO ARR IN LDN EUS PRE 1130 Mon-Thurs"],
+  ["9D", "SUPER OFF-PEAK ECML", "NO DEP FROM KGX PRE 0930 OR 1500-1859 Mon-Fri", "NO ARR IN KGX PRE 1115 Mon-Fri"],
+  ["FP", "OFF-PEAK RETURN", "NO DEP FROM PAD PRE 0930 Mon-Fri", PEAK],
+  ["JD", "OFF-PEAK DAY", "NO DEP PRE 0930 Mon-Fri", PEAK],
+  ["O9", "OFF-PEAK DAY SINGLE", "NO DEP FROM PAD PRE 0930 Mon-Fri", PEAK],
   ["WV", "OP SOUTH WALES TO LSE", PEAK, PEAK],
   ["WW", "OP LSE TO SOUTH WALES", PEAK, PEAK],
+  ["YC", "OFF-PEAK GWR", "NO DEP FROM PAD PRE 0930 Mon-Fri", PEAK],
   ["YU", "SOP LSE TO ENGLAND (E of NTA)", PEAK, PEAK],
   ["YV", "SUPER OFF-PEAK", PEAK, PEAK],
   ["YW", "SUPER OFF-PEAK", PEAK, PEAK],
 ] as const;
+
+/**
+ * RSPS5045 time restriction definitions (`TR` + `TD`) for every seed restriction code:
+ * `[code, seq, dir, fromHhmm, toHhmm, applies, crs, minFareOnly, daysMask]`.
+ */
+export const RESTRICTION_TIMES = [
+  ["9I", "0001", "O", "0000", "0925", "D", "EUS", "N", "YYYYNNN"],
+  ["9I", "0002", "O", "1501", "1844", "D", "EUS", "N", "YYYYNNN"],
+  ["9I", "0003", "R", "0000", "1129", "A", "EUS", "N", "YYYYNNN"],
+  ["9D", "0001", "O", "0000", "0929", "D", "KGX", "N", "YYYYYNN"],
+  ["9D", "0002", "O", "1500", "1859", "D", "KGX", "N", "YYYYYNN"],
+  ["FP", "0001", "O", "0000", "0929", "D", "PAD", "N", "YYYYYNN"],
+  ["JD", "0001", "O", "0000", "0929", "D", "   ", "N", "YYYYYNN"],
+  ["O9", "0001", "O", "0000", "0929", "D", "PAD", "N", "YYYYYNN"],
+  ["WV", "0001", "O", "0000", "0929", "D", "   ", "N", "YYYYYNN"],
+  ["WW", "0001", "O", "0000", "0929", "D", "PAD", "N", "YYYYYNN"],
+  ["YC", "0001", "O", "0000", "0929", "D", "PAD", "N", "YYYYYNN"],
+  ["YU", "0001", "O", "0000", "0959", "D", "PAD", "N", "YYYYYNN"],
+  ["YV", "0001", "O", "0000", "0959", "D", "   ", "N", "YYYYYNN"],
+  ["YW", "0001", "O", "0000", "0959", "D", "PAD", "N", "YYYYYNN"],
+] as const;
+
+/** Seed railcards: `[code, description, pricePence, adultStatus, childStatus, adultPermille, childPermille]`. */
+export const SEED_RAILCARDS = [
+  ["YNG", "16-25 RAILCARD", "00003000", "030", "030", "334", "334"],
+  ["TSU", "26-30 RAILCARD", "00003000", "031", "031", "334", "334"],
+  ["2TR", "TWO TOGETHER", "00003000", "032", "032", "334", "334"],
+  ["NEW", "NETWORK RAILCARD", "00003000", "033", "034", "334", "600"],
+  ["SRN", "SENIOR RAILCARD", "00003000", "035", "035", "334", "334"],
+  ["FAM", "FAMILY & FRIENDS", "00003000", "036", "037", "334", "600"],
+] as const;
+
+/** RSPS5047 corridor routeing stations (`crs,rp1,rp2,rp3,rp4,group`). */
+export const ROUTEING_STATIONS = [
+  "PAD,,,,,G01",
+  "KGX,,,,,G01",
+  "EUS,,,,,G01",
+  "RDG,,,,,",
+  "DID,,,,,",
+  "SWI,,,,,",
+  "CPM,SWI,BTH,,,",
+  "BTH,,,,,",
+  "BPW,,,,,",
+  "BRI,,,,,",
+  "FIT,BRI,BPW,,,",
+  "NWP,,,,,",
+  "CDF,,,,,",
+  "PBO,,,,,",
+  "NNG,PBO,DON,,,",
+  "DON,,,,,",
+  "YRK,,,,,",
+  "DAR,,,,,",
+  "DHM,DAR,NCL,,,",
+  "NCL,,,,,",
+  "ALM,NCL,EDB,,,",
+  "BWK,NCL,EDB,,,",
+  "EDB,,,,,",
+  "MKC,,,,,",
+  "RUG,,,,,",
+  "NUN,,,,,",
+  "STA,,,,,",
+  "SOT,,,,,",
+  "CRE,,,,,",
+  "MAC,SOT,SPT,,,",
+  "WML,CRE,SPT,,,",
+  "SPT,,,,,",
+  "MAN,,,,,",
+] as const;
+
+/** Bidirectional RSPS5047 map links `[from, to, map]`. */
+export const ROUTEING_MAP_LINKS = [
+  // Great Western (Map GW)
+  ["G01", "RDG", "GW"],
+  ["RDG", "DID", "GW"],
+  ["DID", "SWI", "GW"],
+  ["RDG", "SWI", "GW"],
+  ["SWI", "CPM", "GW"],
+  ["CPM", "BTH", "GW"],
+  ["BTH", "BRI", "GW"],
+  ["BRI", "FIT", "GW"],
+  ["FIT", "NWP", "GW"],
+  ["SWI", "BPW", "GW"],
+  ["BPW", "NWP", "GW"],
+  ["NWP", "CDF", "GW"],
+  // East Coast (Map EC)
+  ["G01", "PBO", "EC"],
+  ["PBO", "NNG", "EC"],
+  ["NNG", "DON", "EC"],
+  ["DON", "YRK", "EC"],
+  ["G01", "YRK", "EC"],
+  ["YRK", "DAR", "EC"],
+  ["DAR", "DHM", "EC"],
+  ["DHM", "NCL", "EC"],
+  ["YRK", "NCL", "EC"],
+  ["NCL", "ALM", "EC"],
+  ["ALM", "EDB", "EC"],
+  ["NCL", "BWK", "EC"],
+  ["BWK", "EDB", "EC"],
+  ["NCL", "EDB", "EC"],
+  // West Coast (Map WC)
+  ["G01", "MKC", "WC"],
+  ["MKC", "RUG", "WC"],
+  ["RUG", "NUN", "WC"],
+  ["RUG", "SOT", "WC"],
+  ["NUN", "SOT", "WC"],
+  ["SOT", "MAC", "WC"],
+  ["MAC", "SPT", "WC"],
+  ["G01", "STA", "WC"],
+  ["STA", "CRE", "WC"],
+  ["MKC", "CRE", "WC"],
+  ["CRE", "WML", "WC"],
+  ["WML", "SPT", "WC"],
+  ["SPT", "MAN", "WC"],
+] as const;
+
+/** RSPS5047 permitted routes (`from,to,map1[,map2]`). */
+export const PERMITTED_ROUTES = [
+  "G01,CDF,GW",
+  "G01,BRI,GW",
+  "G01,SWI,GW",
+  "SWI,CDF,GW",
+  "G01,EDB,EC",
+  "G01,NCL,EC",
+  "G01,YRK,EC",
+  "G01,DAR,EC",
+  "G01,PBO,EC",
+  "PBO,EDB,EC",
+  "YRK,EDB,EC",
+  "YRK,NCL,EC",
+  "G01,MAN,WC",
+  "G01,CRE,WC",
+  "CRE,MAN,WC",
+  // Cross-London via LO between Great Western, East Coast, and West Coast corridors.
+  "CDF,EDB,LO",
+  "BRI,EDB,LO",
+  "CDF,MAN,LO",
+] as const;
+
+/** Approximate NRT corridor distances in exact integer hundredths of a mile. */
+export const CORRIDOR_DISTANCE_LINKS: readonly DistanceLink[] = [
+  // Great Western
+  { from: "PAD", to: "RDG", hundredthsOfMile: 3598 },
+  { from: "RDG", to: "DID", hundredthsOfMile: 1715 },
+  { from: "DID", to: "SWI", hundredthsOfMile: 2418 },
+  { from: "SWI", to: "CPM", hundredthsOfMile: 1665 },
+  { from: "CPM", to: "BTH", hundredthsOfMile: 1295 },
+  { from: "BTH", to: "BRI", hundredthsOfMile: 1148 },
+  { from: "BRI", to: "FIT", hundredthsOfMile: 478 },
+  { from: "FIT", to: "NWP", hundredthsOfMile: 2150 },
+  { from: "SWI", to: "BPW", hundredthsOfMile: 3440 },
+  { from: "BPW", to: "NWP", hundredthsOfMile: 2150 },
+  { from: "NWP", to: "CDF", hundredthsOfMile: 1175 },
+  // East Coast
+  { from: "KGX", to: "PBO", hundredthsOfMile: 7635 },
+  { from: "PBO", to: "NNG", hundredthsOfMile: 4375 },
+  { from: "NNG", to: "DON", hundredthsOfMile: 3588 },
+  { from: "DON", to: "YRK", hundredthsOfMile: 3245 },
+  { from: "YRK", to: "DAR", hundredthsOfMile: 4410 },
+  { from: "DAR", to: "DHM", hundredthsOfMile: 2212 },
+  { from: "DHM", to: "NCL", hundredthsOfMile: 1410 },
+  { from: "NCL", to: "ALM", hundredthsOfMile: 3478 },
+  { from: "ALM", to: "BWK", hundredthsOfMile: 3220 },
+  { from: "BWK", to: "EDB", hundredthsOfMile: 5752 },
+  // West Coast
+  { from: "EUS", to: "MKC", hundredthsOfMile: 4985 },
+  { from: "MKC", to: "RUG", hundredthsOfMile: 3270 },
+  { from: "RUG", to: "NUN", hundredthsOfMile: 1455 },
+  { from: "NUN", to: "STA", hundredthsOfMile: 3640 },
+  { from: "NUN", to: "SOT", hundredthsOfMile: 4820 },
+  { from: "STA", to: "CRE", hundredthsOfMile: 2450 },
+  { from: "SOT", to: "MAC", hundredthsOfMile: 1990 },
+  { from: "MAC", to: "SPT", hundredthsOfMile: 1175 },
+  { from: "CRE", to: "WML", hundredthsOfMile: 1900 },
+  { from: "WML", to: "SPT", hundredthsOfMile: 625 },
+  { from: "SPT", to: "MAN", hundredthsOfMile: 585 },
+];

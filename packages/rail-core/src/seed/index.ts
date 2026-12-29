@@ -1,11 +1,17 @@
 /** Writes the corridor facts in the RSPS record layouts, so the seed goes through the real parsers. */
 import type { RailFeeds } from "../dataset.ts";
 import {
+  CORRIDOR_DISTANCE_LINKS,
   FLOWS,
   LONDON_TERMINALS,
   NOT_RUNNING,
+  PERMITTED_ROUTES,
   RESTRICTIONS,
+  RESTRICTION_TIMES,
+  ROUTEING_MAP_LINKS,
+  ROUTEING_STATIONS,
   ROUTES,
+  SEED_RAILCARDS,
   STATIONS,
   TICKETS,
   TIMETABLE_PERIOD,
@@ -69,6 +75,19 @@ function flow(flowId: string, [origin, destination, route, toc, fares]: (typeof 
 }
 
 export function seedFeeds(): RailFeeds {
+  const disRows: string[] = [];
+  const seenStatus = new Set<string>();
+  for (const [, , , adultStatus, childStatus, adultPermille, childPermille] of SEED_RAILCARDS) {
+    if (!seenStatus.has(adultStatus)) {
+      seenStatus.add(adultStatus);
+      disRows.push(`D${adultStatus}31122999010${adultPermille}`);
+    }
+    if (!seenStatus.has(childStatus)) {
+      seenStatus.add(childStatus);
+      disRows.push(`D${childStatus}31122999010${childPermille}`);
+    }
+  }
+
   return {
     msn: file(
       STATIONS.map(([tiploc, crs, , name, east, north, change]) =>
@@ -122,6 +141,52 @@ export function seedFeeds(): RailFeeds {
       ...RESTRICTIONS.map(([code, description, outward, back]) =>
         record(139, [1, `RRHC${code}`], [7, description], [37, outward], [87, back], [137, "NNY"]),
       ),
+      ...RESTRICTION_TIMES.flatMap(([code, seq, dir, fromHhmm, toHhmm, applies, crs, minFare, days]) => [
+        record(
+          26,
+          [1, `RTRC${code}${seq}${dir}${fromHhmm}${toHhmm}${applies}`],
+          [21, crs],
+          [24, "T "],
+          [26, minFare],
+        ),
+        `RTDC${code}${seq}${dir}01011231${days}`,
+      ]),
     ]),
+    rlc: file(
+      SEED_RAILCARDS.map(([code, description, pricePence, adultStatus, childStatus]) =>
+        record(
+          124,
+          [1, `${code}${FROM_APRIL_2025}`],
+          [28, "A"],
+          [29, description],
+          [57, "001001"],
+          [87, pricePence],
+          [119, `${adultStatus}${childStatus}`],
+        ),
+      ),
+    ),
+    rcm: file([
+      `YNGSDS${FROM_APRIL_2025}00001200`,
+      `YNGSOS${FROM_APRIL_2025}00001200`,
+      `YNGSVS${FROM_APRIL_2025}00001200`,
+      `YNGCDS${FROM_APRIL_2025}00001200`,
+      `YNGSSS${FROM_APRIL_2025}00001200`,
+      `TSUSDS${FROM_APRIL_2025}00001200`,
+      `TSUSOS${FROM_APRIL_2025}00001200`,
+      `TSUSVS${FROM_APRIL_2025}00001200`,
+      `TSUCDS${FROM_APRIL_2025}00001200`,
+      `TSUSSS${FROM_APRIL_2025}00001200`,
+      `NEWSDS${FROM_APRIL_2025}00001300`,
+      `NEWSVS${FROM_APRIL_2025}00001300`,
+      `NEWCDS${FROM_APRIL_2025}00001300`,
+    ]),
+    dis: file(disRows),
+    rgs: file(ROUTEING_STATIONS),
+    rgl: file(
+      ROUTEING_MAP_LINKS.flatMap(([from, to, map]) => [`${from},${to},${map}`, `${to},${from},${map}`]),
+    ),
+    rgr: file(PERMITTED_ROUTES),
+    rgf: "",
+    distanceLinks: CORRIDOR_DISTANCE_LINKS,
   };
 }
