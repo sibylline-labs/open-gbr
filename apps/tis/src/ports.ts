@@ -188,7 +188,10 @@ export type TisPorts = Rars2Port | RcsPort | TodPort | RspSigningPort | LennonEx
  * Wires all five typed Pragma external rail ports to deterministic fault-injected Rail Twins
  * from `packages/rail-twins` (pure browser-safe, zero accredited RDG credentials required).
  */
-export function makeTwinBackedTisPortsLayer(twins: RailTwinSuite): Layer.Layer<TisPorts> {
+export function makeTwinBackedTisPortsLayer(
+  twins: RailTwinSuite,
+  options?: { readonly rspSigningLayer?: Layer.Layer<RspSigningPort> },
+): Layer.Layer<TisPorts> {
   const rars2Layer = Layer.succeed(
     Rars2Port,
     Rars2Port.of({
@@ -244,18 +247,20 @@ export function makeTwinBackedTisPortsLayer(twins: RailTwinSuite): Layer.Layer<T
     }),
   );
 
-  const rspSigningLayer = Layer.succeed(
-    RspSigningPort,
-    RspSigningPort.of({
-      signType06Barcode: (input) =>
-        Effect.suspend(() => {
-          const res = twins.rspSigning.signType06(input);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new RspSigningPortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
-    }),
-  );
+  const rspSigningLayer =
+    options?.rspSigningLayer ??
+    Layer.succeed(
+      RspSigningPort,
+      RspSigningPort.of({
+        signType06Barcode: (input) =>
+          Effect.suspend(() => {
+            const res = twins.rspSigning.signType06(input);
+            return res.ok
+              ? Effect.succeed(res.value)
+              : Effect.fail(new RspSigningPortError({ reasonCode: res.code, retryable: res.retryable }));
+          }),
+      }),
+    );
 
   const lennonLayer = Layer.succeed(
     LennonExportPort,
