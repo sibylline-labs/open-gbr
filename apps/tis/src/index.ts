@@ -1,8 +1,14 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { Effect } from "effect";
 import { Hera, getTenantStub, type OrgId } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
-import { makeTwinBackedTisPortsLayer } from "./ports.ts";
+import {
+  fulfilIssuedEticket,
+  makeTestSignerTisPortsLayer,
+  verifyEticketBarcode,
+  type FulfilEticketRequest,
+} from "./eticket.ts";
 import {
   TisLedger,
   type DelayRepayClaimRequest,
@@ -13,6 +19,7 @@ import {
 
 export * from "./ports.ts";
 export * from "./lennon.ts";
+export * from "./eticket.ts";
 export * from "./tis-ledger.ts";
 
 export const issueDoor = defineDoor({
@@ -46,7 +53,7 @@ export function getTisLedgerStub(env: TisEnv, orgId: OrgId): DurableObjectStub<T
 export class TisEntrypoint extends WorkerEntrypoint<TisEnv> {
   issue(orgId: OrgId, request: IssueTicketRequest) {
     const stub = getTisLedgerStub(this.env, orgId);
-    const portsLayer = makeTwinBackedTisPortsLayer(createRailTwinSuite());
+    const portsLayer = makeTestSignerTisPortsLayer(createRailTwinSuite());
     return stub.issueTicket(request, portsLayer);
   }
 
@@ -57,8 +64,16 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> {
 
   exportNightlyLennon(orgId: OrgId, request: ExportNightlyLennonRequest) {
     const stub = getTisLedgerStub(this.env, orgId);
-    const portsLayer = makeTwinBackedTisPortsLayer(createRailTwinSuite());
+    const portsLayer = makeTestSignerTisPortsLayer(createRailTwinSuite());
     return stub.exportNightlyLennon(request, portsLayer);
+  }
+
+  fulfilEticket(request: FulfilEticketRequest) {
+    return Effect.runPromise(fulfilIssuedEticket(request));
+  }
+
+  verifyEticket(barcode233: string) {
+    return Effect.runPromise(verifyEticketBarcode({ barcode233 }));
   }
 }
 

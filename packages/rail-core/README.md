@@ -25,6 +25,15 @@ All evaluators are pure zero-I/O Effect v4 `Hera.fn` operations using exact inte
 - **National Routeing Guide (`evaluatePermittedRoute`):** Checks direct trains, shortest route + 3.00 miles (`300` integer hundredths of a mile), `.RGS`/`.RGR`/`.RGL` ordered map chains without doubleback, London (`LO` / `G01`) split chains + Maltese Cross (`+`) cross-London transfer validation, and `.RGF` positive/negative easements.
 - **NRCoT Condition 19 split-ticket optimizer (`findCheapestCondition19Split`, `optimizeJourneySplit`):** Splits only at scheduled public calling points (strictly excluding non-stop pass-through and pick-up/set-down-only stations), validates restrictions, Railcards, and permitted routes per segment, and returns exact `throughPence`, `splitPence`, `savingsPence`, and `bookingFeePence: 0` in `Minted<Pence>`.
 
+## Barcodes & Fulfilment (`RSPS3001` v03-00 & `RSPS3030` v05-02)
+
+Pure zero-Node ES2023 + WebCrypto implementations verified against the FOIA-public `RSPS3001` v03-00 (26-Jun-2026) and `RSPS3030` v05-02 specifications:
+
+- **Type 06 bit-packer, codecs & encoder/decoder (`rsps3001.ts`, `rsps3001-vectors.ts`):** Exact 108-byte MSB-first Type 06 bitfield packing + 8-byte MSB SHA-256 seal (`116` bytes cleartext -> `128`-byte RSA-1024 PKCS#1 v1.5 block), Appendix C 42-bit Base-30 UTN calculator, Appendix D little-endian Base26 codec (`218` uppercase chars + `15`-char header = `233`-char barcode), Appendix E DEC 6-bit codec, header-to-payload UTN/checksum/version binding check, and FOIA Appendix F.2 + Open GBR positive/negative golden vectors.
+- **Pluggable `RspSigningPort` & `RspTestSigner`:** Pure `BigInt` RSA-1024 CRT signing and verification behind `RspSigningPort` (deterministic reference test keypair plus `RspTestSigner.createEphemeral()` via WebCrypto). `RspTestSigner` enforces `IssuingSystemID = "ZZ"` and rejects all live TOC issuer IDs.
+- **ISO/IEC 24778 Full Aztec & SVG (`aztec.ts`):** Full-range Aztec 2D barcode encoder (`encodeAztecMatrix`, 7-layer 45×45 / 8-layer 49×49 with >=23% Reed-Solomon GF(256) error correction + GF(16) mode message), pixel-level syndrome verifier (`verifyAztecSymbolIntegrity`), and watermarked vector SVG renderer (`renderRsps3001AztecSvg`).
+- **`RSPS3030` PDF 1.4 & Apple Wallet `.pkpass` (`rsps3030.ts`):** Pure zero-dependency PDF 1.4 vector generator (`renderRsps3030Pdf`) with RSPS3030 §6 Header/Itinerary/Ticket Details blocks, Appendix B non-live pink/magenta styling, `SPECIMEN` header overlay clear of the barcode, and `TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL` watermark; plus Apple Wallet `.pkpass` ZIP archive builder & verifier (`buildRsps3030Pkpass`, `inspectRsps3030Pkpass`) with `PKBarcodeFormatAztec`, deterministic PNG assets, and WebCrypto SHA-1 `manifest.json`.
+
 Not modelled yet:
 
 - Train associations (portions that join or divide) and fixed links such as the Tube between London terminals.
