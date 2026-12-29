@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "Open GBR — UK Rail Retail Reference",
+  "short_name": "Open GBR",
+  "description": "MIT-licensed UK national rail split-ticketing, RSPS3001 Aztec inspector, browser DST Seed Lab, and live Pragma 2.0 architecture graph.",
+  "lang": "en-GB",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f2ee",
+  "theme_color": "#0d2e2b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,392 @@
+@import "tailwindcss";
+@import "@fontsource-variable/playfair-display";
+@import "@fontsource-variable/playfair-display/wght-italic.css";
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * Open GBR design system: warm paper ground, deep ink typography, lime primary CTA,
+ * forest text/focus accent on paper, and deep teal / night registers for focal bands
+ * and rail departure/proof surfaces. Register classes swap tokens without dark: variants.
+ */
+
+@font-face {
+  font-family: "Playfair Display Fallback";
+  src: local("Georgia");
+  font-weight: 400 900;
+  font-style: normal;
+  size-adjust: 101.39%;
+  ascent-override: 106.72%;
+  descent-override: 24.76%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial");
+  font-weight: 100 1000;
+  font-style: normal;
+  size-adjust: 104.53%;
+  ascent-override: 94.9%;
+  descent-override: 29.66%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Menlo"), local("Courier New");
+  font-weight: 100 800;
+  font-style: normal;
+  size-adjust: 99.66%;
+  ascent-override: 102.35%;
+  descent-override: 30.1%;
+  line-gap-override: 0%;
+}
+
+@theme {
+  /* Foundation palette */
+  --color-paper: #f5f2ee;
+  --color-paper-2: #f0ede8;
+  --color-bone: #ede6d9;
+  --color-sheet: #fdfcfb;
+  --color-lime: #8bc540;
+  --color-lime-bright: #a6da6e;
+  --color-forest: #1a6b3c;
+  --color-forest-deep: #124a2a;
+  --color-teal: #0d2e2b;
+  --color-teal-2: #123b36;
+  --color-night: #0e1116;
+  --color-coral: #ff7b54;
+
+  /* Semantic tokens (paper register default) */
+  --color-ground: var(--color-paper);
+  --color-sunken: var(--color-paper-2);
+  --color-panel: var(--color-sheet);
+  --color-raised: var(--color-sheet);
+  --color-settled: var(--color-paper-2);
+
+  --color-ink: #0a0a0a;
+  --color-ink-2: rgb(10 10 10 / 0.72);
+  --color-ink-3: rgb(10 10 10 / 0.6);
+  --color-rule: rgb(10 10 10 / 0.3);
+  --color-hairline: rgb(10 10 10 / 0.1);
+  --color-hairline-strong: rgb(10 10 10 / 0.2);
+
+  --color-gold: var(--color-forest);
+  --color-gold-hover: var(--color-forest-deep);
+  --color-gold-active: var(--color-forest-deep);
+
+  --color-btn: var(--color-lime);
+  --color-btn-hover: #0a0a0a;
+  --color-btn-active: #0a0a0a;
+  --color-btn-ink: #0a0a0a;
+  --color-btn-ink-hover: var(--color-lime);
+  --color-btn-border: transparent;
+  --color-btn-line: rgb(10 10 10 / 0.25);
+
+  --color-danger: #b92d1b;
+  --color-ok: var(--color-forest);
+  --color-warn: #8a5a00;
+
+  /* Typography */
+  --font-display: "Playfair Display Variable", "Playfair Display", "Playfair Display Fallback", ui-serif, Georgia, Cambria, serif;
+  --font-sans: "DM Sans Variable", "DM Sans", "DM Sans Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono Fallback", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-display: clamp(2.5rem, 1.4rem + 4.2vw, 4.75rem);
+  --text-display--line-height: 1.04;
+  --text-display--letter-spacing: -0.03em;
+  --text-display--font-weight: 500;
+  --text-h2: clamp(1.875rem, 1.35rem + 2vw, 3rem);
+  --text-h2--line-height: 1.08;
+  --text-h2--letter-spacing: -0.02em;
+  --text-h2--font-weight: 500;
+  --text-h3: clamp(1.375rem, 1.2rem + 0.65vw, 1.75rem);
+  --text-h3--line-height: 1.2;
+  --text-h3--letter-spacing: -0.012em;
+  --text-h3--font-weight: 500;
+  --text-lead: clamp(1.1rem, 1.04rem + 0.3vw, 1.25rem);
+  --text-lead--line-height: 1.55;
+  --text-lead--letter-spacing: -0.004em;
+  --text-body: 1.0625rem;
+  --text-body--line-height: 1.6;
+  --text-ui: 0.875rem;
+  --text-ui--line-height: 1.5;
+  --text-code: 0.8125rem;
+  --text-code--line-height: 1.7;
+  --text-micro: 0.75rem;
+  --text-micro--line-height: 1.4;
+
+  --container-site: 80rem;
+  --container-wide: 82.5rem;
+  --container-doc: 54rem;
+  --container-copy: 33rem;
+
+  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+  --shadow-soft: 0 1px 1px rgb(10 10 10 / 0.05), 0 2px 6px -2px rgb(10 10 10 / 0.06);
+  --shadow-panel: 0 0 0 1px rgb(10 10 10 / 0.06), 0 1px 1px rgb(10 10 10 / 0.05), 0 18px 28px -16px rgb(13 46 43 / 0.2);
+  --tracking-cap: 0.1em;
+}
+
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: var(--tracking-cap);
+  text-transform: uppercase;
+  color: var(--color-ink-3);
+}
+
+@utility eyebrow-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  &::before {
+    content: "";
+    width: 0.375rem;
+    height: 0.375rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background-color: var(--color-lime);
+  }
+}
+
+@utility lit {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border: 1px solid var(--color-rule);
+    border-radius: inherit;
+    pointer-events: none;
+    mask-image: radial-gradient(
+      280px 220px at 12% 0%,
+      #000 0%,
+      rgb(0 0 0 / 0.55) 32%,
+      rgb(0 0 0 / 0.18) 52%,
+      transparent 72%
+    );
+  }
+}
+
+/* Registration reticles on specimen plates */
+.specimen-reticles {
+  position: relative;
+}
+.specimen-reticles::before,
+.specimen-reticles::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: var(--color-lime);
+  pointer-events: none;
+}
+.specimen-reticles::before {
+  top: 10px;
+  left: 10px;
+}
+.specimen-reticles::after {
+  right: 10px;
+  bottom: 10px;
+}
+
+/* Paper backdrop with 46px drafting grid and subtle paper tooth */
+.paper-bed {
+  background-color: var(--color-paper);
+}
+.paper-grid {
+  background-image:
+    linear-gradient(to right, rgb(10 10 10 / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(10 10 10 / 0.055) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: linear-gradient(to bottom, #000 0, #000 32rem, transparent 60rem);
+}
+.teal-grid {
+  background-image:
+    linear-gradient(to right, rgb(245 242 238 / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(245 242 238 / 0.055) 1px, transparent 1px);
+  background-size: 46px 46px;
+}
+
+/* Register scopes */
+.reg-paper,
+.reg-bone {
+  --color-ground: var(--color-paper);
+  --color-sunken: var(--color-paper-2);
+  --color-panel: var(--color-sheet);
+  --color-raised: var(--color-sheet);
+  --color-settled: var(--color-paper-2);
+  --color-ink: #0a0a0a;
+  --color-ink-2: rgb(10 10 10 / 0.72);
+  --color-ink-3: rgb(10 10 10 / 0.6);
+  --color-rule: rgb(10 10 10 / 0.3);
+  --color-hairline: rgb(10 10 10 / 0.1);
+  --color-hairline-strong: rgb(10 10 10 / 0.2);
+  --color-gold: var(--color-forest);
+  --color-gold-hover: var(--color-forest-deep);
+  --color-btn-hover: #0a0a0a;
+  --color-btn-ink-hover: var(--color-lime);
+  --color-btn-line: rgb(10 10 10 / 0.25);
+  --color-danger: #b92d1b;
+  --color-ok: var(--color-forest);
+  --color-warn: #8a5a00;
+  color-scheme: light;
+}
+
+.reg-bone {
+  --color-ground: var(--color-bone);
+  --color-sunken: #e6dece;
+  --color-settled: #e6dece;
+}
+
+.reg-teal,
+.reg-night {
+  --color-ink: #f5f2ee;
+  --color-ink-2: rgb(245 242 238 / 0.84);
+  --color-ink-3: rgb(245 242 238 / 0.68);
+  --color-rule: rgb(245 242 238 / 0.34);
+  --color-hairline: rgb(245 242 238 / 0.14);
+  --color-hairline-strong: rgb(245 242 238 / 0.28);
+  --color-gold: var(--color-lime);
+  --color-gold-hover: var(--color-lime-bright);
+  --color-btn-hover: var(--color-paper);
+  --color-btn-ink-hover: #0a0a0a;
+  --color-btn-line: rgb(245 242 238 / 0.32);
+  --color-danger: #ff8a66;
+  --color-ok: var(--color-lime-bright);
+  --color-warn: #f0c36b;
+  color-scheme: dark;
+}
+
+.reg-teal {
+  --color-ground: var(--color-teal);
+  --color-sunken: #0a2623;
+  --color-panel: var(--color-teal-2);
+  --color-raised: #17453f;
+  --color-settled: #0f3430;
+}
+
+.reg-night {
+  --color-ground: var(--color-night);
+  --color-sunken: #0a0c10;
+  --color-panel: #151a21;
+  --color-raised: #1b212a;
+  --color-settled: #11151b;
+}
+
+.site,
+.reg-paper,
+.reg-bone,
+.reg-teal,
+.reg-night {
+  background-color: var(--color-ground);
+  color: var(--color-ink);
+  caret-color: var(--color-gold);
+  accent-color: var(--color-gold);
+}
+
+.site {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.site h1,
+.site h2,
+.site h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  text-wrap: balance;
+}
+
+.site p {
+  text-wrap: pretty;
+}
+
+.site :focus-visible,
+.reg-paper :focus-visible,
+.reg-bone :focus-visible,
+.reg-teal :focus-visible,
+.reg-night :focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 3px;
+}
+
+.site ::selection {
+  background-color: rgb(139 197 64 / 0.45);
+  color: #0a0a0a;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.625rem 1.25rem;
+  border-radius: 9999px;
+  background-color: var(--color-btn);
+  color: var(--color-btn-ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: background-color 150ms var(--ease-snap), color 150ms var(--ease-snap);
+}
+.btn-primary:hover {
+  background-color: var(--color-btn-hover);
+  color: var(--color-btn-ink-hover);
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.625rem 1.125rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-btn-line);
+  background-color: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: background-color 150ms var(--ease-snap), border-color 150ms var(--ease-snap);
+}
+.btn-secondary:hover {
+  background-color: rgb(10 10 10 / 0.05);
+}
+.reg-teal .btn-secondary:hover,
+.reg-night .btn-secondary:hover {
+  background-color: rgb(245 242 238 / 0.08);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0.75rem;
+  z-index: 60;
+  padding: 0.625rem 1rem;
+  border-radius: 9999px;
+  background-color: var(--color-lime);
+  color: #0a0a0a;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+.skip-link:focus {
+  left: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
