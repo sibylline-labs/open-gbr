@@ -119,7 +119,7 @@ describe("gateway journey forwarding", () => {
     expect(badDate.headers.get("content-type")).toContain("application/problem+json");
     expect(badDate.body.code).toBe("invalid_query");
 
-    const unknownQuery = await callGateway("/v1/fares?from=KGX&to=DHM&date=2027-01-12&railcard=YNG");
+    const unknownQuery = await callGateway("/v1/fares?from=KGX&to=DHM&date=2027-01-12&unknown=1");
     expect(unknownQuery.status).toBe(400);
     expect(unknownQuery.headers.get("content-type")).toContain("application/problem+json");
 
