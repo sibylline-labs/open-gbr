@@ -1,8 +1,8 @@
-import { describe, expect, mock, test } from "bun:test";
+import "@sibylline-labs/hera/testing/bun-preload";
+import { describe, expect, test } from "bun:test";
 import type { HeraRpcResult, HttpRpcReply } from "@sibylline-labs/hera";
 
-void mock.module("cloudflare:workers", () => import("@sibylline-labs/hera/testing/cloudflare-workers"));
-
+// Loaded after the preload has registered its `cloudflare:workers` stub.
 const { JourneyEntrypoint } = await import("../src/index.ts");
 
 /** Calls the Worker the way the gateway does: over its service-binding entrypoint. */
