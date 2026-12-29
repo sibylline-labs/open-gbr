@@ -24,6 +24,7 @@ import {
   type SplitLegSummary,
   type TestEticket,
 } from "./corridors.ts";
+import type { JourneyBinding } from "./journey.ts";
 import {
   formatCrsRoute,
   type PresentedMandate,
@@ -37,7 +38,7 @@ const MAX_ISSUE_BODY_BYTES = 65_536;
 export interface BookingEnv {
   readonly SESSION_SIGNING_KEY: string;
   readonly DARWIN?: DarwinBoardBinding;
-  readonly JOURNEY?: BffFetcher;
+  readonly JOURNEY?: JourneyBinding | BffFetcher;
   readonly TIS?: BffFetcher;
 }
 
@@ -112,6 +113,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isBffFetcher(binding: JourneyBinding | BffFetcher): binding is BffFetcher {
+  return "fetch" in binding && typeof binding.fetch === "function";
+}
+
 /**
  * Probes the optional `JOURNEY` service binding (when bound) before resolving a split-ticket
  * search through the corridor solver. Never fails open on invalid CRS inputs.
@@ -120,8 +125,9 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
   getEnv: () => BookingEnv,
   input: { readonly from: CrsCode; readonly to: CrsCode; readonly throughOnly?: boolean },
 ) {
-  const journey = makeJourneyClient(() => getEnv().JOURNEY);
-  if (getEnv().JOURNEY !== undefined) {
+  const binding = getEnv().JOURNEY;
+  if (binding !== undefined && isBffFetcher(binding)) {
+    const journey = makeJourneyClient(() => binding);
     yield* journey.send({
       method: "GET",
       path: `/v1/journeys/search?from=${input.from}&to=${input.to}`,

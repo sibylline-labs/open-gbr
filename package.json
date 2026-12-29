@@ -8,6 +8,7 @@
     "packages/*"
   ],
   "scripts": {
+    "dev": "bun run --cwd apps/journey dev",
     "ci": "bun scripts/ci.ts",
     "typecheck": "bunx tsc --noEmit",
     "lint": "bunx oxlint --deny-warnings",

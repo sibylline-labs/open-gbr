@@ -3,6 +3,7 @@ import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import { makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { makeDepartureRoutes } from "./departures.ts";
+import { isJourneyPath, makeJourneyRoutes, type JourneyBinding } from "./journey.ts";
 import { makeMcpHandler } from "./mcp.ts";
 
 export {
@@ -39,13 +40,20 @@ export {
   type BookTicketOptions,
   type IssuedTicketResponse,
 } from "./booking.ts";
+export {
+  isJourneyPath,
+  JOURNEY_PATHS,
+  journeyClient,
+  makeJourneyRoutes,
+  type JourneyBinding,
+} from "./journey.ts";
 export { makeMcpHandler, MCP_PROTOCOL_VERSION, MCP_TOOLS, type McpToolDefinition } from "./mcp.ts";
 
 export interface GatewayEnv {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   readonly DARWIN: DarwinBoardBinding;
-  readonly JOURNEY: Fetcher;
+  readonly JOURNEY: JourneyBinding;
   readonly TIS: Fetcher;
 }
 
@@ -73,6 +81,9 @@ export function createGatewayFetch(
         journeyBound: Boolean(env.JOURNEY),
         tisBound: Boolean(env.TIS),
       });
+    }
+    if (isJourneyPath(url.pathname)) {
+      return makeJourneyRoutes(() => env.JOURNEY)(request);
     }
     if (url.pathname.startsWith("/v1/stations/")) {
       return makeDepartureRoutes(() => env.DARWIN)(request);
