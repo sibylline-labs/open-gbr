@@ -8,7 +8,11 @@ export default defineService("open-gbr-gateway", {
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",
       exposure: "public",
-      accepts: ["srn:obj:journey/query#raw", "srn:obj:darwin/board-query#raw"],
+      accepts: [
+        "srn:obj:journey/query#raw",
+        "srn:obj:darwin/board-query#raw",
+        "srn:obj:tis/mandate#presented",
+      ],
     }),
   },
   clients: {
