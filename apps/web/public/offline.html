@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Open GBR — Offline Tunnel Mode</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background-color: #f5f2ee;
+        background-image:
+          linear-gradient(to right, rgba(10, 10, 10, 0.055) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(10, 10, 10, 0.055) 1px, transparent 1px);
+        background-size: 46px 46px;
+        color: #0a0a0a;
+        font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        max-width: 34rem;
+        width: 100%;
+        background: #fdfcfb;
+        border: 1px solid rgba(10, 10, 10, 0.16);
+        border-radius: 14px;
+        padding: 28px;
+      }
+      .eyebrow {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #1a6b3c;
+        margin: 0 0 10px;
+      }
+      h1 {
+        font-family: "Playfair Display", Georgia, serif;
+        font-weight: 500;
+        font-size: 2rem;
+        line-height: 1.1;
+        margin: 0 0 12px;
+      }
+      p {
+        color: rgba(10, 10, 10, 0.72);
+        line-height: 1.6;
+        margin: 0 0 18px;
+      }
+      .ticket {
+        background: #0d2e2b;
+        color: #f5f2ee;
+        border-radius: 10px;
+        padding: 14px 16px;
+        margin-bottom: 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+      }
+      .watermark {
+        color: #ff8a66;
+        font-size: 11px;
+        margin-top: 6px;
+      }
+      button {
+        border: 0;
+        border-radius: 9999px;
+        background: #8bc540;
+        color: #0a0a0a;
+        font-weight: 600;
+        font-size: 14px;
+        padding: 12px 22px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #0a0a0a;
+        color: #8bc540;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <p class="eyebrow">OPEN GBR · ZERO-SIGNAL TUNNEL MODE</p>
+      <h1>You are offline.</h1>
+      <p>
+        Any watermarked test eTickets saved to your Open GBR Offline Wallet remain available below while
+        passing through tunnels or underground concourses.
+      </p>
+      <div id="tickets" aria-live="polite"></div>
+      <button type="button" onclick="window.location.reload()">Reconnect to Open GBR</button>
+    </main>
+    <script>
+      (function () {
+        var host = document.getElementById("tickets");
+        try {
+          var raw = localStorage.getItem("open-gbr:offline-tickets:v1");
+          var items = raw ? JSON.parse(raw) : [];
+          if (!Array.isArray(items) || items.length === 0) {
+            host.innerHTML = "<p>No cached test eTickets found on this device.</p>";
+            return;
+          }
+          host.innerHTML = items
+            .map(function (t) {
+              return (
+                '<div class="ticket"><div><strong>' +
+                String(t.corridorLabel || "") +
+                "</strong> · " +
+                String(t.fareDisplay || "") +
+                "</div><div>UTN: " +
+                String(t.utn || "") +
+                '</div><div class="watermark">' +
+                String(t.watermark || "TEST / UNACCREDITED ISSUER") +
+                "</div></div>"
+              );
+            })
+            .join("");
+        } catch (e) {
+          host.innerHTML = "<p>Offline storage unavailable in this browser context.</p>";
+        }
+      })();
+    </script>
+  </body>
+</html>

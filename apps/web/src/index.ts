@@ -1,32 +1,29 @@
+/**
+ * Public BFF worker module exports for `open-gbr-web`.
+ * Keeps the Pragma 2.0 door/client descriptors and `/healthz` + `/api/*` BFF seam importable
+ * cleanly across Workers and unit tests.
+ */
+
 import { Hera } from "@sibylline-labs/hera";
-import { defineClient, defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import {
+  appDoor,
+  createWebFetchHandler,
+  gatewayClient,
+  type WebEnv,
+  type WebFetchHandler,
+} from "./server/gateway.ts";
 
-export interface WebEnv {
-  readonly GATEWAY: Fetcher;
-}
+export { appDoor, createWebFetchHandler, gatewayClient };
+export type { WebEnv };
 
-export const appDoor = defineDoor({
-  door: "srn:door:open-gbr-web/app",
-  accepts: ["srn:obj:journey/query#raw"],
-  open: { because: "public UK national rail journey planner web application" },
-});
-
-export const gatewayClient = defineClient({
-  to: "srn:door:open-gbr-gateway/api",
-  in: ["srn:obj:journey/query#raw"],
-});
-
-export default Hera.worker<WebEnv, { fetch(req: Request, env: WebEnv): Response }>(
-  {
-    fetch(request, env) {
-      const url = new URL(request.url);
-      if (url.pathname === "/healthz") {
-        return Response.json({ ok: true, service: "open-gbr-web", gatewayBound: Boolean(env.GATEWAY) });
-      }
-      return new Response("Open GBR — Taxpayer Rail Retail Reference (DFTO 069/25). See NOTICE.md.", {
+const fallbackHandler = createWebFetchHandler(
+  () =>
+    new Response(
+      "Open GBR — Taxpayer Rail Retail Reference (DFTO 069/25). Run via TanStack Start / Vite.",
+      {
         headers: { "content-type": "text/plain; charset=utf-8" },
-      });
-    },
-  },
-  { service: "open-gbr-web" },
+      },
+    ),
 );
+
+export default Hera.worker<WebEnv, WebFetchHandler>(fallbackHandler, { service: "open-gbr-web" });
