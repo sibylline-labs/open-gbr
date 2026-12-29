@@ -22,6 +22,13 @@ export const mintPence = heraFn("RailCore.mintPence")(function* (amount: number)
   return amount as Pence;
 });
 
+/** Reads an unsigned decimal digit string (an RSPS pence field) as `Pence`; `null` for anything else. */
+export function parsePenceDigits(digits: string): Pence | null {
+  if (!/^\d+$/.test(digits)) return null;
+  const amount = Number(digits);
+  return Number.isSafeInteger(amount) ? (amount as Pence) : null;
+}
+
 export function addPence(a: Pence, b: Pence): Pence {
   return (a + b) as Pence;
 }
