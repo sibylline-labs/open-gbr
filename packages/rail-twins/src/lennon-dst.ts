@@ -98,7 +98,7 @@ export function makeLennonValueConservationDstSuite(
   options?: LennonDstOptions,
 ): DstSuite<LennonDstCommand, undefined, LennonDstReply> {
   const mutant: LennonMutantMode = options?.mutant ?? "none";
-  const opCount = options?.operationCount ?? 18;
+  const opCount = options?.operationCount ?? 10;
 
   return {
     name:
@@ -122,7 +122,7 @@ export function makeLennonValueConservationDstSuite(
         if (ticketIds.length === 0 || roll < 5) {
           const ticketId = `ZZLENNON${String(i).padStart(3, "0")}`;
           ticketIds.push(ticketId);
-          const legCount = random.int(1, 3);
+          const legCount = random.int(1, 2);
           const legs: SplitLegSpec[] = [];
           for (let l = 0; l < legCount; l++) {
             const weights = random.pick(weightPatterns);

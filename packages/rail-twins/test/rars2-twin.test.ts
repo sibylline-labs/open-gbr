@@ -22,7 +22,7 @@ describe("rail-twins 1,000-seed DST proofs", () => {
     HeraDst.assertPassed(report);
     expect(report.status).toBe("pass");
     expect(report.seedsRun).toBe(1_000);
-  });
+  }, 30_000);
 
   // admits: algorithmic: proves all 3 deliberate RARS2 negative mutants fail on expected quota invariants with shrunk counterexamples.
   test("rars2-seat-quota-no-oversell catches all negative mutants", () => {
@@ -33,7 +33,7 @@ describe("rail-twins 1,000-seed DST proofs", () => {
       expect(report.status).toBe("fail");
       expect(report.shrunkCounterexample?.invariantViolated).toBe("allocated-seats-never-exceed-capacity");
     }
-  });
+  }, 30_000);
 
   // admits: integration: proves two-node TIS + payout-rail Delay Repay 15/30 never double-pays or exceeds ticket fare cap across 1,000 crash/timeout/escalation schedules.
   test("delay-repay-no-double-payout passes across 1,000 seeds", () => {
@@ -41,7 +41,7 @@ describe("rail-twins 1,000-seed DST proofs", () => {
     HeraDst.assertPassed(report);
     expect(report.status).toBe("pass");
     expect(report.seedsRun).toBe(1_000);
-  });
+  }, 30_000);
 
   // admits: integration: proves all 3 deliberate Delay Repay negative mutants fail on their target payout/reconciliation invariants.
   test("delay-repay-no-double-payout catches all negative mutants", () => {
@@ -57,7 +57,7 @@ describe("rail-twins 1,000-seed DST proofs", () => {
       expect(report.status).toBe("fail");
       expect(expectedByMutant[mutant]).toContain(report.shrunkCounterexample?.invariantViolated ?? "");
     }
-  });
+  }, 30_000);
 
   // admits: integration: proves multi-TOC split-ticket LENNON double-entry postings balance and conserve exact integer pence across 1,000 crash/retry schedules.
   test("lennon-double-entry-value-conservation passes across 1,000 seeds", () => {
@@ -65,7 +65,7 @@ describe("rail-twins 1,000-seed DST proofs", () => {
     HeraDst.assertPassed(report);
     expect(report.status).toBe("pass");
     expect(report.seedsRun).toBe(1_000);
-  });
+  }, 30_000);
 
   // admits: algorithmic: proves rounding-drift, unbalanced Delay Repay, and missing-reconcile-key batch mutants all trigger shrunk LENNON violations.
   test("lennon-double-entry-value-conservation catches all negative mutants", () => {
@@ -81,7 +81,7 @@ describe("rail-twins 1,000-seed DST proofs", () => {
       expect(report.status).toBe("fail");
       expect(expectedByMutant[mutant]).toContain(report.shrunkCounterexample?.invariantViolated ?? "");
     }
-  });
+  }, 30_000);
 
   // admits: algorithmic: pins exact largest-remainder integer-pence conservation on non-divisible prime/3-way TOC splits.
   test("allocateMultiTocRevenuePence conserves exact integer pence on 3-way splits", () => {

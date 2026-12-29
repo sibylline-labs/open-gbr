@@ -1,0 +1,428 @@
+import "@sibylline-labs/hera/testing/bun-preload";
+import { describe, expect, test } from "bun:test";
+import { Effect } from "effect";
+import type { Pence } from "../../../packages/rail-core/src/index.ts";
+import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
+import { allocateSplitTicketRevenue, buildTicketSaleJournal } from "../src/lennon.ts";
+import { makeTwinBackedTisPortsLayer } from "../src/ports.ts";
+import type { TisEnv, VerifiedSpendMandate } from "../src/tis-ledger.ts";
+
+const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
+const { TisLedger, getTisLedgerStub } = await import("../src/index.ts");
+
+function makeMandate(overrides?: Partial<VerifiedSpendMandate>): VerifiedSpendMandate {
+  return {
+    mandateId: "mnd_test_01",
+    maxPence: 25_000,
+    allowedOriginCrs: "PAD",
+    allowedDestinationCrs: "CDF",
+    ...overrides,
+  };
+}
+
+describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
+  // admits: algorithmic: verifies exact integer-pence conservation on multi-TOC split tickets with non-divisible prime/odd fares.
+  test("multi-TOC split-ticket LENNON allocation conserves exact integer pence with zero drift", async () => {
+    const result = await Effect.runPromise(
+      allocateSplitTicketRevenue([
+        {
+          originCrs: "PAD",
+          destinationCrs: "SWI",
+          farePence: 100,
+          ticketType: "ADV",
+          tocShares: [
+            { tocCode: "GW", weight: 1 },
+            { tocCode: "VT", weight: 1 },
+            { tocCode: "XC", weight: 1 },
+          ],
+        },
+        {
+          originCrs: "SWI",
+          destinationCrs: "CDF",
+          farePence: 333,
+          ticketType: "ADV",
+          tocShares: [
+            { tocCode: "GW", weight: 2 },
+            { tocCode: "XC", weight: 3 },
+            { tocCode: "AW", weight: 4 },
+          ],
+        },
+      ]),
+    );
+
+    expect(result.totalFarePence).toBe(433 as Pence);
+    expect(result.perToc.reduce((acc, s) => acc + s.pence, 0)).toBe(433);
+
+    const journal = await Effect.runPromise(
+      buildTicketSaleJournal({
+        utn: "ZZ000000001",
+        reconcileKey: "sale-split-01",
+        legs: [
+          {
+            originCrs: "PAD",
+            destinationCrs: "SWI",
+            farePence: 100,
+            ticketType: "ADV",
+            tocShares: [
+              { tocCode: "GW", weight: 1 },
+              { tocCode: "VT", weight: 1 },
+              { tocCode: "XC", weight: 1 },
+            ],
+          },
+          {
+            originCrs: "SWI",
+            destinationCrs: "CDF",
+            farePence: 333,
+            ticketType: "ADV",
+            tocShares: [
+              { tocCode: "GW", weight: 2 },
+              { tocCode: "XC", weight: 3 },
+              { tocCode: "AW", weight: 4 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(journal.totalDebitPence).toBe(433 as Pence);
+    expect(journal.totalCreditPence).toBe(433 as Pence);
+  });
+
+  // admits: integration: exercises real SQLite TenantDurableObject across all 5 twin-backed Pragma ports, atomic outbox staging, and idempotent replay.
+  test("TisLedger issues watermarked ticket atomically across RCS, RARS2, RSP signer & ToD and replays idempotently", async () => {
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 10 });
+    const portsLayer = makeTwinBackedTisPortsLayer(twins);
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: HeraTest.SAMPLE_IDS.orgId,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+
+    // NFR-FAILCLOSED-6: read on uninitialized DO writes nothing and stays uninitialized.
+    const emptySummary = await harness.instance.getLedgerSummary();
+    expect(emptySummary.initialized).toBe(false);
+    expect(emptySummary.ticketCount).toBe(0);
+    expect(harness.instance.isInitialized()).toBe(false);
+
+    const request = {
+      quote: {
+        reconcileKey: "rk-issue-001",
+        sequence9: "AB12CD349",
+        couponType: "single" as const,
+        validDate: "2026-12-29",
+        fulfilmentMethod: "tod" as const,
+        retailerId: "open-gbr-ref",
+        isReturnTicket: false,
+        delayRepayScheme: "dr15" as const,
+        legs: [
+          {
+            originCrs: "PAD",
+            destinationCrs: "SWI",
+            farePence: 2100,
+            ticketType: "ADV",
+            tocShares: [{ tocCode: "GW", weight: 1 }],
+          },
+          {
+            originCrs: "SWI",
+            destinationCrs: "CDF",
+            farePence: 2001,
+            ticketType: "ADV",
+            tocShares: [
+              { tocCode: "GW", weight: 2 },
+              { tocCode: "AW", weight: 1 },
+            ],
+          },
+        ],
+        seatReservation: {
+          holdId: "hold-001",
+          trainKey: "GWR-1B24:PAD:CDF:STD",
+          seats: 2,
+        },
+      },
+      mandate: makeMandate({ maxPence: 5000 }),
+    };
+
+    const issued = await harness.instance.issueTicket(request, portsLayer);
+    expect(issued.utn).toBe("ZZAB12CD349");
+    expect(issued.totalPence).toBe(4101 as Pence);
+    expect(issued.barcode.issuingSystemId).toBe("ZZ");
+    expect(issued.barcode.unaccreditedTestWatermark).toBe("TEST / UNACCREDITED ISSUER");
+    expect(issued.todCtr).toMatch(/^[A-Z2-9]{8}$/);
+    expect(issued.rars2HoldId).toBe("hold-001");
+    expect(twins.rars2.allocatedSeats("GWR-1B24:PAD:CDF:STD")).toBe(2);
+    expect(harness.inspectOutbox().map((r) => r.type)).toEqual(["tis.ticket.issued@1"]);
+
+    // Idempotent replay under identical reconcileKey must return the same ticket with zero duplicate side effects.
+    const replay = await harness.instance.issueTicket(request, portsLayer);
+    expect(replay.utn).toBe(issued.utn);
+    expect(replay.todCtr).toBe(issued.todCtr);
+    expect(twins.rars2.allocatedSeats("GWR-1B24:PAD:CDF:STD")).toBe(2);
+    expect(harness.inspectOutbox()).toHaveLength(1);
+  });
+
+  // admits: integration: proves fail-closed mandate enforcement, RCS revocation refusal, and RARS2 hold release rollback on signing failure.
+  test("TisLedger refuses mandate/RCS violations and rolls back RARS2 hold when RSP signing fails", async () => {
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 6 });
+    const portsLayer = makeTwinBackedTisPortsLayer(twins);
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: HeraTest.SAMPLE_IDS.orgId,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+
+    const baseQuote = {
+      reconcileKey: "rk-fail-cap",
+      sequence9: "111111111",
+      couponType: "single" as const,
+      validDate: "2026-12-29",
+      fulfilmentMethod: "eticket" as const,
+      retailerId: "open-gbr-ref",
+      isReturnTicket: false,
+      delayRepayScheme: "dr15" as const,
+      legs: [
+        {
+          originCrs: "PAD",
+          destinationCrs: "CDF",
+          farePence: 9250,
+          ticketType: "SVR",
+          tocShares: [{ tocCode: "GW", weight: 1 }],
+        },
+      ],
+      seatReservation: {
+        holdId: "hold-rollback-1",
+        trainKey: "GWR-1B25:PAD:CDF:STD",
+        seats: 1,
+      },
+    };
+
+    // 1. Mandate maxPence refusal leaves RARS2 untouched.
+    await expect(
+      harness.instance.issueTicket({ quote: baseQuote, mandate: makeMandate({ maxPence: 5000 }) }, portsLayer),
+    ).rejects.toThrow();
+    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(0);
+
+    // 2. RCS channel revocation refuses before reserving seats.
+    twins.rcs.failNextCall("channel_revoked");
+    await expect(
+      harness.instance.issueTicket(
+        { quote: { ...baseQuote, reconcileKey: "rk-rcs-denied" }, mandate: makeMandate({ maxPence: 10_000 }) },
+        portsLayer,
+      ),
+    ).rejects.toThrow();
+    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(0);
+
+    // 3. Downstream RSP signing outage triggers compensating RARS2 seat hold release.
+    twins.rspSigning.failNextCall("transient_unavailable");
+    await expect(
+      harness.instance.issueTicket(
+        { quote: { ...baseQuote, reconcileKey: "rk-sign-down" }, mandate: makeMandate({ maxPence: 10_000 }) },
+        portsLayer,
+      ),
+    ).rejects.toThrow();
+    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(0);
+    expect(twins.rars2.getHold("hold-rollback-1")?.active).toBe(false);
+
+    // 4. RARS2 & ToD timeout_after_mutation faults reconcile via lookup without double-allocating.
+    twins.rars2.failNextCall("timeout_after_mutation");
+    twins.tod.failNextCall("timeout_after_mutation");
+    const recovered = await harness.instance.issueTicket(
+      {
+        quote: {
+          ...baseQuote,
+          reconcileKey: "rk-timeout-recover",
+          sequence9: "222222222",
+          fulfilmentMethod: "tod",
+          seatReservation: {
+            holdId: "hold-timeout-recover",
+            trainKey: "GWR-1B25:PAD:CDF:STD",
+            seats: 2,
+          },
+        },
+        mandate: makeMandate({ maxPence: 10_000 }),
+      },
+      portsLayer,
+    );
+    expect(recovered.rars2HoldId).toBe("hold-timeout-recover");
+    expect(recovered.todCtr).toMatch(/^[A-Z2-9]{8}$/);
+    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(2);
+  });
+
+  // admits: integration: proves UK Delay Repay 15/30 exact integer-pence escalation deltas, idempotent replays, and nightly LENNON timeout-after-mutation reconciliation.
+  test("TisLedger Delay Repay pays incremental deltas without double payout and reconciles LENNON timeout-after-mutation", async () => {
+    const twins = createRailTwinSuite();
+    const portsLayer = makeTwinBackedTisPortsLayer(twins);
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: HeraTest.SAMPLE_IDS.orgId,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+
+    await harness.instance.issueTicket(
+      {
+        quote: {
+          reconcileKey: "rk-dr-ticket",
+          sequence9: "DR0000001",
+          couponType: "single",
+          validDate: "2026-12-29",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-ref",
+          isReturnTicket: false,
+          delayRepayScheme: "dr15",
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "CDF",
+              farePence: 4101,
+              ticketType: "SVR",
+              tocShares: [
+                { tocCode: "GW", weight: 3 },
+                { tocCode: "AW", weight: 2 },
+                { tocCode: "XC", weight: 1 },
+              ],
+            },
+          ],
+        },
+        mandate: makeMandate({ maxPence: 10_000 }),
+      },
+      portsLayer,
+    );
+
+    const drMandate = makeMandate({ maxPence: 5000 });
+
+    // Below 15 min -> ineligible (0p).
+    const c14 = await harness.instance.claimDelayRepay({
+      claimReconcileKey: "dr-claim-14",
+      utn: "ZZDR0000001",
+      legIndex: 0,
+      delayMinutes: 14,
+      delayedToc: "GW",
+      mandate: drMandate,
+    });
+    expect(c14.eligible).toBe(false);
+    expect(c14.deltaPence).toBe(0 as Pence);
+
+    // 15 min -> 25% of 4101p rounded up to passenger's favour = 1026p.
+    const c15 = await harness.instance.claimDelayRepay({
+      claimReconcileKey: "dr-claim-15",
+      utn: "ZZDR0000001",
+      legIndex: 0,
+      delayMinutes: 15,
+      delayedToc: "GW",
+      mandate: drMandate,
+    });
+    expect(c15.eligible).toBe(true);
+    expect(c15.deltaPence).toBe(1026 as Pence);
+    expect(c15.cumulativePaidPence).toBe(1026 as Pence);
+    expect(c15.duplicate).toBe(false);
+
+    // Idempotent duplicate of 15 min claim.
+    const c15Dup = await harness.instance.claimDelayRepay({
+      claimReconcileKey: "dr-claim-15",
+      utn: "ZZDR0000001",
+      legIndex: 0,
+      delayMinutes: 15,
+      delayedToc: "GW",
+      mandate: drMandate,
+    });
+    expect(c15Dup.duplicate).toBe(true);
+    expect(c15Dup.deltaPence).toBe(1026 as Pence);
+
+    // Escalation to 30 min -> entitled 2051p, delta = 2051 - 1026 = 1025p.
+    const c30 = await harness.instance.claimDelayRepay({
+      claimReconcileKey: "dr-claim-30",
+      utn: "ZZDR0000001",
+      legIndex: 0,
+      delayMinutes: 30,
+      delayedToc: "GW",
+      mandate: drMandate,
+    });
+    expect(c30.deltaPence).toBe(1025 as Pence);
+    expect(c30.cumulativePaidPence).toBe(2051 as Pence);
+
+    // Escalation to 60 min -> entitled 4101p, delta = 2050p; reaches 100% fare cap.
+    const c60 = await harness.instance.claimDelayRepay({
+      claimReconcileKey: "dr-claim-60",
+      utn: "ZZDR0000001",
+      legIndex: 0,
+      delayMinutes: 60,
+      delayedToc: "GW",
+      mandate: drMandate,
+    });
+    expect(c60.deltaPence).toBe(2050 as Pence);
+    expect(c60.cumulativePaidPence).toBe(4101 as Pence);
+
+    // Further escalation to 120 min on single ticket -> 0p delta (hard cap at 100%).
+    const c120 = await harness.instance.claimDelayRepay({
+      claimReconcileKey: "dr-claim-120",
+      utn: "ZZDR0000001",
+      legIndex: 0,
+      delayMinutes: 120,
+      delayedToc: "GW",
+      mandate: drMandate,
+    });
+    expect(c120.eligible).toBe(false);
+    expect(c120.deltaPence).toBe(0 as Pence);
+    expect(c120.cumulativePaidPence).toBe(4101 as Pence);
+
+    // Inject timeout_after_mutation on LennonTwin: executePaymentRail must reconcile via findBatchByReconcileKey
+    // without double-settling.
+    twins.lennon.failNextCall("timeout_after_mutation");
+    const exportReq = {
+      batchId: "lennon-2026-12-29-01",
+      reconcileKey: "rk-lennon-2026-12-29-01",
+      businessDate: "2026-12-29",
+      mandate: makeMandate({ maxPence: 20_000 }),
+    };
+
+    const exported = await harness.instance.exportNightlyLennon(exportReq, portsLayer);
+    expect(exported.totalDebitPence).toBe(8202 as Pence); // 4101p sale + 4101p Delay Repay
+    expect(exported.totalCreditPence).toBe(8202 as Pence);
+    expect(exported.totalDebitGbp).toBe("£82.02");
+    expect(exported.records.at(-1)).toBe("TRL|LINES=10|DEBIT_P=8202|CREDIT_P=8202|BALANCED=TRUE");
+    expect(twins.lennon.settledBatches()).toHaveLength(1);
+    expect(twins.lennon.totalDebitPence()).toBe(8202);
+    expect(twins.lennon.totalCreditPence()).toBe(8202);
+
+    // Replaying the same nightly export reconcileKey returns the already-settled batch idempotently.
+    const replayExport = await harness.instance.exportNightlyLennon(exportReq, portsLayer);
+    expect(replayExport.externalRef).toBe(exported.externalRef);
+    expect(twins.lennon.settledBatches()).toHaveLength(1);
+
+    const summary = await harness.instance.getLedgerSummary();
+    expect(summary.initialized).toBe(true);
+    expect(summary.ticketCount).toBe(1);
+    expect(summary.claimCount).toBe(3);
+    expect(summary.settledBatchCount).toBe(1);
+    expect(summary.balanced).toBe(true);
+    expect(summary.totalDebitPence).toBe(8202);
+    expect(summary.totalCreditPence).toBe(8202);
+  });
+
+  // admits: boundary-io: proves getTisLedgerStub pins US jurisdiction via usNamespace(...) and derives org:<OrgId> DO name.
+  test("getTisLedgerStub pins US jurisdiction via usNamespace and org prefix", () => {
+    const calls: string[] = [];
+    const fakeStub = { id: "stub" } as unknown as DurableObjectStub<InstanceType<typeof TisLedger>>;
+    const fakeNs = {
+      jurisdiction(j: string) {
+        calls.push(`jurisdiction:${j}`);
+        return this;
+      },
+      idFromName(name: string) {
+        calls.push(`idFromName:${name}`);
+        return name as unknown as DurableObjectId;
+      },
+      get() {
+        calls.push("get");
+        return fakeStub;
+      },
+    } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+
+    const stub = getTisLedgerStub(
+      { TIS_ATTESTATION_KEY: "test", TisLedger: fakeNs },
+      HeraTest.SAMPLE_IDS.orgId,
+    );
+    expect(stub).toBe(fakeStub);
+    expect(calls).toEqual([
+      "jurisdiction:us",
+      `idFromName:org:${HeraTest.SAMPLE_IDS.orgId}`,
+      "get",
+    ]);
+  });
+});
