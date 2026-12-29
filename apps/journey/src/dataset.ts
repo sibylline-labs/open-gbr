@@ -4,7 +4,7 @@ import {
   seedFeeds,
   type FeedParseError,
   type RailDataset,
-} from "../../../packages/rail-core/src/index.ts";
+} from "@open-gbr/rail-core";
 
 let seeded: RailDataset | undefined;
 

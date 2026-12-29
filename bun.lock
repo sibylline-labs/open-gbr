@@ -36,6 +36,9 @@
     "apps/journey": {
       "name": "@open-gbr/journey",
       "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/rail-core": "workspace:*",
+      },
     },
     "apps/tis": {
       "name": "@open-gbr/tis",

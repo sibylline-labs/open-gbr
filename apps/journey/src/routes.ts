@@ -22,7 +22,7 @@ import {
   type Pence,
   type RailDataset,
   type RailcardDiscountResult,
-} from "../../../packages/rail-core/src/index.ts";
+} from "@open-gbr/rail-core";
 import { currentDataset } from "./dataset.ts";
 
 const service = "open-gbr-journey";

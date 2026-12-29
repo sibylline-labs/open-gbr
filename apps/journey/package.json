@@ -5,5 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun --hot dev.ts"
+  },
+  "dependencies": {
+    "@open-gbr/rail-core": "workspace:*"
   }
 }
