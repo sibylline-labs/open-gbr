@@ -1,0 +1,353 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import {
+  checkMandateRegistry,
+  createMemoryReplayStore,
+  decodeProofHeader,
+  decodeRegisteredScope,
+  DEFAULT_MAX_PROOF_HEADER_BYTES,
+  MANDATE_POP_HEADER,
+  MANDATE_PROOF_HEADER,
+  printScope,
+  verifyHttpRequest,
+  verifyOfflineProof,
+  type MandatePrincipal,
+  type MandateRegistry,
+  type ReplayStore,
+} from "@sibylline-labs/mandate";
+import { HeraError } from "@sibylline-labs/hera";
+import { verifier } from "@sibylline-labs/hera/v1";
+import { type CrsCode, mintPence, type Pence } from "@open-gbr/rail-core";
+
+export const RAIL_TICKET_ISSUE_DOMAIN = "rail" as const;
+export const RAIL_TICKET_ISSUE_ACTION = "ticket_issue" as const;
+export const RAIL_TICKET_ISSUE_VERB = `${RAIL_TICKET_ISSUE_DOMAIN}:${RAIL_TICKET_ISSUE_ACTION}` as const;
+
+const CRS_ROUTE_RE = /^[A-Z]{3}-[A-Z]{3}$/;
+const MIN_SIGNING_KEY_BYTES = 16;
+
+/**
+ * Rail-domain Mandate v1 scope registry enforcing integer `max_pence` spend caps
+ * and `crs_route` station-pair corridor sets via Mandate's monotonic `narrows()` lattice.
+ */
+export const RAIL_MANDATE_REGISTRY: MandateRegistry = {
+  [RAIL_TICKET_ISSUE_VERB]: {
+    params: {
+      crs_route: { type: "set", required: true },
+      max_pence: { type: "int", required: true, min: 0, max: Number.MAX_SAFE_INTEGER },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 2, max_uses: 1 },
+    template: "Issue UK rail tickets on {crs_route} up to {max_pence} pence",
+  },
+};
+
+const registryErrors = checkMandateRegistry(RAIL_MANDATE_REGISTRY);
+if (registryErrors.length > 0) {
+  throw new Error(`Invalid rail mandate registry: ${registryErrors.join("; ")}`);
+}
+
+/** Formats an origin/destination CRS pair into a canonical Mandate `crs_route` token. */
+export function formatCrsRoute(from: CrsCode, to: CrsCode): string {
+  return `${from}-${to}`;
+}
+
+/**
+ * Builds a canonical Mandate v1 scope URI for UK rail ticket issuance.
+ * Accepts either a single corridor (`"PAD-CDF"`) or an unsorted list of corridors
+ * (sorted into Mandate's canonical set form).
+ */
+export function buildRailTicketScope(input: {
+  readonly crsRoute: string | ReadonlyArray<string>;
+  readonly maxPence: Pence;
+}): string {
+  const routes = typeof input.crsRoute === "string" ? [input.crsRoute] : [...input.crsRoute];
+  const uniqueSorted = [...new Set(routes)].toSorted();
+  if (uniqueSorted.length === 0 || !uniqueSorted.every((r) => CRS_ROUTE_RE.test(r))) {
+    throw new RangeError("crsRoute must contain valid CRS-CRS station pairs");
+  }
+  if (!Number.isSafeInteger(input.maxPence) || input.maxPence < 0) {
+    throw new RangeError("maxPence must be a non-negative safe integer");
+  }
+  return printScope({
+    domain: RAIL_TICKET_ISSUE_DOMAIN,
+    action: RAIL_TICKET_ISSUE_ACTION,
+    params: [
+      ["crs_route", uniqueSorted.join(",")],
+      ["max_pence", String(input.maxPence)],
+    ],
+  });
+}
+
+/** Closed HTTP 403 refusal raised whenever cryptographic Mandate verification fails. */
+export class MandateVerificationError extends HeraError.define("MandateVerificationError", {
+  code: "forbidden",
+  status: 403,
+  publicMessage: "Mandate cryptographic verification failed",
+  fields: {
+    reason: Schema.String,
+    check: Schema.optionalKey(Schema.String),
+  },
+}) {}
+
+/** @pragma:obj srn:obj:tis/mandate#presented (entry) */
+export type PresentedMandate = unknown;
+
+/** @pragma:obj srn:obj:tis/mandate#verified (minted: open-gbr-gateway) */
+export interface VerifiedMandate {
+  readonly mandateId: string;
+  readonly rootDigest: string;
+  readonly chainDigest: string;
+  readonly coveredBy: string;
+  readonly crsRoute: string;
+  readonly maxPence: Pence;
+  readonly farePence: Pence;
+  readonly depth: number;
+  readonly exp: number;
+  readonly principal: MandatePrincipal;
+  readonly verificationMode: "offline-proof" | "http-pop";
+  readonly popJti?: string;
+}
+
+export interface VerifyRailMandateInput {
+  readonly proof: PresentedMandate;
+  readonly crsRoute: string;
+  readonly farePence: Pence;
+  readonly httpRequest?: Request;
+  readonly rawBody?: Uint8Array;
+  readonly replayStore?: ReplayStore;
+  readonly expectedRpId?: string;
+  readonly expectedOrigin?: string;
+  readonly expectedRequestOrigin?: string;
+  readonly now?: number;
+}
+
+const defaultReplayStore = createMemoryReplayStore();
+
+function extractPresentedRpId(proof: unknown): string | undefined {
+  if (typeof proof !== "object" || proof === null || Array.isArray(proof)) return undefined;
+  const root = (proof as { readonly root?: unknown }).root;
+  if (typeof root !== "object" || root === null || Array.isArray(root)) return undefined;
+  const webauthn = (root as { readonly webauthn?: unknown }).webauthn;
+  if (typeof webauthn !== "object" || webauthn === null || Array.isArray(webauthn)) return undefined;
+  const rpId = (webauthn as { readonly rpId?: unknown }).rpId;
+  return typeof rpId === "string" && rpId.trim().length > 0 ? rpId : undefined;
+}
+
+function lastFailedCheck(
+  checks: ReadonlyArray<{ readonly name: string; readonly ok: boolean }>,
+): string | undefined {
+  for (let i = checks.length - 1; i >= 0; i--) {
+    const entry = checks[i];
+    if (entry && !entry.ok) return entry.name;
+  }
+  return undefined;
+}
+
+function failMandate(reason: string, check?: string) {
+  return Effect.fail(
+    new MandateVerificationError({
+      reason,
+      ...(check === undefined ? {} : { check }),
+    }),
+  );
+}
+
+/**
+ * Cryptographic Mandate verifier transition (`srn:obj:tis/mandate#presented` -> `#verified`).
+ *
+ * Enforces real WebAuthn ES256 passkey assertions (`UP=1`, `UV=1`, `rpIdHash`, challenge, origin),
+ * monotonic ES256 JWS attenuation chains, expiry, optional HTTP Proof-of-Possession + replay
+ * protection, and `max_pence` / `crs_route` scope predicates before minting `#verified`.
+ */
+export const verifyMandate = verifier(
+  {
+    name: "verify-mandate",
+    from: ["srn:obj:tis/mandate#presented"],
+    to: "srn:obj:tis/mandate#verified",
+    anchor: { srn: "srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY" },
+  },
+  (input: VerifyRailMandateInput) =>
+    Effect.gen(function* () {
+      if (!CRS_ROUTE_RE.test(input.crsRoute)) {
+        return yield* failMandate("invalid_crs_route", "scope");
+      }
+      const farePence = yield* mintPence(input.farePence).pipe(
+        Effect.catch(() => failMandate("invalid_fare_pence", "scope")),
+      );
+      const requiredScope = buildRailTicketScope({ crsRoute: input.crsRoute, maxPence: farePence });
+
+      const hasPopHeader =
+        input.httpRequest !== undefined &&
+        (input.httpRequest.headers.has(MANDATE_POP_HEADER) ||
+          input.httpRequest.headers.has(MANDATE_PROOF_HEADER));
+
+      if (hasPopHeader && input.httpRequest !== undefined) {
+        const headerProofRaw = input.httpRequest.headers.get(MANDATE_PROOF_HEADER);
+        const presentedProof =
+          input.proof !== undefined
+            ? input.proof
+            : headerProofRaw !== null
+              ? decodeProofHeader(headerProofRaw, DEFAULT_MAX_PROOF_HEADER_BYTES)
+              : undefined;
+        const effectiveRpId = input.expectedRpId ?? extractPresentedRpId(presentedProof);
+
+        const result = yield* Effect.tryPromise({
+          try: () =>
+            verifyHttpRequest(input.httpRequest!, {
+              registry: RAIL_MANDATE_REGISTRY,
+              replayStore: input.replayStore ?? defaultReplayStore,
+              scopeMapper: () => requiredScope,
+              ...(input.rawBody === undefined ? {} : { body: input.rawBody }),
+              ...(input.proof === undefined ? {} : { proof: input.proof }),
+              ...(effectiveRpId === undefined ? {} : { expectedRpId: effectiveRpId }),
+              ...(input.expectedOrigin === undefined ? {} : { expectedWebAuthnOrigin: input.expectedOrigin }),
+              ...(input.expectedRequestOrigin === undefined
+                ? {}
+                : { expectedRequestOrigin: input.expectedRequestOrigin }),
+              ...(input.now === undefined ? {} : { now: input.now }),
+            }),
+          catch: () => new MandateVerificationError({ reason: "verification_error", check: "http_pop" }),
+        });
+
+        if (!result.ok) {
+          return yield* failMandate(result.code, lastFailedCheck(result.checks));
+        }
+
+        if (effectiveRpId === undefined) {
+          return yield* failMandate("rp_id_mismatch", "root.webauthn");
+        }
+
+        const coveredScope =
+          result.coveredBy === null
+            ? null
+            : decodeRegisteredScope(result.coveredBy, RAIL_MANDATE_REGISTRY);
+        if (coveredScope === null) {
+          return yield* failMandate("not_covered", "scope");
+        }
+
+        const capRaw = Number(coveredScope.params.get("max_pence"));
+        const maxPence = yield* mintPence(capRaw).pipe(
+          Effect.catch(() => failMandate("not_covered", "scope")),
+        );
+        const allowedRoutes = (coveredScope.params.get("crs_route") ?? "").split(",");
+        if (farePence > maxPence || !allowedRoutes.includes(input.crsRoute)) {
+          return yield* failMandate("not_covered", "scope");
+        }
+
+        return {
+          mandateId: result.root.request_id,
+          rootDigest: result.rootDigest,
+          chainDigest: result.chainDigest,
+          coveredBy: result.coveredBy!,
+          crsRoute: input.crsRoute,
+          maxPence,
+          farePence,
+          depth: result.depth,
+          exp: Math.min(result.root.exp, result.leaf.exp),
+          principal: result.leaf.principal ?? result.root.principal,
+          verificationMode: "http-pop",
+          popJti: result.pop.jti,
+        } satisfies VerifiedMandate;
+      }
+
+      if (input.proof === undefined || input.proof === null) {
+        return yield* failMandate("missing_proof", "format");
+      }
+
+      const presentedRpId = input.expectedRpId ?? extractPresentedRpId(input.proof);
+      if (presentedRpId === undefined) {
+        return yield* failMandate("rp_id_mismatch", "root.webauthn");
+      }
+
+      const result = yield* Effect.tryPromise({
+        try: () =>
+          verifyOfflineProof(input.proof, {
+            registry: RAIL_MANDATE_REGISTRY,
+            requiredScope,
+            expectedRpId: presentedRpId,
+            ...(input.expectedOrigin === undefined ? {} : { expectedOrigin: input.expectedOrigin }),
+            ...(input.now === undefined ? {} : { now: input.now }),
+          }),
+        catch: () => new MandateVerificationError({ reason: "verification_error", check: "offline_proof" }),
+      });
+
+      if (!result.ok) {
+        return yield* failMandate(result.code, lastFailedCheck(result.checks));
+      }
+
+      const coveredScope =
+        result.coveredBy === null
+          ? null
+          : decodeRegisteredScope(result.coveredBy, RAIL_MANDATE_REGISTRY);
+      if (coveredScope === null) {
+        return yield* failMandate("not_covered", "scope");
+      }
+
+      const capRaw = Number(coveredScope.params.get("max_pence"));
+      const maxPence = yield* mintPence(capRaw).pipe(
+        Effect.catch(() => failMandate("not_covered", "scope")),
+      );
+      const allowedRoutes = (coveredScope.params.get("crs_route") ?? "").split(",");
+      if (farePence > maxPence || !allowedRoutes.includes(input.crsRoute)) {
+        return yield* failMandate("not_covered", "scope");
+      }
+
+      return {
+        mandateId: result.root.request_id,
+        rootDigest: result.rootDigest,
+        chainDigest: result.chainDigest,
+        coveredBy: result.coveredBy!,
+        crsRoute: input.crsRoute,
+        maxPence,
+        farePence,
+        depth: result.depth,
+        exp: Math.min(result.root.exp, result.leaf.exp),
+        principal: result.leaf.principal ?? result.root.principal,
+        verificationMode: "offline-proof",
+      } satisfies VerifiedMandate;
+    }),
+);
+
+/**
+ * Computes a WebCrypto HMAC-SHA256 gateway attestation over a verified Mandate using
+ * `SESSION_SIGNING_KEY` so `apps/tis` can bind the forwarded `srn:obj:tis/mandate#verified`.
+ */
+export function signGatewayAttestation(
+  sessionSigningKey: string | undefined,
+  verified: VerifiedMandate,
+): Effect.Effect<string, HeraError> {
+  return Effect.gen(function* () {
+    if (typeof sessionSigningKey !== "string" || sessionSigningKey.trim().length < MIN_SIGNING_KEY_BYTES) {
+      return yield* new HeraError({
+        code: "secret_unconfigured",
+        httpStatus: 503,
+        publicMessage: "Gateway signing key is not configured",
+      });
+    }
+    const encoder = new TextEncoder();
+    const payload = `${verified.chainDigest}:${verified.crsRoute}:${verified.farePence}:${verified.maxPence}:${verified.exp}`;
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const key = await crypto.subtle.importKey(
+          "raw",
+          encoder.encode(sessionSigningKey),
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign"],
+        );
+        const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(payload)));
+        return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
+      },
+      catch: () =>
+        new HeraError({
+          code: "internal_unavailable",
+          httpStatus: 503,
+          publicMessage: "Gateway attestation failed",
+        }),
+    });
+  });
+}
