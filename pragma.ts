@@ -1,0 +1,32 @@
+import { defineEstate, defineObject } from "@sibylline-labs/pragma";
+import { ArchPropertyPack } from "@sibylline-labs/pragma/arch";
+import { FinancePropertyPack } from "@sibylline-labs/pragma/finance";
+
+export const JourneyQuery = defineObject({
+  id: "srn:obj:journey/query",
+  domain: "journey",
+  states: { raw: "entry", priced: "minted" },
+});
+
+export const RailTicket = defineObject({
+  id: "srn:obj:tis/ticket",
+  domain: "tis",
+  states: { quoted: "entry", issued: "minted" },
+});
+
+export const SpendMandate = defineObject({
+  id: "srn:obj:tis/mandate",
+  domain: "tis",
+  states: { presented: "entry", verified: "minted" },
+});
+
+export const DarwinEvent = defineObject({
+  id: "srn:obj:darwin/event",
+  domain: "darwin",
+  states: { raw: "entry", recorded: "minted" },
+});
+
+export default defineEstate({
+  name: "open-gbr",
+  packs: [ArchPropertyPack, FinancePropertyPack],
+});

@@ -1,0 +1,26 @@
+import { defineClient, defineDoor, defineKey, defineService } from "@sibylline-labs/pragma";
+import { EdgeGateway } from "@sibylline-labs/pragma/arch";
+
+export default defineService("open-gbr-gateway", {
+  archetype: EdgeGateway,
+  keys: [defineKey({ name: "SESSION_SIGNING_KEY", category: "signing" })],
+  doors: {
+    api: defineDoor({
+      door: "srn:door:open-gbr-gateway/api",
+      exposure: "public",
+      accepts: ["srn:obj:journey/query#raw"],
+    }),
+  },
+  clients: {
+    journey: defineClient({
+      to: "srn:door:open-gbr-journey/search",
+      via: "binding",
+      entrypoint: "JourneyEntrypoint",
+    }),
+    tis: defineClient({
+      to: "srn:door:open-gbr-tis/issue",
+      via: "binding",
+      entrypoint: "TisEntrypoint",
+    }),
+  },
+});

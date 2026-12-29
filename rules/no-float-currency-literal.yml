@@ -1,0 +1,12 @@
+id: no-float-currency-literal
+language: typescript
+severity: error
+message: "Never use floating-point division/multiplication by 100 on money variables; compute fares and Delay Repay in integer pence (Minted<Pence>)."
+files:
+  - "packages/rail-core/src/**/*.ts"
+  - "apps/tis/src/**/*.ts"
+rule:
+  any:
+    - pattern: $AMT / 100
+    - pattern: $AMT * 0.01
+    - pattern: Math.round($AMT * 100)
