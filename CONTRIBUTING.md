@@ -55,7 +55,7 @@ doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
 
 $ bunx pragma graph . --format mermaid
-# Renders the live Mermaid architecture graph embedded in README.md
+# Renders the live Mermaid architecture graph embedded in docs/ARCHITECTURE.md
 ```
 
 ### Mandate (`@sibylline-labs/mandate` — Passkey-Signed Spend Authority)

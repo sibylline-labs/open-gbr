@@ -1,0 +1,138 @@
+# Open GBR Architecture & Pragma 2.0 Topology
+
+Every bounded context in Open GBR is a Cloudflare Worker configured with the GA **`cf` CLI** (`cloudflare.config.ts`, zero `wrangler`), built on **Effect v4 LTS + [`@sibylline-labs/hera`](https://docs.sibylline.group/hera/)**, and checked statically by **[`@sibylline-labs/pragma`](https://docs.sibylline.group/pragma/) (`pragma.ts`)** — zero YAML manifests, zero hand-drawn diagrams that rot.
+
+For the high-level overview, see [`README.md`](../README.md) and [`assets/architecture.svg`](assets/architecture.svg).
+
+---
+
+## Workspace Tree
+
+```text
+open-gbr/
+├── pragma.ts                   # Estate root: domain objects, ArchPropertyPack & FinancePropertyPack
+├── apps/
+│   ├── gateway/                # EdgeGateway — public HTTP routes, Mandate verifier & Streamable HTTP /mcp
+│   ├── journey/                # DomainWorker — RSPS5045/5046/5047 fares, Routeing Guide & split-ticketing
+│   ├── tis/                    # FinancialWorker — TisLedger DO, Minted<Pence>, RARS2/RCS/ToD/RSP & LENNON
+│   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
+│   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
+└── packages/
+    ├── rail-core/              # Pure zero-I/O UK rail domain, split-ticket solver, RSPS3001/RSPS3030 codecs
+    ├── rail-twins/             # Browser-safe fault-injected RARS2, RCS, ToD, RSP signer & LENNON twins + DST
+    └── threat-sim/             # Zero-Node 7-vector adversarial threat simulator (runs in Bun CI & apps/web)
+```
+
+---
+
+## Pragma 2.0 `pragma.ts` Layout
+
+Architecture and boundary policies are declared directly in TypeScript using `@sibylline-labs/pragma`, `@sibylline-labs/pragma/arch`, and `@sibylline-labs/pragma/finance`:
+
+| File | Role |
+|---|---|
+| `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, bindings to `journey`, `darwin-ingest`, and `tis` (no ledger state, no direct vendor calls) |
+| `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: Darwin `LDBWS` cron poller (`RDM_DARWIN_API_KEY`), `rail-events` queue producer/consumer, and board RPC door |
+| `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
+
+Verify the full estate statically at any time:
+
+```bash
+bunx pragma lint . --strict
+```
+
+---
+
+## Live Pragma 2.0 Inspection (`bunx pragma inspect`)
+
+Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-darwin-ingest`, `open-gbr-web`) in `<= 10` lines:
+
+```text
+$ bunx pragma inspect open-gbr-tis
+service open-gbr-tis (apps/tis/pragma.ts:19)
+archetype FinancialWorker · tenant OrgTenant
+owns objects=[RailTicket, TisSettlement] dos=[TisLedger:us]
+keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money)
+clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
+```
+
+---
+
+## Machine-Generated SRN Graph (`bun run graph`)
+
+Generated directly from `pragma.ts` via `bunx pragma graph . --format mermaid` — never hand-drawn:
+
+```mermaid
+flowchart LR
+  classDef door fill:#3f2a12,stroke:#fb923c,color:#ffedd5
+  classDef svc fill:#1e3a5f,stroke:#60a5fa,color:#f8fafc
+  classDef res fill:#1f3d2b,stroke:#4ade80,color:#f8fafc
+  classDef secret fill:#423117,stroke:#fbbf24,color:#fef3c7
+  classDef config fill:#27272a,stroke:#a1a1aa,color:#f4f4f5
+  classDef other fill:#3b2754,stroke:#c084fc,color:#f8fafc
+  subgraph doors["door"]
+    srn_door_open_gbr_darwin_ingest_board[/"open-gbr-darwin-ingest/board (binding · open)"/]:::door
+    srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
+    srn_door_open_gbr_darwin_ingest_poll[/"open-gbr-darwin-ingest/poll (cron)"/]:::door
+    srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (public · open)"/]:::door
+    srn_door_open_gbr_journey_search[/"open-gbr-journey/search (public · open)"/]:::door
+    srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
+    srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
+    srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
+  end
+  subgraph svcs["svc"]
+    srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
+    srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
+    srn_svc_open_gbr_journey["open-gbr-journey"]:::svc
+    srn_svc_open_gbr_tis["open-gbr-tis"]:::svc
+    srn_svc_open_gbr_web["open-gbr-web"]:::svc
+    srn_svc_rail_core["rail-core"]:::svc
+    srn_svc_rail_twins["rail-twins"]:::svc
+    srn_svc_root["root"]:::svc
+    srn_svc_threat_sim["threat-sim"]:::svc
+  end
+  subgraph ress["res"]
+    srn_res_cloudflare_cron_darwin_poll[("cloudflare/cron/darwin-poll")]:::res
+    srn_res_cloudflare_queue_rail_events[("cloudflare/queue/rail-events")]:::res
+    srn_res_national_rail_service_darwin[("national-rail/service/darwin")]:::res
+    srn_res_rdg_service_rars2[("rdg/service/rars2")]:::res
+    srn_res_rdg_service_rcs[("rdg/service/rcs")]:::res
+    srn_res_rdg_service_tod[("rdg/service/tod")]:::res
+    srn_res_rsp_service_lennon[("rsp/service/lennon")]:::res
+    srn_res_rsp_service_signing[("rsp/service/signing")]:::res
+  end
+  srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_poll
+  srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
+  srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
+  srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
+  srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
+  srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
+  srn_svc_open_gbr_gateway -->|"binding: mandate#verified -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_door_open_gbr_tis_issue
+  srn_svc_open_gbr_tis -->|"https: settlement#reserved -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_rars2
+  srn_svc_open_gbr_tis -->|"https: ticket#quoted -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_res_rdg_service_rcs
+  srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
+  srn_svc_open_gbr_tis -->|"https: settlement#reserved, ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_lennon
+  srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
+  srn_svc_open_gbr_web -->|"binding: query#raw -> query#raw"| srn_door_open_gbr_gateway_api
+```
+
+---
+
+## Deterministic Simulation & Threat-Sim Details
+
+Run the standalone 1,000-seed `HeraDst` suite directly:
+
+```bash
+bun test packages/rail-twins/test/rars2-twin.test.ts
+```
+
+Or run the full 7-vector adversarial scorecard (human-readable or JSON):
+
+```bash
+bun run threat-sim
+bun run threat-sim --json
+```

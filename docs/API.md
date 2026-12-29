@@ -1,0 +1,105 @@
+# Open GBR API, MCP & Barcode Codec Reference
+
+Technical reference for Open GBR's public HTTP gateway, Streamable HTTP MCP server (`/mcp`), FOIA-public `RSPS3001` / `RSPS3030` barcode codecs, and the 2-minute live National Rail Darwin setup.
+
+For the human-first overview, see [`README.md`](../README.md).
+
+---
+
+## Public Gateway & Worker Routes
+
+`open-gbr-gateway` (`apps/gateway`) routes every external call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`) with zero direct vendor credentials or owned state:
+
+| Method & Path | Upstream Binding | Purpose |
+|---|---|---|
+| `GET /healthz` | Self (`gateway`, `journey`, `darwin-ingest`, `tis`) | Service & binding health status |
+| `GET /v1/stations?q=<text>[&limit=1-20]` | `open-gbr-journey` (`JourneyEntrypoint`) | Station search by CRS code, name, or alias |
+| `GET /v1/fares?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&railcard=YNG\|TSU\|2TR\|NEW\|SRN\|FAM&departAt=HH:MM]` | `open-gbr-journey` | RSPS5045 fares + Railcard discount & £12.00 morning minimum evaluation |
+| `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&departAfter=HH:MM&limit=1-20&railcard=...]` | `open-gbr-journey` | Timetable planner, 2-char restrictions, Routeing Guide, and £0-fee Condition 19 split-ticketing |
+| `GET /v1/stations/:crs/departures[?to=<CRS>&rows=1-20]` | `open-gbr-darwin-ingest` (`DarwinEntrypoint`) | Live National Rail Darwin `LDBWS` board (or offline `PAD` fixture when `RDM_DARWIN_API_KEY` is unset) |
+| `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
+| `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
+| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS` | Streamable HTTP MCP server (`2025-03-26`) for AI agents |
+
+---
+
+## Try the Local Journey & Split-Ticket API (`bun run dev`)
+
+Start `apps/journey` locally on `http://localhost:8788` (uses the built-in 3-corridor seed pack — zero keys required):
+
+```bash
+bun run dev
+```
+
+Example requests:
+
+```bash
+# 1. Station search by name or CRS code
+curl "http://localhost:8788/v1/stations?q=Cardiff"
+
+# 2. RSPS5045 fares + exact 5p-floor Railcard discount (e.g. 16-25 Railcard YNG)
+curl "http://localhost:8788/v1/fares?from=PAD&to=CDF&date=2027-01-12&railcard=YNG&departAt=09:00"
+# -> Super Off-Peak Single discounted from £60.20 (6020p) to £40.05 (4005p), £12.00 morning floor checked
+
+# 3. Journey search + Routeing Guide + £0-fee NRCoT Condition 19 split-ticketing
+curl "http://localhost:8788/v1/journeys/search?from=PAD&to=CDF&date=2027-01-12&departAfter=08:00&limit=2"
+# -> 08:18 PAD -> 10:12 CDF: through £149.50 vs split at SWI £129.10 (saves £20.40, £0.00 booking fee)
+
+curl "http://localhost:8788/v1/journeys/search?from=KGX&to=DHM&date=2027-01-12&limit=1"
+# -> 08:30 KGX -> 11:11 DHM: through £199.90 vs split at YRK £193.90 (saves £6.00, £0.00 booking fee)
+```
+
+---
+
+## Streamable HTTP MCP Server (`/mcp` — 5 Tools + Mandate)
+
+Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`). All five tools enforce Effect `Schema` validation and exact integer pence:
+
+| MCP Tool | Inputs | Behaviour |
+|---|---|---|
+| `rail_search_split_tickets` | `from`, `to`, `throughOnly?` | Finds the cheapest NRCoT Condition 19 £0-fee split-ticket itinerary |
+| `rail_live_departures` | `crs`, `to?`, `rows?` (`1–20`) | Queries live or fixture Darwin departures via the `DARWIN` service binding |
+| `rail_book_with_mandate` | `from`, `to`, `farePence?`, `couponType?`, `scheme?`, `mandate` | Verifies a WebAuthn ES256 `@sibylline-labs/mandate` proof (`crs_route` + `max_pence`, offline `mandate-proof@1` or HTTP Edge PoP headers); fails closed `403` before `open-gbr-tis` on invalid, expired, wrong-route, or over-budget proofs |
+| `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
+| `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
+
+---
+
+## Barcode eTickets & Multi-Format Fulfilment (`RSPS3001` & `RSPS3030`)
+
+Implemented as pure zero-Node ES2023 + WebCrypto modules in `packages/rail-core/src/{rsps3001,aztec,rsps3030}.ts` and exposed through `apps/tis` (`TisEntrypoint.fulfilEticket` / `verifyEticket`):
+
+* **`RSPS3001` v03-00 Type 06:**
+  * 15-char header + 218-char Base26-encoded 128-byte RSA-1024 PKCS#1 v1.5 signature over a 108-byte MSB-first bitfield and 8-byte SHA-256 seal (`233` chars total)
+  * Appendix C 42-bit Base-30 11-char UTN (`ZZ` + 9-char Base-30 sequence)
+  * Appendix E DEC 6-bit codec
+* **Pluggable `RspSigningPort`:**
+  * Backed by `RspTestSigner` (`IssuingSystemID = "ZZ"`).
+  * Any live TOC issuer ID fails closed at both sign and verify time.
+* **`RSPS3030` v05-02 Fulfilment:**
+  * One sealed 233-char barcode rendered identically across:
+    * ISO/IEC 24778 full Aztec SVG
+    * Pure zero-dependency PDF 1.4 (Appendix B non-live pink/magenta styling + `SPECIMEN` banner)
+    * Apple Wallet `.pkpass` ZIP archive (`PKBarcodeFormatAztec` + WebCrypto SHA-1 `manifest.json`)
+  * Every test artefact carries `TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL`.
+
+---
+
+## Plug In Live National Rail Data in 2 Minutes (`RDM_DARWIN_API_KEY`)
+
+Without any API key, `open-gbr-darwin-ingest` serves an offline fixture board for London Paddington (`PAD`) covering on-time, 15/30/60/120-minute Delay Repay bands, unestimated delays, and cancellations (and returns `404` for other stations). To switch to **live GB departures** across every station:
+
+1. Create a free [OGL v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) developer account at **[Rail Data Marketplace (`raildata.org.uk`)](https://raildata.org.uk/)**.
+2. Subscribe to **Live Departure Board (`LDBWS` JSON)** (National Rail Darwin Open Data, schema: [`ldbws.json`](https://realtime.nationalrail.co.uk/LDBWS/static/ldbws.json)) and copy your consumer API key (`x-apikey`).
+3. **Local Cloudflare Worker dev (`cf dev`):** create a gitignored `apps/darwin-ingest/.dev.vars` file:
+   ```dotenv
+   RDM_DARWIN_API_KEY=your-rdm-darwin-api-key
+   ```
+4. **Deployed Cloudflare Worker (GA `cf` CLI, zero `wrangler`):** save the key in a local non-tracked file and upload it as a Worker secret:
+   ```bash
+   bunx cf workers secrets update RDM_DARWIN_API_KEY \
+     --worker open-gbr-darwin-ingest \
+     --text:file ./rdm-darwin-key.txt
+   ```
+   Remember to delete any temporary key file afterward and never paste keys into issues or logs.
+5. Check `GET /healthz` on `open-gbr-darwin-ingest` (`"darwinConfigured": true`). Live boards cache per isolate for 30 seconds, and the 5-minute cron trigger (`*/5 * * * *`) polls `PAD`, `KGX`, `EUS`, `WAT`, and `EDB`, publishing `srn:obj:darwin/event#recorded` onto Cloudflare Queue `rail-events` (`rail-events-dlq` dead-letter queue).
