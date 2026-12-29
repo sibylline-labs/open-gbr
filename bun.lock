@@ -46,6 +46,14 @@
       "name": "@open-gbr/rail-twins",
       "version": "0.1.0",
     },
+    "packages/threat-sim": {
+      "name": "@open-gbr/threat-sim",
+      "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/rail-core": "workspace:*",
+        "@open-gbr/rail-twins": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@cloudflare/build-output-utils": ["@cloudflare/build-output-utils@1.0.5", "", { "dependencies": { "@cloudflare/config": "1.3.1" } }, "sha512-S6U7ySLsQqHHoPkliyd97G1JSzdklSb5WXzjmXkJhhAQWRbdLMBWvWI08Kt6Xk245HZ/MPqXWcYKPpEEFFt69A=="],
@@ -139,6 +147,8 @@
     "@open-gbr/rail-core": ["@open-gbr/rail-core@workspace:packages/rail-core"],
 
     "@open-gbr/rail-twins": ["@open-gbr/rail-twins@workspace:packages/rail-twins"],
+
+    "@open-gbr/threat-sim": ["@open-gbr/threat-sim@workspace:packages/threat-sim"],
 
     "@open-gbr/tis": ["@open-gbr/tis@workspace:apps/tis"],
 
