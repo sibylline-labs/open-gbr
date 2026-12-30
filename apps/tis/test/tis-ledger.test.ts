@@ -166,6 +166,62 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(harness.inspectOutbox()).toHaveLength(1);
   });
 
+  // admits: boundary-io: proves TisLedger.drainOutbox flushes staged tis.ticket.issued@1 records to env.EVENTS and clears _hera_outbox with zero dead letters.
+  test("TisLedger drains staged outbox records cleanly when EVENTS queue binding is configured", async () => {
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 4 });
+    const portsLayer = makeTwinBackedTisPortsLayer(twins);
+    const sentBatches: Array<readonly { readonly body: unknown }[]> = [];
+    const queue = {
+      async sendBatch(messages: Iterable<{ readonly body: unknown }>) {
+        sentBatches.push([...messages]);
+      },
+    } as unknown as Queue;
+
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: HeraTest.SAMPLE_IDS.orgId,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key", EVENTS: queue } as unknown as TisEnv,
+    });
+
+    await harness.instance.issueTicket(
+      {
+        quote: {
+          reconcileKey: "rk-outbox-drain-001",
+          sequence9: "OB0000001",
+          couponType: "single",
+          validDate: "2027-01-12",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-ref",
+          isReturnTicket: false,
+          delayRepayScheme: "dr15",
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "CDF",
+              farePence: 6020,
+              ticketType: "SSS",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+          ],
+        },
+        mandate: makeMandate({ maxPence: 7000 }),
+      },
+      portsLayer,
+    );
+
+    expect(harness.inspectOutbox().map((r) => r.type)).toEqual(["tis.ticket.issued@1"]);
+    const drained = await Effect.runPromise(harness.instance.drainOutbox());
+    expect(drained.drained).toBe(1);
+    expect(drained.failed).toBe(0);
+    expect(drained.remaining).toBe(0);
+    expect(harness.inspectOutbox()).toEqual([]);
+    expect(harness.instance.getDeadLetteredOutboxRecords()).toEqual([]);
+    expect(sentBatches).toHaveLength(1);
+    expect(sentBatches[0]![0]?.body).toMatchObject({
+      type: "tis.ticket.issued@1",
+      payload: { utn: "ZZOB0000001", originCrs: "PAD", destinationCrs: "CDF", totalPence: 6020 },
+    });
+  });
+
   // admits: integration: proves fail-closed mandate enforcement, RCS revocation refusal, and RARS2 hold release rollback on signing failure.
   test("TisLedger refuses mandate/RCS violations and rolls back RARS2 hold when RSP signing fails", async () => {
     const twins = createRailTwinSuite({ defaultRars2Capacity: 6 });

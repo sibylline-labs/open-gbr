@@ -14,6 +14,11 @@ import {
 
 export const RUNTIME_TAIL_WORKER = "open-gbr-e2e-runtime-tail";
 
+export interface TailLogEntry {
+  readonly level: string;
+  readonly message: string;
+}
+
 export interface TailEvent {
   readonly worker: string;
   readonly entrypoint: string | null;
@@ -22,6 +27,7 @@ export interface TailEvent {
   readonly alarm: boolean;
   readonly outcome: string;
   readonly exceptions: readonly string[];
+  readonly logs: readonly TailLogEntry[];
 }
 
 export type ExpectedRuntimeFailures = readonly RegExp[];
@@ -59,6 +65,10 @@ export default class RuntimeTail extends WorkerEntrypoint {
       alarm: e.executionModel === "durableObject" && e.event !== null && typeof e.event === "object" && "scheduledTime" in e.event && !("cron" in e.event),
       outcome: String(e.outcome),
       exceptions: (e.exceptions ?? []).map((x) => String(x.name) + ": " + String(x.message)),
+      logs: (e.logs ?? []).map((l) => ({
+        level: String(l.level ?? "log"),
+        message: Array.isArray(l.message) ? l.message.map(String).join(" ") : String(l.message ?? ""),
+      })),
     }));
     await this.env.SINK.fetch("http://runtime-tail.local/", {
       method: "POST",

@@ -1,4 +1,4 @@
-import { defineConfig } from "cf/config";
+import { bindings, defineConfig } from "cf/config";
 
 export default defineConfig({
   worker: {
@@ -12,6 +12,7 @@ export default defineConfig({
     },
     env: {
       TisLedger: { type: "durable-object", worker: "open-gbr-tis", exportName: "TisLedger" },
+      EVENTS: bindings.queue({ name: "tis-events" }),
     },
   },
 });
