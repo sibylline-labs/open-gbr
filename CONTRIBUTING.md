@@ -77,6 +77,7 @@ bun install --frozen-lockfile
 bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (5 Workers), unit tests, 5-Worker workerd E2E & 7/7 threat-sim
 bun run build:workers         # build & verify all 5 Cloudflare Workers via cf build (zero wrangler)
 bun run test:e2e              # boot all 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance
+CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 5 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
 bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds

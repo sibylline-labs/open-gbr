@@ -1,5 +1,7 @@
 # Open GBR — The £804,000,000 Question
 
+> **Try It Live → [opengbr.sibylline.group](https://opengbr.sibylline.group)** — live 5-Worker Cloudflare stack (Workers + `WorkerEntrypoint` Service Bindings + SQLite `TisLedger` Durable Object + `rail-events` Queue + Streamable HTTP `/mcp`), deployed via the GA `cf` CLI.
+
 In December 2026, DfT Operator Limited published tender **`DFTO 069/25`** (UK Find a Tender [`115137-2026`](https://www.find-tender.service.gov.uk/Notice/115137-2026) / [`120045-2026`](https://www.find-tender.service.gov.uk/Notice/120045-2026)) with an estimated maximum value of **£670m ex-VAT (£804m inc-VAT)** over 5–10 years to replace 14 train-operator websites with one website, app, API gateway, and ticketing engine. Requests to participate close **1 February 2027**.
 
 To be fair: part of that ceiling pays for 10 years of card acquiring, 24/7 passenger contact centres, and formal rail accreditation — [`NOTICE.md`](NOTICE.md) breaks it down honestly. Everything else is software, so we are building it here in public under the MIT license.
@@ -67,6 +69,12 @@ bun run build:workers         # build all 5 Workers via cf build (zero wrangler)
 bun run test:e2e              # boot all 5 Workers + SQLite DO + Queue in real workerd
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
 bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
+```
+
+Want to deploy all 5 Workers to your own Cloudflare account with the GA `cf` CLI? Authenticate with `bunx cf auth login` and pass your account ID at runtime (never commit account IDs or secrets):
+
+```bash
+CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy
 ```
 
 Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_API_KEY` guide** in **[`docs/API.md`](docs/API.md#plug-in-live-national-rail-data-in-2-minutes-rdm_darwin_api_key)**.

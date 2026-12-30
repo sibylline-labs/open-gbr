@@ -1,0 +1,568 @@
+/**
+ * Deploys the 5-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
+ * (`cloudflare.config.ts`, zero `wrangler`), ensures US-jurisdiction queues exist, uploads
+ * ephemeral test-only Worker signing secrets via stdin (never committed or logged), and runs
+ * live HTTPS smoke verification against the deployed domain.
+ *
+ * Account targeting is strictly runtime-only via `CLOUDFLARE_ACCOUNT_ID` — never commit an
+ * account ID or secret to this public MIT repository.
+ *
+ * Usage:
+ *   CLOUDFLARE_ACCOUNT_ID=<32-hex-id> bun scripts/deploy.ts
+ *   CLOUDFLARE_ACCOUNT_ID=<32-hex-id> bun scripts/deploy.ts --dry-run
+ *   CLOUDFLARE_ACCOUNT_ID=<32-hex-id> bun scripts/deploy.ts --rotate-secrets
+ *   bun scripts/deploy.ts --smoke-only [--domain opengbr.sibylline.group]
+ */
+
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { buildAllWorkers } from "./build-workers.ts";
+
+export interface DeployTarget {
+  readonly appDir: string;
+  readonly workerName: string;
+  readonly secrets: readonly {
+    readonly name: string;
+    readonly optional?: boolean;
+  }[];
+}
+
+export interface QueueSpec {
+  readonly name: string;
+  readonly jurisdiction: "us";
+}
+
+export interface DeployOptions {
+  readonly dryRun: boolean;
+  readonly skipSmoke: boolean;
+  readonly smokeOnly: boolean;
+  readonly rotateSecrets: boolean;
+  readonly domain: string;
+  readonly help: boolean;
+}
+
+/** Required queues created before deploying `open-gbr-darwin-ingest` (DLQ first). */
+export const REQUIRED_QUEUES: readonly QueueSpec[] = [
+  { name: "rail-events-dlq", jurisdiction: "us" },
+  { name: "rail-events", jurisdiction: "us" },
+];
+
+/**
+ * Topological deploy order so Service Binding targets exist before callers upload:
+ *   1. Leaf Workers (`tis`, `journey`, `darwin-ingest`)
+ *   2. Edge Gateway (`gateway`, binds `tis`, `journey`, `darwin-ingest`)
+ *   3. Passenger Web BFF (`web`, binds `gateway`, owns custom domain)
+ */
+export const DEPLOY_ORDER: readonly DeployTarget[] = [
+  {
+    appDir: "apps/tis",
+    workerName: "open-gbr-tis",
+    secrets: [{ name: "TIS_ATTESTATION_KEY" }],
+  },
+  {
+    appDir: "apps/journey",
+    workerName: "open-gbr-journey",
+    secrets: [],
+  },
+  {
+    appDir: "apps/darwin-ingest",
+    workerName: "open-gbr-darwin-ingest",
+    secrets: [{ name: "RDM_DARWIN_API_KEY", optional: true }],
+  },
+  {
+    appDir: "apps/gateway",
+    workerName: "open-gbr-gateway",
+    secrets: [{ name: "SESSION_SIGNING_KEY" }],
+  },
+  {
+    appDir: "apps/web",
+    workerName: "open-gbr-web",
+    secrets: [],
+  },
+];
+
+const DEFAULT_DOMAIN = "opengbr.sibylline.group";
+const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/i;
+const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+const ROOT = resolve(import.meta.dir, "..");
+const CF_BIN = join(ROOT, "node_modules", ".bin", "cf");
+
+export function validateAccountId(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!ACCOUNT_ID_RE.test(trimmed)) {
+    throw new Error(
+      "CLOUDFLARE_ACCOUNT_ID must be set at runtime to a 32-character hex Cloudflare account ID (never committed to git).",
+    );
+  }
+  return trimmed;
+}
+
+export function parseDeployArgs(argv: readonly string[]): DeployOptions {
+  let dryRun = false;
+  let skipSmoke = false;
+  let smokeOnly = false;
+  let rotateSecrets = false;
+  let domain = DEFAULT_DOMAIN;
+  let help = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--skip-smoke") {
+      skipSmoke = true;
+    } else if (arg === "--smoke-only") {
+      smokeOnly = true;
+    } else if (arg === "--rotate-secrets") {
+      rotateSecrets = true;
+    } else if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--domain") {
+      const next = argv[i + 1];
+      if (!next || !HOSTNAME_RE.test(next)) {
+        throw new Error(`--domain requires a valid hostname (got ${JSON.stringify(next ?? "")})`);
+      }
+      domain = next;
+      i += 1;
+    } else if (arg.startsWith("--domain=")) {
+      const val = arg.slice("--domain=".length);
+      if (!HOSTNAME_RE.test(val)) {
+        throw new Error(`--domain requires a valid hostname (got ${JSON.stringify(val)})`);
+      }
+      domain = val;
+    } else {
+      throw new Error(`Unknown flag: ${arg}. Run with --help for usage.`);
+    }
+  }
+
+  return { dryRun, skipSmoke, smokeOnly, rotateSecrets, domain, help };
+}
+
+/**
+ * Extracts the JSON array/object emitted by `cf` CLI commands that prefix pagination
+ * metadata (such as `result_info: {...}\n[...]`) before the JSON body.
+ */
+export function parseCfJsonOutput(stdout: string): unknown {
+  const trimmed = stdout.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    return JSON.parse(trimmed) as unknown;
+  }
+  const lines = trimmed.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const candidate = lines.slice(i).join("\n").trim();
+    if (candidate.startsWith("[") || candidate.startsWith("{")) {
+      return JSON.parse(candidate) as unknown;
+    }
+  }
+  throw new Error(`Unable to parse JSON payload from cf output: ${trimmed.slice(0, 200)}`);
+}
+
+function resolveCfBin(): string {
+  return existsSync(CF_BIN) ? CF_BIN : "cf";
+}
+
+function runCf(
+  args: readonly string[],
+  options: {
+    readonly cwd?: string;
+    readonly accountId: string;
+    readonly stdin?: string;
+    readonly allowError?: boolean;
+  },
+): { readonly status: number; readonly stdout: string; readonly stderr: string } {
+  const res = spawnSync(resolveCfBin(), [...args], {
+    cwd: options.cwd ?? ROOT,
+    env: {
+      ...process.env,
+      CI: "true",
+      CLOUDFLARE_ACCOUNT_ID: options.accountId,
+    },
+    ...(options.stdin === undefined ? {} : { input: options.stdin }),
+    encoding: "utf8",
+  });
+  const status = res.status ?? 1;
+  const stdout = res.stdout ?? "";
+  const stderr = res.stderr ?? "";
+  if (status !== 0 && !options.allowError) {
+    const detail = `${stderr}\n${stdout}`.trim();
+    throw new Error(`cf ${args.join(" ")} failed (exit ${status}):\n${detail}`);
+  }
+  return { status, stdout, stderr };
+}
+
+function ensureQueues(accountId: string, dryRun: boolean): void {
+  console.log("==> Ensuring Cloudflare Queues (US jurisdiction)");
+  const queryArgs = ["queues", "list", ...REQUIRED_QUEUES.flatMap((q) => ["--name", q.name])];
+  const listed = runCf(queryArgs, { accountId });
+  const parsed = parseCfJsonOutput(listed.stdout);
+  const existing = new Set<string>();
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      if (item && typeof item === "object" && "queue_name" in item && typeof item.queue_name === "string") {
+        existing.add(item.queue_name);
+      }
+    }
+  }
+
+  for (const queue of REQUIRED_QUEUES) {
+    if (existing.has(queue.name)) {
+      console.log(`  OK: queue ${queue.name} already exists`);
+      continue;
+    }
+    if (dryRun) {
+      console.log(`  [dry-run] would create queue ${queue.name} (jurisdiction: ${queue.jurisdiction})`);
+      continue;
+    }
+    runCf(["queues", "create", "--queue-name", queue.name, "--jurisdiction", queue.jurisdiction], {
+      accountId,
+    });
+    console.log(`  OK: created queue ${queue.name} (jurisdiction: ${queue.jurisdiction})`);
+  }
+}
+
+function listExistingSecretNames(workerName: string, accountId: string): ReadonlySet<string> | null {
+  const res = runCf(["workers", "secrets", "list", "--worker", workerName], {
+    accountId,
+    allowError: true,
+  });
+  if (res.status !== 0) {
+    const combined = `${res.stderr}\n${res.stdout}`;
+    if (combined.includes("10007") || combined.includes("does not exist")) {
+      return null;
+    }
+    throw new Error(`Failed to list secrets for ${workerName} (exit ${res.status}):\n${combined.trim()}`);
+  }
+  const parsed = parseCfJsonOutput(res.stdout);
+  const names = new Set<string>();
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      if (item && typeof item === "object" && "name" in item && typeof item.name === "string") {
+        names.add(item.name);
+      }
+    }
+  }
+  return names;
+}
+
+function generateEphemeralTestKey(): string {
+  return `test-ephemeral-${randomBytes(32).toString("hex")}`;
+}
+
+function ensureWorkerSecrets(
+  target: DeployTarget,
+  accountId: string,
+  options: { readonly dryRun: boolean; readonly rotateSecrets: boolean },
+): void {
+  if (target.secrets.length === 0) return;
+
+  const existing = listExistingSecretNames(target.workerName, accountId);
+
+  for (const spec of target.secrets) {
+    const envOverride = process.env[spec.name]?.trim() ?? "";
+    const alreadySet = existing?.has(spec.name) ?? false;
+
+    if (spec.optional && envOverride.length === 0) {
+      console.log(
+        `  OK: optional secret ${spec.name} on ${target.workerName} (${alreadySet ? "kept existing" : "unset; fixture mode"})`,
+      );
+      continue;
+    }
+
+    if (alreadySet && !options.rotateSecrets && envOverride.length === 0) {
+      console.log(`  OK: secret ${spec.name} already bound on ${target.workerName} (pass --rotate-secrets to rotate)`);
+      continue;
+    }
+
+    const sourceLabel = envOverride.length > 0 ? "runtime env" : "ephemeral test-only key";
+    if (options.dryRun) {
+      console.log(`  [dry-run] would bind secret ${spec.name} on ${target.workerName} (${sourceLabel})`);
+      continue;
+    }
+
+    const value = envOverride.length > 0 ? envOverride : generateEphemeralTestKey();
+    runCf(
+      ["workers", "secrets", "update", spec.name, "--worker", target.workerName, "--type", "secret_text"],
+      { accountId, stdin: value },
+    );
+    console.log(`  OK: bound secret ${spec.name} on ${target.workerName} (${sourceLabel})`);
+  }
+}
+
+function deployWorkers(accountId: string, options: DeployOptions): void {
+  console.log("==> Building all 5 Workers via cf build (preflight)");
+  const appDirs = DEPLOY_ORDER.map((t) => t.appDir);
+  buildAllWorkers(appDirs, ROOT);
+  console.log(`  OK: built ${appDirs.length}/${appDirs.length} Workers (zero wrangler)`);
+
+  console.log("==> Deploying 5 Workers in topological order via GA cf deploy");
+  for (const target of DEPLOY_ORDER) {
+    const appDir = resolve(ROOT, target.appDir);
+    const args = options.dryRun
+      ? ["deploy", "--prebuilt", "--dry-run"]
+      : ["deploy", "--prebuilt", "--force"];
+    runCf(args, { cwd: appDir, accountId });
+    console.log(
+      options.dryRun
+        ? `  [dry-run] validated ${target.workerName} (${target.appDir})`
+        : `  OK: deployed ${target.workerName} (${target.appDir})`,
+    );
+    ensureWorkerSecrets(target, accountId, {
+      dryRun: options.dryRun,
+      rotateSecrets: options.rotateSecrets,
+    });
+  }
+}
+
+async function fetchWithRetry(
+  url: string,
+  init?: RequestInit,
+  maxAttempts = 18,
+  delayMs = 5_000,
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status !== 522 && res.status !== 525 && res.status !== 526 && res.status !== 530) {
+        return res;
+      }
+      lastError = new Error(`Transient edge status ${res.status} from ${url}`);
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < maxAttempts) {
+      console.log(`  Waiting for edge TLS/routing on ${url} (attempt ${attempt}/${maxAttempts})...`);
+      await Bun.sleep(delayMs);
+    }
+  }
+  throw new Error(
+    `Failed to reach ${url} after ${maxAttempts} attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
+}
+
+export async function runLiveSmoke(domain: string): Promise<void> {
+  const baseUrl = `https://${domain}`;
+  console.log(`==> Live HTTPS smoke verification against ${baseUrl}`);
+
+  // 1. /healthz + security headers
+  const healthRes = await fetchWithRetry(`${baseUrl}/healthz`, {
+    headers: { accept: "application/json" },
+  });
+  if (healthRes.status !== 200) {
+    throw new Error(`GET /healthz expected 200, got ${healthRes.status}`);
+  }
+  const health = (await healthRes.json()) as Record<string, unknown>;
+  if (health.ok !== true || health.service !== "open-gbr-web" || health.gatewayBound !== true) {
+    throw new Error(`Unexpected /healthz payload: ${JSON.stringify(health)}`);
+  }
+  if (healthRes.headers.get("x-content-type-options") !== "nosniff") {
+    throw new Error("Missing x-content-type-options: nosniff header on /healthz");
+  }
+  console.log("  OK: GET /healthz -> 200 (gatewayBound=true, security headers present)");
+
+  // 2. GET / SSR HTML
+  const homeRes = await fetch(`${baseUrl}/`, { headers: { accept: "text/html" } });
+  if (homeRes.status !== 200) {
+    throw new Error(`GET / expected 200, got ${homeRes.status}`);
+  }
+  const html = await homeRes.text();
+  if (!html.includes("Open GBR")) {
+    throw new Error("GET / HTML does not contain expected Open GBR SSR shell");
+  }
+  console.log(`  OK: GET / -> 200 text/html (${html.length} chars)`);
+
+  // 3. Live WEB -> GATEWAY -> JOURNEY Cardiff <-> Paddington Condition 19 split-finder
+  const journeyRes = await fetch(
+    `${baseUrl}/api/journeys?corridor=cdf-pad&band=anytime&date=2027-01-12`,
+    { headers: { accept: "application/json" } },
+  );
+  if (journeyRes.status !== 200) {
+    throw new Error(`GET /api/journeys expected 200, got ${journeyRes.status}`);
+  }
+  const journeySource = journeyRes.headers.get("x-open-gbr-source");
+  if (journeySource !== "gateway-live") {
+    throw new Error(`Expected x-open-gbr-source=gateway-live, got ${JSON.stringify(journeySource)}`);
+  }
+  const journeyBody = (await journeyRes.json()) as {
+    readonly source?: string;
+    readonly gatewayBound?: boolean;
+    readonly data?: {
+      readonly journeys?: readonly {
+        readonly splitTicket?: {
+          readonly throughPence?: number;
+          readonly splitPence?: number;
+          readonly savingsPence?: number;
+          readonly bookingFeePence?: number;
+          readonly splitStations?: readonly string[];
+        };
+      }[];
+    };
+  };
+  const split = journeyBody.data?.journeys?.[0]?.splitTicket;
+  if (
+    journeyBody.source !== "gateway-live" ||
+    journeyBody.gatewayBound !== true ||
+    split?.throughPence !== 14950 ||
+    split?.splitPence !== 12910 ||
+    split?.savingsPence !== 2040 ||
+    split?.bookingFeePence !== 0 ||
+    split?.splitStations?.[0] !== "SWI"
+  ) {
+    throw new Error(`Unexpected live split-ticket payload: ${JSON.stringify(journeyBody)}`);
+  }
+  console.log(
+    "  OK: WEB -> GATEWAY -> JOURNEY split-finder live (£149.50 -> £129.10 via SWI, saves £20.40, £0 fee)",
+  );
+
+  // 4. Live WEB -> GATEWAY -> DARWIN Delay Repay board
+  const darwinRes = await fetch(
+    `${baseUrl}/api/stations/PAD/delay-repay?fare_pence=4101&scheme=dr30`,
+    { headers: { accept: "application/json" } },
+  );
+  if (darwinRes.status !== 200 || darwinRes.headers.get("x-open-gbr-source") !== "gateway-live") {
+    throw new Error(
+      `GET /api/stations/PAD/delay-repay expected 200 gateway-live, got ${darwinRes.status} (${darwinRes.headers.get("x-open-gbr-source")})`,
+    );
+  }
+  console.log("  OK: WEB -> GATEWAY -> DARWIN live Delay Repay board (200 gateway-live)");
+
+  // 5. Fail-closed Mandate refusal on POST /api/tickets/issue
+  const refusedRes = await fetch(`${baseUrl}/api/tickets/issue`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/problem+json" },
+    body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 12910 }),
+  });
+  if (
+    refusedRes.status !== 403 ||
+    !(refusedRes.headers.get("content-type") ?? "").includes("application/problem+json") ||
+    refusedRes.headers.get("x-open-gbr-source") !== "gateway-live"
+  ) {
+    throw new Error(
+      `POST /api/tickets/issue without Mandate expected 403 problem+json gateway-live, got ${refusedRes.status}`,
+    );
+  }
+  console.log("  OK: POST /api/tickets/issue without Mandate failed closed (403 problem+json)");
+
+  // 6. Streamable HTTP /mcp via WEB -> GATEWAY -> JOURNEY
+  const initRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "open-gbr-smoke", version: "1.0.0" },
+      },
+    }),
+  });
+  if (initRes.status !== 200) {
+    throw new Error(`POST /mcp initialize expected 200, got ${initRes.status}`);
+  }
+  const sessionId = initRes.headers.get("mcp-session-id");
+  if (!sessionId) {
+    throw new Error("POST /mcp initialize missing mcp-session-id header");
+  }
+
+  const callRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "mcp-session-id": sessionId,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "rail_search_split_tickets",
+        arguments: { from: "PAD", to: "CDF", date: "2027-01-12", departAfter: "08:00", limit: 1 },
+      },
+    }),
+  });
+  if (callRes.status !== 200) {
+    throw new Error(`POST /mcp tools/call expected 200, got ${callRes.status}`);
+  }
+  const callBody = (await callRes.json()) as {
+    readonly result?: {
+      readonly isError?: boolean;
+      readonly structuredContent?: {
+        readonly source?: string;
+        readonly throughPence?: number;
+        readonly totalPence?: number;
+        readonly savingsPence?: number;
+      };
+    };
+  };
+  const sc = callBody.result?.structuredContent;
+  if (
+    callBody.result?.isError !== false ||
+    sc?.source !== "open-gbr-journey" ||
+    sc?.throughPence !== 14950 ||
+    sc?.totalPence !== 12910 ||
+    sc?.savingsPence !== 2040
+  ) {
+    throw new Error(`Unexpected /mcp rail_search_split_tickets response: ${JSON.stringify(callBody)}`);
+  }
+
+  const delRes = await fetch(`${baseUrl}/mcp`, {
+    method: "DELETE",
+    headers: { "mcp-session-id": sessionId },
+  });
+  if (delRes.status !== 204) {
+    throw new Error(`DELETE /mcp expected 204, got ${delRes.status}`);
+  }
+  console.log("  OK: POST/DELETE /mcp Streamable HTTP live (rail_search_split_tickets verified)");
+}
+
+function printUsage(): void {
+  console.log(`Usage: CLOUDFLARE_ACCOUNT_ID=<32-hex-id> bun scripts/deploy.ts [options]
+
+Deploys all 5 Open GBR Cloudflare Workers in topological order using the GA cf CLI
+(zero wrangler, zero committed account IDs or secrets).
+
+Options:
+  --dry-run          Build and validate every cf deploy step without mutating Cloudflare
+  --rotate-secrets   Regenerate and overwrite ephemeral test-only signing secrets
+  --skip-smoke       Skip post-deploy HTTPS smoke checks
+  --smoke-only       Run HTTPS smoke checks only (does not require CLOUDFLARE_ACCOUNT_ID)
+  --domain <host>    Target hostname for smoke verification (default: ${DEFAULT_DOMAIN})
+  -h, --help         Show this help text`);
+}
+
+async function main(): Promise<void> {
+  const options = parseDeployArgs(process.argv.slice(2));
+  if (options.help) {
+    printUsage();
+    return;
+  }
+
+  if (options.smokeOnly) {
+    await runLiveSmoke(options.domain);
+    return;
+  }
+
+  const accountId = validateAccountId(process.env.CLOUDFLARE_ACCOUNT_ID);
+  ensureQueues(accountId, options.dryRun);
+  deployWorkers(accountId, options);
+
+  if (!options.dryRun && !options.skipSmoke) {
+    await runLiveSmoke(options.domain);
+  }
+  console.log(options.dryRun ? "DRY RUN COMPLETE" : `DEPLOY & SMOKE VERIFIED: https://${options.domain}`);
+}
+
+if (import.meta.main) {
+  await main().catch((err: unknown) => {
+    console.error(`FAIL: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}

@@ -396,8 +396,8 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
         },
       ]);
 
-      // 5. gateway /mcp Streamable HTTP: initialize, rail_search_split_tickets, rail_book_with_mandate, rail_inspect_eticket.
-      const initRes = await gateway.fetch("/mcp", {
+      // 5. web -> gateway /mcp Streamable HTTP: initialize, rail_search_split_tickets, rail_book_with_mandate, rail_inspect_eticket.
+      const initRes = await web.fetch("/mcp", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -415,10 +415,11 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
         }),
       });
       expect(initRes.status).toBe(200);
+      expect(initRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
       const mcpSessionId = initRes.headers.get("mcp-session-id");
       expect(mcpSessionId).toBeTruthy();
 
-      const mcpSearchRes = await gateway.fetch("/mcp", {
+      const mcpSearchRes = await web.fetch("/mcp", {
         method: "POST",
         headers: {
           "content-type": "application/json",

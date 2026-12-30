@@ -244,4 +244,97 @@ describe("open-gbr-web BFF Worker boundary", () => {
     expect(problem.type).toBe("urn:hera:error:invalid_request");
     expect(problem.code).toBe("invalid_request");
   });
+
+  // admits: boundary-io: verifies /mcp BFF request forwarding, mcp-session-id propagation, 405 method rejection, 413 body limit, and 503 gateway_unbound refusal across the HTTP boundary.
+  test("proxies POST and DELETE /mcp to open-gbr-gateway and fails closed when unbound or method is unsupported", async () => {
+    const seenPaths: string[] = [];
+    const env: WebEnv = { GATEWAY: makeLiveGatewayBinding(seenPaths) };
+
+    const initRes = await worker.fetch(
+      new Request("https://open-gbr.example/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "web-bff-test", version: "1.0.0" },
+          },
+        }),
+      }),
+      env,
+      mockCtx,
+    );
+    expect(initRes.status).toBe(200);
+    expect(initRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+    const sessionId = initRes.headers.get("mcp-session-id");
+    expect(sessionId).toBeTruthy();
+
+    const searchRes = await worker.fetch(
+      new Request("https://open-gbr.example/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId! },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "rail_search_split_tickets",
+            arguments: { from: "PAD", to: "CDF", date: "2027-01-12", departAfter: "08:00", limit: 1 },
+          },
+        }),
+      }),
+      env,
+      mockCtx,
+    );
+    expect(searchRes.status).toBe(200);
+    const searchBody = (await searchRes.json()) as {
+      readonly result: { readonly structuredContent: { readonly totalPence: number; readonly savingsPence: number } };
+    };
+    expect(searchBody.result.structuredContent.totalPence).toBe(12910);
+    expect(searchBody.result.structuredContent.savingsPence).toBe(2040);
+
+    const deleteRes = await worker.fetch(
+      new Request("https://open-gbr.example/mcp", {
+        method: "DELETE",
+        headers: { "mcp-session-id": sessionId! },
+      }),
+      env,
+      mockCtx,
+    );
+    expect(deleteRes.status).toBe(204);
+    expect(deleteRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+
+    const getRes = await worker.fetch(new Request("https://open-gbr.example/mcp", { method: "GET" }), env, mockCtx);
+    expect(getRes.status).toBe(405);
+    expect(getRes.headers.get("allow")).toBe("POST, DELETE");
+
+    const unboundRes = await worker.fetch(
+      new Request("https://open-gbr.example/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      {},
+      mockCtx,
+    );
+    expect(unboundRes.status).toBe(503);
+    const unboundBody = (await unboundRes.json()) as Record<string, unknown>;
+    expect(unboundBody.code).toBe("gateway_unbound");
+
+    const tooLargeRes = await worker.fetch(
+      new Request("https://open-gbr.example/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "x".repeat(66_000),
+      }),
+      env,
+      mockCtx,
+    );
+    expect(tooLargeRes.status).toBe(413);
+    expect(seenPaths).toEqual(["POST /mcp", "POST /mcp", "DELETE /mcp"]);
+  });
 });
