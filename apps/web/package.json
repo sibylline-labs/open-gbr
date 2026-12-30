@@ -14,6 +14,7 @@
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@fontsource-variable/playfair-display": "5.3.1",
+    "@open-gbr/live-rail": "workspace:*",
     "@open-gbr/rail-core": "workspace:*",
     "@open-gbr/rail-twins": "workspace:*",
     "@open-gbr/threat-sim": "workspace:*",
@@ -29,6 +30,7 @@
     "clsx": "2.1.1",
     "effect": "4.2.1",
     "lucide-react": "1.38.0",
+    "maplibre-gl": "6.23.1",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "tailwind-merge": "3.7.3"

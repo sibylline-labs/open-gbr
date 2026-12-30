@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { LiveScope, LiveSnapshot } from "@open-gbr/live-rail";
+import type { ServerWebSocket } from "bun";
+import { createLiveFeed, type LiveFeed, type LivePicture } from "../src/lib/live-feed.ts";
+import { createLiveService } from "./live-service.ts";
+
+const T0 = Date.UTC(2026, 11, 30, 12);
+const closers: (() => void)[] = [];
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+});
+
+interface Server {
+  readonly origin: string;
+  /** Paths asked for, oldest first. */
+  readonly asked: string[];
+  readonly sockets: Set<ServerWebSocket<undefined>>;
+}
+
+/** Answers as the web Worker does. `snapshot` and `stream` say what each request gets. */
+function serve(snapshot: () => Response, stream: "accept" | "refuse"): Server {
+  const asked: string[] = [];
+  const sockets = new Set<ServerWebSocket<undefined>>();
+  const server = Bun.serve({
+    port: 0,
+    fetch(request, self) {
+      const { pathname, search } = new URL(request.url);
+      asked.push(pathname.replace("/api/live/", "") + search);
+      if (!pathname.endsWith("/stream")) return snapshot();
+      if (stream === "accept" && self.upgrade(request)) return undefined;
+      return new Response(null, { status: 429, headers: { "x-live-fallback": "poll" } });
+    },
+    websocket: { open: (socket) => void sockets.add(socket), close: (socket) => void sockets.delete(socket), message() {} },
+  });
+  closers.push(() => void server.stop(true));
+  return { origin: server.url.origin, asked, sockets };
+}
+
+function follow(origin: string, startReplay: Parameters<typeof createLiveFeed>[0]["startReplay"] = () => expect.unreachable()): {
+  readonly feed: LiveFeed;
+  readonly until: (is: (picture: LivePicture) => boolean) => Promise<LivePicture>;
+} {
+  const feed = createLiveFeed({ origin, startReplay });
+  closers.push(feed.stop);
+  feed.start();
+  return {
+    feed,
+    until: (is) =>
+      new Promise((resolve) => {
+        const look = (): void => {
+          if (!is(feed.getPicture())) return;
+          forget();
+          resolve(feed.getPicture());
+        };
+        const forget = feed.subscribe(look);
+        look();
+      }),
+  };
+}
+
+const refusal = () => Response.json({ code: "live_ingest_disabled", detail: "Switched off" }, { status: 503 });
+
+describe("the live feed client", () => {
+  // admits: boundary-io: a real socket and real JSON carry the deltas, and one that goes missing must not leave the picture quietly wrong.
+  test("holds what the service holds, and starts again when it misses a delta", async () => {
+    const service = createLiveService(T0, "live");
+    const server = serve(() => Response.json(service.snapshot()), "accept");
+    const { feed, until } = follow(server.origin);
+    const send = (ms: number): void => {
+      const text = JSON.stringify(service.advance(ms));
+      for (const socket of server.sockets) socket.send(text);
+    };
+    await until(({ snapshot }) => snapshot !== null);
+    while (server.sockets.size === 0) await Bun.sleep(5);
+    for (let i = 0; i < 5; i++) send(60_000);
+    const { snapshot } = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
+    expect(snapshot!.trains).toEqual(service.snapshot().trains);
+    expect(feed.getPicture().link).toBe("stream");
+    expect(feed.now()).toBeGreaterThanOrEqual(service.now());
+
+    service.advance(60_000);
+    send(60_000);
+    const again = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
+    expect(again.snapshot!.trains).toEqual(service.snapshot().trains);
+    expect(server.asked).toEqual(["snapshot", "stream", "snapshot"]);
+  });
+
+  // admits: boundary-io: a refused upgrade reaches a browser as a socket that never opens, with no status to read.
+  test("asks again every few seconds when the socket is refused", async () => {
+    const service = createLiveService(T0, "live");
+    const server = serve(() => {
+      service.advance(1_000);
+      return Response.json(service.snapshot());
+    }, "refuse");
+    const { until } = follow(server.origin);
+    const first = await until(({ snapshot }) => snapshot !== null);
+    const second = await until(({ snapshot }) => snapshot !== first.snapshot);
+    expect(second.link).toBe("poll");
+    expect(server.asked).toEqual(["snapshot", "stream", "snapshot"]);
+  }, 10_000);
+
+  // admits: boundary-io: the replay may stand in only for a service that has never answered, whether it refuses or sends something unreadable.
+  test.each([
+    ["is switched off", refusal],
+    ["sends something else", () => Response.json({ kind: "snapshot", trains: "none" })],
+  ])("plays the replay when the service %s", async (_, reply) => {
+    const server = serve(reply, "refuse");
+    const replayed = createLiveService(T0, "simulated").snapshot();
+    const scopes: LiveScope[] = [];
+    let isStopped = false;
+    const { feed, until } = follow(server.origin, (scope, onSnapshot) => {
+      scopes.push(scope);
+      queueMicrotask(() => onSnapshot(replayed));
+      return { setScope: (next) => void scopes.push(next), readTrain: async () => null, stop: () => void (isStopped = true) };
+    });
+    const { snapshot, link } = await until((picture) => picture.snapshot !== null);
+    expect({ link, mode: snapshot!.feed.mode }).toEqual({ link: "replay", mode: "simulated" });
+    feed.setScope({ kind: "area", area: "Y8" });
+    expect(scopes).toEqual([{ kind: "gb" }, { kind: "area", area: "Y8" }]);
+    feed.stop();
+    expect(isStopped).toBe(true);
+  });
+
+  // admits: boundary-io: once real trains have been shown, an outage must leave them there to go stale, never swap in invented ones.
+  test("keeps the last real picture when the service goes away", async () => {
+    const service = createLiveService(T0, "live");
+    let isUp = true;
+    const server = serve(() => (isUp ? Response.json(service.snapshot()) : refusal()), "accept");
+    const { until } = follow(server.origin);
+    while (server.sockets.size === 0) await Bun.sleep(5);
+    isUp = false;
+    for (const socket of server.sockets) socket.close();
+    const { snapshot } = await until(({ link }) => link === "lost");
+    expect(snapshot!.trains).toEqual((service.snapshot() satisfies LiveSnapshot).trains);
+  }, 10_000);
+});
