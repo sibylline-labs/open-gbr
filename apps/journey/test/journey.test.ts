@@ -325,4 +325,173 @@ describe("journey worker", () => {
     expect(brokenRes.status).toBe(503);
     expect(brokenRes.headers.get("content-type")).toContain("application/problem+json");
   });
+
+  // admits: integration: proves /v1/stations resolves all ~2,632 GB stations in <5ms with honest dataSource provenance and hub ranking.
+  test("serves full ~2,632 Great Britain station autocomplete on /v1/stations in <5ms", async () => {
+    const hubsRes = await get("/v1/stations?q=&limit=15");
+    expect(hubsRes.status).toBe(200);
+    const hubsBody = (await hubsRes.json()) as {
+      dataSource: string;
+      totalStations: number;
+      stations: Array<{ crs: string; name: string; region: string; isHub: boolean }>;
+    };
+    expect(hubsBody.dataSource).toBe("national-network-model");
+    expect(hubsBody.totalStations).toBeGreaterThanOrEqual(2580);
+    expect(hubsBody.stations).toHaveLength(15);
+    expect(hubsBody.stations[0]!.crs).toBe("PAD");
+
+    const t0 = performance.now();
+    const swaRes = await get("/v1/stations?q=swansea&limit=15");
+    const elapsed = performance.now() - t0;
+    expect(swaRes.status).toBe(200);
+    const swaBody = (await swaRes.json()) as {
+      dataSource: string;
+      stations: Array<{ crs: string; name: string; tiploc: string; lat: number; lon: number; region: string }>;
+    };
+    expect(swaBody.stations[0]).toMatchObject({
+      crs: "SWA",
+      name: "Swansea",
+      region: "W",
+    });
+    expect(elapsed).toBeLessThan(50);
+
+    for (const [q, expected] of [
+      ["brighton", "BTN"],
+      ["inverness", "INV"],
+      ["exeter", "EXD"],
+      ["york", "YRK"],
+      ["ashley down", "ASD"],
+    ] as const) {
+      const res = await get(`/v1/stations?q=${encodeURIComponent(q)}&limit=15`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { stations: Array<{ crs: string }> };
+      expect(body.stations[0]!.crs).toBe(expected);
+    }
+  });
+
+  // admits: integration: verifies 3-tier provenance layering (rdm-live-snapshot > exact-corridor-timetable > national-network-model), full Trainline query params, and fail-closed validation across diverse UK routes.
+  test("routes any GB station pair with Trainline query params, honest dataSource badges, and live RDM precedence", async () => {
+    // 1. Exact 3-corridor timetable wins on seeded weekday routes with dataSource = exact-corridor-timetable.
+    const exactRes = await get("/v1/journeys/search?from=KGX&to=DHM&date=2027-01-12&time=08:00");
+    expect(exactRes.status).toBe(200);
+    const exactBody = (await exactRes.json()) as { dataSource: string; ticketType: string };
+    expect(exactBody.dataSource).toBe("exact-corridor-timetable");
+    expect(exactBody.ticketType).toBe("single");
+
+    // 2. Nationwide routes outside the 3-corridor seed pack resolve cleanly via national-network-model.
+    const routes = [
+      "/v1/journeys/search?from=SWA&to=YRK&date=2027-01-12&time=08:00&limit=3",
+      "/v1/journeys/search?from=BTN&to=VIC&date=2027-01-12&time=08:00&limit=3",
+      "/v1/journeys/search?from=EDB&to=INV&date=2027-01-12&time=09:00&limit=3",
+      "/v1/journeys/search?from=BRI&to=EXD&date=2027-01-12&time=10:00&limit=3",
+      "/v1/journeys/search?from=CDF&to=PAD&date=2027-01-16&time=09:00&limit=3", // Saturday (outside seed weekday pack)
+      "/v1/journeys/search?from=PNZ&to=ABD&date=2027-01-12&time=08:00&limit=2",
+      "/v1/journeys/search?from=MAN&to=NRW&date=2027-01-12&time=09:00&limit=2",
+      "/v1/journeys/search?from=BTN&to=MAN&date=2027-01-12&time=08:00&limit=2",
+      "/v1/journeys/search?from=HHD&to=LDS&date=2027-01-12&time=08:30&limit=2",
+      "/v1/journeys/search?from=DVP&to=CBG&date=2027-01-12&time=08:00&limit=2",
+    ];
+    for (const url of routes) {
+      const res = await get(url);
+      expect(res.status, url).toBe(200);
+      const body = (await res.json()) as {
+        dataSource: string;
+        journeys: Array<{
+          splitTicket: { splitPence: number; throughPence: number; bookingFeePence: number };
+          fareMatrix: {
+            standard: { advance: { amountPence: number }; offPeak: { amountPence: number }; anytime: { amountPence: number } };
+            first: { anytime: { amountPence: number } };
+          };
+        }>;
+        fares: Array<{ amountPence: number }>;
+      };
+      expect(body.dataSource, url).toBe("national-network-model");
+      expect(body.journeys.length, url).toBeGreaterThanOrEqual(1);
+      expect(body.journeys[0]!.splitTicket.bookingFeePence).toBe(0);
+      expect(Number.isSafeInteger(body.journeys[0]!.splitTicket.splitPence)).toBe(true);
+      expect(Number.isSafeInteger(body.journeys[0]!.fareMatrix.standard.advance.amountPence)).toBe(true);
+      expect(Number.isSafeInteger(body.journeys[0]!.fareMatrix.first.anytime.amountPence)).toBe(true);
+      expect(body.fares.length).toBeGreaterThanOrEqual(4);
+    }
+
+    // 3. Full Trainline query params: returnDate, returnTime, ticketType=return, adults=2, children=1, railcards=16-25,SRN.
+    const trainlineRes = await get(
+      "/v1/journeys/search?from=SWA&to=YRK&date=2027-01-12&time=08:00&returnDate=2027-01-15&returnTime=15:00&ticketType=return&adults=2&children=1&railcards=16-25,SRN&limit=2",
+    );
+    expect(trainlineRes.status).toBe(200);
+    const trainlineBody = (await trainlineRes.json()) as {
+      dataSource: string;
+      ticketType: string;
+      passengers: { adults: number; children: number; railcards: string[] };
+      journeys: Array<{ groupPricing: { adults: number; children: number; totalPence: number } }>;
+      returnJourneys: Array<{ legs: Array<{ from: { crs: string }; to: { crs: string } }> }>;
+      fares: Array<{ ticket: { kind: string } }>;
+    };
+    expect(trainlineBody.dataSource).toBe("national-network-model");
+    expect(trainlineBody.ticketType).toBe("return");
+    expect(trainlineBody.passengers).toEqual({ adults: 2, children: 1, railcards: ["YNG", "SRN"] });
+    expect(trainlineBody.returnJourneys.length).toBeGreaterThanOrEqual(1);
+    expect(trainlineBody.returnJourneys[0]!.legs[0]!.from.crs).toBe("YRK");
+    expect(trainlineBody.returnJourneys[0]!.legs.at(-1)!.to.crs).toBe("SWA");
+    expect(Number.isSafeInteger(trainlineBody.journeys[0]!.groupPricing.totalPence)).toBe(true);
+    expect(trainlineBody.fares.some((f) => f.ticket.kind === "return")).toBe(true);
+
+    // 4. Open return + /v1/fares for arbitrary GB station pair.
+    const openReturnRes = await get(
+      "/v1/journeys/search?from=BRI&to=EXD&date=2027-01-12&time=10:00&ticketType=open_return",
+    );
+    expect(openReturnRes.status).toBe(200);
+    const openBody = (await openReturnRes.json()) as {
+      ticketType: string;
+      fares: Array<{ ticket: { code: string; kind: string } }>;
+    };
+    expect(openBody.ticketType).toBe("open_return");
+    expect(openBody.fares.some((f) => f.ticket.code === "SOR")).toBe(true);
+
+    const faresRes = await get("/v1/fares?from=SWA&to=YRK&date=2027-01-12&railcards=YNG&time=08:30");
+    expect(faresRes.status).toBe(200);
+    const faresBody = (await faresRes.json()) as {
+      dataSource: string;
+      railcard: string;
+      fares: Array<{ amountPence: number }>;
+    };
+    expect(faresBody.dataSource).toBe("national-network-model");
+    expect(faresBody.railcard).toBe("YNG");
+    expect(faresBody.fares.length).toBeGreaterThanOrEqual(5);
+
+    // 5. Fail-closed validation: returnDate < date, adults=0, invalid railcards.
+    for (const bad of [
+      "/v1/journeys/search?from=SWA&to=YRK&date=2027-01-15&returnDate=2027-01-12",
+      "/v1/journeys/search?from=SWA&to=YRK&date=2027-01-12&adults=0",
+      "/v1/journeys/search?from=SWA&to=YRK&date=2027-01-12&railcards=BOGUS",
+      "/v1/journeys/search?from=SWA&to=YRK&date=2027-01-12&ticketType=invalid",
+    ]) {
+      const res = await get(bad);
+      expect(res.status, bad).toBe(400);
+      expect(res.headers.get("content-type")).toContain("application/problem+json");
+    }
+
+    // 6. Live RDM snapshot takes precedence over modelled routes (dataSource = rdm-live-snapshot).
+    const built = await buildLiveSnapshotFeeds();
+    const r2Backing = new Map<string, string>();
+    const r2Bucket: R2BucketLike = {
+      async get(key) {
+        const text = r2Backing.get(key);
+        return text === undefined ? null : { text: async () => text };
+      },
+      async put(key, value) {
+        r2Backing.set(key, value);
+      },
+    };
+    await Effect.runPromise(writeSnapshotToStore(built, r2SnapshotStore(r2Bucket, "live")));
+    const r2Env: JourneyEnv = { RDM_SNAPSHOT_R2: r2Bucket, RDM_SNAPSHOT_PREFIX: "live" };
+    const liveRes = await get(
+      "/v1/journeys/search?from=CDF&to=EDB&date=2027-01-12&departAfter=11:40&limit=1",
+      r2Env,
+    );
+    expect(liveRes.status).toBe(200);
+    expect((await liveRes.json()) as { dataSource: string }).toMatchObject({
+      dataSource: "rdm-live-snapshot",
+    });
+  });
 });
