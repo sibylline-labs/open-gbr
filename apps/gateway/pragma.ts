@@ -12,6 +12,7 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:journey/query#raw",
         "srn:obj:darwin/board-query#raw",
         "srn:obj:tis/mandate#presented",
+        "srn:obj:live/scope-query#raw",
       ],
     }),
   },
@@ -30,6 +31,10 @@ export default defineService("open-gbr-gateway", {
       to: "srn:door:open-gbr-tis/issue",
       via: "binding",
       entrypoint: "TisEntrypoint",
+    }),
+    live: defineClient({
+      to: "srn:door:open-gbr-live-ingest/live",
+      via: "binding",
     }),
   },
 });
