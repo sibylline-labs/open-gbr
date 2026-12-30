@@ -33,7 +33,7 @@ Served by `open-gbr-live-ingest`. The shapes are the Effect schemas in [`package
 |---|---|
 | `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again |
 | `GET /v1/live/snapshot` | A `LiveSnapshot` |
-| `GET /v1/live/areas/:areaId` | `{ at, feed, schematic }`: the berth diagram of a signalling area such as `D1` |
+| `GET /v1/live/areas/:areaId` | `{ at, feed, schematic }`: the berth diagram of a signalling area such as `D1`. Every berth, and every way out to another area, has its own place on a grid. `404` until a train has been seen there |
 | `GET /v1/live/trains/:id` | A `LiveTrainDetail` with `at` and `feed`: calling points, coaches, delay reason, and what is in front |
 | `GET /v1/live/health` | `{ at, feed }`, with a `200` in every state, including switched off |
 

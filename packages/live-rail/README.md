@@ -57,12 +57,14 @@ Headcodes such as `1A23` repeat around the country. A headcode in a berth is mat
 
 ## Signalling diagrams
 
-`rail.schematic(area)` draws an area from the steps trains have been seen to make. It is a function of those steps alone: the order they arrived in does not matter, no two berths share a place, and no line runs through a berth. No published track diagram is used.
+`rail.schematic(area)` draws an area from the steps trains have been seen to make. It is a function of those steps alone: the order they arrived in does not matter, no two berths share a place, and no line runs through a berth. Each way out to another area has a place of its own too. No published track diagram is used.
+
+`MAIN_LINES` lists the Great Western, East Coast and West Coast main lines, stop by stop from London, with the describer area of each stop. In an area on one of them, London is always on the left and the lines leading away from it come first.
 
 TD says only whether a signal is at danger. It does not tell yellow from green, so the states are `danger` and `clear`. Which bit belongs to which signal differs by area and must be supplied as `signals`.
 
 ## Replay
 
-`createReplay` runs about 80 invented trains on three main lines: Paddington to Cardiff, King's Cross to Edinburgh, and Euston to Birmingham and Manchester. Some start late, some are held at signals with others queuing behind, some are cancelled, and loops close for engineering work. The messages go through the same codecs as live ones.
+`createReplay` runs about 80 invented trains on three main lines: Paddington to Cardiff, King's Cross to Edinburgh, and Euston to Birmingham and Manchester. Some start late, some are held at signals with others queuing behind, some are cancelled, and loops close for engineering work. Routes are set ahead of each train and released behind it. The messages go through the same codecs as live ones.
 
-Stations, signalling area codes and running times follow the real railway. Trains, berth and signal numbers, bit positions and STANOX codes are invented.
+Stations, signalling area codes and running times follow the real railway. Trains, berth, signal and platform numbers, bit positions and STANOX codes are invented.
