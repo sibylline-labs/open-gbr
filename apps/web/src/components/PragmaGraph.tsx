@@ -154,10 +154,14 @@ export function PragmaGraph({ locale }: PragmaGraphProps) {
                   const x2 = to.x;
                   const y2 = to.y + 34;
                   const mx = (x1 + x2) / 2;
+                  const d =
+                    edge.violated && y1 === y2
+                      ? `M ${x1} ${y1} Q ${mx} ${y1 - 92}, ${x2} ${y2}`
+                      : `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
                   return (
                     <g key={edge.id}>
                       <path
-                        d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                        d={d}
                         fill="none"
                         stroke={edge.violated ? "#b92d1b" : "#1a6b3c"}
                         strokeWidth={edge.violated ? 2.5 : 1.75}

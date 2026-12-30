@@ -1,31 +1,101 @@
-import { AlertTriangle, BookmarkPlus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { CouponType, Pence } from "@open-gbr/rail-core";
 import {
-  encodeAndInspectRsps3001,
-  type Rsps3001TicketInput,
-  type TamperMutation,
-  type TravelClass,
-} from "../lib/rsps3001-inspector.ts";
+  AlertTriangle,
+  BookmarkPlus,
+  Download,
+  FileText,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import type { CouponType, Pence, Rsps3001TravelClass } from "@open-gbr/rail-core";
+import {
+  buildSyncSpecimenPreview,
+  generateSpecimenPdf,
+  generateSpecimenPkpass,
+  inspectSpecimenTicket,
+  type SpecimenInspectionState,
+  type WebSpecimenTicketInput,
+  type WebTamperMode,
+} from "../lib/eticket.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 
 export interface AztecInspectorProps {
   readonly locale: Locale;
-  readonly ticketInput: Rsps3001TicketInput;
-  readonly tamper: TamperMutation;
-  readonly onInputChange: (next: Rsps3001TicketInput) => void;
-  readonly onTamperChange: (next: TamperMutation) => void;
-  readonly onCacheTicket: (utn: string, payloadHex: string, watermark: string) => void;
+  readonly ticketInput: WebSpecimenTicketInput;
+  readonly tamperMode: WebTamperMode;
+  readonly onInputChange: (next: WebSpecimenTicketInput) => void;
+  readonly onTamperChange: (next: WebTamperMode) => void;
+  readonly onCacheTicket: (utn: string, barcode: string, watermark: string) => void;
+}
+
+function triggerBrowserDownload(bytes: Uint8Array, mimeType: string, filename: string): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export function AztecInspector({
   locale,
   ticketInput,
-  tamper,
+  tamperMode,
   onInputChange,
   onTamperChange,
   onCacheTicket,
 }: AztecInspectorProps) {
-  const encoded = encodeAndInspectRsps3001(ticketInput, tamper);
+  const [inspection, setInspection] = useState<SpecimenInspectionState>(() =>
+    buildSyncSpecimenPreview(ticketInput),
+  );
+  const [downloading, setDownloading] = useState<"pdf" | "pkpass" | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void inspectSpecimenTicket(ticketInput, tamperMode).then((next) => {
+      if (active) setInspection(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ticketInput, tamperMode]);
+
+  const handleDownloadPdf = async () => {
+    setDownloading("pdf");
+    try {
+      const artifact = await generateSpecimenPdf(ticketInput);
+      triggerBrowserDownload(
+        artifact.bytes,
+        "application/pdf",
+        `open-gbr-specimen-${artifact.utn}.pdf`,
+      );
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const handleDownloadPkpass = async () => {
+    setDownloading("pkpass");
+    try {
+      const artifact = await generateSpecimenPkpass(ticketInput);
+      triggerBrowserDownload(
+        artifact.bytes,
+        "application/vnd.apple.pkpass",
+        `open-gbr-specimen-${artifact.utn}.pkpass`,
+      );
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const symbol = inspection.aztecSymbol;
 
   return (
     <section
@@ -56,63 +126,69 @@ export function AztecInspector({
 
             <div className="mt-5 flex flex-col items-center">
               <div className="relative rounded-xl border border-hairline-strong bg-sheet p-4">
-                <svg
-                  role="img"
-                  aria-label={`RSPS3001 Type 06 watermarked test Aztec barcode ${encoded.utn}`}
-                  viewBox={`0 0 ${encoded.matrixSize} ${encoded.matrixSize}`}
-                  className="h-52 w-52 sm:h-56 sm:w-56"
-                  shapeRendering="crispEdges"
-                >
-                  <rect
-                    width={encoded.matrixSize}
-                    height={encoded.matrixSize}
-                    fill="#fdfcfb"
+                {inspection.valid && inspection.aztecSvg ? (
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(inspection.aztecSvg)}`}
+                    alt={`RSPS3001 Type 06 watermarked test Aztec barcode ${inspection.utn}`}
+                    className="h-60 w-60 object-contain sm:h-64 sm:w-64"
                   />
-                  {encoded.matrix.map((row, r) =>
-                    row.map((cell, c) =>
-                      cell ? (
-                        <rect
-                          key={`${r}-${c}`}
-                          x={c}
-                          y={r}
-                          width={1}
-                          height={1}
-                          fill={encoded.valid ? "#0d2e2b" : "#b92d1b"}
-                        />
-                      ) : null,
-                    ),
-                  )}
-                </svg>
+                ) : (
+                  <svg
+                    role="img"
+                    aria-label={`Tampered RSPS3001 Type 06 Aztec barcode ${inspection.utn} rejected by verifier`}
+                    viewBox={`0 0 ${symbol.size} ${symbol.size}`}
+                    className="h-52 w-52 sm:h-56 sm:w-56"
+                    shapeRendering="crispEdges"
+                  >
+                    <rect width={symbol.size} height={symbol.size} fill="#fdfcfb" />
+                    {symbol.matrix.map((row, r) =>
+                      row.map((cell, c) =>
+                        cell ? (
+                          <rect
+                            key={`${r}-${c}`}
+                            x={c}
+                            y={r}
+                            width={1}
+                            height={1}
+                            fill="#b92d1b"
+                          />
+                        ) : null,
+                      ),
+                    )}
+                  </svg>
+                )}
                 <div className="mt-2 text-center font-mono text-micro font-semibold tracking-wider text-ink">
-                  UTN {encoded.utn}
+                  UTN {inspection.utn} · UBI {inspection.ubi}
+                </div>
+                <div className="mt-0.5 text-center font-mono text-micro text-ink-3">
+                  ISO/IEC 24778 Full {symbol.layers}L ({symbol.size}×{symbol.size}) · EC{" "}
+                  {symbol.ecPercent}%
                 </div>
               </div>
 
               <div
                 aria-live="polite"
                 className={`mt-4 flex w-full items-start gap-2.5 rounded-lg border px-3.5 py-3 text-ui ${
-                  encoded.valid
+                  inspection.valid
                     ? "border-ok/30 bg-ok/8 text-ok"
                     : "border-danger/35 bg-danger/10 text-danger"
                 }`}
               >
-                {encoded.valid ? (
+                {inspection.valid ? (
                   <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
                 ) : (
                   <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
                 )}
                 <div>
                   <div className="font-mono text-micro font-semibold">
-                    {encoded.valid
+                    {inspection.valid
                       ? t(locale, "aztec.verifyPass")
                       : t(locale, "aztec.verifyFail")}
                   </div>
-                  {encoded.rejectionReasons.length > 0 ? (
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono text-micro">
-                      {encoded.rejectionReasons.map((reason) => (
-                        <li key={reason}>{reason}</li>
-                      ))}
-                    </ul>
+                  {inspection.rejectionCode ? (
+                    <p className="mt-1 font-mono text-micro">
+                      [{inspection.rejectionCode}] {inspection.rejectionDetail}
+                    </p>
                   ) : null}
                 </div>
               </div>
@@ -176,7 +252,7 @@ export function AztecInspector({
                   onChange={(e) =>
                     onInputChange({
                       ...ticketInput,
-                      travelClass: e.target.value as TravelClass,
+                      travelClass: e.target.value as Rsps3001TravelClass,
                     })
                   }
                   className="mt-1 h-10 w-full rounded-lg border border-hairline-strong bg-ground px-3 text-ui text-ink"
@@ -215,12 +291,8 @@ export function AztecInspector({
             <div className="mt-5 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  onTamperChange({
-                    ...tamper,
-                    escalateClassToFirst: true,
-                  })
-                }
+                aria-pressed={tamperMode === "mutate-base26"}
+                onClick={() => onTamperChange("mutate-base26")}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/8 px-3 py-1.5 text-micro font-semibold text-danger hover:bg-danger/15"
               >
                 <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
@@ -229,12 +301,8 @@ export function AztecInspector({
 
               <button
                 type="button"
-                onClick={() =>
-                  onTamperChange({
-                    ...tamper,
-                    forgeLiveTocIssuer: "GW",
-                  })
-                }
+                aria-pressed={tamperMode === "forge-live-toc"}
+                onClick={() => onTamperChange("forge-live-toc")}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/8 px-3 py-1.5 text-micro font-semibold text-danger hover:bg-danger/15"
               >
                 <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
@@ -243,7 +311,17 @@ export function AztecInspector({
 
               <button
                 type="button"
-                onClick={() => onTamperChange({})}
+                aria-pressed={tamperMode === "mutate-header-utn"}
+                onClick={() => onTamperChange("mutate-header-utn")}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/8 px-3 py-1.5 text-micro font-semibold text-danger hover:bg-danger/15"
+              >
+                <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                <span>{t(locale, "aztec.tamperUtn")}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onTamperChange("none")}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-hairline-strong bg-ground px-3 py-1.5 text-micro font-medium text-ink hover:bg-sunken"
               >
                 <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
@@ -251,11 +329,41 @@ export function AztecInspector({
               </button>
             </div>
 
-            <div className="mt-4 border-t border-hairline pt-4">
+            <div className="mt-4 space-y-2 border-t border-hairline pt-4">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={downloading !== null}
+                  onClick={() => void handleDownloadPdf()}
+                  className="btn-primary w-full text-micro"
+                >
+                  <FileText aria-hidden="true" className="h-4 w-4" />
+                  <span>
+                    {downloading === "pdf"
+                      ? t(locale, "aztec.downloading")
+                      : t(locale, "aztec.downloadPdf")}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloading !== null}
+                  onClick={() => void handleDownloadPkpass()}
+                  className="btn-secondary w-full text-micro"
+                >
+                  <Download aria-hidden="true" className="h-4 w-4 text-gold" />
+                  <span>
+                    {downloading === "pkpass"
+                      ? t(locale, "aztec.downloading")
+                      : t(locale, "aztec.downloadPkpass")}
+                  </span>
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() =>
-                  onCacheTicket(encoded.utn, encoded.payloadHex, encoded.watermark)
+                  onCacheTicket(inspection.utn, inspection.barcode, inspection.watermark)
                 }
                 className="btn-secondary w-full"
               >
@@ -268,10 +376,10 @@ export function AztecInspector({
           <div className="lit rounded-xl border border-hairline-strong bg-panel p-6 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
               <h3 className="font-display text-h3 font-medium text-ink">
-                RSPS3001 v03-00 Bitfield Decode
+                FOIA RSPS3001 v{inspection.specVersion} Bitfield Decode
               </h3>
               <span className="font-mono text-micro tabular-nums text-ink-3">
-                296 bits · {encoded.payloadHex.length / 2}B payload + 8B MAC
+                {inspection.barcode.length} chars · 108B payload + 8B SHA-256 + RSA-1024 ({inspection.keyId})
               </span>
             </div>
 
@@ -294,9 +402,9 @@ export function AztecInspector({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline">
-                  {encoded.fields.map((row) => (
+                  {inspection.fields.map((row) => (
                     <tr
-                      key={row.bitRange}
+                      key={`${row.bitRange}-${row.field}`}
                       className={row.tampered ? "bg-danger/8" : undefined}
                     >
                       <td className="py-2.5 pr-3 font-mono text-micro tabular-nums text-ink-3">
@@ -309,7 +417,7 @@ export function AztecInspector({
                         </div>
                       </td>
                       <td className="py-2.5 pr-3 font-mono text-micro tabular-nums text-ink-2">
-                        {row.rawHex}
+                        {row.raw}
                       </td>
                       <td
                         className={`py-2.5 font-mono text-micro ${
@@ -325,9 +433,9 @@ export function AztecInspector({
             </div>
 
             <div className="mt-4 rounded-lg border border-hairline bg-sunken p-3 font-mono text-micro break-all text-ink-2">
-              <span className="text-ink-3">HEX: </span>
-              {encoded.payloadHex}
-              <span className="text-gold">{encoded.macHex}</span>
+              <span className="text-ink-3">TYPE-06 WIRE ({inspection.barcode.length}c): </span>
+              <span className="font-semibold text-gold">{inspection.barcode.slice(0, 15)}</span>
+              {inspection.barcode.slice(15)}
             </div>
           </div>
         </div>
