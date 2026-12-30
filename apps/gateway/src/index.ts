@@ -2,12 +2,13 @@ import { Hera } from "@sibylline-labs/hera";
 import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import type { TisBinding } from "../../tis/src/contract.ts";
-import { makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
+import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { isJourneyPath, makeJourneyRoutes, type JourneyBinding } from "./journey.ts";
 import { makeMcpHandler } from "./mcp.ts";
 
 export {
+  buildDelayRepayScope,
   buildRailTicketScope,
   formatCrsRoute,
   MandateVerificationError,
@@ -22,6 +23,7 @@ export {
 } from "./mandate.ts";
 export {
   bookTicketWithMandate,
+  claimDelayRepay,
   DEFAULT_TRAVEL_DATE,
   IssueTicketRequest,
   makeBookingRoutes,
@@ -84,7 +86,7 @@ export function createGatewayFetch(
     if (url.pathname.startsWith("/v1/stations/")) {
       return makeDepartureRoutes(() => env.DARWIN)(request);
     }
-    if (url.pathname === "/v1/tickets/issue") {
+    if (isTicketPath(url.pathname)) {
       return makeBookingRoutes(() => env, options)(request);
     }
     if (url.pathname === "/mcp") {

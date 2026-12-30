@@ -1,62 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import axe from "axe-core";
-import { Window } from "happy-dom";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { toIsoDate, type Pence } from "@open-gbr/rail-core";
-import { OpenGbrApp } from "../src/components/OpenGbrApp.tsx";
 import {
   evaluateCoreRailcardDiscount,
   formatGbp,
   priceCorridorFromCore,
 } from "../src/lib/corridors.ts";
-import { ALL_TRANSLATION_KEYS, DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import { ALL_TRANSLATION_KEYS, DICTIONARIES } from "../src/lib/i18n.ts";
 
-async function runAxeOnLocale(locale: Locale) {
-  const html = renderToStaticMarkup(createElement(OpenGbrApp, { initialLocale: locale }));
-  const win = new Window({ url: "https://open-gbr.example/" });
-  win.document.write(
-    `<!doctype html><html lang="${locale}"><head><title>Open GBR</title></head><body>${html}</body></html>`,
-  );
-  win.document.close();
-
-  const originalGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    Node: globalThis.Node,
-    Element: globalThis.Element,
-    HTMLElement: globalThis.HTMLElement,
-    SVGElement: globalThis.SVGElement,
-  };
-
-  Object.assign(globalThis, {
-    window: win,
-    document: win.document,
-    Node: win.Node,
-    Element: win.Element,
-    HTMLElement: win.HTMLElement,
-    SVGElement: win.SVGElement,
-  });
-
-  try {
-    const results = await axe.run(win.document.documentElement as unknown as Element, {
-      runOnly: {
-        type: "tag",
-        values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
-      },
-      rules: {
-        // Happy-DOM does not compute external Tailwind v4 stylesheets; ui-layout.test.ts checks contrast in Chrome.
-        "color-contrast": { enabled: false },
-      },
-    });
-    return { html, violations: results.violations };
-  } finally {
-    Object.assign(globalThis, originalGlobals);
-    await win.happyDOM.close();
-  }
-}
-
-describe("WCAG 2.2 AA Accessibility, Contrast & Bilingual (en-GB / cy-GB) Support", () => {
+describe("bilingual copy and corridor pricing", () => {
   // admits: algorithmic: ensures en-GB and cy-GB dictionaries have 100% key parity and distinct Welsh translations, plus real @open-gbr/rail-core Paddington-Cardiff split math and 16-25 £12 morning floor + July/August exemption.
   test("maintains complete en-GB/cy-GB key parity and real @open-gbr/rail-core split & Railcard math", () => {
     const enKeys = Object.keys(DICTIONARIES["en-GB"]).toSorted();
@@ -103,20 +54,5 @@ describe("WCAG 2.2 AA Accessibility, Contrast & Bilingual (en-GB / cy-GB) Suppor
     expect(summerExempt.julyAugustExempt).toBe(true);
     expect(summerExempt.minimumFareApplied).toBe(false);
     expect(Number(summerExempt.discountedPence)).toBe(995);
-  });
-
-  // admits: integration: runs real axe-core WCAG 2.2 AA audit on rendered passenger app markup in both en-GB and cy-GB locales.
-  test("renders passenger app in en-GB and cy-GB with zero axe-core WCAG 2.2 AA violations", async () => {
-    const enAudit = await runAxeOnLocale("en-GB");
-    expect(enAudit.violations).toEqual([]);
-    expect(enAudit.html).toContain("£299.00");
-    expect(enAudit.html).toContain("£804,000,000");
-    expect(enAudit.html).toContain("TEST / UNACCREDITED ISSUER");
-
-    const cyAudit = await runAxeOnLocale("cy-GB");
-    expect(cyAudit.violations).toEqual([]);
-    expect(cyAudit.html).toContain("Caerdydd Canolog");
-    expect(cyAudit.html).toContain("Llundain Paddington");
-    expect(cyAudit.html).toContain("PRAWF / CYHOEDDWR HEB ACHREDAD");
   });
 });

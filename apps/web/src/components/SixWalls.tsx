@@ -1,5 +1,6 @@
 import { SIX_REAL_WALLS } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { NOTICE_LINK } from "../lib/project-links.ts";
 import { SectionHeading } from "./SectionHeading.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -44,6 +45,9 @@ export function SixWalls({ locale }: SixWallsProps) {
             </Card>
           ))}
         </div>
+        <a href={NOTICE_LINK.href} rel="noreferrer" className="mt-8 inline-block text-ui font-semibold text-accent">
+          {t(locale, "walls.notice")}
+        </a>
       </div>
     </section>
   );

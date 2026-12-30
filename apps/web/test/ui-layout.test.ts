@@ -12,7 +12,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { SKIN_LABELS, SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
-import { NAV_ROUTES } from "../src/lib/views.ts";
+import { NAV_ROUTES } from "../src/lib/nav.ts";
 
 const VIEWPORTS = [
   { width: 375, height: 812 },
@@ -20,7 +20,15 @@ const VIEWPORTS = [
   { width: 1280, height: 840 },
 ] as const;
 
-const PATHS = [...NAV_ROUTES.map((route) => route.href), "/no-such-page"];
+/** Within the modelled timetable whatever day the suite runs. */
+const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=2&children=1&railcard=2TR`;
+const PATHS = [
+  ...NAV_ROUTES.map((route) => route.href),
+  `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
+  `/checkout?${SEARCH}&type=single`,
+  "/no-such-page",
+];
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
 
@@ -33,20 +41,34 @@ const browser: Browser | null = await chromium
   });
 
 let topology: TopologyHandle;
+/** A device whose wallet holds a ticket the ticketing system really issued. */
+let wallet: Awaited<ReturnType<BrowserContext["storageState"]>>;
+
+const main = (page: Page) => page.getByRole("main");
+
+/** Buys a ticket from the results of a search, ending on the wallet page. */
+async function buyTicket(page: Page, search: string, button: string = EN["checkout.test"]): Promise<void> {
+  await page.goto(`${topology.url}/results?${search}`);
+  await main(page).getByRole("link", { name: EN["results.continue"] }).click();
+  await main(page).getByRole("button", { name: button }).click();
+  await page.waitForURL("**/tickets");
+  await main(page).getByRole("article").first().waitFor();
+}
 
 async function openPage(
   path: string,
   viewport: { readonly width: number; readonly height: number },
   locale: "en-GB" | "cy-GB" = "en-GB",
 ): Promise<{ page: Page; context: BrowserContext }> {
-  const context = await browser!.newContext({ viewport, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport, reducedMotion: "reduce", storageState: wallet });
   await context.addInitScript((saved) => {
     localStorage.setItem("open-gbr:locale:v1", saved);
   }, locale);
   const page = await context.newPage();
-  await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
+  const response = await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
+  expect(response?.status()).toBe(path === "/no-such-page" ? 404 : 200);
   await page.evaluate(() => document.fonts.ready);
-  if (path === "/" || path === "/proofs") {
+  if (path === "/proofs") {
     await page.getByText(/^\d+ms$/).first().waitFor();
   }
   return { page, context };
@@ -111,6 +133,10 @@ async function defects(page: Page): Promise<string[]> {
       if (el.matches("button, select, input") && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== "ellipsis") {
         found.push(`label wider than its control: ${name(el)}`);
       }
+    }
+
+    for (const table of document.querySelectorAll("table")) {
+      if (table.offsetWidth > table.parentElement!.clientWidth + 1) found.push(`table wider than its box: ${name(table)}`);
     }
 
     for (const strip of document.querySelectorAll("dl")) {
@@ -190,7 +216,23 @@ const CLEAN: Record<SkinName, string[]> = { sibylline: [], gbr: [], govuk: [] };
 
 describe.skipIf(browser === null)("web UI in Chrome", () => {
   beforeAll(async () => {
-    topology = await startTopology({ workers: [{ appDir: "apps/web" }] });
+    topology = await startTopology({
+      workers: [
+        { appDir: "apps/web" },
+        { appDir: "apps/gateway", secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" } },
+        { appDir: "apps/journey" },
+        { appDir: "apps/darwin-ingest" },
+        {
+          appDir: "apps/tis",
+          vars: { HERA_LOCAL_WORKERD: "1" },
+          secrets: { TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b" },
+        },
+      ],
+    });
+    const context = await browser!.newContext();
+    await buyTicket(await context.newPage(), `${SEARCH}&type=open_return`);
+    wallet = await context.storageState();
+    await context.close();
   }, TIMEOUT_MS);
 
   afterAll(async () => {
@@ -199,53 +241,183 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
   }, TIMEOUT_MS);
 
   for (const path of PATHS) {
-    // admits: integration: real CSS layout and colour decide overflow, corner radii, shared baselines and contrast; happy-dom computes none of them.
-    test(
-      `${path} lays out cleanly under the demonstrator banner at every viewport and skin`,
-      async () => {
-        const found: Record<number, Record<SkinName, string[]>> = {};
-        await Promise.all(
-          VIEWPORTS.map(async (viewport) => {
-            const { page, context } = await openPage(path, viewport);
-            const banner = page.getByRole("complementary", { name: EN["demo.label"] });
-            expect(await banner.innerText()).toBe(
-              "DEMONSTRATOR \u2014 These are real RSPS3001 TEST tickets (not valid at station barriers)\u2026 for now. Why?",
-            );
-            expect(await banner.getByRole("link").getAttribute("href")).toBe("/architecture");
-            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-            expect((await banner.boundingBox())?.y).toBe(0);
-            found[viewport.width] = await defectsBySkin(page);
-            await context.close();
-          }),
-        );
-        expect(found).toEqual({ 375: CLEAN, 768: CLEAN, 1280: CLEAN });
-      },
-      TIMEOUT_MS,
-    );
+    for (const locale of ["en-GB", "cy-GB"] as const) {
+      // admits: integration: real CSS layout and colour decide overflow, corner radii, shared baselines and contrast, and Welsh labels run longer; happy-dom computes none of them.
+      test(
+        `${path} in ${locale} lays out cleanly at every viewport and skin`,
+        async () => {
+          const copy = DICTIONARIES[locale];
+          const found: Record<number, Record<SkinName, string[]>> = {};
+          await Promise.all(
+            VIEWPORTS.map(async (viewport) => {
+              const { page, context } = await openPage(path, viewport, locale);
+              const banner = page.getByRole("complementary", { name: copy["demo.label"] });
+              expect(await banner.innerText()).toBe(
+                `${copy["demo.lead"]} ${copy["demo.message"]} ${copy["demo.why"]}`,
+              );
+              expect(await banner.getByRole("link").getAttribute("href")).toBe("/architecture");
+              expect(await page.getByRole("heading", { level: 1 }).count()).toBe(1);
+              const closed = main(page).locator('[class*="group/disclosure"][aria-expanded=false]');
+              while ((await closed.count()) > 0) await closed.first().click({ timeout: 5_000 });
+              await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+              expect((await banner.boundingBox())?.y).toBe(0);
+              found[viewport.width] = await defectsBySkin(page);
+              await context.close();
+            }),
+          );
+          expect(found).toEqual({ 375: CLEAN, 768: CLEAN, 1280: CLEAN });
+        },
+        TIMEOUT_MS,
+      );
+    }
   }
 
-  // admits: integration: longer Welsh labels and the states behind a click have their own wrapping, contrast and scroll regions.
+  // admits: integration: search, planner, fares, Mandate, ticketing ledger, wallet storage, file rendering and Delay Repay only join up in a browser over all five Workers.
   test(
-    "Welsh copy and the opened states lay out cleanly at every viewport",
+    "a passenger searches, buys, downloads and claims without a page load or a console error",
     async () => {
-      await Promise.all(
-        [...VIEWPORTS, { width: 1024, height: 768 }].map(async (viewport) => {
-          const { page, context } = await openPage("/", viewport, "cy-GB");
-          const cy = DICTIONARIES["cy-GB"];
-          await page.getByRole("button", { name: cy["receipt.show"] }).click();
-          await page.getByRole("button", { name: cy["aztec.tamperUtn"] }).click();
-          await page.getByText(cy["aztec.verifyFail"]).waitFor();
-          await page.getByRole("tab", { name: cy["sim.tabDst"] }).click();
-          await page.getByRole("radio", { name: cy["sim.dstModeMutant"] }).click();
-          await page.getByRole("radio", { name: cy["pragma.mutCustody"] }).click();
-          expect({ viewport, defects: await defectsBySkin(page) }).toEqual({ viewport, defects: CLEAN });
+      const context = await browser!.newContext({ viewport: VIEWPORTS[0], acceptDownloads: true });
+      const page = await context.newPage();
+      const noise: string[] = [];
+      let documents = 0;
+      page.on("console", (message) => {
+        if (message.type() === "error" || message.type() === "warning") noise.push(message.text());
+      });
+      page.on("pageerror", (error) => noise.push(String(error)));
+      page.on("request", (request) => {
+        if (request.resourceType() === "document") documents += 1;
+      });
 
-          await page.getByRole("button", { name: /^Waled \d/ }).click();
-          await page.getByRole("dialog", { name: cy["wallet.title"] }).waitFor();
-          expect({ viewport, defects: await defectsBySkin(page) }).toEqual({ viewport, defects: CLEAN });
-          await context.close();
-        }),
+      await page.goto(topology.url, { waitUntil: "networkidle" });
+      expect(await main(page).getByRole("heading", { level: 2 }).allInnerTexts()).toEqual([EN["home.popular"]]);
+      const from = page.getByRole("combobox", { name: EN["search.fromLabel"], exact: true });
+      const to = page.getByRole("combobox", { name: EN["search.toLabel"], exact: true });
+      const pick = async (field: typeof from, query: string) => {
+        await field.click();
+        // On a phone the list is a sheet with a field of its own.
+        const typed = page.locator("input:focus");
+        await typed.fill(query);
+        await typed.press("Enter");
+      };
+      await pick(from, "PNZ");
+      await pick(to, "padd");
+      await page.getByRole("button", { name: EN["search.swap"] }).click();
+      expect([await from.inputValue(), await to.inputValue()]).toEqual(["London Paddington (PAD)", "Penzance (PNZ)"]);
+      await page.getByLabel(EN["search.outDate"]).fill(TRAVEL_DATE);
+      await page.getByLabel(EN["search.outTime"]).fill("10:00");
+      await page.getByRole("button", { name: EN["search.submit"] }).click();
+
+      // Choosing a fare puts it in the address, so the same address shows the same choice.
+      await main(page).getByRole("button", { name: /^Anytime, First Class/ }).first().click();
+      await page.waitForURL(/fare=FOS/);
+      await main(page).getByRole("link", { name: EN["results.continue"] }).click();
+      const total = await page.getByTestId("total").innerText();
+      await page.getByLabel(EN["checkout.name"]).fill("Ada Byron");
+      await page.getByRole("checkbox", { name: EN["seat.window"] }).click();
+      await page.getByRole("button", { name: EN["checkout.test"] }).click();
+
+      const ticket = page.getByRole("article", { name: "London Paddington to Penzance" });
+      await ticket.waitFor();
+      const facts = await ticket.innerText();
+      for (const fact of [total, "Ada Byron", EN["seat.window"], EN["fare.first"], "UTN ZZ"]) expect(facts).toContain(fact);
+
+      const download = async (name: string) => {
+        const [file] = await Promise.all([
+          page.waitForEvent("download"),
+          ticket.getByRole("button", { name }).click(),
+        ]);
+        return Bun.file(await file.path()).text();
+      };
+      expect(await download(EN["wallet.pdf"])).toStartWith("%PDF-1.4");
+      expect(await download(EN["wallet.pkpass"])).toStartWith("PK");
+
+      await ticket.getByRole("button", { name: EN["claim.heading"] }).click();
+      await ticket.getByRole("button", { name: /^Claim £/ }).first().click();
+      await ticket.getByText(/^Paid £/).waitFor();
+      await ticket.getByRole("button", { name: /^Claim £/ }).first().click();
+      await ticket.getByText(/^Already paid/).waitFor();
+
+      expect({ documents, noise }).toEqual({ documents: 1, noise: [] });
+      await context.close();
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: boundary-io: the service worker, its caches and a cold load without a network exist only in a browser.
+  test(
+    "the wallet opens in full with no signal",
+    async () => {
+      const context = await browser!.newContext();
+      const page = await context.newPage();
+      await buyTicket(page, `${SEARCH}&type=single`);
+      const stored = () =>
+        page.evaluate(async () => {
+          const cache = await caches.open("open-gbr-wallet-v1");
+          return navigator.serviceWorker.controller !== null && (await cache.match("/tickets")) !== undefined;
+        });
+      while (!(await stored())) await Bun.sleep(50);
+      await context.setOffline(true);
+      await page.reload();
+      const barcode = main(page).getByRole("article").getByRole("img");
+      await barcode.waitFor();
+      expect(await barcode.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+      await page.getByRole("status").filter({ hasText: EN["nav.offlineBadge"] }).first().waitFor();
+      await context.close();
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: boundary-io: the browser's own WebAuthn output, not a fake of it, has to verify at the gateway.
+  test(
+    "one passkey approval issues both halves of a return",
+    async () => {
+      const context = await browser!.newContext();
+      const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("WebAuthn.enable");
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+      // A passkey needs a host name, and an IP address is not one.
+      const { port } = new URL(topology.url);
+      await page.goto(
+        `http://localhost:${port}/checkout?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
       );
+      await main(page).getByRole("button", { name: EN["checkout.passkey"] }).click();
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(1).waitFor();
+      expect(await main(page).getByRole("article").getByRole("heading", { level: 2 }).allInnerTexts()).toEqual([
+        "Penzance to London Paddington",
+        "London Paddington to Penzance",
+      ]);
+      await context.close();
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the headline counts and the list below them come from one verdict, and must still agree after each mutation.
+  test(
+    "the architecture status counts every finding it lists",
+    async () => {
+      const { page, context } = await openPage("/architecture", VIEWPORTS[2]);
+      const status = page.getByTestId("pragma-status");
+      const listed = (kind: string) => page.locator("#pragma-graph li").filter({ hasText: new RegExp(`^${kind} \\[`) }).count();
+      for (const mutation of ["pragma.mutClean", "pragma.mutBffTis", "pragma.mutCustody"] as const) {
+        await page.getByRole("radio", { name: EN[mutation] }).click();
+        const errors = await listed(EN["pragma.error"]);
+        const advisories = await listed(EN["pragma.advisory"]);
+        expect(await status.innerText()).toStartWith(`Errors: ${errors}. Advisories: ${advisories}.`);
+        expect({ mutation, broken: errors > 0 }).toEqual({ mutation, broken: mutation !== "pragma.mutClean" });
+        expect(advisories).toBeGreaterThan(0);
+      }
+      await context.close();
     },
     TIMEOUT_MS,
   );
@@ -271,35 +443,37 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await menu.getByRole("link", { name: EN["nav.proofs"] }).click();
       await page.waitForURL("**/proofs");
       await page.getByRole("heading", { level: 1, name: EN["sim.heading"] }).waitFor();
+      await menu.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => document.activeElement?.id === "main-content");
       await context.close();
     },
     TIMEOUT_MS,
   );
 
-  // admits: integration: keyboard events, active-descendant focus and the resulting reprice run through real components in the browser.
+  // admits: integration: keyboard events and active-descendant focus run through real components in the browser, and a refused form must say why.
   test(
-    "the station field and the tabs work from the keyboard",
+    "the search form and the tabs work from the keyboard",
     async () => {
       const { page, context } = await openPage("/", VIEWPORTS[2]);
       const from = page.getByRole("combobox", { name: EN["search.fromLabel"], exact: true });
+      await page.getByRole("button", { name: EN["search.submit"] }).press("Enter");
+      expect(await page.getByText(EN["search.stationNeeded"]).count()).toBe(2);
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+
       await from.click();
       await from.press("ArrowDown");
       expect(await page.getByRole("option").count()).toBeGreaterThan(1);
       expect(await defectsBySkin(page)).toEqual(CLEAN);
-      await from.fill("eus");
-      expect(await page.getByRole("option").allInnerTexts()).toHaveLength(1);
-      await from.press("ArrowDown");
+      await from.fill("thurso");
       await from.press("Enter");
-      expect(await from.inputValue()).toBe("London Euston (EUS)");
-      const to = page.getByRole("combobox", { name: EN["search.toLabel"], exact: true });
-      expect(await to.inputValue()).toBe("Manchester Piccadilly (MAN)");
-
+      expect(await from.inputValue()).toBe("Thurso (THS)");
       await from.fill("zzz");
       await page.getByText(EN["search.noStation"]).waitFor();
       await from.press("Escape");
       await from.blur();
-      expect(await from.inputValue()).toBe("London Euston (EUS)");
+      expect(await from.inputValue()).toBe("Thurso (THS)");
 
+      await page.goto(`${topology.url}/proofs`, { waitUntil: "networkidle" });
       await page.getByRole("tab", { name: EN["sim.tabAttacks"] }).press("ArrowRight");
       const second = page.getByRole("tab", { name: EN["sim.tabDst"] });
       expect(await second.getAttribute("aria-selected")).toBe("true");
@@ -316,7 +490,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const { page, context } = await openPage("/?skin=govuk", VIEWPORTS[2]);
       const look = () =>
         page.evaluate(() => {
-          const button = document.querySelector("main [data-slot=button]")!;
+          const button = document.querySelector("main button[type=submit]")!;
           return {
             skin: document.documentElement.dataset.skin,
             ground: getComputedStyle(document.body).backgroundColor,

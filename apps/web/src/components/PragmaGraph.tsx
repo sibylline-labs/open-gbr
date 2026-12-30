@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { ScrollRegion } from "./ScrollRegion.tsx";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Status } from "@/components/ui/status";
+import { cn } from "@/lib/sibylline-cn";
 
 export interface PragmaGraphProps {
   readonly locale: Locale;
@@ -25,7 +26,9 @@ export function PragmaGraph({ locale, headingLevel }: PragmaGraphProps) {
   const activeNode =
     evaluation.nodes.find((n) => n.id === selectedService) ?? evaluation.nodes[0];
   const nodeMap = new Map(evaluation.nodes.map((n) => [n.id, n]));
-  const hasErrors = evaluation.verification.errors.length > 0;
+  const { errors, findings } = evaluation.verification;
+  const isError = (finding: (typeof findings)[number]) => errors.includes(finding);
+  const advisories = findings.filter((finding) => !isError(finding)).length;
 
   return (
     <section
@@ -57,10 +60,14 @@ export function PragmaGraph({ locale, headingLevel }: PragmaGraphProps) {
               { value: "retired-config", label: t(locale, "pragma.mutRetired") },
             ]}
           />
-          <Status live tone={hasErrors ? "bad" : "good"} className="mt-4 font-semibold">
-            {hasErrors
-              ? `${evaluation.verification.errors.length} ${t(locale, "pragma.statusViolated")}`
-              : t(locale, "pragma.statusClean")}
+          <Status
+            live
+            data-testid="pragma-status"
+            tone={errors.length > 0 ? "bad" : advisories > 0 ? "ask" : "good"}
+            className="mt-4 font-semibold"
+          >
+            {t(locale, "pragma.counts", { errors: errors.length, advisories })}{" "}
+            {t(locale, errors.length > 0 ? "pragma.violated" : "pragma.passes")}
           </Status>
         </div>
 
@@ -222,17 +229,20 @@ export function PragmaGraph({ locale, headingLevel }: PragmaGraphProps) {
 
             <Card>
               <p className="type-eyebrow text-ink-3">{t(locale, "pragma.findingsTitle")}</p>
-              {evaluation.verification.findings.length === 0 ? (
+              {findings.length === 0 ? (
                 <p className="mt-3 text-ui text-ok">{t(locale, "pragma.noFindings")}</p>
               ) : (
                 <ul className="mt-3 space-y-2.5">
-                  {evaluation.verification.findings.map((finding, idx) => (
+                  {findings.map((finding, idx) => (
                     <li
                       key={`${finding.slug}-${idx}`}
-                      className="rounded-sm border border-danger/35 bg-danger/8 p-3 font-mono text-micro wrap-anywhere text-danger"
+                      className={cn(
+                        "rounded-sm border p-3 font-mono text-micro wrap-anywhere",
+                        isError(finding) ? "border-danger/35 bg-danger/8 text-danger" : "border-warn text-warn",
+                      )}
                     >
                       <div className="font-semibold">
-                        [{finding.gate}] {finding.slug}
+                        {t(locale, isError(finding) ? "pragma.error" : "pragma.advisory")} [{finding.gate}] {finding.slug}
                       </div>
                       <div className="mt-1 text-ink">{finding.message}</div>
                       <div className="mt-1 text-ink-3">

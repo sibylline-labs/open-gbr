@@ -80,6 +80,10 @@ export interface QuotedTicketInput {
   readonly retailerId: string;
   readonly isReturnTicket: boolean;
   readonly delayRepayScheme: DelayRepayScheme;
+  /** Signed into the barcode. Standard when omitted. */
+  readonly travelClass?: "standard" | "first";
+  /** 3-character fares feed ticket code, signed into the barcode. */
+  readonly ticketCode?: string;
   readonly legs: readonly SplitTicketLegInput[];
   readonly seatReservation?: {
     readonly holdId: string;

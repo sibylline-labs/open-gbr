@@ -11,9 +11,11 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ArchitectureRouteImport } from './routes/architecture'
+import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as LiveRouteImport } from './routes/live'
 import { Route as ProofsRouteImport } from './routes/proofs'
+import { Route as ResultsRouteImport } from './routes/results'
 import { Route as TicketsRouteImport } from './routes/tickets'
 
 const IndexRoute = IndexRouteImport.update({
@@ -24,6 +26,11 @@ const IndexRoute = IndexRouteImport.update({
 const ArchitectureRoute = ArchitectureRouteImport.update({
   id: '/architecture',
   path: '/architecture',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CheckoutRoute = CheckoutRouteImport.update({
+  id: '/checkout',
+  path: '/checkout',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocsRoute = DocsRouteImport.update({
@@ -41,6 +48,11 @@ const ProofsRoute = ProofsRouteImport.update({
   path: '/proofs',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResultsRoute = ResultsRouteImport.update({
+  id: '/results',
+  path: '/results',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TicketsRoute = TicketsRouteImport.update({
   id: '/tickets',
   path: '/tickets',
@@ -50,49 +62,75 @@ const TicketsRoute = TicketsRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/architecture': typeof ArchitectureRoute
+  '/checkout': typeof CheckoutRoute
   '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
+  '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/architecture': typeof ArchitectureRoute
+  '/checkout': typeof CheckoutRoute
   '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
+  '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/architecture': typeof ArchitectureRoute
+  '/checkout': typeof CheckoutRoute
   '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
+  '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/architecture' | '/docs' | '/live' | '/proofs' | '/tickets'
+  fullPaths:
+    | '/'
+    | '/architecture'
+    | '/checkout'
+    | '/docs'
+    | '/live'
+    | '/proofs'
+    | '/results'
+    | '/tickets'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/architecture' | '/docs' | '/live' | '/proofs' | '/tickets'
+  to:
+    | '/'
+    | '/architecture'
+    | '/checkout'
+    | '/docs'
+    | '/live'
+    | '/proofs'
+    | '/results'
+    | '/tickets'
   id:
     | '__root__'
     | '/'
     | '/architecture'
+    | '/checkout'
     | '/docs'
     | '/live'
     | '/proofs'
+    | '/results'
     | '/tickets'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ArchitectureRoute: typeof ArchitectureRoute
+  CheckoutRoute: typeof CheckoutRoute
   DocsRoute: typeof DocsRoute
   LiveRoute: typeof LiveRoute
   ProofsRoute: typeof ProofsRoute
+  ResultsRoute: typeof ResultsRoute
   TicketsRoute: typeof TicketsRoute
 }
 
@@ -110,6 +148,13 @@ declare module '@tanstack/react-router' {
       path: '/architecture'
       fullPath: '/architecture'
       preLoaderRoute: typeof ArchitectureRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/checkout': {
+      id: '/checkout'
+      path: '/checkout'
+      fullPath: '/checkout'
+      preLoaderRoute: typeof CheckoutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/docs': {
@@ -133,6 +178,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProofsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/results': {
+      id: '/results'
+      path: '/results'
+      fullPath: '/results'
+      preLoaderRoute: typeof ResultsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tickets': {
       id: '/tickets'
       path: '/tickets'
@@ -146,9 +198,11 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ArchitectureRoute: ArchitectureRoute,
+  CheckoutRoute: CheckoutRoute,
   DocsRoute: DocsRoute,
   LiveRoute: LiveRoute,
   ProofsRoute: ProofsRoute,
+  ResultsRoute: ResultsRoute,
   TicketsRoute: TicketsRoute,
 }
 export const routeTree = rootRouteImport

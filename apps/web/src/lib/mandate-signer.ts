@@ -1,0 +1,188 @@
+/**
+ * Signs the Mandate that the gateway asks for before it issues a ticket or pays a claim.
+ *
+ * `test` signs with a key made in this page and thrown away. It proves nothing about who is there,
+ * and is enough only because every ticket here is an unaccredited test ticket. `passkey` asks the
+ * device to verify the passenger, as a real shop would.
+ */
+import {
+  base64UrlDecode,
+  base64UrlEncode,
+  exportPublicJwk,
+  generateP256KeyPair,
+  isP256PublicJwk,
+  MANDATE_OFFLINE_PROOF_VERSION,
+  p1363ToDer,
+  printScope,
+  rootRequestDigest,
+  sha256,
+  utf8Encode,
+  type MandateOfflineProof,
+  type MandateOfflineWebAuthn,
+  type P256PublicJwk,
+} from "@sibylline-labs/mandate";
+import type { Pence } from "@open-gbr/rail-core";
+
+export type SignerKind = "test" | "passkey";
+
+const LIFETIME_SECONDS = 600;
+/** Allows for a device clock a little ahead of the server's. */
+const CLOCK_SKEW_SECONDS = 30;
+const USER_PRESENT_AND_VERIFIED = 0x05;
+const PASSKEY_STORE = "open-gbr:passkey:v1";
+const ES256 = -7;
+
+/** Leave to buy tickets on these routes, up to this much for each. */
+export const issueScope = (routes: readonly string[], maxPence: Pence): string =>
+  printScope({
+    domain: "rail",
+    action: "ticket_issue",
+    params: [
+      ["crs_route", [...new Set(routes)].toSorted().join(",")],
+      ["max_pence", String(maxPence)],
+    ],
+  });
+
+export const claimScope = (utn: string, maxPence: Pence): string =>
+  printScope({
+    domain: "rail",
+    action: "delay_repay",
+    params: [
+      ["max_pence", String(maxPence)],
+      ["ticket_utn", utn],
+    ],
+  });
+
+interface Signed {
+  readonly publicKey: P256PublicJwk;
+  readonly webauthn: MandateOfflineWebAuthn;
+}
+
+function concat(...parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const joined = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    joined.set(part, at);
+    at += part.length;
+  }
+  return joined;
+}
+
+async function signWithTestKey(challenge: string): Promise<Signed> {
+  const { publicKey, privateKey } = await generateP256KeyPair();
+  const rpId = window.location.hostname;
+  const signCount = new Uint8Array([0, 0, 0, 1]);
+  const authenticatorData = concat(await sha256(rpId), new Uint8Array([USER_PRESENT_AND_VERIFIED]), signCount);
+  const clientData = utf8Encode(
+    JSON.stringify({ type: "webauthn.get", challenge, origin: window.location.origin }),
+  );
+  const raw = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    concat(authenticatorData, await sha256(clientData)),
+  );
+  const signature = p1363ToDer(new Uint8Array(raw));
+  if (signature === null) throw new Error("The test key produced an unreadable signature");
+  return {
+    publicKey: await exportPublicJwk(publicKey),
+    webauthn: {
+      rpId,
+      credentialId: base64UrlEncode(crypto.getRandomValues(new Uint8Array(16))),
+      authenticatorData: base64UrlEncode(authenticatorData),
+      clientDataJSON: base64UrlEncode(clientData),
+      signature: base64UrlEncode(signature),
+    },
+  };
+}
+
+interface StoredPasskey {
+  readonly credentialId: string;
+  readonly publicKey: P256PublicJwk;
+}
+
+function readPasskey(): StoredPasskey | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PASSKEY_STORE) ?? "null") as Partial<StoredPasskey> | null;
+    return typeof saved?.credentialId === "string" && isP256PublicJwk(saved.publicKey)
+      ? { credentialId: saved.credentialId, publicKey: saved.publicKey }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function createPasskey(): Promise<StoredPasskey> {
+  const credential = (await navigator.credentials.create({
+    publicKey: {
+      rp: { id: window.location.hostname, name: "Open GBR" },
+      user: {
+        id: crypto.getRandomValues(new Uint8Array(16)),
+        name: "open-gbr-test-passenger",
+        displayName: "Open GBR test passenger",
+      },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: ES256 }],
+      authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+    },
+  })) as PublicKeyCredential | null;
+  const spki = (credential?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey();
+  if (!credential || !spki) throw new Error("This device did not create a passkey");
+  const key = await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+  const passkey = { credentialId: credential.id, publicKey: await exportPublicJwk(key) };
+  try {
+    localStorage.setItem(PASSKEY_STORE, JSON.stringify(passkey));
+  } catch {
+    // Storage blocked: the next purchase makes another passkey.
+  }
+  return passkey;
+}
+
+const encode = (bytes: ArrayBuffer): string => base64UrlEncode(new Uint8Array(bytes));
+
+async function signWithPasskey(challenge: string): Promise<Signed> {
+  const passkey = readPasskey() ?? (await createPasskey());
+  const assertion = (await navigator.credentials.get({
+    publicKey: {
+      rpId: window.location.hostname,
+      challenge: base64UrlDecode(challenge)!,
+      userVerification: "required",
+      allowCredentials: [{ type: "public-key", id: base64UrlDecode(passkey.credentialId)! }],
+    },
+  })) as PublicKeyCredential | null;
+  if (!assertion) throw new Error("The passkey was not used");
+  const response = assertion.response as AuthenticatorAssertionResponse;
+  return {
+    publicKey: passkey.publicKey,
+    webauthn: {
+      rpId: window.location.hostname,
+      credentialId: assertion.id,
+      authenticatorData: encode(response.authenticatorData),
+      clientDataJSON: encode(response.clientDataJSON),
+      signature: encode(response.signature),
+    },
+  };
+}
+
+export async function signMandate(
+  kind: SignerKind,
+  scope: string,
+  maxUses: number,
+): Promise<MandateOfflineProof> {
+  const now = Math.floor(Date.now() / 1000);
+  const request = {
+    request_id: `req_${crypto.randomUUID().replaceAll("-", "")}`,
+    iat: now - CLOCK_SKEW_SECONDS,
+    exp: now + LIFETIME_SECONDS,
+    max_depth: 0,
+    max_uses: maxUses,
+    scopes: [scope],
+    principal: { _tag: "member" as const, member_id: "open_gbr_passenger" },
+  };
+  const challenge = await rootRequestDigest(request);
+  const { publicKey, webauthn } = await (kind === "passkey" ? signWithPasskey : signWithTestKey)(challenge);
+  return {
+    version: MANDATE_OFFLINE_PROOF_VERSION,
+    root: { request, public_key_jwk: publicKey, webauthn },
+    links: [],
+  };
+}

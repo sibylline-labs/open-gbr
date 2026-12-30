@@ -23,7 +23,7 @@ const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object")
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { OPEN_GBR_DEFAULT_ORG_ID, TisEntrypoint, TisLedger } = await import("../../tis/src/index.ts");
-const { buildRailTicketScope, createGatewayFetch, RAIL_MANDATE_REGISTRY } = await import("../src/index.ts");
+const { buildDelayRepayScope, buildRailTicketScope, createGatewayFetch, RAIL_MANDATE_REGISTRY } = await import("../src/index.ts");
 
 const TEST_SIGNING_KEY = "test-gateway-session-signing-key-32bytes-min";
 const RP_ID = "open-gbr.example";
@@ -601,5 +601,83 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     );
     expect(unboundJourney.status).toBe(503);
     expect(okTis.issueCalls).toHaveLength(0);
+  });
+
+  // admits: integration: the claim crosses barcode verification, the Mandate, Darwin's delay and the ledger; a hole in any one pays out money.
+  test("pays a Delay Repay claim once, on Darwin's delay, and only to the ticket's own Mandate and route", async () => {
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    const sign = (scope: string) =>
+      auth.signRootProof({
+        request_id: `req_${scope.length}_${scope.slice(-6)}`,
+        iat: FIXED_NOW - 10,
+        exp: FIXED_NOW + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [scope],
+        principal: { _tag: "member", member_id: "passenger_uk_6" },
+      });
+    const { tis } = makeRealTisHarness();
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW, expectedRpId: RP_ID, expectedOrigin: ORIGIN });
+    const post = async (path: string, body: unknown) => {
+      const res = await fetchGateway(
+        new Request(`https://gateway.test${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        makeEnv(tis),
+      );
+      return { status: res.status, body: (await res.json()) as any };
+    };
+
+    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: 10_000 as Pence });
+    const issued = await post("/v1/tickets/issue", {
+      from: "PAD",
+      to: "PNZ",
+      farePence: 10_000,
+      ticketCode: "FOS",
+      travelClass: "first",
+      mandate: await sign(issueScope),
+    });
+    expect(issued.status).toBe(200);
+    const { barcode233, utn } = issued.body.data.eticket;
+    expect(utn).toMatch(/^ZZ/);
+
+    const claimScope = buildDelayRepayScope({ utn, maxPence: 10_000 as Pence });
+    const claim = {
+      barcode233,
+      from: "PAD",
+      to: "PNZ",
+      leg: "outward",
+      serviceId: "1000003PADTON__",
+      mandate: await sign(claimScope),
+    };
+    const path = "/v1/tickets/delay-repay";
+
+    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: 10_000 as Pence }));
+    const refused: ReadonlyArray<readonly [string, unknown, number]> = [
+      ["no Mandate", { ...claim, mandate: undefined }, 403],
+      ["a Mandate to buy, not to claim", { ...claim, mandate: await sign(issueScope) }, 403],
+      ["a Mandate for another ticket", { ...claim, mandate: otherTicket }, 403],
+      ["another route's delay", { ...claim, to: "PLY" }, 403],
+      ["a train that is not on the board", { ...claim, serviceId: "nope" }, 404],
+      ["a forged barcode", { ...claim, barcode233: `${barcode233.slice(0, -4)}AAAA` }, 400],
+    ];
+    for (const [label, body, status] of refused) {
+      expect({ label, status: (await post(path, body)).status }).toEqual({ label, status });
+    }
+
+    const paid = await post(path, claim);
+    expect(paid.status).toBe(200);
+    expect(paid.body.data).toMatchObject({
+      utn,
+      boardSource: "fixture",
+      service: { delayMinutes: 39 },
+      bandMinutes: 30,
+      eligible: true,
+      deltaPence: 5_000,
+      duplicate: false,
+    });
+    expect((await post(path, claim)).body.data).toMatchObject({ duplicate: true, cumulativePaidPence: 5_000 });
   });
 });

@@ -1,0 +1,210 @@
+import { BadgePercent } from "lucide-react";
+import { formatGbp, type TicketBand } from "@open-gbr/rail-core";
+import { t, type Locale } from "../lib/i18n.ts";
+import type { TripType } from "../lib/journey-search.ts";
+import { fareChoices, SPLIT_FARE, type FareChoice, type Moment, type Train } from "../lib/journeys.ts";
+import type { DepartureBoardRow } from "../lib/corridors.ts";
+import { operatorName } from "../lib/operators.ts";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Status } from "@/components/ui/status";
+import { cn } from "@/lib/sibylline-cn";
+
+const BANDS: readonly TicketBand[] = ["advance", "offPeak", "anytime"];
+const CLASSES = ["standard", "first"] as const;
+
+export function duration(minutes: number, locale: Locale): string {
+  return t(locale, "results.duration", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+}
+
+export const clockTime = (at: Moment): string => (at.dayOffset > 0 ? `${at.time} +${at.dayOffset}` : at.time);
+
+export interface TrainOptionProps {
+  readonly locale: Locale;
+  readonly train: Train;
+  readonly trip: TripType;
+  /** The fare chosen on this train, or `null` when another train is chosen. */
+  readonly chosen: FareChoice | null;
+  readonly onChoose: (train: Train, fare: FareChoice) => void;
+  readonly nameOf: (crs: string) => string;
+  /** How it is running, when it leaves today. */
+  readonly running?: DepartureBoardRow | undefined;
+}
+
+function Running({ locale, row }: { readonly locale: Locale; readonly row: DepartureBoardRow }) {
+  if (row.status === "cancelled") return <Status tone="bad">{t(locale, "darwin.cancelled")}</Status>;
+  if (row.status === "delayed") {
+    return <Status tone="ask">{t(locale, "darwin.late", { minutes: row.delayMinutes ?? 0 })}</Status>;
+  }
+  return <Status tone="good">{t(locale, "darwin.onTime")}</Status>;
+}
+
+function CallingPoints({ locale, train, nameOf }: Pick<TrainOptionProps, "locale" | "train" | "nameOf">) {
+  return (
+    <ol className="grid list-none gap-5 p-0">
+      {train.legs.map((leg) => (
+        <li key={leg.trainUid + leg.from.crs}>
+          <p className="font-semibold text-ink">
+            {leg.mode && leg.mode !== "RAIL"
+              ? t(locale, "results.transfer", { to: nameOf(leg.to.crs) })
+              : operatorName(leg.toc)}
+          </p>
+          <ol className="mt-2 grid list-none gap-1 border-l-2 border-hairline-strong p-0 pl-4">
+            {leg.calls.map((call) => {
+              const at = call.departure ?? call.arrival;
+              return (
+                <li key={call.crs} className="grid grid-cols-[4.5rem_1fr_auto] items-baseline gap-2">
+                  <span className="font-mono text-code tabular-nums text-ink">{at ? clockTime(at) : ""}</span>
+                  <span>{nameOf(call.crs)}</span>
+                  {call.platform && (
+                    <span className="text-micro text-ink-3">
+                      {t(locale, "results.platform", { platform: call.platform })}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const FARE_BUTTON =
+  "min-h-12 w-full cursor-pointer rounded-sm border border-control-line bg-panel px-2 py-2 text-center font-mono text-row font-semibold tabular-nums text-ink hover:border-ink aria-pressed:border-segment aria-pressed:bg-segment aria-pressed:text-segment-ink";
+
+function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOptionProps) {
+  const choices = fareChoices(train, trip);
+  const split = choices.find(({ id }) => id === SPLIT_FARE);
+  return (
+    <div className="mt-5 grid gap-5 border-t border-hairline pt-5">
+      {split && (
+        <div className="grid gap-3 rounded-sm border border-ok bg-ground p-4 sm:grid-cols-[1fr_auto] sm:items-start">
+          <div>
+            <Badge tone="ok">
+              <BadgePercent aria-hidden="true" />
+              {t(locale, "results.splitSave", { amount: formatGbp(split.savingPence) })}
+            </Badge>
+            <p className="mt-2 text-row text-ink-2">{t(locale, "results.splitNote")}</p>
+            <ul className="mt-3 grid list-none gap-1 p-0 text-row">
+              {train.splitTicket.legs.map((leg) => (
+                <li key={leg.from.crs + leg.to.crs} className="flex justify-between gap-4 text-ink">
+                  <span>
+                    {t(locale, "home.route", {
+                      from: nameOf(leg.from.crs),
+                      to: nameOf(leg.to.crs),
+                    })}
+                  </span>
+                  <span className="font-mono tabular-nums">{leg.display}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-micro text-ink-3">{t(locale, "results.splitPerAdult")}</p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={chosen?.id === split.id}
+            aria-label={t(locale, "results.chooseSplit", { amount: formatGbp(split.totalPence) })}
+            onClick={() => onChoose(train, split)}
+            className={cn(FARE_BUTTON, "sm:w-32")}
+          >
+            {formatGbp(split.totalPence)}
+          </button>
+        </div>
+      )}
+      <table className="w-full table-fixed border-collapse text-left">
+        <caption className="sr-only">{t(locale, "results.fares")}</caption>
+        <thead>
+          <tr className="text-ui text-ink-2">
+            <td className="pb-2" />
+            {CLASSES.map((name) => (
+              <th key={name} scope="col" className="px-1 pb-2 text-center font-semibold">
+                {t(locale, `fare.${name}`)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {BANDS.map((band) => (
+            <tr key={band} className="border-t border-hairline">
+              <th scope="row" className="py-2 pr-2 align-middle text-row font-medium text-ink">
+                {t(locale, `fare.${band}`)}
+              </th>
+              {CLASSES.map((travelClass) => {
+                const fare = choices.find((c) => c.band === band && c.travelClass === travelClass);
+                return (
+                  <td key={travelClass} className="px-1 py-2 text-center">
+                    {fare ? (
+                      <button
+                        type="button"
+                        aria-pressed={chosen?.id === fare.id}
+                        aria-label={t(locale, "results.chooseFare", {
+                          band: t(locale, `fare.${band}`),
+                          travelClass: t(locale, `fare.${travelClass}`),
+                          amount: formatGbp(fare.totalPence),
+                        })}
+                        onClick={() => onChoose(train, fare)}
+                        className={FARE_BUTTON}
+                      >
+                        {formatGbp(fare.totalPence)}
+                      </button>
+                    ) : (
+                      <span className="text-ui text-ink-3">{t(locale, "results.notSold")}</span>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** One train: when it runs, where it calls, and once chosen, every fare it can be travelled on. */
+export function TrainOption(props: TrainOptionProps) {
+  const { locale, train, trip, chosen, onChoose, nameOf, running } = props;
+  const cheapest = fareChoices(train, trip)[0];
+  const operators = [...new Set(train.legs.filter(({ mode }) => !mode || mode === "RAIL").map(({ toc }) => operatorName(toc)))];
+  const when = `${clockTime(train.departure)} \u2013 ${clockTime(train.arrival)}`;
+  return (
+    <Card render={<li />} className={cn("list-none", chosen && "border-ink")}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h3 className="font-mono text-h3 font-semibold tabular-nums text-ink">{when}</h3>
+          <p className="mt-1 text-row text-ink-2">
+            {duration(train.durationMinutes, locale)},{" "}
+            {train.changes === 0 ? t(locale, "results.direct") : t(locale, "results.changes", { count: train.changes })}
+          </p>
+          <p className="mt-0.5 text-row text-ink-2">{operators.join(", ")}</p>
+          {running && (
+            <div className="mt-2">
+              <Running locale={locale} row={running} />
+            </div>
+          )}
+        </div>
+        {cheapest ? (
+          !chosen && (
+            <button
+              type="button"
+              onClick={() => onChoose(train, cheapest)}
+              aria-label={t(locale, "results.chooseTrain", { when, amount: formatGbp(cheapest.totalPence) })}
+              className={cn(FARE_BUTTON, "w-auto min-w-28 px-4")}
+            >
+              {t(locale, "results.from", { amount: formatGbp(cheapest.totalPence) })}
+            </button>
+          )
+        ) : (
+          <span className="text-row text-ink-3">{t(locale, "results.noFare")}</span>
+        )}
+      </div>
+      {chosen && <FareMatrix {...props} />}
+      <Disclosure summary={t(locale, "search.callingPoints")} className="mt-5 border-b-0">
+        <CallingPoints locale={locale} train={train} nameOf={nameOf} />
+      </Disclosure>
+    </Card>
+  );
+}

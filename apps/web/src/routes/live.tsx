@@ -1,10 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { OpenGbrApp } from "../components/OpenGbrApp.tsx";
+import { Live } from "../components/Live.tsx";
+import { parseLiveSearch } from "../lib/live-search.ts";
 
 export const Route = createFileRoute("/live")({
-  component: LivePage,
+  validateSearch: parseLiveSearch,
+  head: () => ({ meta: [{ title: "Live trains | Open GBR" }] }),
+  component: () => <Live search={Route.useSearch()} />,
 });
-
-function LivePage() {
-  return <OpenGbrApp view="live" />;
-}

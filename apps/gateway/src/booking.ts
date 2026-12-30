@@ -40,6 +40,8 @@ import {
 } from "./mandate.ts";
 
 const MAX_ISSUE_BODY_BYTES = 65_536;
+/** The most trains a board returns, so a claim finds its service on a busy one. */
+const CLAIM_BOARD_ROWS = 20;
 const ALPHANUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
 
@@ -74,9 +76,37 @@ export const IssueTicketRequest = Schema.Struct({
   farePence: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }))),
   couponType: Schema.optionalKey(Schema.Literals(["single", "season", "outward", "return"])),
   scheme: Schema.optionalKey(Schema.Literals(["dr15", "dr30"])),
+  ticketCode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Z0-9]{3}$/))),
+  travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
   mandate: Schema.optionalKey(Schema.Unknown),
 });
 export type IssueTicketRequest = typeof IssueTicketRequest.Type;
+
+/** The delay is never part of the request: the gateway reads it from Darwin. */
+export const DelayRepayClaim = Schema.Struct({
+  barcode233: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{233}$/)),
+  /** The leg travelled, in the direction travelled. */
+  from: CrsCode,
+  to: CrsCode,
+  leg: Schema.Literals(["outward", "return"]),
+  serviceId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+/=-]{1,64}$/)),
+  mandate: Schema.optionalKey(Schema.Unknown),
+});
+export type DelayRepayClaim = typeof DelayRepayClaim.Type;
+
+export class DelayUnknownError extends HeraError.define("DelayUnknownError", {
+  code: "conflict",
+  status: 409,
+  publicMessage: "That train has no confirmed delay yet, so there is nothing to assess",
+  fields: { serviceId: Schema.String },
+}) {}
+
+export class WrongTravelDayError extends HeraError.define("WrongTravelDayError", {
+  code: "conflict",
+  status: 409,
+  publicMessage: "That ticket is not for a train running today",
+  fields: { validFrom: Schema.String },
+}) {}
 
 export interface SplitLegSummary {
   readonly from: string;
@@ -591,6 +621,8 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     date: travelDate,
     ...(rawInput.departAfter === undefined ? {} : { departAfter: rawInput.departAfter }),
     ...(rawInput.railcard === undefined ? {} : { railcard: rawInput.railcard }),
+    // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
+    ...(rawInput.farePence !== undefined && rawInput.departAfter !== undefined ? { limit: 1 } : {}),
   }).pipe(
     Effect.map((split) => ({ found: true as const, split })),
     Effect.catch((err) => Effect.succeed({ found: false as const, error: err })),
@@ -607,7 +639,9 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       departureTime = corridorLookup.split.departureTime ?? undefined;
     } else {
       const tocCode = corridorLookup.found ? corridorLookup.split.operatorCode : "GW";
-      const ticketType = corridorLookup.found ? (corridorLookup.split.legs[0]?.ticketType ?? "STD") : "STD";
+      const ticketType =
+        rawInput.ticketCode ??
+        (corridorLookup.found ? (corridorLookup.split.legs[0]?.ticketType ?? "STD") : "STD");
       legs = [
         {
           from: rawInput.from,
@@ -688,6 +722,8 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       retailerId: "open-gbr-gateway",
       isReturnTicket: couponType === "return",
       delayRepayScheme: scheme,
+      ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
+      ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
       legs: tisLegs,
       seatReservation,
     },
@@ -707,6 +743,10 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     ticketTypeCode: primaryTicketType,
     ticketTypeName: legs.length > 1 ? `${primaryTicketType} (Condition 19 Split)` : primaryTicketType,
     couponType,
+    ...(corridorLookup.found
+      ? { originName: corridorLookup.split.fromName, destinationName: corridorLookup.split.toName }
+      : {}),
+    ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
     ...(departureTime === undefined ? {} : { departureTime }),
   });
 
@@ -777,6 +817,86 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   } satisfies IssuedTicketResponse;
 });
 
+/**
+ * Settles one passenger's Delay Repay claim through `TisEntrypoint.delayRepay()`.
+ *
+ * The signed barcode proves which ticket it is, the Mandate proves who is claiming, and Darwin says
+ * how late the train is. The ledger then refuses a route that is not the ticket's.
+ */
+export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
+  getEnv: () => BookingEnv,
+  claim: DelayRepayClaim,
+  options: BookTicketOptions = {},
+) {
+  const env = getEnv();
+  if (env.TIS === undefined || env.DARWIN === undefined) {
+    return yield* HeraError.serviceUnavailable("Delay Repay claims are not configured");
+  }
+  const darwinBinding = env.DARWIN;
+  const ticket = yield* verifyEticketWithTis(getEnv, { barcode233: claim.barcode233 });
+  if (ticket.totalPence === undefined) {
+    return yield* HeraError.badRequest("That ticket carries no fare to refund");
+  }
+
+  const verified = yield* verifyMandate({
+    ...options,
+    proof: claim.mandate,
+    claimUtn: ticket.utn,
+    crsRoute: formatCrsRoute(claim.from, claim.to),
+    farePence: ticket.totalPence,
+  });
+
+  const darwin = rpcBoundary(
+    { to: "srn:door:open-gbr-darwin-ingest/board", in: ["srn:obj:darwin/board-query#raw"] },
+    () => darwinBinding,
+    { service: "darwin" },
+  );
+  const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
+  // Live boards show today only. Sample boards are invented, so any test ticket can try one.
+  const today = board.generatedAt.slice(0, 10);
+  const travelsToday =
+    claim.leg === "outward" ? ticket.startDateIso === today : ticket.startDateIso <= today;
+  if (board.source === "live" && !travelsToday) {
+    return yield* new WrongTravelDayError({ validFrom: ticket.startDateIso });
+  }
+  const service = board.services.find(({ serviceId }) => serviceId === claim.serviceId);
+  if (service === undefined) {
+    return yield* HeraError.notFound("That train is not on the departure board for this route");
+  }
+  if (service.delay === null) {
+    return yield* new DelayUnknownError({ serviceId: claim.serviceId });
+  }
+
+  const legIndex = claim.leg === "return" ? 1 : 0;
+  const receipt = yield* makeTisRpcClient(env.TIS).delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
+    claimReconcileKey: `claim:${ticket.utn}:${legIndex}:${claim.serviceId}:${service.delay.minutes}`,
+    utn: ticket.utn,
+    legIndex,
+    delayMinutes: service.delay.minutes,
+    delayedToc: normalizeTocCode(service.operatorCode ?? undefined),
+    mandate: {
+      mandateId: verified.mandateId,
+      maxPence: verified.maxPence,
+      allowedOriginCrs: claim.from,
+      allowedDestinationCrs: claim.to,
+    },
+  });
+
+  return {
+    ok: true as const,
+    mode: "test-unaccredited" as const,
+    boardSource: board.source,
+    service: {
+      serviceId: service.serviceId,
+      scheduledDeparture: service.scheduledDeparture,
+      delayMinutes: service.delay.minutes,
+    },
+    ...receipt,
+    refundDisplay: formatGbp(receipt.deltaPence),
+    cumulativePaidDisplay: formatGbp(receipt.cumulativePaidPence),
+  };
+});
+
 function readBoundedBody(request: Request, maxBytes: number): Effect.Effect<Uint8Array, HeraError> {
   return Effect.gen(function* () {
     const contentLength = request.headers.get("content-length");
@@ -797,7 +917,29 @@ function readBoundedBody(request: Request, maxBytes: number): Effect.Effect<Uint
   });
 }
 
-/** Public HTTP checkout route (`POST /v1/tickets/issue`) gated by `@sibylline-labs/mandate`. */
+const readJsonBody = Hera.fn("Gateway.readJsonBody")(function* (request: Request) {
+  const rawBody = yield* readBoundedBody(request, MAX_ISSUE_BODY_BYTES);
+  const parsed = yield* Effect.try({
+    try: (): unknown => JSON.parse(new TextDecoder().decode(rawBody)),
+    catch: () =>
+      new HeraError({
+        code: "invalid_json",
+        httpStatus: 400,
+        publicMessage: "Malformed JSON request body",
+      }),
+  });
+  return { rawBody, parsed };
+});
+
+export const TICKET_PATHS = ["/v1/tickets/issue", "/v1/tickets/delay-repay"] as const;
+
+const TICKET_PATH_SET: ReadonlySet<string> = new Set(TICKET_PATHS);
+
+export function isTicketPath(pathname: string): boolean {
+  return TICKET_PATH_SET.has(pathname);
+}
+
+/** Public checkout and claim routes, each gated by a `@sibylline-labs/mandate` proof. */
 export function makeBookingRoutes(
   getEnv: () => BookingEnv,
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
@@ -809,27 +951,26 @@ export function makeBookingRoutes(
     service: "open-gbr-gateway",
     handler: ({ request }) =>
       Effect.gen(function* () {
-        const rawBody = yield* readBoundedBody(request, MAX_ISSUE_BODY_BYTES);
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(new TextDecoder().decode(rawBody));
-        } catch {
-          return yield* new HeraError({
-            code: "invalid_json",
-            httpStatus: 400,
-            publicMessage: "Malformed JSON request body",
-          });
-        }
+        const { rawBody, parsed } = yield* readJsonBody(request);
         const decoded = yield* HeraSchema.decode(IssueTicketRequest, parsed);
-        return yield* bookTicketWithMandate(getEnv, decoded, {
-          ...options,
-          httpRequest: request,
-          rawBody,
-        });
+        return yield* bookTicketWithMandate(getEnv, decoded, { ...options, httpRequest: request, rawBody });
       }),
   });
 
-  const router = Hera.router([issueTicket]);
+  const claimRepay = Hera.publicRoute({
+    name: "Gateway.claimDelayRepay",
+    method: "POST",
+    path: "/v1/tickets/delay-repay",
+    service: "open-gbr-gateway",
+    handler: ({ request }) =>
+      Effect.gen(function* () {
+        const { rawBody, parsed } = yield* readJsonBody(request);
+        const decoded = yield* HeraSchema.decode(DelayRepayClaim, parsed);
+        return yield* claimDelayRepay(getEnv, decoded, { ...options, httpRequest: request, rawBody });
+      }),
+  });
+
+  const router = Hera.router([issueTicket, claimRepay]);
   return (request: Request): Promise<Response> =>
     router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
 }

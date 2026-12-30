@@ -19,6 +19,9 @@ import { HeraError } from "@sibylline-labs/hera";
 import { verifier } from "@sibylline-labs/hera/v1";
 import { type CrsCode, mintPence, type Pence } from "@open-gbr/rail-core";
 import {
+  RAIL_DELAY_REPAY_ACTION,
+  RAIL_DELAY_REPAY_DOMAIN,
+  RAIL_DELAY_REPAY_VERB,
   RAIL_TICKET_ISSUE_ACTION,
   RAIL_TICKET_ISSUE_DOMAIN,
   RAIL_TICKET_ISSUE_VERB,
@@ -26,6 +29,7 @@ import {
 
 export { RAIL_TICKET_ISSUE_ACTION, RAIL_TICKET_ISSUE_DOMAIN, RAIL_TICKET_ISSUE_VERB };
 
+const UTN_RE = /^[A-Z0-9]{11}$/;
 const CRS_ROUTE_RE = /^[A-Z]{3}-[A-Z]{3}$/;
 const MIN_SIGNING_KEY_BYTES = 16;
 
@@ -45,6 +49,18 @@ export const RAIL_MANDATE_REGISTRY: MandateRegistry = {
     internal: false,
     defaults: { exp_seconds: 900, max_depth: 2, max_uses: 1 },
     template: "Issue UK rail tickets on {crs_route} up to {max_pence} pence",
+  },
+  [RAIL_DELAY_REPAY_VERB]: {
+    params: {
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      ticket_utn: { type: "set", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Claim Delay Repay on ticket {ticket_utn} up to {max_pence} pence",
   },
 };
 
@@ -85,6 +101,19 @@ export function buildRailTicketScope(input: {
   });
 }
 
+/** The Mandate v1 scope a passenger signs to claim Delay Repay on one ticket. */
+export function buildDelayRepayScope(input: { readonly utn: string; readonly maxPence: Pence }): string {
+  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
+  return printScope({
+    domain: RAIL_DELAY_REPAY_DOMAIN,
+    action: RAIL_DELAY_REPAY_ACTION,
+    params: [
+      ["max_pence", String(input.maxPence)],
+      ["ticket_utn", input.utn],
+    ],
+  });
+}
+
 /** Closed HTTP 403 refusal raised whenever cryptographic Mandate verification fails. */
 export class MandateVerificationError extends HeraError.define("MandateVerificationError", {
   code: "forbidden",
@@ -118,7 +147,10 @@ export interface VerifiedMandate {
 export interface VerifyRailMandateInput {
   readonly proof: PresentedMandate;
   readonly crsRoute: string;
+  /** What the Mandate must cover: the fare, or for a claim the most it could pay. */
   readonly farePence: Pence;
+  /** Asks for a Delay Repay Mandate on this ticket in place of a ticket-issue one. */
+  readonly claimUtn?: string;
   readonly httpRequest?: Request;
   readonly rawBody?: Uint8Array;
   readonly replayStore?: ReplayStore;
@@ -181,7 +213,18 @@ export const verifyMandate = verifier(
       const farePence = yield* mintPence(input.farePence).pipe(
         Effect.catch(() => failMandate("invalid_fare_pence", "scope")),
       );
-      const requiredScope = buildRailTicketScope({ crsRoute: input.crsRoute, maxPence: farePence });
+      const { claimUtn } = input;
+      if (claimUtn !== undefined && !UTN_RE.test(claimUtn)) {
+        return yield* failMandate("invalid_utn", "scope");
+      }
+      const requiredScope =
+        claimUtn === undefined
+          ? buildRailTicketScope({ crsRoute: input.crsRoute, maxPence: farePence })
+          : buildDelayRepayScope({ utn: claimUtn, maxPence: farePence });
+      const covers = (params: ReadonlyMap<string, string>): boolean =>
+        claimUtn === undefined
+          ? (params.get("crs_route") ?? "").split(",").includes(input.crsRoute)
+          : (params.get("ticket_utn") ?? "").split(",").includes(claimUtn);
 
       const hasPopHeader =
         input.httpRequest !== undefined &&
@@ -236,8 +279,7 @@ export const verifyMandate = verifier(
         const maxPence = yield* mintPence(capRaw).pipe(
           Effect.catch(() => failMandate("not_covered", "scope")),
         );
-        const allowedRoutes = (coveredScope.params.get("crs_route") ?? "").split(",");
-        if (farePence > maxPence || !allowedRoutes.includes(input.crsRoute)) {
+        if (farePence > maxPence || !covers(coveredScope.params)) {
           return yield* failMandate("not_covered", "scope");
         }
 
@@ -294,8 +336,7 @@ export const verifyMandate = verifier(
       const maxPence = yield* mintPence(capRaw).pipe(
         Effect.catch(() => failMandate("not_covered", "scope")),
       );
-      const allowedRoutes = (coveredScope.params.get("crs_route") ?? "").split(",");
-      if (farePence > maxPence || !allowedRoutes.includes(input.crsRoute)) {
+      if (farePence > maxPence || !covers(coveredScope.params)) {
         return yield* failMandate("not_covered", "scope");
       }
 

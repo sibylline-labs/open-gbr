@@ -147,7 +147,7 @@ describe("open-gbr-web BFF Worker boundary", () => {
 
     // Bound gateway 404 propagates fail-closed rather than degrading silently
     const notFoundRes = await worker.fetch(
-      new Request("https://open-gbr.example/api/stations/KGX/departures"),
+      new Request("https://open-gbr.example/api/stations/QQQ/departures"),
       env,
       mockCtx,
     );

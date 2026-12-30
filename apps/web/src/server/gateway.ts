@@ -9,13 +9,14 @@
  *   - `GET  /v1/stations/:crs/departures`
  *   - `GET  /v1/stations/:crs/delay-repay`
  *   - `POST /v1/tickets/issue`
+ *   - `POST /v1/tickets/delay-repay`
  *
  * Fail-closed rules:
  * - When `env.GATEWAY` is bound, upstream status codes and RFC 7807 `problem+json`
  *   refusals propagate directly (never silently masked with fake 200 data).
  * - When `env.GATEWAY` is absent (Vite local dev without service bindings),
  *   read-only routes degrade to a clearly badged zero-key `@open-gbr/rail-core`
- *   fallback (`x-open-gbr-source: rail-core-local-fallback`), while `POST /api/tickets/issue`
+ *   fallback (`x-open-gbr-source: rail-core-local-fallback`), while `POST /api/tickets/*`
  *   fails closed with HTTP 503 (`gateway_unbound`).
  * - Zero direct vendor calls, zero owned state, zero secret custody.
  */
@@ -670,13 +671,16 @@ async function handleLegacyCorridorJourneys(url: URL, env: WebEnv): Promise<Resp
   });
 }
 
-async function handleTicketIssue(request: Request, env: WebEnv): Promise<Response> {
+/** Each needs a Mandate, which only the gateway can verify. */
+const TICKET_ACTIONS: ReadonlySet<string> = new Set(["/api/tickets/issue", "/api/tickets/delay-repay"]);
+
+async function handleTicketAction(request: Request, env: WebEnv, pathname: string): Promise<Response> {
   if (request.method !== "POST") {
     return problemJson(
       405,
       "method_not_allowed",
       "Method not allowed",
-      "POST is required for /api/tickets/issue",
+      `POST is required for ${pathname}`,
       { allow: "POST" },
     );
   }
@@ -698,8 +702,8 @@ async function handleTicketIssue(request: Request, env: WebEnv): Promise<Respons
     return problemJson(
       503,
       "gateway_unbound",
-      "Gateway binding required for ticket issuance",
-      "POST /api/tickets/issue requires the open-gbr-gateway service binding and a verified Mandate",
+      "Gateway binding required for ticketing",
+      `POST ${pathname} requires the open-gbr-gateway service binding and a verified Mandate`,
     );
   }
 
@@ -726,7 +730,7 @@ async function handleTicketIssue(request: Request, env: WebEnv): Promise<Respons
 
   return proxyToGateway(env.GATEWAY, {
     method: "POST",
-    pathAndQuery: "/v1/tickets/issue",
+    pathAndQuery: pathname.replace(/^\/api\//, "/v1/"),
     headers: forwardHeaders,
     body: rawBody,
   });
@@ -814,8 +818,8 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
     return handleMcpProxy(request, env);
   }
 
-  if (url.pathname === "/api/tickets/issue") {
-    return handleTicketIssue(request, env);
+  if (TICKET_ACTIONS.has(url.pathname)) {
+    return handleTicketAction(request, env, url.pathname);
   }
 
   // All remaining BFF endpoints are strictly read-only GET routes.

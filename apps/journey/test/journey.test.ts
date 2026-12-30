@@ -78,6 +78,13 @@ async function buildLiveSnapshotFeeds() {
   );
 }
 
+async function ticketOptions(query: string) {
+  const body = (await (await get(`/v1/journeys/search?date=2027-01-12&limit=1&${query}`)).json()) as {
+    journeys: Array<{ ticketOptions: Array<Record<string, unknown> & { id: string }> }>;
+  };
+  return new Map(body.journeys[0]!.ticketOptions.map((option) => [option.id, option]));
+}
+
 describe("journey worker", () => {
   // admits: integration: feed text to HTTP body crosses the parsers, dataset, planner, fares, split-ticket optimizer and routes.
   test("answers a search with a two-train itinerary, integer-pence fares and £0-fee split discovery", async () => {
@@ -493,5 +500,35 @@ describe("journey worker", () => {
     expect((await liveRes.json()) as { dataSource: string }).toMatchObject({
       dataSource: "rdm-live-snapshot",
     });
+  });
+
+  // admits: integration: party totals and restriction validity cross the feeds, the restriction evaluator, the Railcard rules and the route for both data sources.
+  test("prices every ticket option for the party and marks the ones the train's time rules out", async () => {
+    const peak = await ticketOptions("from=PAD&to=CDF&time=08:00&adults=2&children=1");
+    expect(peak.get("SSS-00000")).toMatchObject({ band: "offPeak", validForDeparture: false });
+    expect(peak.get("SDS-00000")).toMatchObject({
+      band: "anytime",
+      kind: "single",
+      validForDeparture: true,
+      amountPence: 14950,
+      partyTotalPence: 14950 * 2 + 7475,
+    });
+    expect(peak.get("SOR-00000")).toMatchObject({ kind: "return", partyTotalPence: 29900 * 2 + 14950 });
+    const midday = await ticketOptions("from=PAD&to=CDF&time=10:00");
+    expect(midday.get("SSS-00000")).toMatchObject({ validForDeparture: true, partyTotalPence: 6020 });
+
+    // The seed pack sells no fares from Cardiff, so the trains back are modelled, say so, and can be bought.
+    const back = await get("/v1/journeys/search?from=PAD&to=CDF&date=2027-01-12&returnDate=2027-01-14&limit=1");
+    expect(await back.json()).toMatchObject({
+      dataSource: "exact-corridor-timetable",
+      returnDataSource: "national-network-model",
+      returnJourneys: [{ splitTicket: { splitPence: expect.any(Number) } }],
+    });
+    const fromCardiff = await ticketOptions("from=CDF&to=PAD&time=08:00");
+    expect([...fromCardiff.values()].some(({ validForDeparture }) => validForDeparture)).toBe(true);
+
+    const modelled = await ticketOptions("from=PNZ&to=INV&time=08:00");
+    expect(modelled.get("ADV-00000")).toMatchObject({ band: "advance", validForDeparture: true });
+    expect(modelled.get("SVR-00000")).toMatchObject({ kind: "return", validForDeparture: false });
   });
 });

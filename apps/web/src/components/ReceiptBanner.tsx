@@ -1,5 +1,6 @@
 import { Disclosure } from "@/components/ui/disclosure";
 import { MetricStrip } from "@/components/ui/metric-strip";
+import { Link } from "@tanstack/react-router";
 import { t, type Locale } from "../lib/i18n.ts";
 
 export interface ReceiptBannerProps {
@@ -15,11 +16,11 @@ export function ReceiptBanner({ locale }: ReceiptBannerProps) {
             <span className="type-eyebrow eyebrow-dot text-ink-3">{t(locale, "receipt.eyebrow")}</span>
             <p className="type-ui tabular-nums text-ink">{t(locale, "receipt.headline")}</p>
           </div>
-          <a href="/architecture#six-walls" className="type-ui text-accent">
+          <Link to="/architecture" hash="six-walls" className="type-ui text-accent">
             {t(locale, "receipt.cta")}
-          </a>
+          </Link>
         </div>
-        <Disclosure summary={t(locale, "receipt.show")} className="border-b-0">
+        <Disclosure defaultOpen summary={t(locale, "receipt.show")} className="border-b-0">
           <p className="max-w-copy">{t(locale, "receipt.sub")}</p>
           <MetricStrip
             stack

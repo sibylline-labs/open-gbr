@@ -530,114 +530,6 @@ export function priceCorridorFromCore(
   );
 }
 
-/** Maps a live `/api/journeys/search` gateway payload onto `PricedCorridorResult` for the UI. */
-export function mapGatewayJourneyPayload(
-  corridor: CorridorPreset,
-  band: FareBand,
-  railcard: RailcardSelection,
-  date: IsoDate,
-  rawPayload: unknown,
-  fallback: PricedCorridorResult,
-): PricedCorridorResult | null {
-  if (typeof rawPayload !== "object" || rawPayload === null) return null;
-  const root = rawPayload as Record<string, unknown>;
-  const data =
-    typeof root.data === "object" && root.data !== null
-      ? (root.data as Record<string, unknown>)
-      : root;
-  const journeys = Array.isArray(data.journeys) ? data.journeys : [];
-  const first = journeys[0] as Record<string, unknown> | undefined;
-  if (!first || typeof first !== "object") return null;
-
-  const splitTicket = first.splitTicket as Record<string, unknown> | undefined;
-  if (!splitTicket || typeof splitTicket !== "object") return null;
-
-  const throughPence =
-    typeof splitTicket.throughPence === "number"
-      ? (splitTicket.throughPence as Pence)
-      : typeof splitTicket.splitPence === "number"
-        ? (splitTicket.splitPence as Pence)
-        : fallback.throughPence;
-  const splitTotalPence =
-    typeof splitTicket.splitPence === "number"
-      ? (splitTicket.splitPence as Pence)
-      : throughPence;
-  const savingsPence =
-    typeof splitTicket.savingsPence === "number"
-      ? (splitTicket.savingsPence as Pence)
-      : (Math.max(0, throughPence - splitTotalPence) as Pence);
-  const savingsPercent = throughPence > 0 ? Math.floor((savingsPence * 100) / throughPence) : 0;
-
-  const rawLegs = Array.isArray(splitTicket.legs) ? splitTicket.legs : [];
-  const legs: SplitLegView[] = rawLegs.map((item) => {
-    const leg = item as Record<string, unknown>;
-    const fromObj = (leg.from ?? {}) as Record<string, unknown>;
-    const toObj = (leg.to ?? {}) as Record<string, unknown>;
-    const ticketObj = (leg.ticket ?? {}) as Record<string, unknown>;
-    const restrictionObj = (leg.restriction ?? {}) as Record<string, unknown>;
-    const rcObj = (leg.railcard ?? null) as Record<string, unknown> | null;
-    return {
-      from: typeof fromObj.crs === "string" ? fromObj.crs : corridor.origin.crs,
-      to: typeof toObj.crs === "string" ? toObj.crs : corridor.destination.crs,
-      farePence: (typeof leg.amountPence === "number" ? leg.amountPence : 0) as Pence,
-      originalPence: (typeof leg.originalPence === "number" ? leg.originalPence : 0) as Pence,
-      ticketType: typeof ticketObj.code === "string" ? ticketObj.code : "STD",
-      ticketDescription:
-        typeof ticketObj.description === "string" ? ticketObj.description : "Standard",
-      restrictionCode:
-        typeof restrictionObj.code === "string" ? restrictionObj.code : null,
-      railcardMinFareApplied: rcObj?.minimumFareApplied === true,
-    };
-  });
-
-  const journeyLegs = Array.isArray(first.legs) ? first.legs : [];
-  const callingPoints: string[] = [];
-  for (const jl of journeyLegs) {
-    const calls = Array.isArray((jl as Record<string, unknown>).calls)
-      ? ((jl as Record<string, unknown>).calls as readonly Record<string, unknown>[])
-      : [];
-    for (const c of calls) {
-      if (typeof c.crs === "string" && callingPoints.at(-1) !== c.crs) {
-        callingPoints.push(c.crs);
-      }
-    }
-  }
-
-  const depObj = (first.departure ?? {}) as Record<string, unknown>;
-  const arrObj = (first.arrival ?? {}) as Record<string, unknown>;
-  const routeingObj = (splitTicket.routeing ?? {}) as Record<string, unknown>;
-  const splitStations = Array.isArray(splitTicket.splitStations)
-    ? splitTicket.splitStations.filter((s): s is string => typeof s === "string")
-    : fallback.splitStations;
-
-  return {
-    ...fallback,
-    corridor,
-    band,
-    railcard,
-    date,
-    departureTime: typeof depObj.time === "string" ? depObj.time : fallback.departureTime,
-    arrivalTime: typeof arrObj.time === "string" ? arrObj.time : fallback.arrivalTime,
-    durationMinutes:
-      typeof first.durationMinutes === "number" ? first.durationMinutes : fallback.durationMinutes,
-    changes: typeof first.changes === "number" ? first.changes : fallback.changes,
-    callingPoints: callingPoints.length >= 2 ? callingPoints : fallback.callingPoints,
-    throughPence,
-    splitTotalPence,
-    savingsPence,
-    savingsPercent,
-    bookingFeePence: ZERO_PENCE,
-    splitStations,
-    legs: legs.length > 0 ? legs : fallback.legs,
-    minFareApplied: legs.some((l) => l.railcardMinFareApplied),
-    routeingReason:
-      typeof routeingObj.reason === "string" ? routeingObj.reason : fallback.routeingReason,
-    matchedMaps: Array.isArray(routeingObj.matchedMaps)
-      ? routeingObj.matchedMaps.filter((m): m is string => typeof m === "string")
-      : fallback.matchedMaps,
-  };
-}
-
 /** Maps a live `/api/stations/:crs/delay-repay` gateway payload onto `DepartureBoardRow[]`. */
 export function mapGatewayDelayRepayPayload(
   scheme: DelayRepayScheme,
@@ -698,7 +590,12 @@ export function mapGatewayDelayRepayPayload(
             ? "Cancelled"
             : "On time",
       platform: typeof svc.platform === "string" && svc.platform.length > 0 ? svc.platform : "—",
-      operator: typeof svc.operator === "string" ? svc.operator : "National Rail",
+      operator:
+        typeof svc.operator === "string"
+          ? svc.operator
+          : typeof svc.operatorCode === "string"
+            ? svc.operatorCode
+            : "National Rail",
       destinationName: typeof svc.destination === "string" ? svc.destination : "Destination",
       scheme,
       status,

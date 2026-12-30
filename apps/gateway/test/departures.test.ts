@@ -20,7 +20,7 @@ describe("live departures", () => {
     expect(board.body.data.services).toHaveLength(2);
     expect((await get("/v1/stations/paddington/departures")).status).toBe(400);
     expect((await get("/v1/stations/PAD/departures?rows=21")).status).toBe(400);
-    expect((await get("/v1/stations/KGX/departures")).status).toBe(404);
+    expect((await get("/v1/stations/QQQ/departures")).status).toBe(404);
   });
 
   // admits: integration: the caller's fare, ticket and scheme must reach rail-core unrounded, and unknown delays stay null.

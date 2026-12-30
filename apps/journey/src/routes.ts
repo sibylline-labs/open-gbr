@@ -10,13 +10,16 @@ import {
   ZERO_PENCE,
   computeGroupPricing,
   evaluateRailcardDiscount,
+  evaluateRestriction,
   findFares,
   formatGbp,
   getGbStation,
+  isNationalRestrictionValid,
   normalizeRailcardCode,
   optimizeJourneySplit,
   planJourneys,
   planNationalJourneys,
+  priceTicketOptions,
   quoteNationalFares,
   searchGbStations,
   searchStations,
@@ -37,6 +40,7 @@ import {
   type RailDataset,
   type RailcardCode,
   type RailcardDiscountResult,
+  type TicketOption,
   type TicketSearchType,
 } from "@open-gbr/rail-core";
 import { DEFAULT_UK_BANK_HOLIDAYS } from "@open-gbr/rail-core";
@@ -272,6 +276,7 @@ function journeyBody(
   extras?: {
     readonly fareMatrix?: JourneyFareMatrix;
     readonly groupPricing?: GroupPricing;
+    readonly ticketOptions?: readonly TicketOption[];
   },
 ) {
   return {
@@ -298,15 +303,10 @@ function journeyBody(
     splitTicket: splitTicketBody(resolveName, split),
     ...(extras?.fareMatrix ? { fareMatrix: fareMatrixBody(extras.fareMatrix) } : {}),
     ...(extras?.groupPricing ? { groupPricing: extras.groupPricing } : {}),
+    ticketOptions: extras?.ticketOptions ?? [],
   };
 }
 
-function nationalJourneyItemBody(item: PlannedNationalJourneyItem) {
-  return journeyBody(gbStationResolver(), item.journey, item.splitTicket, {
-    fareMatrix: item.fareMatrix,
-    groupPricing: item.groupPricing,
-  });
-}
 
 function coverage({ validFrom, validTo }: RailDataset) {
   return { validFrom, validTo };
@@ -322,13 +322,53 @@ const requireGbStation = heraFn("Journey.requireGbStation")(function* (crs: stri
   return station;
 });
 
+/** Prices the modelled network's fares for each planned train, singles and returns alike. */
+const nationalJourneyBodies = heraFn("Journey.nationalJourneyBodies")(function* (input: {
+  readonly items: readonly PlannedNationalJourneyItem[];
+  readonly from: GbStation;
+  readonly to: GbStation;
+  readonly date: IsoDate;
+  readonly passengers: PassengerSelection;
+}) {
+  const { from, to, date, passengers } = input;
+  const fares = yield* quoteNationalFares({ from: from.crs, to: to.crs, date });
+  const bodies = [];
+  for (const item of input.items) {
+    const ticketOptions = yield* priceTicketOptions({
+      fares,
+      date,
+      departureMinutes: item.journey.departure,
+      passengers,
+      originCrs: from.crs,
+      inNetworkArea: isLseRegion(from) && isLseRegion(to),
+      allows: (code) =>
+        Effect.succeed(
+          isNationalRestrictionValid(code, date, item.journey.departure, DEFAULT_UK_BANK_HOLIDAYS),
+        ),
+    });
+    bodies.push(
+      journeyBody(gbStationResolver(), item.journey, item.splitTicket, {
+        fareMatrix: item.fareMatrix,
+        groupPricing: item.groupPricing,
+        ticketOptions,
+      }),
+    );
+  }
+  return bodies;
+});
+
 const evaluateDatasetJourneys = heraFn("Journey.evaluateDatasetJourneys")(function* (input: {
   readonly dataset: RailDataset;
   readonly journeys: readonly Journey[];
+  readonly fromCrs: string;
+  readonly toCrs: string;
   readonly date: IsoDate;
   readonly passengers: PassengerSelection;
 }) {
   const primaryRailcard = input.passengers.railcards[0];
+  const fares = findFares(input.dataset, input.fromCrs, input.toCrs, input.date);
+  const inNetworkArea =
+    isLseRegion(getGbStation(input.fromCrs)) && isLseRegion(getGbStation(input.toCrs));
   const resolveName = datasetStationResolver(input.dataset);
   const evaluated = [];
 
@@ -366,11 +406,51 @@ const evaluateDatasetJourneys = heraFn("Journey.evaluateDatasetJourneys")(functi
       });
     }
 
+    const calls = journey.legs.flatMap((leg) => leg.calls);
+    const ticketOptions = yield* priceTicketOptions({
+      fares,
+      date: input.date,
+      departureMinutes: journey.departure,
+      passengers: input.passengers,
+      originCrs: input.fromCrs,
+      inNetworkArea,
+      feedData: input.dataset.railcardData,
+      allows: (code) =>
+        Effect.map(
+          evaluateRestriction({
+            restrictionCode: code,
+            date: input.date,
+            direction: "outward",
+            calls,
+            table: input.dataset.restrictionTable,
+            bankHolidays: DEFAULT_UK_BANK_HOLIDAYS,
+          }),
+          (result) => result.valid,
+        ),
+    });
+
     evaluated.push(
-      journeyBody(resolveName, journey, split, groupPricing ? { groupPricing } : undefined),
+      journeyBody(resolveName, journey, split, {
+        ...(groupPricing ? { groupPricing } : {}),
+        ticketOptions,
+      }),
     );
   }
   return evaluated;
+});
+
+/**
+ * The seed pack times some trains it holds no fares for, such as Cardiff to Paddington. The network
+ * model answers for those, so a passenger never sees a train they cannot buy. A live feed always wins.
+ */
+const sellsFares = heraFn("Journey.sellsFares")(function* (
+  source: JourneyDatasetSource,
+  fromCrs: string,
+  toCrs: string,
+  date: IsoDate,
+) {
+  if (source.kind !== "seed") return true;
+  return findFares(yield* source.faresDataset(fromCrs, date), fromCrs, toCrs, date).length > 0;
 });
 
 const priceFareList = heraFn("Journey.priceFareList")(function* (input: {
@@ -608,7 +688,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
             limit,
           });
 
-          if (journeys.length > 0) {
+          if (journeys.length > 0 && (yield* sellsFares(source, dsFrom.crs, dsTo.crs, date))) {
             const dataSource: DataSourceProvenance =
               source.kind !== "seed" ? "rdm-live-snapshot" : "exact-corridor-timetable";
             const fareOrigins = new Set<string>([dsFrom.crs]);
@@ -621,6 +701,8 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
             const evaluatedJourneys = yield* evaluateDatasetJourneys({
               dataset,
               journeys,
+              fromCrs: dsFrom.crs,
+              toCrs: dsTo.crs,
               date,
               passengers,
             });
@@ -645,6 +727,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
 
             // Optional return leg planning when `ticketType=return` or `returnDate` is requested.
             let returnJourneys: readonly ReturnType<typeof journeyBody>[] | undefined;
+            let returnDataSource: DataSourceProvenance = dataSource;
             if (ticketType === "return" || returnDate !== undefined) {
               const retDate = returnDate ?? date;
               const retAfter = returnTimeMinutes ?? Math.min(1380, (journeys[0]?.arrival ?? departAfterMinutes) + 60);
@@ -656,7 +739,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                 departAfter: retAfter,
                 limit,
               });
-              if (retRaw.length > 0) {
+              if (retRaw.length > 0 && (yield* sellsFares(source, dsTo.crs, dsFrom.crs, retDate))) {
                 const retOrigins = new Set<string>([dsTo.crs]);
                 for (const j of retRaw) {
                   for (const l of j.legs) {
@@ -667,10 +750,13 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                 returnJourneys = yield* evaluateDatasetJourneys({
                   dataset: retDataset,
                   journeys: retRaw,
+                  fromCrs: dsTo.crs,
+                  toCrs: dsFrom.crs,
                   date: retDate,
                   passengers,
                 });
               } else {
+                returnDataSource = "national-network-model";
                 const modelledReturn = yield* planNationalJourneys({
                   from: dsTo.crs,
                   to: dsFrom.crs,
@@ -683,7 +769,13 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                   railcards: railcardCodes,
                 });
                 returnJourneys = modelledReturn
-                  ? modelledReturn.journeys.map(nationalJourneyItemBody)
+                  ? yield* nationalJourneyBodies({
+                      items: modelledReturn.journeys,
+                      from: modelledReturn.from,
+                      to: modelledReturn.to,
+                      date: retDate,
+                      passengers,
+                    })
                   : [];
               }
             }
@@ -698,6 +790,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
               timetable: coverage(dataset),
               journeys: evaluatedJourneys,
               ...(returnJourneys !== undefined ? { returnJourneys } : {}),
+              ...(returnDataSource === dataSource ? {} : { returnDataSource }),
               fares: fareList,
             };
           }
@@ -735,8 +828,18 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
           ...(returnTimeMinutes !== undefined ? { returnTime: returnTimeMinutes } : {}),
         });
 
-        const evaluatedJourneys = planned ? planned.journeys.map(nationalJourneyItemBody) : [];
-        const returnJourneys = planned?.returnJourneys?.map(nationalJourneyItemBody);
+        const evaluatedJourneys = planned
+          ? yield* nationalJourneyBodies({ items: planned.journeys, from: gbFrom, to: gbTo, date, passengers })
+          : [];
+        const returnJourneys = planned?.returnJourneys
+          ? yield* nationalJourneyBodies({
+              items: planned.returnJourneys,
+              from: gbTo,
+              to: gbFrom,
+              date: returnDate ?? date,
+              passengers,
+            })
+          : undefined;
         const rawFares = planned?.fares ?? [];
         const fareList = yield* priceFareList({
           fares: rawFares,

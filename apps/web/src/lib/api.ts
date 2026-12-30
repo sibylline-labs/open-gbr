@@ -1,0 +1,43 @@
+/** Calls to the web Worker's own `/api/*` routes. */
+
+/** A refusal, carrying the service's own words from its problem+json body. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export interface ApiReply<T> {
+  readonly data: T;
+  /** False when the Worker answered from its small built-in data set because no gateway is bound. */
+  readonly live: boolean;
+}
+
+export async function callApi<T>(path: string, init: RequestInit = {}): Promise<ApiReply<T>> {
+  const response = await fetch(path, { ...init, headers: { accept: "application/json", ...init.headers } });
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok || body === null) {
+    const detail = body?.["detail"] ?? body?.["title"];
+    throw new ApiError(
+      response.status,
+      typeof body?.["code"] === "string" ? body["code"] : "unavailable",
+      typeof detail === "string" ? detail : `HTTP ${response.status}`,
+    );
+  }
+  return {
+    data: (body["data"] ?? body) as T,
+    live: response.headers.get("x-open-gbr-source") === "gateway-live",
+  };
+}
+
+export const postApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> =>
+  callApi<T>(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
