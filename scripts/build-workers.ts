@@ -1,11 +1,12 @@
 /**
- * Builds all 5 Open GBR Cloudflare Workers via the official `cf build` CLI
+ * Builds all 6 Open GBR Cloudflare Workers via the official `cf build` CLI
  * (`cloudflare.config.ts` + `@cloudflare/vite-plugin`, zero `wrangler` and zero `.wrangler*` writes)
  * and verifies that every Worker emitted a valid Cloudflare Build Output v1 bundle.
  *
  * Usage:
- *   bun scripts/build-workers.ts          # build and verify all 5 Workers
- *   bun scripts/build-workers.ts --check  # verify existing build outputs without rebuilding
+ *   bun scripts/build-workers.ts                # build and verify all 6 Workers
+ *   bun scripts/build-workers.ts apps/gateway   # build and verify only the Workers named
+ *   bun scripts/build-workers.ts --check        # verify existing build outputs without rebuilding
  */
 
 import { spawnSync } from "node:child_process";
@@ -28,7 +29,11 @@ export const WORKER_APPS = [
   "apps/journey",
   "apps/darwin-ingest",
   "apps/tis",
+  "apps/live-ingest",
 ] as const;
+
+/** Building one of these also builds its container image, which needs a running Docker daemon. */
+export const CONTAINER_APPS: readonly string[] = ["apps/live-ingest"];
 
 const ROOT = resolve(import.meta.dir, "..");
 const CF_BIN = join(ROOT, "node_modules", ".bin", "cf");
@@ -136,15 +141,23 @@ export function buildAllWorkers(
 }
 
 if (import.meta.main) {
-  const checkOnly = process.argv.includes("--check");
+  const args = process.argv.slice(2);
+  const checkOnly = args.includes("--check");
+  const named = args.filter((arg) => arg !== "--check");
+  const unknown = named.filter((app) => !(WORKER_APPS as readonly string[]).includes(app));
+  if (unknown.length > 0) {
+    console.error(`build-workers: unknown ${unknown.join(", ")} (expected: --check or ${WORKER_APPS.join(", ")})`);
+    process.exit(2);
+  }
+  const apps: readonly string[] = named.length > 0 ? named : WORKER_APPS;
   const t0 = performance.now();
   const built = checkOnly
-    ? WORKER_APPS.map((app) => readBuiltWorkerInfo(app))
-    : buildAllWorkers(WORKER_APPS);
+    ? apps.map((app) => readBuiltWorkerInfo(app))
+    : buildAllWorkers(apps);
   const elapsedMs = Math.round(performance.now() - t0);
   for (const item of built) {
     const assetsTag = item.assetsDir ? " + assets" : "";
     console.log(`  OK: ${item.workerName} (${item.mainModule}${assetsTag})`);
   }
-  console.log(`  OK: cf build verified ${built.length}/${WORKER_APPS.length} Workers (${elapsedMs}ms, zero wrangler)`);
+  console.log(`  OK: cf build verified ${built.length}/${apps.length} Workers (${elapsedMs}ms, zero wrangler)`);
 }
