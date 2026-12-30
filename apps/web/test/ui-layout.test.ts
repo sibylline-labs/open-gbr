@@ -17,6 +17,7 @@ import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness
 import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { SKIN_LABELS, SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { NAV_ROUTES } from "../src/lib/nav.ts";
+import { createWebFetchHandler } from "../src/server/gateway.ts";
 
 const VIEWPORTS = [
   { width: 375, height: 812 },
@@ -347,6 +348,48 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: the board's words, order, controls and refunds as assistive technology reads them come from the Worker, the fare maths and the page together.
+  test(
+    "the departure board and its calculator keep saying exactly what they said",
+    async () => {
+      // The seed timetable answers the same on any day, and through the same code a live board takes.
+      const seed = createWebFetchHandler(() => new Response(null, { status: 404 }));
+      const read = async (path: string, locale: "en-GB" | "cy-GB", choose: Partial<Record<"fare" | "ticket" | "scheme", string>> = {}) => {
+        const context = await browser!.newContext({ viewport: VIEWPORTS[2], reducedMotion: "reduce" });
+        await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+        const page = await watched(context);
+        await page.route("**/api/stations/**", async (route) => {
+          const reply = await seed.fetch(new Request(route.request().url()), {}, { waitUntil() {} });
+          await route.fulfill({ status: reply.status, contentType: "application/json", body: await reply.text() });
+        });
+        await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
+        const copy = DICTIONARIES[locale];
+        const board = page.getByRole("region", { name: copy["live.departures"] });
+        const settle = async (change: () => Promise<unknown>) => {
+          await Promise.all([page.waitForResponse("**/delay-repay?**"), change()]);
+          await board.getByRole("row").nth(1).waitFor();
+        };
+        if (choose.fare) await settle(() => page.getByLabel(copy["live.fare"]).fill(choose.fare!));
+        for (const name of [choose.ticket, choose.scheme]) {
+          if (name) await settle(() => page.getByRole("radio", { name, exact: true }).click());
+        }
+        const spoken = await main(page).locator("div:has(> section)").last().ariaSnapshot();
+        await leave(context);
+        return spoken;
+      };
+
+      expect(await read("/live?station=PAD", "en-GB")).toMatchSnapshot("Paddington, £50.00 single, from 15 min");
+      expect(
+        await read("/live?station=PAD&to=CDF", "en-GB", { fare: "149.51", scheme: EN["live.from30"] }),
+      ).toMatchSnapshot("Paddington to Cardiff, £149.51 single, from 30 min");
+      const cy = DICTIONARIES["cy-GB"];
+      expect(
+        await read("/live?station=PAD", "cy-GB", { fare: "33.33", ticket: cy["live.halfReturn"], scheme: cy["live.from30"] }),
+      ).toMatchSnapshot("Paddington in Welsh, £33.33 half return, from 30 min");
+    },
+    TIMEOUT_MS,
+  );
 
   // admits: integration: whether two controls overlap, and how far apart they stand, is decided by real CSS layout.
   test(

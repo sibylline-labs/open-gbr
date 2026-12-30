@@ -1,0 +1,182 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`web UI in Chrome the departure board and its calculator keep saying exactly what they said: Paddington, £50.00 single, from 15 min 1`] = `
+"- text: Departures from
+- combobox "Departures from": London Paddington (PAD)
+- button "Show stations"
+- text: Calling at (optional)
+- combobox "Calling at (optional)"
+- button "Show stations"
+- heading "Delay Repay calculator" [level=2]
+- paragraph: Enter what you paid. The board shows what each delay would pay back.
+- text: Fare one way, in pounds
+- textbox "Fare one way, in pounds": "50.00"
+- text: Ticket
+- radiogroup "Ticket":
+  - radio "Single" [checked]
+  - radio "Half a return"
+- text: Operator scheme
+- radiogroup "Operator scheme":
+  - radio "From 15 min" [checked]
+  - radio "From 30 min"
+- region "Departures":
+  - heading "London Paddington" [level=2]
+  - text: Sample trains, not live
+  - table "Departures":
+    - caption: Departures
+    - rowgroup:
+      - row "Sched Service Plat Status Delay Repay":
+        - columnheader "Sched"
+        - columnheader "Service"
+        - columnheader "Plat"
+        - columnheader "Status"
+        - columnheader "Delay Repay"
+    - rowgroup:
+      - row "08:18 Cardiff Central Great Western Railway 1 On time No claim":
+        - cell "08:18"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "1"
+        - cell "On time"
+        - cell "No claim"
+      - row "09:00 Bristol Temple Meads Great Western Railway 2 19 min late £12.50":
+        - cell "09:00"
+        - cell "Bristol Temple Meads Great Western Railway"
+        - cell "2"
+        - cell "19 min late"
+        - cell "£12.50"
+      - row "09:18 Cardiff Central Great Western Railway 3 37 min late £25.00":
+        - cell "09:18"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "3"
+        - cell "37 min late"
+        - cell "£25.00"
+      - row "10:00 Bristol Temple Meads Great Western Railway 4 Cancelled On arrival":
+        - cell "10:00"
+        - cell "Bristol Temple Meads Great Western Railway"
+        - cell "4"
+        - cell "Cancelled"
+        - cell "On arrival"
+      - row "10:16 Cardiff Central Great Western Railway 5 On time No claim":
+        - cell "10:16"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "5"
+        - cell "On time"
+        - cell "No claim""
+`;
+
+exports[`web UI in Chrome the departure board and its calculator keep saying exactly what they said: Paddington to Cardiff, £149.51 single, from 30 min 1`] = `
+"- text: Departures from
+- combobox "Departures from": London Paddington (PAD)
+- button "Show stations"
+- text: Calling at (optional)
+- combobox "Calling at (optional)": Cardiff Central (CDF)
+- button "Show stations"
+- button "Show every train"
+- heading "Delay Repay calculator" [level=2]
+- paragraph: Enter what you paid. The board shows what each delay would pay back.
+- text: Fare one way, in pounds
+- textbox "Fare one way, in pounds": "149.51"
+- text: Ticket
+- radiogroup "Ticket":
+  - radio "Single" [checked]
+  - radio "Half a return"
+- text: Operator scheme
+- radiogroup "Operator scheme":
+  - radio "From 15 min"
+  - radio "From 30 min" [checked]
+- region "Departures":
+  - heading "London Paddington to Cardiff Central" [level=2]
+  - text: Sample trains, not live
+  - table "Departures":
+    - caption: Departures
+    - rowgroup:
+      - row "Sched Service Plat Status Delay Repay":
+        - columnheader "Sched"
+        - columnheader "Service"
+        - columnheader "Plat"
+        - columnheader "Status"
+        - columnheader "Delay Repay"
+    - rowgroup:
+      - row "08:18 Cardiff Central Great Western Railway 1 On time No claim":
+        - cell "08:18"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "1"
+        - cell "On time"
+        - cell "No claim"
+      - row "09:18 Cardiff Central Great Western Railway 2 19 min late No claim":
+        - cell "09:18"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "2"
+        - cell "19 min late"
+        - cell "No claim"
+      - row "10:16 Cardiff Central Great Western Railway 3 37 min late £74.76":
+        - cell "10:16"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "3"
+        - cell "37 min late"
+        - cell "£74.76""
+`;
+
+exports[`web UI in Chrome the departure board and its calculator keep saying exactly what they said: Paddington in Welsh, £33.33 half return, from 30 min 1`] = `
+"- text: Ymadawiadau o
+- combobox "Ymadawiadau o": London Paddington (PAD)
+- button "Dangos gorsafoedd"
+- text: Yn galw yn (dewisol)
+- combobox "Yn galw yn (dewisol)"
+- button "Dangos gorsafoedd"
+- heading "Cyfrifiannell iawndal am oedi" [level=2]
+- paragraph: Rhowch yr hyn a daloch. Mae’r bwrdd yn dangos beth fyddai pob oedi’n ei dalu’n ôl.
+- text: Pris un ffordd, mewn punnoedd
+- textbox "Pris un ffordd, mewn punnoedd": "33.33"
+- text: Math o docyn
+- radiogroup "Math o docyn":
+  - radio "Sengl"
+  - radio "Hanner dwyffordd" [checked]
+- text: Cynllun gweithredwr
+- radiogroup "Cynllun gweithredwr":
+  - radio "O 15 mun"
+  - radio "O 30 mun" [checked]
+- region "Ymadawiadau":
+  - heading "Llundain Paddington" [level=2]
+  - text: Trenau sampl, nid byw
+  - table "Ymadawiadau":
+    - caption: Ymadawiadau
+    - rowgroup:
+      - row "Amser Gwasanaeth Plat Statws Talu am Oedi":
+        - columnheader "Amser"
+        - columnheader "Gwasanaeth"
+        - columnheader "Plat"
+        - columnheader "Statws"
+        - columnheader "Talu am Oedi"
+    - rowgroup:
+      - row "08:18 Cardiff Central Great Western Railway 1 Ar amser Dim hawliad":
+        - cell "08:18"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "1"
+        - cell "Ar amser"
+        - cell "Dim hawliad"
+      - row "09:00 Bristol Temple Meads Great Western Railway 2 19 mun yn hwyr Dim hawliad":
+        - cell "09:00"
+        - cell "Bristol Temple Meads Great Western Railway"
+        - cell "2"
+        - cell "19 mun yn hwyr"
+        - cell "Dim hawliad"
+      - row "09:18 Cardiff Central Great Western Railway 3 37 mun yn hwyr £16.67":
+        - cell "09:18"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "3"
+        - cell "37 mun yn hwyr"
+        - cell "£16.67"
+      - row "10:00 Bristol Temple Meads Great Western Railway 4 Wedi’i ganslo Wrth gyrraedd":
+        - cell "10:00"
+        - cell "Bristol Temple Meads Great Western Railway"
+        - cell "4"
+        - cell "Wedi’i ganslo"
+        - cell "Wrth gyrraedd"
+      - row "10:16 Cardiff Central Great Western Railway 5 Ar amser Dim hawliad":
+        - cell "10:16"
+        - cell "Cardiff Central Great Western Railway"
+        - cell "5"
+        - cell "Ar amser"
+        - cell "Dim hawliad""
+`;
