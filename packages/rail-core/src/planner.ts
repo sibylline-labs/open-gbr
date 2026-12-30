@@ -322,7 +322,6 @@ function earliestArrival(
         continue;
       }
     }
-
     const { crs, canAlight } = hop.to;
     const candidateRailArrival: RailArrival = {
       kind: "rail",
