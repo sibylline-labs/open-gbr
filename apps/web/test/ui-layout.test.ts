@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
@@ -86,6 +87,23 @@ function listen(page: Page): string[] {
   return noise;
 }
 
+/** The largest radius any skin gives. */
+const CORNERS = { maxRadius: 8 } as const;
+const journeys = new WeakMap<BrowserContext, Watched[]>();
+
+/** A page whose every state is checked, after each tap and key press. `leave` reads the verdict. */
+async function watched(context: BrowserContext): Promise<Page> {
+  const page = await context.newPage();
+  journeys.set(context, [...(journeys.get(context) ?? []), await watch(page, CORNERS)]);
+  return page;
+}
+
+/** Ends a journey. Every state it passed through has to stand clean, whatever the test was about. */
+async function leave(context: BrowserContext): Promise<void> {
+  for (const journey of journeys.get(context) ?? []) expect(await journey.found()).toEqual([]);
+  await context.close();
+}
+
 /** On a phone a closed station field is a button, named by its label and what it holds. */
 const phoneField = (page: Page, label: string) => main(page).getByRole("button", { name: new RegExp(`^${RegExp.escape(label)}`) });
 
@@ -109,7 +127,7 @@ async function openPage(
   await context.addInitScript((saved) => {
     localStorage.setItem("open-gbr:locale:v1", saved);
   }, locale);
-  const page = await context.newPage();
+  const page = await watched(context);
   const response = await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
   expect(response?.status()).toBe(path === "/no-such-page" ? 404 : 200);
   await page.evaluate(() => document.fonts.ready);
@@ -139,98 +157,7 @@ async function defects(page: Page): Promise<string[]> {
   // From the top, so the sticky masthead is not covering part of a control when axe measures it.
   await page.evaluate(() => window.scrollTo(0, 0));
 
-  // This callback is serialised into the page, so its helpers have to live inside it.
-  /* oxlint-disable unicorn/consistent-function-scoping */
-  const layout = await page.evaluate(() => {
-    const found: string[] = [];
-    const name = (el: Element) =>
-      `<${el.tagName.toLowerCase()}> "${(el.textContent ?? "").trim().slice(0, 40)}"`;
-    const width = document.documentElement.clientWidth;
-
-    if (document.documentElement.scrollWidth > width) {
-      found.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${width}`);
-    }
-
-    const scrolls = (el: Element) => {
-      for (let p = el.parentElement; p; p = p.parentElement) {
-        if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true;
-      }
-      return false;
-    };
-
-    for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
-      const box = el.getBoundingClientRect();
-      if (box.width === 0 || box.height === 0) continue;
-      const style = getComputedStyle(el);
-
-      if ((box.right > width + 1 || box.left < -1) && !scrolls(el)) {
-        found.push(`outside the viewport: ${name(el)}`);
-      }
-
-      const corner = style.borderTopLeftRadius;
-      const radius = corner.endsWith("%")
-        ? (Number.parseFloat(corner) / 100) * Math.min(box.width, box.height)
-        : Number.parseFloat(corner);
-      if (radius > 8 && (box.width > 8 || box.height > 8)) {
-        found.push(`pill corner (${corner}): ${name(el)}`);
-      }
-
-      if (el.matches("button, select, input") && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== "ellipsis") {
-        found.push(`label wider than its control: ${name(el)}`);
-      }
-    }
-
-    for (const table of document.querySelectorAll("table")) {
-      if (table.offsetWidth > table.parentElement!.clientWidth + 1) found.push(`table wider than its box: ${name(table)}`);
-    }
-
-    for (const strip of document.querySelectorAll("dl")) {
-      const values = [...strip.querySelectorAll("[data-metric]")].map((el) => ({
-        cellTop: el.parentElement!.getBoundingClientRect().top,
-        box: el.getBoundingClientRect(),
-      }));
-      for (const { cellTop, box } of values) {
-        const neighbour = values.find((other) => Math.abs(other.cellTop - cellTop) < 1)!;
-        if (Math.abs(box.bottom - neighbour.box.bottom) > 0.5) {
-          found.push(`metric values off baseline: ${box.bottom}, ${neighbour.box.bottom}`);
-        }
-      }
-    }
-
-    for (const control of document.querySelectorAll('[role="tablist"], [role="radiogroup"]')) {
-      // Tabs share the width on a phone, and from `sm` each takes the width of its label.
-      if (getComputedStyle(control).display !== "grid") continue;
-      const cells = [...control.querySelectorAll('[role="tab"], [role="radio"]')].map((cell) => cell.getBoundingClientRect());
-      if (cells.some((cell) => Math.abs(cell.width - cells[0]!.width) > 1.5)) {
-        found.push(`unequal segments: ${name(control)}`);
-      }
-    }
-
-    for (const cell of document.querySelectorAll('[role="tab"], [role="radio"]')) {
-      const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode();
-      for (const word of text?.textContent?.matchAll(/[^\s-]+/g) ?? []) {
-        const range = document.createRange();
-        range.setStart(text!, word.index);
-        range.setEnd(text!, word.index + word[0].length);
-        if (new Set([...range.getClientRects()].map((line) => line.top)).size > 1) {
-          found.push(`word broken across lines: ${name(cell)}`);
-        }
-      }
-    }
-
-    const boxes = [...document.querySelectorAll("header > div > *, header > div > nav > a")]
-      .filter((el) => !el.matches("nav"))
-      .map((el) => el.getBoundingClientRect())
-      .filter((box) => box.width > 0)
-      .toSorted((a, b) => a.left - b.left);
-    boxes.forEach((box, i) => {
-      const next = boxes[i + 1];
-      if (next && next.left < box.right - 0.5) found.push("header controls overlap");
-    });
-    return found;
-  });
-  /* oxlint-enable unicorn/consistent-function-scoping */
-
+  const layout = await checkPage(page, CORNERS);
   await page.evaluate(axe.source);
   const violations = await page.evaluate(async () => {
     const results = await (window as unknown as { axe: typeof axe }).axe.run(document, {
@@ -244,16 +171,22 @@ async function defects(page: Page): Promise<string[]> {
   return [...layout, ...violations];
 }
 
-/** Audits the page in every skin, keyed so one assertion reports them all. */
+async function wear(page: Page, skin: SkinName): Promise<void> {
+  await page.evaluate((id) => {
+    document.documentElement.dataset.skin = id;
+  }, skin);
+  await settled(page);
+}
+
+/** Audits the page in every skin and leaves it in the one it came in, keyed so one assertion reports them all. */
 async function defectsBySkin(page: Page): Promise<Record<SkinName, string[]>> {
   const found: Record<SkinName, string[]> = { sibylline: [], gbr: [], govuk: [] };
+  const worn = await page.evaluate(() => document.documentElement.dataset.skin as SkinName);
   for (const skin of SKIN_NAMES) {
-    await page.evaluate((id) => {
-      document.documentElement.dataset.skin = id;
-    }, skin);
-    await settled(page);
+    await wear(page, skin);
     found[skin] = await defects(page);
   }
+  await wear(page, worn);
   return found;
 }
 
@@ -307,7 +240,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
               await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
               expect((await banner.boundingBox())?.y).toBe(0);
               found[viewport.width] = await defectsBySkin(page);
-              await context.close();
+              await leave(context);
             }),
           );
           expect(found).toEqual({ 375: CLEAN, 768: CLEAN, 1280: CLEAN });
@@ -323,7 +256,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       `${path} keeps its banner whole when a phone keyboard opens`,
       async () => {
         const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce", storageState: wallet });
-        const page = await context.newPage();
+        const page = await watched(context);
         const noise = listen(page);
         await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
         await page.evaluate(() => document.fonts.ready);
@@ -339,7 +272,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         }
         expect(await defects(page)).toEqual([]);
         expect(noise).toEqual([]);
-        await context.close();
+        await leave(context);
       },
       TIMEOUT_MS,
     );
@@ -354,7 +287,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       `the station picker on ${path} opens in one tap, clears the keyboard and moves nothing`,
       async () => {
         const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce" });
-        const page = await context.newPage();
+        const page = await watched(context);
         const noise = listen(page);
         await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
         await page.evaluate(() => document.fonts.ready);
@@ -409,7 +342,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
           expect(await boxes()).toEqual(before);
         }
         expect(noise).toEqual([]);
-        await context.close();
+        await leave(context);
       },
       TIMEOUT_MS,
     );
@@ -420,7 +353,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "on a phone Swap touches neither station field and adds no row between them",
     async () => {
       const context = await browser!.newContext(PHONE);
-      const page = await context.newPage();
+      const page = await watched(context);
       await page.goto(topology.url, { waitUntil: "networkidle" });
       await page.evaluate(() => document.fonts.ready);
       const gaps = async () => {
@@ -438,7 +371,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const refused = await gaps();
       expect(refused.above).toBeGreaterThan(0);
       expect(refused.below).toBeCloseTo(closed.below, 0);
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -448,7 +381,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "a passenger searches, buys, downloads and claims without a page load or a console error",
     async () => {
       const context = await browser!.newContext({ ...PHONE, acceptDownloads: true });
-      const page = await context.newPage();
+      const page = await watched(context);
       const noise = listen(page);
       let documents = 0;
       page.on("request", (request) => {
@@ -505,7 +438,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await ticket.getByText(/^Already paid/).waitFor();
 
       expect({ documents, noise }).toEqual({ documents: 1, noise: [] });
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -515,7 +448,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "the wallet opens in full with no signal",
     async () => {
       const context = await browser!.newContext();
-      const page = await context.newPage();
+      const page = await watched(context);
       await buyTicket(page, `${SEARCH}&type=single`);
       const stored = () =>
         page.evaluate(async () => {
@@ -529,7 +462,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await barcode.waitFor();
       expect(await barcode.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
       await page.getByRole("status").filter({ hasText: EN["nav.offlineBadge"] }).first().waitFor();
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -539,7 +472,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "one passkey approval issues both halves of a return",
     async () => {
       const context = await browser!.newContext();
-      const page = await context.newPage();
+      const page = await watched(context);
       const cdp = await context.newCDPSession(page);
       await cdp.send("WebAuthn.enable");
       await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -564,7 +497,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         "Penzance to London Paddington",
         "London Paddington to Penzance",
       ]);
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -584,7 +517,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         expect({ mutation, broken: errors > 0 }).toEqual({ mutation, broken: mutation !== "pragma.mutClean" });
         expect(advisories).toBeGreaterThan(0);
       }
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -612,7 +545,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await page.getByRole("heading", { level: 1, name: EN["sim.heading"] }).waitFor();
       await menu.waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.activeElement?.id === "main-content");
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -645,7 +578,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const second = page.getByRole("tab", { name: EN["sim.tabDst"] });
       expect(await second.getAttribute("aria-selected")).toBe("true");
       expect(await second.evaluate((el) => el === document.activeElement)).toBe(true);
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
@@ -684,7 +617,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
 
       await page.goto(`${topology.url}/?skin=fluid`);
       expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe("gbr");
-      await context.close();
+      await leave(context);
     },
     TIMEOUT_MS,
   );
