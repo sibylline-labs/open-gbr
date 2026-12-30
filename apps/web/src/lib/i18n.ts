@@ -315,8 +315,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "a11y.skinToggle": "Dewis gwedd",
   "demo.label": "Hysbysiad arddangosydd",
   "demo.lead": "ARDDANGOSYDD \u2014",
-  "demo.message":
-    "Tocynnau PRAWF RSPS3001 go iawn yw\u2019r rhain (ddim yn ddilys wrth rwystrau gorsafoedd)\u2026 am y tro.",
+  "demo.message": "Tocynnau PRAWF RSPS3001 go iawn yw\u2019r rhain (ddim yn ddilys wrth rwystrau gorsafoedd)\u2026 am y tro.",
   "demo.why": "Pam?",
   "nav.brand": "Open GBR",
   "nav.live": "Trenau Byw",
