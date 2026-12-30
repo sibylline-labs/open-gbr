@@ -6,14 +6,14 @@ const product = (topic: string) =>
 const NROD_STOMP = JSON.stringify({ username: "me@example.org", password: "hunter2-hunter2" });
 
 describe("engine credentials", () => {
-  // admits: unit: simulated trains shown as live would be the worst failure this service has.
+  // admits: boundary-io: simulated trains shown as live would be the worst failure this service has.
   test("runs the replay only when no credential is set at all", () => {
     expect(readEngineConfig({}).mode).toBe("simulated");
     expect(readEngineConfig({ RDM_KAFKA_DARWIN: "", NROD_STOMP: "" }).mode).toBe("simulated");
     expect(readEngineConfig({ NROD_STOMP }).mode).toBe("live");
   });
 
-  // admits: unit: a typo in a secret must stop the engine, and must not print the secret.
+  // admits: boundary-io: a typo in a secret must stop the engine, and must not print the secret.
   test.each([
     ["not JSON", "hunter2-hunter2"],
     ["a missing field", JSON.stringify({ username: "user", password: "hunter2-hunter2" })],
@@ -30,7 +30,7 @@ describe("engine credentials", () => {
     expect(`${String(refusal)}${JSON.stringify(refusal)}`).not.toContain("hunter2");
   });
 
-  // admits: unit: reading one feed from both sources would apply every step twice.
+  // admits: algorithmic: reading one feed from both sources would apply every step twice.
   test("takes a feed from Network Rail only when the marketplace does not supply it", () => {
     const config = readEngineConfig({ RDM_KAFKA_DARWIN: product("darwin"), RDM_KAFKA_TD: product("td"), NROD_STOMP });
     if (config.mode !== "live") throw new Error("expected live");

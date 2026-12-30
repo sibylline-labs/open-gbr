@@ -11,7 +11,7 @@ const message = (id: string, body: string): string =>
   `MESSAGE\nsubscription:${id}\nmessage-id:1\ndestination:/topic/x\ncontent-length:${Buffer.byteLength(body)}\n\n${body}\0\n`;
 
 describe("reconnecting", () => {
-  // admits: unit: a broker outage must not end the feed or hammer the broker, and no lint rule sees timing.
+  // admits: algorithmic: a broker outage must not end the feed or hammer the broker, and no lint rule sees timing.
   test("backs off while a feed is down, and starts again from one second once it has been up", async () => {
     lines.length = 0;
     const waits: number[] = [];
