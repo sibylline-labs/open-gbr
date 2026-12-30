@@ -100,10 +100,9 @@ async function rpc(
     status: response.status,
     headers: response.headers,
     text,
-    body:
-      text.length > 0 && (response.headers.get("content-type") ?? "").includes("json")
-        ? (JSON.parse(text) as any)
-        : null,
+    body: text.length > 0 && (response.headers.get("content-type") ?? "").includes("json")
+      ? (JSON.parse(text) as any)
+      : null,
   };
 }
 
