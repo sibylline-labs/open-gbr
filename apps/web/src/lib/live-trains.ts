@@ -53,13 +53,15 @@ export function trainsNamed(trains: readonly LiveTrain[], ref: string): readonly
 
 export type LiveCall = LiveTrainDetail["calls"][number];
 
-/** Stops a passenger on board can still get off at. */
-export const stopsAhead = ({ calls }: LiveTrainDetail): readonly LiveCall[] =>
-  calls.filter(({ isPublic, crs, arrival }) => isPublic && crs !== null && arrival !== null && !arrival.isActual);
+/** Stops a passenger on board can still get off at. A report from a later place puts a stop behind the train, even if none came from the stop itself. */
+export function stopsAhead({ calls }: Pick<LiveTrainDetail, "calls">): readonly LiveCall[] {
+  const behind = calls.findLastIndex(({ arrival, departure, pass }) => [arrival, departure, pass].some((time) => time?.isActual));
+  return calls.slice(behind + 1).filter(({ isPublic, crs, arrival, cancelled }) => isPublic && crs !== null && arrival !== null && !cancelled);
+}
 
-/** Minutes late at a stop: what is forecast there, else how late the train is now. `null` when nobody has said. */
+/** Minutes late at a stop ahead: what is forecast there, else how late the train is now. `null` when nobody has said. */
 export function minutesLateAt(train: LiveTrainDetail, stop: LiveCall): number | null {
-  if (stop.cancelled || train.status === "cancelled" || train.isDelayUnknown) return null;
+  if (train.status === "cancelled" || train.isDelayUnknown) return null;
   return stop.arrival?.minutesLate ?? train.minutesLate;
 }
 

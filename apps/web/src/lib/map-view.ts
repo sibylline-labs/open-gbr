@@ -384,10 +384,15 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     report(time);
   };
 
+  const grab = (): void => {
+    if (!isFollowed) return;
+    isFollowed = false;
+    onGrab();
+  };
   map.on("render", paint);
-  map.on("dragstart", () => {
-    if (isFollowed) onGrab();
-  });
+  map.on("dragstart", grab);
+  // Ahead of the map's own handler, so that the camera is free by the time it moves.
+  container.addEventListener("keydown", ({ key }) => key.startsWith("Arrow") && grab(), { capture: true, signal });
   const trainAt = ({ x, y }: { readonly x: number; readonly y: number }): LiveTrain | null => {
     let [found, least]: [LiveTrain | null, number] = [null, REACH];
     for (const { train, place } of trains.values()) {
@@ -430,8 +435,9 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       isArriving = followed && (id !== chosen || !isFollowed);
       chosen = id;
       isFollowed = followed;
-      if (followed) map.scrollZoom.enable({ around: "center" });
-      else map.scrollZoom.enable();
+      // The map ignores new settings for a gesture that is already on.
+      map.scrollZoom.disable();
+      map.scrollZoom.enable(followed ? { around: "center" } : undefined);
     },
     restyle: () => {
       theme = readTheme(container);
