@@ -517,6 +517,16 @@ describe("journey worker", () => {
     const midday = await ticketOptions("from=PAD&to=CDF&time=10:00");
     expect(midday.get("SSS-00000")).toMatchObject({ validForDeparture: true, partyTotalPence: 6020 });
 
+    // The seed pack sells no fares from Cardiff, so the trains back are modelled, say so, and can be bought.
+    const back = await get("/v1/journeys/search?from=PAD&to=CDF&date=2027-01-12&returnDate=2027-01-14&limit=1");
+    expect(await back.json()).toMatchObject({
+      dataSource: "exact-corridor-timetable",
+      returnDataSource: "national-network-model",
+      returnJourneys: [{ splitTicket: { splitPence: expect.any(Number) } }],
+    });
+    const fromCardiff = await ticketOptions("from=CDF&to=PAD&time=08:00");
+    expect([...fromCardiff.values()].some(({ validForDeparture }) => validForDeparture)).toBe(true);
+
     const modelled = await ticketOptions("from=PNZ&to=INV&time=08:00");
     expect(modelled.get("ADV-00000")).toMatchObject({ band: "advance", validForDeparture: true });
     expect(modelled.get("SVR-00000")).toMatchObject({ kind: "return", validForDeparture: false });

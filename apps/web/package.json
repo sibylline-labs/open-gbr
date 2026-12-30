@@ -18,7 +18,9 @@
     "@open-gbr/rail-twins": "workspace:*",
     "@open-gbr/threat-sim": "workspace:*",
     "@sibylline-labs/hera": "0.4.1",
+    "@sibylline-labs/mandate": "0.4.0",
     "@sibylline-labs/pragma": "2.0.0-alpha5",
+    "@tanstack/react-query": "5.108.9",
     "@tanstack/react-router": "1.170.41",
     "@tanstack/react-start": "1.168.60",
     "@ui-sdk/core": "0.1.0-beta.26",
@@ -38,7 +40,6 @@
     "@types/react-dom": "19.2.0",
     "@vitejs/plugin-react": "6.0.1",
     "axe-core": "4.14.1",
-    "happy-dom": "21.0.4",
     "playwright-core": "1.66.1",
     "tailwindcss": "4.1.18",
     "vite": "8.3.5"

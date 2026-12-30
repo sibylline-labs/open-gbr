@@ -6,14 +6,14 @@ In December 2026, DfT Operator Limited published tender **`DFTO 069/25`** (UK Fi
 
 To be fair: part of that ceiling pays for 10 years of card acquiring, 24/7 passenger contact centres, and formal rail accreditation — [`NOTICE.md`](NOTICE.md) breaks it down honestly. Everything else is software, so we are building it here in public under the MIT license.
 
-![Open GBR Passenger App — Cardiff to Paddington split-ticketing and £804m tender comparison](docs/assets/app-preview.png)
+![Open GBR results page: a London Paddington to Cardiff Central train with split tickets, a fare table and the journey total](docs/assets/app-preview.png)
 
 ---
 
 ## What Works Today (Plain English)
 
 * **Cheaper split-tickets with £0 booking fee** — automatically checks official fares and permitted routes (NRCoT Condition 19) and splits journeys like Cardiff ↔ Paddington (£149.50 single / £299.00 return through fare) into cheaper valid legs (for example £129.10 via Swindon, saving £20.40 each way), plus Railcard discounts with the 5p-floor and £12.00 morning minimum rule.
-* **Live UK trains & automatic Delay Repay** — reads National Rail Darwin live departures (with an offline London Paddington fixture out of the box) and calculates exact integer-pence 15 / 30 / 60 / 120-minute compensation across operator schemes.
+* **Live UK trains & automatic Delay Repay** — reads National Rail Darwin live departures (with marked sample boards for every station out of the box) and calculates exact integer-pence 15 / 30 / 60 / 120-minute compensation across operator schemes.
 * **Real FOIA-spec Aztec, PDF & Apple Wallet eTickets** — encodes and decodes the public `RSPS3001` Type 06 Aztec barcode format across SVG, zero-dependency PDF 1.4, and Apple Wallet `.pkpass`. Every generated ticket is clearly watermarked **`TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL`** and rejects live operator IDs.
 * **AI agent checkout capped by passkey Mandate** — exposes 5 UK rail tools at `/mcp` so an AI assistant can search splits, check delays, and buy a ticket strictly inside a user's passkey-signed route and penny spend cap. Over-budget or wrong-route requests fail closed before touching the ticketing core.
 * **Adversarial self-testing (not vibe-coded slop)** — runs 1,000 simulated crash/retry/duplicate-message schedules and 7 deliberate red-team attacks against both the hardened code and broken bug mutants to prove every defence actually catches failures.
@@ -23,6 +23,8 @@ To be fair: part of that ceiling pays for 10 years of card acquiring, 24/7 passe
 ## How It's Put Together
 
 ![Open GBR Architecture](docs/assets/architecture.svg)
+
+The passenger app has eight pages: [search](https://opengbr.sibylline.group/), `/results`, `/checkout`, `/tickets` and [`/live`](https://opengbr.sibylline.group/live) for travellers, and [`/proofs`](https://opengbr.sibylline.group/proofs), [`/architecture`](https://opengbr.sibylline.group/architecture) and [`/docs`](https://opengbr.sibylline.group/docs) for engineers. It finds trains between any two of Great Britain's 2,632 stations, issues a watermarked test eTicket with a PDF and an Apple Wallet pass, and claims Delay Repay on it.
 
 Open GBR runs as five small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
 
@@ -64,7 +66,7 @@ Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22
 
 ```bash
 bun install --frozen-lockfile
-bun run --cwd apps/web dev    # open the passenger app, split finder & proof labs
+bun run --cwd apps/web dev    # open the passenger app & proof labs (sample corridors, no ticketing)
 bun run build:workers         # build all 5 Workers via cf build (zero wrangler)
 bun run test:e2e              # boot all 5 Workers + SQLite DO + Queue in real workerd
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught

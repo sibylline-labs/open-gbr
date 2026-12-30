@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { CouponType, Pence, Rsps3001TravelClass } from "@open-gbr/rail-core";
+import { downloadBytes } from "../lib/download.ts";
 import {
   buildSyncSpecimenPreview,
   generateSpecimenPdf,
@@ -35,21 +36,6 @@ export interface AztecInspectorProps {
   readonly onInputChange: (next: WebSpecimenTicketInput) => void;
   readonly onTamperChange: (next: WebTamperMode) => void;
   readonly onCacheTicket: (utn: string, barcode: string, watermark: string) => void;
-}
-
-function triggerBrowserDownload(bytes: Uint8Array, mimeType: string, filename: string): void {
-  if (typeof window === "undefined" || typeof document === "undefined") return;
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const blob = new Blob([copy], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 const COUPON_TYPES: readonly CouponType[] = ["outward", "return", "single", "season"];
@@ -88,7 +74,7 @@ export function AztecInspector({
     setDownloading("pdf");
     try {
       const artifact = await generateSpecimenPdf(ticketInput);
-      triggerBrowserDownload(
+      downloadBytes(
         artifact.bytes,
         "application/pdf",
         `open-gbr-specimen-${artifact.utn}.pdf`,
@@ -102,7 +88,7 @@ export function AztecInspector({
     setDownloading("pkpass");
     try {
       const artifact = await generateSpecimenPkpass(ticketInput);
-      triggerBrowserDownload(
+      downloadBytes(
         artifact.bytes,
         "application/vnd.apple.pkpass",
         `open-gbr-specimen-${artifact.utn}.pkpass`,

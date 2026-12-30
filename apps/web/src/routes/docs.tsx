@@ -1,10 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { OpenGbrApp } from "../components/OpenGbrApp.tsx";
+import { Docs } from "../components/Docs.tsx";
 
 export const Route = createFileRoute("/docs")({
-  component: DocsPage,
+  head: () => ({ meta: [{ title: "Developer guide | Open GBR" }] }),
+  component: Docs,
 });
-
-function DocsPage() {
-  return <OpenGbrApp view="docs" />;
-}

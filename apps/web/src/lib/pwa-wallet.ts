@@ -3,19 +3,47 @@
  * Safe during SSR (guards all browser globals) with zero Node dependencies.
  */
 
-export interface CachedOfflineTicket {
+import type { CouponType, Pence, RailcardCode } from "@open-gbr/rail-core";
+import type { SeatPreferences } from "./booking.ts";
+import type { SignerKind } from "./mandate-signer.ts";
+
+/** The journey a ticket was bought for. It stays on the device. */
+export interface StoredTrip {
+  readonly from: string;
+  readonly to: string;
+  readonly date: string;
+  readonly departure: string;
+  readonly arrival: string;
+  readonly farePence: Pence;
+  readonly ticketCode: string;
+  readonly ticketName: string;
+  readonly travelClass: "standard" | "first";
+  readonly couponType: CouponType;
+  readonly adults: number;
+  readonly children: number;
+  readonly railcard?: RailcardCode;
+  readonly passengerName: string;
+  readonly seats: SeatPreferences;
+  /** How the purchase was approved. A claim on the ticket is approved the same way. */
+  readonly signer: SignerKind;
+}
+
+export interface WalletTicket {
   readonly utn: string;
   readonly corridorLabel: string;
   readonly fareDisplay: string;
   readonly watermark: string;
+  /** The signed 233-character barcode. */
   readonly payloadHex: string;
   readonly savedAtIso: string;
+  /** Absent on a specimen saved from the barcode inspector, which no ticketing system issued. */
+  readonly trip?: StoredTrip;
 }
 
 const STORAGE_KEY = "open-gbr:offline-tickets:v1";
 const CACHE_NAME = "open-gbr-tickets-v1";
 
-export function readOfflineTickets(): readonly CachedOfflineTicket[] {
+export function readOfflineTickets(): readonly WalletTicket[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -23,7 +51,7 @@ export function readOfflineTickets(): readonly CachedOfflineTicket[] {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
-      (item): item is CachedOfflineTicket =>
+      (item): item is WalletTicket =>
         typeof item === "object" &&
         item !== null &&
         typeof (item as Record<string, unknown>).utn === "string" &&
@@ -35,8 +63,8 @@ export function readOfflineTickets(): readonly CachedOfflineTicket[] {
 }
 
 export async function saveOfflineTicket(
-  ticket: CachedOfflineTicket,
-): Promise<readonly CachedOfflineTicket[]> {
+  ticket: WalletTicket,
+): Promise<readonly WalletTicket[]> {
   if (typeof window === "undefined") return [];
   const existing = readOfflineTickets().filter((t) => t.utn !== ticket.utn);
   const next = [ticket, ...existing].slice(0, 12);
@@ -77,10 +105,36 @@ export async function clearOfflineTickets(): Promise<void> {
   }
 }
 
+const WALLET_CACHE = "open-gbr-wallet-v1";
+
+/** Stores the wallet page and every file it has loaded, for `sw.js` to serve when there is no signal. */
+export async function keepWalletPageOffline(): Promise<void> {
+  if (typeof caches === "undefined") return;
+  const files = performance
+    .getEntriesByType("resource")
+    .map(({ name }) => new URL(name))
+    .filter(({ origin, pathname }) => origin === window.location.origin && pathname.startsWith("/assets/"))
+    .map(({ href }) => href);
+  try {
+    // Files from an earlier release would only take up room.
+    await caches.delete(WALLET_CACHE);
+    const cache = await caches.open(WALLET_CACHE);
+    await cache.addAll(new Set(files));
+    // Last, so the page is never offered without the files it needs.
+    await cache.add("/tickets");
+  } catch {
+    // Already offline, or out of room: the plain offline page still lists the tickets.
+  }
+}
+
+function register(): void {
+  void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
+}
+
 export function registerPwaServiceWorker(): void {
   if (typeof window === "undefined" || typeof navigator === "undefined") return;
   if (!("serviceWorker" in navigator)) return;
-  window.addEventListener("load", () => {
-    void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
-  });
+  // Hydration can finish after the page has loaded, and then `load` never fires again.
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
 }

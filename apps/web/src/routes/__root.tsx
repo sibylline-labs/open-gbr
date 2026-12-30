@@ -1,6 +1,8 @@
-import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { OpenGbrApp } from "../components/OpenGbrApp.tsx";
+import { AppShell } from "../components/AppShell.tsx";
+import { AppStateProvider } from "../components/AppState.tsx";
+import { NotFound } from "../components/NotFound.tsx";
 import { SKIN_BOOT_SCRIPT } from "@/lib/sibylline-skin";
 import appCss from "../styles/app.css?url";
 
@@ -10,11 +12,11 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { name: "theme-color", content: "#0d2e2b" },
-      { title: "Open GBR — Taxpayer Rail Retail Reference (DFTO 069/25)" },
+      { title: "Open GBR: UK train tickets with no booking fee" },
       {
         name: "description",
         content:
-          "MIT-licensed UK national rail retail reference: £0-fee Condition 19 split-ticketing, live Darwin departures, RSPS3001 Aztec inspector, browser DST Seed Lab, and live Pragma 2.0 architecture graph.",
+          "Search trains between any two Great Britain stations, split tickets for less with no booking fee, and get a test eTicket. An open-source demonstrator.",
       },
     ],
     links: [
@@ -24,8 +26,19 @@ export const Route = createRootRoute({
     ],
   }),
   shellComponent: RootDocument,
-  notFoundComponent: () => <OpenGbrApp view="missing" />,
+  component: Root,
+  notFoundComponent: NotFound,
 });
+
+function Root() {
+  return (
+    <AppStateProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </AppStateProvider>
+  );
+}
 
 function RootDocument({ children }: { readonly children: ReactNode }) {
   return (

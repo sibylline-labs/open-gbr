@@ -1,7 +1,7 @@
 "use client";
 
 import { Menu } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { cn } from "@/lib/sibylline-cn";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
@@ -9,11 +9,24 @@ import { Sheet } from "@/components/ui/sheet";
 export interface NavItem {
   readonly href: string;
   readonly label: string;
+  /** Drawn quieter, for links most visitors do not need. */
+  readonly quiet?: boolean;
+}
+
+/** What the header asks of a link. */
+export interface NavLinkProps {
+  readonly href: string;
+  readonly className: string;
+  readonly children: string;
+  readonly "aria-current": "page" | undefined;
+  readonly onClick?: () => void;
 }
 
 export interface NavHeaderProps {
   readonly brand: ReactNode;
   readonly items: readonly NavItem[];
+  /** Draws each link, for a router's own link component. A plain `<a>` without it. */
+  readonly renderLink?: (props: NavLinkProps) => ReactNode;
   /** The `href` of the page it is on. */
   readonly current?: string;
   /** Stays in the bar at every width. */
@@ -32,6 +45,7 @@ const LINK = "flex items-center text-ink-2 no-underline hover:text-ink aria-[cur
 export function NavHeader({
   brand,
   items,
+  renderLink = (props) => <a {...props} />,
   current,
   actions,
   preferences,
@@ -48,15 +62,19 @@ export function NavHeader({
         <div className="mx-auto flex min-h-16 max-w-site items-center gap-4 px-4 sm:px-6">
           <div className="mr-auto min-w-0 lg:mr-4">{brand}</div>
           <nav aria-label={navLabel} className="mr-auto hidden self-stretch lg:flex">
-            {items.map(({ href, label }) => (
-              <a
-                key={href}
-                href={href}
-                aria-current={mark(href)}
-                className={cn(LINK, "border-y-3 border-transparent px-3 type-ui aria-[current=page]:border-b-accent")}
-              >
-                {label}
-              </a>
+            {items.map(({ href, label, quiet }) => (
+              <Fragment key={href}>
+                {renderLink({
+                  href,
+                  "aria-current": mark(href),
+                  className: cn(
+                    LINK,
+                    "border-y-3 border-transparent px-3 type-ui aria-[current=page]:border-b-accent",
+                    quiet && "font-normal text-ink-3",
+                  ),
+                  children: label,
+                })}
+              </Fragment>
             ))}
           </nav>
           {preferences !== undefined && <div className="hidden shrink-0 lg:block">{preferences}</div>}
@@ -70,16 +88,19 @@ export function NavHeader({
       <Sheet open={open} onOpenChange={(next) => setOpen(next)} title={menuLabel} closeLabel={closeLabel} footer={preferences}>
         <nav aria-label={navLabel}>
           <ul className="grid list-none divide-y divide-hairline border-y border-hairline p-0">
-            {items.map(({ href, label }) => (
+            {items.map(({ href, label, quiet }) => (
               <li key={href}>
-                <a
-                  href={href}
-                  aria-current={mark(href)}
-                  onClick={() => setOpen(false)}
-                  className={cn(LINK, "min-h-13 border-l-3 border-transparent px-3 type-body aria-[current=page]:border-l-accent")}
-                >
-                  {label}
-                </a>
+                {renderLink({
+                  href,
+                  "aria-current": mark(href),
+                  onClick: () => setOpen(false),
+                  className: cn(
+                    LINK,
+                    "min-h-13 border-l-3 border-transparent px-3 type-body aria-[current=page]:border-l-accent",
+                    quiet && "text-ink-3",
+                  ),
+                  children: label,
+                })}
               </li>
             ))}
           </ul>

@@ -13,8 +13,16 @@ export const STACK_LINKS: readonly ProjectLink[] = [
   { href: "https://docs.sibylline.group/mandate/", label: "Mandate Passkey Checkout" },
 ];
 
+export const NOTICE_LINK: ProjectLink = {
+  href: `${REPO}/blob/main/NOTICE.md`,
+  label: "NOTICE.md \u2014 Six Real Walls",
+};
+
+export const API_LINK: ProjectLink = { href: `${REPO}/blob/main/docs/API.md`, label: "docs/API.md" };
+
 export const REPO_LINKS: readonly ProjectLink[] = [
   { href: REPO, label: "GitHub Repository (MIT)" },
-  { href: `${REPO}/blob/main/NOTICE.md`, label: "NOTICE.md \u2014 Six Real Walls" },
+  NOTICE_LINK,
+  API_LINK,
   { href: `${REPO}/blob/main/CONTRIBUTING.md`, label: "CONTRIBUTING.md" },
 ];

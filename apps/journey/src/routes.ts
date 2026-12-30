@@ -439,6 +439,20 @@ const evaluateDatasetJourneys = heraFn("Journey.evaluateDatasetJourneys")(functi
   return evaluated;
 });
 
+/**
+ * The seed pack times some trains it holds no fares for, such as Cardiff to Paddington. The network
+ * model answers for those, so a passenger never sees a train they cannot buy. A live feed always wins.
+ */
+const sellsFares = heraFn("Journey.sellsFares")(function* (
+  source: JourneyDatasetSource,
+  fromCrs: string,
+  toCrs: string,
+  date: IsoDate,
+) {
+  if (source.kind !== "seed") return true;
+  return findFares(yield* source.faresDataset(fromCrs, date), fromCrs, toCrs, date).length > 0;
+});
+
 const priceFareList = heraFn("Journey.priceFareList")(function* (input: {
   readonly fares: readonly FareQuote[];
   readonly fromCrs: string;
@@ -674,7 +688,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
             limit,
           });
 
-          if (journeys.length > 0) {
+          if (journeys.length > 0 && (yield* sellsFares(source, dsFrom.crs, dsTo.crs, date))) {
             const dataSource: DataSourceProvenance =
               source.kind !== "seed" ? "rdm-live-snapshot" : "exact-corridor-timetable";
             const fareOrigins = new Set<string>([dsFrom.crs]);
@@ -713,6 +727,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
 
             // Optional return leg planning when `ticketType=return` or `returnDate` is requested.
             let returnJourneys: readonly ReturnType<typeof journeyBody>[] | undefined;
+            let returnDataSource: DataSourceProvenance = dataSource;
             if (ticketType === "return" || returnDate !== undefined) {
               const retDate = returnDate ?? date;
               const retAfter = returnTimeMinutes ?? Math.min(1380, (journeys[0]?.arrival ?? departAfterMinutes) + 60);
@@ -724,7 +739,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                 departAfter: retAfter,
                 limit,
               });
-              if (retRaw.length > 0) {
+              if (retRaw.length > 0 && (yield* sellsFares(source, dsTo.crs, dsFrom.crs, retDate))) {
                 const retOrigins = new Set<string>([dsTo.crs]);
                 for (const j of retRaw) {
                   for (const l of j.legs) {
@@ -741,6 +756,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                   passengers,
                 });
               } else {
+                returnDataSource = "national-network-model";
                 const modelledReturn = yield* planNationalJourneys({
                   from: dsTo.crs,
                   to: dsFrom.crs,
@@ -774,6 +790,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
               timetable: coverage(dataset),
               journeys: evaluatedJourneys,
               ...(returnJourneys !== undefined ? { returnJourneys } : {}),
+              ...(returnDataSource === dataSource ? {} : { returnDataSource }),
               fares: fareList,
             };
           }

@@ -94,14 +94,16 @@ cd apps/web && bunx shadcn@4.24.1 add @sibylline/dialog   # add a component, or 
 bun run build:cf && bun test test/ui-layout.test.ts       # layout, keyboard & WCAG 2.2 AA in Chrome
 ```
 
-* `src/components/ui/`, `src/lib/sibylline-*.ts` and `styles/sibylline-tokens.css` are installed files. Fix a defect in the registry rather than here. The one local change is the list of skins in `sibylline-skin-names.ts`; keep it when you update.
+* `src/components/ui/`, `src/lib/sibylline-*.ts` and `styles/sibylline-tokens.css` are installed files. Fix a defect in the registry rather than here. Three local changes have to be kept when you update: the list of skins in `sibylline-skin-names.ts`, `renderLink` and `quiet` in `nav-header.tsx`, and keywords that rank as names do in `sibylline-match.ts`.
 * Use token utilities (`bg-panel`, `text-ink-2`, `rounded-sm`), never a raw colour, so all three skins work: `?skin=sibylline`, `?skin=gbr` and `?skin=govuk`.
 * Controls are rectangles. The `no-pill-controls` ast-grep rule fails CI on `rounded-full` and similar.
+* Each page is a file in `src/routes/` over a component in `src/components/`. Link between them with TanStack Router's `<Link>`, so the wallet, language and skin survive the move. A search lives in the address (`src/lib/journey-search.ts`), and a price never does.
+* The browser suite runs all 8 pages in both languages, at three widths and in every skin, against all five built Workers. Run `bun run build:workers` first when you change another Worker.
 * The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 
-Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packages/rail-core/src/seed/`) and `apps/darwin-ingest` serves an offline London Paddington (`PAD`) departure fixture covering every Delay Repay band. To test against live National Rail trains across Great Britain:
+Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packages/rail-core/src/seed/`) and `apps/darwin-ingest` serves sample departure boards for every station, with a fixed London Paddington (`PAD`) board covering every Delay Repay band. To test against live National Rail trains across Great Britain:
 
 1. Register a free [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) developer account at **[Rail Data Marketplace](https://raildata.org.uk/)**.
 2. Subscribe to **Live Departure Board (`LDBWS` JSON)** (schema: [`ldbws.json`](https://realtime.nationalrail.co.uk/LDBWS/static/ldbws.json)) and copy your consumer key (`x-apikey`).

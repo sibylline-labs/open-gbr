@@ -13,12 +13,13 @@ For the human-first overview, see [`README.md`](../README.md).
 | Method & Path | Upstream Binding | Purpose |
 |---|---|---|
 | `GET /healthz` | Self (`gateway`, `journey`, `darwin-ingest`, `tis`) | Service & binding health status |
-| `GET /v1/stations?q=<text>[&limit=1-20]` | `open-gbr-journey` (`JourneyEntrypoint`) | Station search by CRS code, name, or alias |
+| `GET /v1/stations?q=<text>[&limit=1-50]` | `open-gbr-journey` (`JourneyEntrypoint`) | Station search by CRS code, name, or alias |
 | `GET /v1/fares?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&railcard=YNG\|TSU\|2TR\|NEW\|SRN\|FAM&departAt=HH:MM]` | `open-gbr-journey` | RSPS5045 fares + Railcard discount & £12.00 morning minimum evaluation |
-| `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&departAfter=HH:MM&limit=1-20&railcard=...]` | `open-gbr-journey` | Timetable planner, 2-char restrictions, Routeing Guide, and £0-fee Condition 19 split-ticketing |
-| `GET /v1/stations/:crs/departures[?to=<CRS>&rows=1-20]` | `open-gbr-darwin-ingest` (`DarwinEntrypoint`) | Live National Rail Darwin `LDBWS` board (or offline `PAD` fixture when `RDM_DARWIN_API_KEY` is unset) |
+| `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&time=HH:MM&limit=1-20&railcard=...&adults=1-9&children=0-9&ticketType=single\|return\|open_return&returnDate=...&returnTime=HH:MM]` | `open-gbr-journey` | Plans trains between any two GB stations. Each train carries its £0-fee Condition 19 split and `ticketOptions`: every fare, priced for the whole party, with `validForDeparture` saying whether its restriction code allows that train. `dataSource` (and `returnDataSource`, when the trains back differ) says whether times are published or modelled |
+| `GET /v1/stations/:crs/departures[?to=<CRS>&rows=1-20]` | `open-gbr-darwin-ingest` (`DarwinEntrypoint`) | Live National Rail Darwin `LDBWS` board (or a sample board marked `source: "fixture"` when `RDM_DARWIN_API_KEY` is unset) |
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
+| `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS` | Streamable HTTP MCP server (`2025-03-26`) for AI agents |
 
 ---
@@ -87,7 +88,7 @@ Implemented as pure zero-Node ES2023 + WebCrypto modules in `packages/rail-core/
 
 ## Plug In Live National Rail Data in 2 Minutes (`RDM_DARWIN_API_KEY`)
 
-Without any API key, `open-gbr-darwin-ingest` serves an offline fixture board for London Paddington (`PAD`) covering on-time, 15/30/60/120-minute Delay Repay bands, unestimated delays, and cancellations (and returns `404` for other stations). To switch to **live GB departures** across every station:
+Without any API key, `open-gbr-darwin-ingest` serves a fixed London Paddington (`PAD`) board covering on-time, 15/30/60/120-minute Delay Repay bands, unestimated delays, and cancellations. Every other station gets a board of trains from the network model with invented delays. Both are marked `source: "fixture"`, and the app labels them as samples. To switch to **live GB departures** across every station:
 
 1. Create a free [OGL v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) developer account at **[Rail Data Marketplace (`raildata.org.uk`)](https://raildata.org.uk/)**.
 2. Subscribe to **Live Departure Board (`LDBWS` JSON)** (National Rail Darwin Open Data, schema: [`ldbws.json`](https://realtime.nationalrail.co.uk/LDBWS/static/ldbws.json)) and copy your consumer API key (`x-apikey`).
