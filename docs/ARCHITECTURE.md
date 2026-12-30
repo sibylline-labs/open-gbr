@@ -16,6 +16,7 @@ open-gbr/
 │   ├── journey/                # DomainWorker — RSPS5045/5046/5047 fares, Routeing Guide & split-ticketing
 │   ├── tis/                    # FinancialWorker — TisLedger DO, Minted<Pence>, RARS2/RCS/ToD/RSP & LENNON
 │   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
+│   ├── live-ingest/            # IngestWorker — one container holding the live GB picture in memory, streamed once a second
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
 └── packages/
     ├── rail-core/              # Pure zero-I/O UK rail domain, split-ticket solver, RSPS3001/RSPS3030 codecs
@@ -33,10 +34,11 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, bindings to `journey`, `darwin-ingest`, and `tis` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, bindings to `journey`, `darwin-ingest`, `tis`, and `live-ingest` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: Darwin `LDBWS` cron poller (`RDM_DARWIN_API_KEY`), `rail-events` queue producer/consumer, and board RPC door |
+| `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
 
 Verify the full estate statically at any time:
@@ -49,7 +51,7 @@ bunx pragma lint . --strict
 
 ## Live Pragma 2.0 Inspection (`bunx pragma inspect`)
 
-Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-darwin-ingest`, `open-gbr-web`) in `<= 10` lines:
+Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-darwin-ingest`, `open-gbr-live-ingest`, `open-gbr-web`) in `<= 10` lines:
 
 ```text
 $ bunx pragma inspect open-gbr-tis
@@ -79,8 +81,9 @@ flowchart LR
     srn_door_open_gbr_darwin_ingest_board[/"open-gbr-darwin-ingest/board (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
     srn_door_open_gbr_darwin_ingest_poll[/"open-gbr-darwin-ingest/poll (cron)"/]:::door
-    srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (public · open)"/]:::door
-    srn_door_open_gbr_journey_search[/"open-gbr-journey/search (public · open)"/]:::door
+    srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (binding · open)"/]:::door
+    srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
+    srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
     srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
@@ -90,6 +93,7 @@ flowchart LR
     srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
     srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
     srn_svc_open_gbr_journey["open-gbr-journey"]:::svc
+    srn_svc_open_gbr_live_ingest["open-gbr-live-ingest"]:::svc
     srn_svc_open_gbr_tis["open-gbr-tis"]:::svc
     srn_svc_open_gbr_web["open-gbr-web"]:::svc
     srn_svc_rail_core["rail-core"]:::svc
@@ -101,6 +105,8 @@ flowchart LR
     srn_res_cloudflare_cron_darwin_poll[("cloudflare/cron/darwin-poll")]:::res
     srn_res_cloudflare_queue_rail_events[("cloudflare/queue/rail-events")]:::res
     srn_res_national_rail_service_darwin[("national-rail/service/darwin")]:::res
+    srn_res_network_rail_service_stomp[("network-rail/service/stomp")]:::res
+    srn_res_rail_data_marketplace_service_kafka[("rail-data-marketplace/service/kafka")]:::res
     srn_res_rdg_service_rars2[("rdg/service/rars2")]:::res
     srn_res_rdg_service_rcs[("rdg/service/rcs")]:::res
     srn_res_rdg_service_tod[("rdg/service/tod")]:::res
@@ -114,7 +120,10 @@ flowchart LR
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
+  srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_gateway -->|"binding: mandate#verified -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_door_open_gbr_tis_issue
+  srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_stomp
+  srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_rail_data_marketplace_service_kafka
   srn_svc_open_gbr_tis -->|"https: settlement#reserved -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_rars2
   srn_svc_open_gbr_tis -->|"https: mandate#verified, ticket#quoted -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_res_rdg_service_rcs
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
@@ -122,6 +131,27 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
   srn_svc_open_gbr_web -->|"binding: query#raw -> query#raw"| srn_door_open_gbr_gateway_api
 ```
+
+---
+
+## Live Train Engine (`apps/live-ingest`)
+
+```mermaid
+flowchart LR
+  feeds["Rail Data Marketplace (Kafka)<br/>Network Rail (STOMP)"] --> engine
+  replay["GB replay, when no credential is set"] --> engine
+  subgraph live["open-gbr-live-ingest"]
+    cache["Workers Cache, 3 s"] --> worker["Worker"] --> object["LiveEngine<br/>Durable Object"] --> engine["Engine container<br/>basic, 1 GiB"]
+  end
+  gateway["open-gbr-gateway<br/>/v1/live/*"] --> cache
+```
+
+* **Memory only.** Britain's feeds carry about 150 million messages a month. The engine folds each into one picture with [`@open-gbr/live-rail`](../packages/live-rail/README.md) and keeps nothing else. A restart starts again from what arrives next.
+* **One engine.** The marketplace gives one consumer group per product, and Darwin numbers its messages across both partitions, so exactly one process may read them. A Durable Object with a fixed name owns the container. A cron run each minute restarts it if it has stopped.
+* **One frame a second.** Changes are gathered for a second, cut down to each view, written out once per view and sent to everyone watching it.
+* **Bounded.** 2,000 viewers in all, 10 from one address, and 256 MB of unread frames. Beyond any of these a new stream is refused with `429` and `X-Live-Fallback: poll`, and the client reads the cached snapshot every 3 seconds.
+* **Replaced on deploy.** Cloudflare leaves a running container on its old image. The container carries the Worker version that started it, and the next version replaces it.
+* **Kill switch.** `LIVE_INGEST_ENABLED` must be exactly `true`. Anything else stops the container within a minute, which ends every feed, and refuses reads with `live_ingest_disabled`.
 
 ---
 

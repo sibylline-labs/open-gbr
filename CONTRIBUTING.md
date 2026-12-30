@@ -70,14 +70,14 @@ $ bunx pragma graph . --format mermaid
 
 ## 2. Development Setup & 2-Minute Rail Data Marketplace Guide
 
-Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), and [`ast-grep`](https://ast-grep.github.io) (enforced in CI).
+Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), [`ast-grep`](https://ast-grep.github.io) (enforced in CI), and a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon for the live train engine's image. Without Docker, run `bun scripts/ci.ts --skip live-container`; CI runs that gate for you.
 
 ```bash
 bun install --frozen-lockfile
-bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (5 Workers), unit tests, 5-Worker workerd E2E & 7/7 threat-sim
-bun run build:workers         # build & verify all 5 Cloudflare Workers via cf build
-bun run test:e2e              # boot all 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, and check every page's link-preview tags
-CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 5 Workers in topological order, bind test keys & smoke-verify
+bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (6 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
+bun run build:workers         # build & verify all 6 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
+bun run test:e2e              # boot 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, and check every page's link-preview tags
+CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 6 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
 bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds

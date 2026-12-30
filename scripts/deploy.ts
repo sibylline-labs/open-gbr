@@ -1,5 +1,5 @@
 /**
- * Deploys the 5-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
+ * Deploys the 6-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
  * (`cloudflare.config.ts`, zero `wrangler`), ensures US-jurisdiction queues exist, uploads
  * ephemeral test-only Worker signing secrets via stdin (never committed or logged), and runs
  * live HTTPS smoke verification against the deployed domain.
@@ -20,6 +20,7 @@ import { Resolver } from "node:dns/promises";
 import { existsSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { join, resolve } from "node:path";
+import { FEED_SECRETS } from "../apps/live-ingest/src/contract.ts";
 import { buildAllWorkers } from "./build-workers.ts";
 
 export interface DeployTarget {
@@ -54,8 +55,8 @@ export const REQUIRED_QUEUES: readonly QueueSpec[] = [
 
 /**
  * Topological deploy order so Service Binding targets exist before callers upload:
- *   1. Leaf Workers (`tis`, `journey`, `darwin-ingest`)
- *   2. Edge Gateway (`gateway`, binds `tis`, `journey`, `darwin-ingest`)
+ *   1. Leaf Workers (`tis`, `journey`, `darwin-ingest`, `live-ingest` with its container)
+ *   2. Edge Gateway (`gateway`, binds `tis`, `journey`, `darwin-ingest`, `live-ingest`)
  *   3. Passenger Web BFF (`web`, binds `gateway`, owns custom domain)
  */
 export const DEPLOY_ORDER: readonly DeployTarget[] = [
@@ -73,6 +74,11 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     appDir: "apps/darwin-ingest",
     workerName: "open-gbr-darwin-ingest",
     secrets: [{ name: "RDM_DARWIN_API_KEY", optional: true }],
+  },
+  {
+    appDir: "apps/live-ingest",
+    workerName: "open-gbr-live-ingest",
+    secrets: FEED_SECRETS.map((name) => ({ name, optional: true })),
   },
   {
     appDir: "apps/gateway",
@@ -295,12 +301,12 @@ function ensureWorkerSecrets(
 }
 
 function deployWorkers(accountId: string, options: DeployOptions): void {
-  console.log("==> Building all 5 Workers via cf build (preflight)");
+  console.log(`==> Building all ${DEPLOY_ORDER.length} Workers via cf build (preflight)`);
   const appDirs = DEPLOY_ORDER.map((t) => t.appDir);
   buildAllWorkers(appDirs, ROOT);
   console.log(`  OK: built ${appDirs.length}/${appDirs.length} Workers (zero wrangler)`);
 
-  console.log("==> Deploying 5 Workers in topological order via GA cf deploy");
+  console.log(`==> Deploying ${DEPLOY_ORDER.length} Workers in topological order via GA cf deploy`);
   for (const target of DEPLOY_ORDER) {
     const appDir = resolve(ROOT, target.appDir);
     const args = options.dryRun
@@ -648,8 +654,9 @@ export async function runLiveSmoke(domain: string): Promise<void> {
 function printUsage(): void {
   console.log(`Usage: CLOUDFLARE_ACCOUNT_ID=<32-hex-id> bun scripts/deploy.ts [options]
 
-Deploys all 5 Open GBR Cloudflare Workers in topological order using the GA cf CLI
-(zero wrangler, zero committed account IDs or secrets).
+Deploys all ${DEPLOY_ORDER.length} Open GBR Cloudflare Workers in topological order using the GA cf CLI
+(zero wrangler, zero committed account IDs or secrets). Needs a running Docker daemon for the live
+engine's image.
 
 Options:
   --dry-run          Build and validate every cf deploy step without mutating Cloudflare

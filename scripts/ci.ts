@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { CONTAINER_APPS, WORKER_APPS } from "./build-workers.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -91,6 +92,14 @@ export async function runAstGrepGate(root: string, env: Env): Promise<GateOutput
   return { exitCode: test.exitCode || (orphan ? 1 : scan.exitCode), text: test.text + scan.text };
 }
 
+/** Boots the live engine's image behind the gateway in workerd. The only gate that needs a Docker daemon. */
+async function runLiveContainerGate(ctx: Context): Promise<GateOutput> {
+  const built = await run(ctx, [process.execPath, "scripts/build-workers.ts", "apps/gateway", ...CONTAINER_APPS]);
+  if (built.exitCode !== 0) return built;
+  const tested = await run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/live.e2e.test.ts"]);
+  return { exitCode: tested.exitCode, text: built.text + tested.text };
+}
+
 const GATES = {
   "public-scrub": async (ctx) => checkRetiredAndScrub(ctx.root),
   typecheck: (ctx) => run(ctx, [bin("tsc", ctx.root), "--noEmit"]),
@@ -98,17 +107,19 @@ const GATES = {
   "ast-grep": (ctx) => runAstGrepGate(ctx.root, ctx.env),
   "pragma-snapshot": (ctx) => run(ctx, [process.execPath, "scripts/sync-pragma-snapshot.ts", "--check"]),
   "pragma-lint": (ctx) => run(ctx, [bin("pragma", ctx.root), "lint", ".", "--strict"]),
-  "cf-build": (ctx) => run(ctx, [process.execPath, "scripts/build-workers.ts"]),
+  "cf-build": (ctx) =>
+    run(ctx, [process.execPath, "scripts/build-workers.ts", ...WORKER_APPS.filter((app) => !CONTAINER_APPS.includes(app))]),
   test: (ctx) => run(ctx, [process.execPath, "test", "apps", "packages"]),
   "e2e-topology": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/topology.e2e.test.ts"]),
   "e2e-web-meta": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/web-meta.e2e.test.ts"]),
   "threat-sim": (ctx) => run(ctx, [process.execPath, "scripts/threat-sim.ts"]),
+  "live-container": runLiveContainerGate,
 } satisfies Record<string, (ctx: Context) => Promise<GateOutput>>;
 
 export type CiGateName = keyof typeof GATES;
 export const ALL_CI_GATES = Object.keys(GATES) as readonly CiGateName[];
 /** Heavy or build-dependent gates run one at a time in order after the parallel light gates. */
-const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "threat-sim"];
+const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "threat-sim", "live-container"];
 
 export type ParsedCiArgs =
   | { readonly ok: true; readonly mode: "all" | "only" | "skip"; readonly gates: readonly CiGateName[] }

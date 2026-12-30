@@ -5,6 +5,7 @@ import type { TisBinding } from "../../tis/src/contract.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { isJourneyPath, makeJourneyRoutes, type JourneyBinding } from "./journey.ts";
+import { isLivePath, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
 
 export {
@@ -45,6 +46,7 @@ export {
   makeJourneyRoutes,
   type JourneyBinding,
 } from "./journey.ts";
+export { isLivePath, liveClient, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
 export { makeMcpHandler, MCP_PROTOCOL_VERSION, MCP_TOOLS, type McpToolDefinition } from "./mcp.ts";
 
 export interface GatewayEnv {
@@ -53,6 +55,8 @@ export interface GatewayEnv {
   readonly DARWIN: DarwinBoardBinding;
   readonly JOURNEY: JourneyBinding;
   readonly TIS: TisBinding;
+  /** Live routes answer 503 without it; every other route is unaffected. */
+  readonly LIVE_INGEST?: LiveIngestBinding;
 }
 
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
@@ -60,8 +64,16 @@ export type RawJourneyQuery = unknown;
 
 export const apiDoor = defineDoor({
   door: "srn:door:open-gbr-gateway/api",
-  accepts: ["srn:obj:journey/query#raw", "srn:obj:tis/mandate#presented", "srn:obj:darwin/board-query#raw"],
-  open: { because: "public national rail timetable search, live departures, MCP server, and mandate submission entrypoint" },
+  accepts: [
+    "srn:obj:journey/query#raw",
+    "srn:obj:tis/mandate#presented",
+    "srn:obj:darwin/board-query#raw",
+    "srn:obj:live/scope-query#raw",
+  ],
+  open: {
+    because:
+      "public national rail timetable search, live departures, live train positions, MCP server, and mandate submission entrypoint",
+  },
 });
 
 /** Builds the gateway fetch handler with optional server-side Mandate RP/origin/clock configuration. */
@@ -78,6 +90,7 @@ export function createGatewayFetch(
         darwinBound: Boolean(env.DARWIN),
         journeyBound: Boolean(env.JOURNEY),
         tisBound: Boolean(env.TIS),
+        liveIngestBound: Boolean(env.LIVE_INGEST),
       });
     }
     if (isJourneyPath(url.pathname)) {
@@ -85,6 +98,9 @@ export function createGatewayFetch(
     }
     if (url.pathname.startsWith("/v1/stations/")) {
       return makeDepartureRoutes(() => env.DARWIN)(request);
+    }
+    if (isLivePath(url.pathname)) {
+      return makeLiveRoutes(() => env.LIVE_INGEST)(request);
     }
     if (isTicketPath(url.pathname)) {
       return makeBookingRoutes(() => env, options)(request);

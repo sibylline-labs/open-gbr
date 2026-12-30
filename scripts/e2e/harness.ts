@@ -22,7 +22,7 @@ import {
   type Request as MiniflareRequest,
   type WorkerOptions,
 } from "miniflare";
-import { buildWorkerApp, readBuiltWorkerInfo, type BuiltWorkerInfo } from "../build-workers.ts";
+import { buildWorkerApp, CONTAINER_APPS, readBuiltWorkerInfo, type BuiltWorkerInfo } from "../build-workers.ts";
 import {
   RUNTIME_TAIL_WORKER,
   runtimeFailures,
@@ -177,6 +177,42 @@ function makeMiniflareOutbound(
   };
 }
 
+/** The sidecar Miniflare puts in front of a container. Miniflare starts it but does not download it. */
+const CONTAINER_PROXY_IMAGE =
+  "cloudflare/proxy-everything:3cb1195@sha256:0ef6716c52430096900b150d84a3302057d6cd2319dae7987128c85d0733e3c8";
+
+function docker(...args: readonly string[]): string {
+  const ran = spawnSync("docker", args, { encoding: "utf8" });
+  if (ran.status !== 0) throw new Error(`docker ${args[0]} failed: ${(ran.stderr ?? String(ran.error)).trim()}`);
+  return ran.stdout.trim();
+}
+
+/** Points Miniflare at the Docker daemon the `docker` command uses. */
+function localContainerEngine() {
+  if (spawnSync("docker", ["image", "inspect", CONTAINER_PROXY_IMAGE]).status !== 0) {
+    docker("pull", "--quiet", CONTAINER_PROXY_IMAGE);
+  }
+  const socketPath =
+    process.env.DOCKER_HOST ?? docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}");
+  return { localDocker: { socketPath, containerEgressInterceptorImage: CONTAINER_PROXY_IMAGE } };
+}
+
+/** Build Output names each Durable Object's container; Miniflare wants the images themselves. */
+function resolveContainers(built: BuiltWorkerInfo, workerExports: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(workerExports).map(([name, value]) => {
+      const { container, ...rest } = value as { readonly container?: string };
+      if (container === undefined) return [name, value];
+      const path = join(built.outputDir, "..", "..", "containers", container, "container.config.json");
+      const { images } = JSON.parse(readFileSync(path, "utf8")) as {
+        readonly images: Record<string, { readonly localReference: string }>;
+      };
+      const local = Object.entries(images).map(([key, { localReference }]) => ({ name: key, image: localReference }));
+      return [name, { ...rest, container: { images: local } }];
+    }),
+  );
+}
+
 function buildWorkerOptionsFromBuildOutput(
   built: BuiltWorkerInfo,
   input: TopologyWorkerInput,
@@ -224,6 +260,9 @@ function buildWorkerOptionsFromBuildOutput(
   };
   if (triggers !== undefined) {
     config.triggers = triggers;
+  }
+  if (rawConfig.exports !== undefined) {
+    config.exports = resolveContainers(built, rawConfig.exports as Record<string, unknown>);
   }
   if (built.assetsDir !== undefined) {
     const existingAssets = (rawConfig.assets as Record<string, unknown> | undefined) ?? {};
@@ -469,6 +508,9 @@ export async function startTopology(options: StartTopologyOptions): Promise<Topo
     cf: false,
     enableDevRegistry: false,
     unsafeInspectDurableObjects: true,
+    ...(builtWorkers.some(({ input }) => CONTAINER_APPS.includes(input.appDir))
+      ? { containerEngine: localContainerEngine() }
+      : {}),
     workers: [
       ...workerOptions,
       runtimeTailWorker((events) => {
