@@ -59,7 +59,7 @@ async function serviceAccountKey(): Promise<string> {
 }
 
 describe("POST /v1/tickets/google-wallet", () => {
-  // admits: security: a save link must exist only with both secrets, and an operator's malformed key must refuse without repeating itself.
+  // admits: boundary-io: a save link must exist only with both secrets, and an operator's malformed key must refuse without repeating itself.
   test("signs only when both secrets are set and sound", async () => {
     const ISSUER = "3388000000012345678";
     const key = await serviceAccountKey();
@@ -83,7 +83,7 @@ describe("POST /v1/tickets/google-wallet", () => {
     }
   });
 
-  // admits: security: the route signs under the operator's issuer for anyone who asks, so an altered barcode, a link in a name or a missing verifier must stop it.
+  // admits: boundary-io: the route signs under the operator's issuer for anyone who asks, so an altered barcode, a link in a name or a missing verifier must stop it.
   test("refuses an altered ticket, a link in a name, and a gateway without the ticketing system", async () => {
     expect((await ask({ ...TICKET, barcode233: tamperBase26PayloadChar(barcode) })).status).toBe(400);
     expect((await ask({ ...TICKET, ticketName: "https://phish.example" })).status).toBe(400);
