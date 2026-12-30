@@ -16,7 +16,9 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { Resolver } from "node:dns/promises";
 import { existsSync } from "node:fs";
+import { request as httpsRequest } from "node:https";
 import { join, resolve } from "node:path";
 import { buildAllWorkers } from "./build-workers.ts";
 
@@ -316,39 +318,158 @@ function deployWorkers(accountId: string, options: DeployOptions): void {
   }
 }
 
-async function fetchWithRetry(
-  url: string,
-  init?: RequestInit,
-  maxAttempts = 18,
-  delayMs = 5_000,
-): Promise<Response> {
+async function waitForPublicDnsA(domain: string, maxAttempts = 18, delayMs = 5_000): Promise<string> {
+  const resolver = new Resolver();
+  resolver.setServers(["1.1.1.1", "8.8.8.8"]);
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const res = await fetch(url, init);
-      if (res.status !== 522 && res.status !== 525 && res.status !== 526 && res.status !== 530) {
-        return res;
-      }
-      lastError = new Error(`Transient edge status ${res.status} from ${url}`);
+      const addresses = await resolver.resolve4(domain);
+      const first = addresses[0];
+      if (first) return first;
     } catch (err) {
       lastError = err;
     }
     if (attempt < maxAttempts) {
-      console.log(`  Waiting for edge TLS/routing on ${url} (attempt ${attempt}/${maxAttempts})...`);
+      console.log(`  Waiting for public DNS A record for ${domain} (attempt ${attempt}/${maxAttempts})...`);
       await Bun.sleep(delayMs);
     }
   }
   throw new Error(
-    `Failed to reach ${url} after ${maxAttempts} attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    `Public DNS A record for ${domain} not found after ${maxAttempts} attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
+}
+
+async function httpsRequestViaIp(
+  urlStr: string,
+  ip: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const parsed = new URL(urlStr);
+  const method = init?.method ?? "GET";
+  const reqHeaders: Record<string, string> = {};
+  if (init?.headers) {
+    new Headers(init.headers).forEach((value, key) => {
+      reqHeaders[key] = value;
+    });
+  }
+  const bodyBuf = typeof init?.body === "string" ? Buffer.from(init.body, "utf8") : undefined;
+  if (bodyBuf !== undefined && !reqHeaders["content-length"]) {
+    reqHeaders["content-length"] = String(bodyBuf.byteLength);
+  }
+
+  return new Promise<Response>((resolvePromise, rejectPromise) => {
+    const req = httpsRequest(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port ? Number(parsed.port) : 443,
+        path: `${parsed.pathname}${parsed.search}`,
+        method,
+        servername: parsed.hostname,
+        lookup: (_host, opts, cb) => {
+          const all = typeof opts === "object" && opts !== null && "all" in opts && Boolean(opts.all);
+          if (all) {
+            (cb as (err: null, list: readonly { address: string; family: number }[]) => void)(null, [
+              { address: ip, family: 4 },
+            ]);
+          } else {
+            (cb as (err: null, address: string, family: number) => void)(null, ip, 4);
+          }
+        },
+        headers: reqHeaders,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+        res.on("end", () => {
+          const outHeaders = new Headers();
+          for (const [key, val] of Object.entries(res.headers)) {
+            if (val === undefined) continue;
+            if (Array.isArray(val)) {
+              for (const item of val) outHeaders.append(key, item);
+            } else {
+              outHeaders.set(key, val);
+            }
+          }
+          const status = res.statusCode ?? 500;
+          const payload =
+            status === 204 || status === 205 || status === 304 || method === "HEAD"
+              ? null
+              : Buffer.concat(chunks);
+          resolvePromise(
+            new Response(payload, {
+              status,
+              statusText: res.statusMessage ?? "",
+              headers: outHeaders,
+            }),
+          );
+        });
+        res.on("error", rejectPromise);
+      },
+    );
+    req.on("error", rejectPromise);
+    if (bodyBuf !== undefined) req.write(bodyBuf);
+    req.end();
+  });
+}
+
+async function createSmokeFetch(domain: string): Promise<(path: string, init?: RequestInit) => Promise<Response>> {
+  const baseUrl = `https://${domain}`;
+  // Query authoritative public DNS (1.1.1.1 / 8.8.8.8) first so a brand-new custom domain
+  // never poisons the local OS resolver's negative NXDOMAIN cache before propagation completes.
+  const resolvedIp = await waitForPublicDnsA(domain);
+  let useIpFallback = false;
+
+  const probe = async (path: string, init?: RequestInit): Promise<Response> => {
+    const url = `${baseUrl}${path}`;
+    if (useIpFallback) {
+      return httpsRequestViaIp(url, resolvedIp, init);
+    }
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("ENOTFOUND") || msg.includes("EAI_AGAIN") || msg.includes("Unable to connect")) {
+        useIpFallback = true;
+        console.log(
+          `  Note: local OS DNS cache did not yet resolve ${domain}; verifying over full TLS SNI via ${resolvedIp}`,
+        );
+        return httpsRequestViaIp(url, resolvedIp, init);
+      }
+      throw err;
+    }
+  };
+
+  // Poll until edge TLS certificate & Worker routing respond cleanly (non-52x/530).
+  let lastError: unknown;
+  const maxAttempts = 18;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await probe("/healthz", { headers: { accept: "application/json" } });
+      if (res.status !== 522 && res.status !== 525 && res.status !== 526 && res.status !== 530) {
+        return probe;
+      }
+      lastError = new Error(`Transient edge status ${res.status} from ${baseUrl}/healthz`);
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < maxAttempts) {
+      console.log(`  Waiting for edge TLS/routing on ${baseUrl}/healthz (attempt ${attempt}/${maxAttempts})...`);
+      await Bun.sleep(5_000);
+    }
+  }
+  throw new Error(
+    `Failed to reach ${baseUrl}/healthz after ${maxAttempts} attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
   );
 }
 
 export async function runLiveSmoke(domain: string): Promise<void> {
   const baseUrl = `https://${domain}`;
   console.log(`==> Live HTTPS smoke verification against ${baseUrl}`);
+  const smokeFetch = await createSmokeFetch(domain);
 
   // 1. /healthz + security headers
-  const healthRes = await fetchWithRetry(`${baseUrl}/healthz`, {
+  const healthRes = await smokeFetch("/healthz", {
     headers: { accept: "application/json" },
   });
   if (healthRes.status !== 200) {
@@ -364,7 +485,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   console.log("  OK: GET /healthz -> 200 (gatewayBound=true, security headers present)");
 
   // 2. GET / SSR HTML
-  const homeRes = await fetch(`${baseUrl}/`, { headers: { accept: "text/html" } });
+  const homeRes = await smokeFetch("/", { headers: { accept: "text/html" } });
   if (homeRes.status !== 200) {
     throw new Error(`GET / expected 200, got ${homeRes.status}`);
   }
@@ -375,8 +496,8 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   console.log(`  OK: GET / -> 200 text/html (${html.length} chars)`);
 
   // 3. Live WEB -> GATEWAY -> JOURNEY Cardiff <-> Paddington Condition 19 split-finder
-  const journeyRes = await fetch(
-    `${baseUrl}/api/journeys?corridor=cdf-pad&band=anytime&date=2027-01-12`,
+  const journeyRes = await smokeFetch(
+    "/api/journeys?corridor=cdf-pad&band=anytime&date=2027-01-12",
     { headers: { accept: "application/json" } },
   );
   if (journeyRes.status !== 200) {
@@ -418,8 +539,8 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   );
 
   // 4. Live WEB -> GATEWAY -> DARWIN Delay Repay board
-  const darwinRes = await fetch(
-    `${baseUrl}/api/stations/PAD/delay-repay?fare_pence=4101&scheme=dr30`,
+  const darwinRes = await smokeFetch(
+    "/api/stations/PAD/delay-repay?fare_pence=4101&scheme=dr30",
     { headers: { accept: "application/json" } },
   );
   if (darwinRes.status !== 200 || darwinRes.headers.get("x-open-gbr-source") !== "gateway-live") {
@@ -430,7 +551,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   console.log("  OK: WEB -> GATEWAY -> DARWIN live Delay Repay board (200 gateway-live)");
 
   // 5. Fail-closed Mandate refusal on POST /api/tickets/issue
-  const refusedRes = await fetch(`${baseUrl}/api/tickets/issue`, {
+  const refusedRes = await smokeFetch("/api/tickets/issue", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/problem+json" },
     body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 12910 }),
@@ -447,7 +568,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   console.log("  OK: POST /api/tickets/issue without Mandate failed closed (403 problem+json)");
 
   // 6. Streamable HTTP /mcp via WEB -> GATEWAY -> JOURNEY
-  const initRes = await fetch(`${baseUrl}/mcp`, {
+  const initRes = await smokeFetch("/mcp", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -472,7 +593,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
     throw new Error("POST /mcp initialize missing mcp-session-id header");
   }
 
-  const callRes = await fetch(`${baseUrl}/mcp`, {
+  const callRes = await smokeFetch("/mcp", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -513,7 +634,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
     throw new Error(`Unexpected /mcp rail_search_split_tickets response: ${JSON.stringify(callBody)}`);
   }
 
-  const delRes = await fetch(`${baseUrl}/mcp`, {
+  const delRes = await smokeFetch("/mcp", {
     method: "DELETE",
     headers: { "mcp-session-id": sessionId },
   });
