@@ -47,6 +47,7 @@ export interface RailReference {
   /** Every place SMART puts inside a describer area. */
   readonly tiplocsIn: (area: string) => ReadonlySet<string>;
   readonly signalBits: (area: string, address: number) => readonly SignalBit[];
+  readonly signalsIn: (area: string) => readonly SignalBit[];
   readonly signalAt: (area: string, berth: string) => SignalBit | null;
   readonly lateReason: (code: string) => string | null;
   readonly cancelReason: (code: string) => string | null;
@@ -90,6 +91,7 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
   const inside = new Map<string, Set<string>>();
   const bits = new Map<string, SignalBit[]>();
   const signals = new Map<BerthKey, SignalBit>();
+  const bitsByArea = new Map<string, SignalBit[]>();
   let rowsRefused = 0;
 
   for (const row of rowsOf(input.corpus, "TIPLOCDATA")) {
@@ -137,6 +139,9 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
     const known = bits.get(address);
     if (known) known.push(bit);
     else bits.set(address, [bit]);
+    const inArea = bitsByArea.get(bit.area);
+    if (inArea) inArea.push(bit);
+    else bitsByArea.set(bit.area, [bit]);
     if (bit.kind === "aspect" && bit.berth !== null) signals.set(berthKey(bit.area, bit.berth), bit);
   }
 
@@ -155,6 +160,7 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
     anchorOf: (area, berth) => anchors.get(berthKey(area, berth)) ?? null,
     tiplocsIn: (area) => inside.get(area) ?? EMPTY,
     signalBits: (area, address) => bits.get(`${area}:${address}`) ?? [],
+    signalsIn: (area) => bitsByArea.get(area) ?? [],
     signalAt: (area, berth) => signals.get(berthKey(area, berth)) ?? null,
     lateReason: (code) => input.lateReasons?.[code] ?? null,
     cancelReason: (code) => input.cancelReasons?.[code] ?? null,

@@ -1,0 +1,118 @@
+/**
+ * One object that keeps the picture and its provenance together. Every frame goes through `ingest`,
+ * so nothing can change the picture without also being counted towards feed health.
+ */
+import { layoutArea, type Schematic } from "./berth-graph.ts";
+import {
+  createFeedMonitor,
+  observeBeat,
+  readFeedHealth,
+  setFeedEnabled,
+  type FeedHealth,
+  type FeedMonitor,
+  type FeedMonitorOptions,
+} from "./feed-health.ts";
+import { decodeDarwin, type DarwinStationMessage } from "./feeds/darwin.ts";
+import type { RailFrame, Rejection } from "./feeds/frame.ts";
+import { decodeTd, type TdMessage } from "./feeds/td.ts";
+import { decodeTrust } from "./feeds/trust.ts";
+import { applyDarwin, applyTd, applyTrust } from "./reducer.ts";
+import { buildReference, type RailReference } from "./reference.ts";
+import { createRailState, pruneTrains, type RailState } from "./state.ts";
+import { viewTrainDetail, type LiveTrainDetail } from "./view.ts";
+import { drainDelta, takeSnapshot, type LiveDelta, type LiveScope, type LiveSnapshot } from "./wire.ts";
+
+const HALF_DAY_MS = 43_200_000;
+
+export interface LiveRailOptions extends FeedMonitorOptions {
+  readonly reference?: RailReference;
+}
+
+export interface LiveRail {
+  readonly state: RailState;
+  readonly monitor: FeedMonitor;
+  /** Reads one frame and applies it. Returns what was refused. */
+  readonly ingest: (frame: RailFrame) => readonly Rejection[];
+  /** The kill switch. While off, frames are dropped and the feed reads `unavailable`. */
+  readonly setEnabled: (enabled: boolean) => void;
+  readonly health: (now: number) => FeedHealth;
+  readonly snapshot: (now: number, scope?: LiveScope) => LiveSnapshot;
+  /** Call once a second. Cut the result down for each client with `scopeDelta`. */
+  readonly drain: (now: number) => LiveDelta;
+  readonly train: (id: string) => LiveTrainDetail | null;
+  /** Train ids for a headcode. There can be several. */
+  readonly trainsByHeadcode: (headcode: string) => readonly string[];
+  readonly schematic: (area: string) => Schematic;
+  readonly stationMessages: (crs: string) => readonly DarwinStationMessage[];
+}
+
+/** The describer feed stamps a message sent just before midnight with the following day. */
+function undoMidnightStamp(message: TdMessage, receivedAt: number): TdMessage {
+  return message.at - receivedAt > HALF_DAY_MS ? { ...message, at: message.at - 2 * HALF_DAY_MS } : message;
+}
+
+export function createLiveRail(options: LiveRailOptions): LiveRail {
+  const state = createRailState(options.reference ?? buildReference());
+  const monitor = createFeedMonitor(options);
+
+  const beat = (frame: RailFrame, sentAt: number, more: { sequence?: number | null; areas?: string[] } = {}): void =>
+    observeBeat(monitor, {
+      feed: frame.feed,
+      sentAt,
+      receivedAt: frame.receivedAt,
+      simulated: frame.simulated === true,
+      ...more,
+    });
+
+  const ingest = (frame: RailFrame): readonly Rejection[] => {
+    if (!monitor.enabled) return [];
+    switch (frame.feed) {
+      case "td": {
+        const { messages, rejected } = decodeTd(frame.payload);
+        const latest = new Map<string, number>();
+        for (const raw of messages) {
+          const message = undoMidnightStamp(raw, frame.receivedAt);
+          applyTd(state, message);
+          latest.set(message.area, Math.max(message.at, latest.get(message.area) ?? 0));
+        }
+        for (const [area, at] of latest) beat(frame, at, { areas: [area] });
+        return rejected;
+      }
+      case "trust": {
+        const { messages, rejected } = decodeTrust(frame.payload);
+        for (const message of messages) applyTrust(state, message);
+        if (messages.length > 0) beat(frame, Math.max(...messages.map(({ sentAt }) => sentAt)));
+        return rejected;
+      }
+      case "darwin": {
+        const { update, rejected } = decodeDarwin(frame.payload);
+        if (update) {
+          applyDarwin(state, update);
+          beat(frame, update.sentAt, { sequence: update.sequence });
+        }
+        return rejected;
+      }
+    }
+  };
+
+  return {
+    state,
+    monitor,
+    ingest,
+    setEnabled: (enabled) => setFeedEnabled(monitor, enabled),
+    health: (now) => readFeedHealth(monitor, now),
+    snapshot: (now, scope) => takeSnapshot(state, readFeedHealth(monitor, now), now, scope),
+    drain: (now) => {
+      pruneTrains(state, now);
+      return drainDelta(state, readFeedHealth(monitor, now), now);
+    },
+    train: (id) => {
+      const train = state.trains.get(id);
+      return train ? viewTrainDetail(state, train) : null;
+    },
+    trainsByHeadcode: (headcode) => [...(state.byHeadcode.get(headcode) ?? [])].toSorted(),
+    schematic: (area) =>
+      layoutArea(state.graph, area, (berth) => state.reference.anchorOf(area, berth)?.tiploc ?? null),
+    stationMessages: (crs) => [...state.stationMessages.values()].filter(({ stations }) => stations.includes(crs)),
+  };
+}
