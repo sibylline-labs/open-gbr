@@ -3,18 +3,23 @@ import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
   buildRsps3030DisplayModel,
+  buildRsps3030GoogleWalletPass,
   buildRsps3030Pkpass,
   encodeRsps3001Type06,
   formatRsps3030HeaderDate,
   formatRsps3030JourneySummary,
   formatRsps3030LongDate,
+  parseGoogleServiceAccountKey,
   renderRsps3030Pdf,
   RSPS3001_POSITIVE_TEST_VECTORS,
   RspTestSigner,
+  signGoogleWalletSaveJwt,
   TEST_ISSUING_SYSTEM_ID,
   type Minted,
   type Pence,
   type PkpassField,
+  type GoogleWalletCardRow,
+  type Rsps3030GoogleWalletPass,
   type Rsps3030RenderInput,
 } from "../src/index.ts";
 
@@ -112,7 +117,7 @@ describe("RSPS3030 v05-02 eTicket display", () => {
     expect(d11.header.status.label).toBe("CHILD");
     expect(d11.header.columns).toEqual([
       { label: "DEPART", value: "13:00" },
-      { label: "RESERVATIONS", value: "See itinerary" },
+      { label: "RESERVATIONS", value: "See Itinerary" },
     ]);
     expect(d11.itinerary?.legs.map(({ seat }) => seat)).toEqual(["Coach D Seat 12B", "No specific seat"]);
 
@@ -157,11 +162,181 @@ describe("RSPS3030 v05-02 eTicket display", () => {
     }
   });
 
+  // admits: algorithmic: the fares feed names tickets in capitals, and Field 00211 is title case with codes and class markers left alone; no type tells the two apart.
+  test("ticket names from the fares feed print in title case", () => {
+    const shown = (ticketTypeName: string, travelClass: "standard" | "first" = "standard") =>
+      buildRsps3030DisplayModel({ ...WALK_UP, ticketTypeName, travelClass }).header.ticketType.value;
+    expect(["ADVANCE SINGLE", "SUPER OFF-PEAK S", "ANYTIME 1ST R", "SVR", "Off-Peak Return"].map((name) => shown(name))).toEqual([
+      "Advance Single",
+      "Super Off-Peak S",
+      "Anytime 1ST R",
+      "SVR",
+      "Off-Peak Return",
+    ]);
+    expect(shown("ADVANCE SINGLE", "first")).toBe("Advance Single 1ST");
+    expect(shown("FIRST ADVANCE S", "first")).toBe("First Advance S");
+  });
+
   // admits: algorithmic: section 6.1 moves Ticket Details to a second page from six legs, which no shorter journey reaches.
   test("a journey of six legs puts its ticket details on a second page", async () => {
     const legs = Array.from({ length: 6 }, () => LEG);
     expect((await readPdf({ ...ADVANCE, itineraryLegs: legs.slice(1) })).source).toContain("/Count 1 ");
     expect((await readPdf({ ...ADVANCE, itineraryLegs: legs })).source).toContain("/Count 2 ");
+  });
+});
+
+const google = (input: Rsps3030RenderInput, issuerId?: string): Promise<Rsps3030GoogleWalletPass> =>
+  Effect.runPromise(buildRsps3030GoogleWalletPass(input, issuerId ? { issuerId } : {}));
+
+/** What each row of the card shows, read through the class's field paths as Google does. */
+const cardRows = ({ transitClass, transitObject }: Rsps3030GoogleWalletPass) =>
+  transitClass.classTemplateInfo.cardTemplateOverride.cardRowTemplateInfos.map((row: GoogleWalletCardRow) =>
+    Object.values("twoItems" in row ? row.twoItems : row.threeItems).map(({ firstValue }) => {
+      const id = /^object\.textModulesData\['([\w-]+)'\]$/.exec(firstValue.fields[0].fieldPath)?.[1];
+      const found = transitObject.textModulesData.find((module) => module.id === id);
+      return [found?.localizedHeader?.defaultValue.value, found?.localizedBody.defaultValue.value];
+    }),
+  );
+const moduleBody = ({ transitObject }: Rsps3030GoogleWalletPass, id: string) =>
+  transitObject.textModulesData.find((module) => module.id === id)?.localizedBody.defaultValue.value;
+
+describe("RSPS3030 v05-02 section 5 Google Wallet pass", () => {
+  // admits: algorithmic: the rows of section 5.3 hang on string field paths into another object, which no type checks.
+  test("formats D01, D10 and D11 fill the two rows of the card", async () => {
+    const [d01, d10, d11] = [await google(WALK_UP), await google(ONE_LEG), await google(TWO_LEGS)];
+    const advanceRow = [["TICKET TYPE", "Advance Single"], ["VALID FROM", "30 Dec 2026"], ["ROUTE", "Any Permitted"]];
+    expect(cardRows(d01)).toEqual([
+      [["TICKET TYPE", "Off-Peak Return 1ST"], ["VALID FROM", "30 Dec 2026"], ["ROUTE", "Any Permitted"]],
+      [["ADULT", "Senior Railcard"], ["VALID UNTIL", "02 Jan 2027"]],
+    ]);
+    expect(cardRows(d10)).toEqual([advanceRow, [["ADULT", "Senior Railcard"], ["DEPART", "13:00"], ["COACH/SEAT", "B/27B"]]]);
+    expect(cardRows(d11)).toEqual([advanceRow, [["CHILD", "Senior Railcard"], ["DEPART", "13:00"], ["RESERVATIONS", "See Itinerary"]]]);
+    const { railcardLabel: _card, ...noRailcard } = ADVANCE;
+    expect(cardRows(await google({ ...noRailcard, departureTime: "13:00" }))[1]).toEqual([["ADULT", "\u2013"], ["DEPART", "13:00"], ["COACH/SEAT", "*/***"]]);
+
+    for (const pass of [d01, d10, d11]) {
+      const { transitClass, transitObject } = pass;
+      expect(transitClass).toMatchObject({ transitType: "RAIL", issuerName: "Open GBR TEST", id: transitObject.classId });
+      expect(transitObject).toMatchObject({
+        hexBackgroundColor: "#FFC0CB",
+        barcode: { type: "AZTEC", value: encoded.barcode, alternateText: encoded.utn },
+        validTimeInterval: { start: { date: "2026-12-30T00:00:00" }, end: { date: "2027-01-03T04:29:59" } },
+      });
+      expect(moduleBody(pass, "testNotice")).toContain("NOT VALID FOR TRAVEL");
+      expect(JSON.stringify(pass)).not.toContain("SPECIMEN");
+      expect(["ticketNumber", "price", "purchasedOn"].map((id) => moduleBody(pass, id))).toEqual([
+        `Ticket Number ${encoded.utn}`,
+        "Price £172.40",
+        "Purchased on 05 September 2026",
+      ]);
+      // Every link the details name exists, but for the parts this ticket does not have.
+      const named = JSON.stringify(transitClass.classTemplateInfo.detailsTemplateOverride);
+      for (const { id } of transitObject.linksModuleData.uris) expect(named).toContain(`uris['${id}']`);
+    }
+    expect(d01.transitObject.linksModuleData.uris.map(({ uri }) => uri)).toEqual([
+      "https://nre.co.uk/2V",
+      "https://www.nationalrail.co.uk/moneyback",
+      "https://www.nationalrail.co.uk/NRCOT",
+    ]);
+    // Reservations are mandatory on an Advance ticket, so field E0016 prints nothing.
+    expect(d10.transitObject.linksModuleData.uris.map(({ id }) => id)).toEqual(["compensation", "conditions"]);
+  });
+
+  // admits: algorithmic: the three-way choice of section 5.2 (accreditation test 8.2.15) and dates across midnight.
+  test("the itinerary follows methods A, B and C of section 5.2", async () => {
+    const text = (value: string) => ({ defaultValue: { language: "en-GB", value } });
+    const fareOnly = [
+      { originStationCode: "PAD", originName: text("LONDON PADDINGTON"), destinationStationCode: "CDF", destinationName: text("CARDIFF CENTRAL") },
+    ];
+
+    const a = await google(WALK_UP);
+    expect(a.transitObject.ticketLegs).toEqual(fareOnly as never);
+    expect(a.transitClass.enableSingleLegItinerary).toBe(false);
+    expect(moduleBody(a, "itinerary")).toBeUndefined();
+
+    const change = { name: "Bristol Parkway", crs: "BPW" };
+    const b = await google({
+      ...ADVANCE,
+      itineraryLegs: [
+        { ...LEG, departureTime: "22:45", arrivalTime: "00:10", toName: change.name, fromCrs: "PAD", toCrs: change.crs, coach: "D", seat: "12B" },
+        { ...LEG, departureTime: "00:25", arrivalTime: "01:05", fromName: change.name, fromCrs: change.crs, toCrs: "CDF" },
+      ],
+    });
+    expect(b.transitObject.ticketLegs).toEqual([
+      {
+        originStationCode: "PAD",
+        originName: text("London Paddington"),
+        departureDateTime: "2026-12-30T22:45:00",
+        transitOperatorName: text("Great Western Railway"),
+        ticketSeat: { seatAssignment: text("Coach D Seat 12B") },
+        destinationStationCode: "BPW",
+        destinationName: text("Bristol Parkway"),
+        arrivalDateTime: "2026-12-31T00:10:00",
+      },
+      {
+        originStationCode: "BPW",
+        originName: text("Bristol Parkway"),
+        departureDateTime: "2026-12-31T00:25:00",
+        transitOperatorName: text("Great Western Railway"),
+        ticketSeat: { seatAssignment: text("No specific seat") },
+        destinationStationCode: "CDF",
+        destinationName: text("Cardiff Central"),
+        arrivalDateTime: "2026-12-31T01:05:00",
+      },
+    ] as never);
+    expect(b.transitClass.enableSingleLegItinerary).toBe(true);
+    expect(moduleBody(b, "itinerary")).toBeUndefined();
+
+    // The fare is from London Terminals, and the train from one of them.
+    const c = await google({ ...ONE_LEG, originCrs: "LON", originName: "London Terminals" });
+    expect(c.transitObject.ticketLegs).toEqual([{ ...fareOnly[0]!, originStationCode: "LON", originName: text("LONDON TERMINALS") }] as never);
+    expect(c.transitObject.textModulesData.find(({ id }) => id === "itinerary")).toEqual({
+      id: "itinerary",
+      localizedHeader: text("Itinerary - Mandatory Reservations 30 December:"),
+      localizedBody: text("13:00 Great Western Railway\r\nFrom London Paddington\r\nTo Cardiff Central\r\nCoach B Seat 27B"),
+    } as never);
+    expect(new Set([a, b, c].map(({ transitObject }) => transitObject.id)).size).toBe(3);
+  });
+
+  // admits: boundary-io: Google alone reads the save link, so its header, claims and signature have to verify against the public key here.
+  test("the save link is an RS256 token over the pass, and only for a real issuer", async () => {
+    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+    const { privateKey, publicKey } = await crypto.subtle.generateKey(
+      { ...algorithm, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+      true,
+      ["sign", "verify"],
+    );
+    const der = Buffer.from(await crypto.subtle.exportKey("pkcs8", privateKey)).toString("base64");
+    const keyFile = {
+      client_email: "wallet@example.iam.gserviceaccount.com",
+      private_key: `-----BEGIN PRIVATE KEY-----\n${der.match(/.{1,64}/g)!.join("\n")}\n-----END PRIVATE KEY-----\n`,
+      private_key_id: "key-1",
+    };
+    const serviceAccount = await Effect.runPromise(parseGoogleServiceAccountKey(JSON.stringify(keyFile)));
+    const pass = await google(ONE_LEG, "3388000000012345678");
+    const { jwt, saveUrl } = await Effect.runPromise(signGoogleWalletSaveJwt({ pass, serviceAccount, issuedAtSeconds: 1_798_600_000 }));
+    expect(saveUrl).toBe(`https://pay.google.com/gp/v/save/${jwt}`);
+
+    const [header, claims, signature] = jwt.split(".") as [string, string, string];
+    const read = (part: string): unknown => JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+    expect(jwt).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+    expect(read(header)).toEqual({ alg: "RS256", typ: "JWT", kid: "key-1" });
+    expect(read(claims)).toEqual({
+      iss: keyFile.client_email,
+      aud: "google",
+      typ: "savetowallet",
+      iat: 1_798_600_000,
+      origins: [],
+      payload: { transitClasses: [pass.transitClass], transitObjects: [pass.transitObject] },
+    });
+    const signed = new TextEncoder().encode(`${header}.${claims}`);
+    expect(await crypto.subtle.verify(algorithm.name, publicKey, Buffer.from(signature, "base64url"), signed)).toBe(true);
+
+    const unissued = await google(ONE_LEG);
+    const refused = await Effect.runPromise(Effect.flip(signGoogleWalletSaveJwt({ pass: unissued, serviceAccount, issuedAtSeconds: 0 })));
+    expect(refused.reasonCode).toBe("google_wallet_issuer_missing");
+    const badKey = await Effect.runPromise(Effect.flip(parseGoogleServiceAccountKey('{"client_email":"a@b","private_key":"hunter2"}')));
+    expect(JSON.stringify(badKey)).not.toContain("hunter2");
   });
 });
 

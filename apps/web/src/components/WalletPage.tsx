@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { Download, FileText, Maximize2, Trash2 } from "lucide-react";
+import { Download, FileText, Maximize2, Trash2, WalletCards } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { downloadBytes } from "../lib/download.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { keepWalletPageOffline, type StoredTrip, type WalletTicket } from "../lib/pwa-wallet.ts";
 import { stationName } from "../lib/stations.ts";
-import { ticketDisplay, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
+import { googleWalletJson, ticketDisplay, ticketGoogleWallet, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
 import { useApp } from "./AppState.tsx";
 import { DelayClaim } from "./DelayClaim.tsx";
 import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
@@ -54,6 +54,24 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
     queryFn: () => ticketDisplay(ticket),
   });
   const [failure, setFailure] = useState<unknown>(null);
+  const [google, setGoogle] = useState<"idle" | "asking" | "unconfigured">("idle");
+  const addToGoogleWallet = async () => {
+    setFailure(null);
+    setGoogle("asking");
+    try {
+      const pass = await ticketGoogleWallet(ticket);
+      if (pass.saveUrl) {
+        setGoogle("idle");
+        window.location.assign(pass.saveUrl);
+        return;
+      }
+      downloadBytes(googleWalletJson(pass), "application/json", `open-gbr-${utn}-google-wallet.json`);
+      setGoogle("unconfigured");
+    } catch (reason) {
+      setGoogle("idle");
+      setFailure(reason);
+    }
+  };
   const save = (make: (from: WalletTicket) => Promise<Uint8Array>, type: string, extension: string) => async () => {
     setFailure(null);
     try {
@@ -118,7 +136,14 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
               <Download aria-hidden="true" />
               {t(locale, "wallet.pkpass")}
             </Button>
+            <Button size="sm" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
+              <WalletCards aria-hidden="true" />
+              {t(locale, "wallet.google")}
+            </Button>
           </div>
+          <p role="status" className="text-row text-ink-2 empty:hidden">
+            {google === "unconfigured" && t(locale, "wallet.googleUnconfigured")}
+          </p>
           {failure !== null && <Problem locale={locale} error={failure} />}
           {trip ? <TripFacts locale={locale} trip={trip} /> : <p className="text-row text-ink-2">{t(locale, "wallet.specimen")}</p>}
           {trip && <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />}

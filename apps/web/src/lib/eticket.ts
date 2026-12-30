@@ -1,7 +1,7 @@
 /**
  * Thin browser-safe eTicket adapter delegating 100% of FOIA `RSPS3001` v03-00 Type 06
  * signing/verification, ISO/IEC 24778 Full Aztec SVG rendering, and `RSPS3030` PDF 1.4 /
- * Apple Wallet `.pkpass` fulfilment directly to `@open-gbr/rail-core`.
+ * Apple Wallet `.pkpass` / Google Wallet fulfilment directly to `@open-gbr/rail-core`.
  *
  * Strictly unaccredited `ZZ` test specimens (`TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL`).
  * Zero duplicated barcode codecs or MAC logic live in `apps/web`.
@@ -10,6 +10,7 @@
 import * as Effect from "effect/Effect";
 import {
   buildRsps3030DisplayModel,
+  buildRsps3030GoogleWalletPass,
   buildRsps3030Pkpass,
   bytesToHexUpper,
   decodeRsps3001Type06,
@@ -39,6 +40,7 @@ import {
   type Rsps3001Type06Payload,
   type Rsps3030DisplayModel,
   type Rsps3030Format,
+  type Rsps3030GoogleWalletPass,
   type Rsps3030ItineraryLeg,
   type Rsps3030PdfArtifact,
   type Rsps3030PkpassArtifact,
@@ -75,21 +77,30 @@ export function asSpecimenFormat(input: WebSpecimenTicketInput, format: Rsps3030
   const { itineraryLegs: _legs, ...ticket } = input;
   if (format === "D01") return { ...ticket, ticketTypeCode: "SDS", ticketTypeName: "Anytime Day Single" };
   const advance = { ...ticket, ticketTypeCode: "ADV", ticketTypeName: "Advance Single" };
-  const start = { departureTime: input.departureTime, tocName: "Great Western Railway", fromName: input.originName };
   const [hour = "0", minute = "00"] = input.departureTime.split(":");
-  const change = "Bristol Parkway";
+  const hoursLater = (hours: number) => `${String((Number(hour) + hours) % 24).padStart(2, "0")}:${minute}`;
+  const start = {
+    departureTime: input.departureTime,
+    tocName: "Great Western Railway",
+    fromName: input.originName,
+    fromCrs: input.originCrs,
+  };
+  const end = { toName: input.destinationName, toCrs: input.destinationCrs };
+  const change = { name: "Bristol Parkway", crs: "BPW" };
   return {
     ...advance,
     itineraryLegs:
       format === "D10"
-        ? [{ ...start, toName: input.destinationName, coach: "B", seat: "27B" }]
+        ? [{ ...start, ...end, arrivalTime: hoursLater(2), coach: "B", seat: "27B" }]
         : [
-            { ...start, toName: change, coach: "D", seat: "12B" },
+            { ...start, toName: change.name, toCrs: change.crs, arrivalTime: hoursLater(1), coach: "D", seat: "12B" },
             {
-              departureTime: `${String((Number(hour) + 2) % 24).padStart(2, "0")}:${minute}`,
+              departureTime: hoursLater(2),
               tocName: "Great Western Railway",
-              fromName: change,
-              toName: input.destinationName,
+              fromName: change.name,
+              fromCrs: change.crs,
+              ...end,
+              arrivalTime: hoursLater(3),
             },
           ],
   };
@@ -481,34 +492,29 @@ export async function inspectSpecimenTicket(
   };
 }
 
-/** Generates a real downloadable FOIA `RSPS3030` v05-02 `%PDF-1.4` specimen ticket via `@open-gbr/rail-core`. */
-export async function generateSpecimenPdf(input: WebSpecimenTicketInput): Promise<Rsps3030PdfArtifact> {
-  const payload = buildPayloadSync(input);
-  const encoded = await Effect.runPromise(
+/** Seals the specimen's barcode, and gathers what every file of the ticket is made from. */
+async function sealedRenderInput(input: WebSpecimenTicketInput): Promise<Rsps3030RenderInput> {
+  const { barcode, utn, ubi } = await Effect.runPromise(
     encodeRsps3001Type06({
       issuingSystemId: TEST_ISSUING_SYSTEM_ID,
-      payload,
+      payload: buildPayloadSync(input),
       signer: TEST_SIGNER,
     }),
   );
-  return Effect.runSync(
-    renderRsps3030Pdf(buildRenderInput(input, encoded.barcode, encoded.utn, encoded.ubi)),
-  );
+  return buildRenderInput(input, barcode, utn, ubi);
+}
+
+/** Generates a real downloadable FOIA `RSPS3030` v05-02 `%PDF-1.4` specimen ticket via `@open-gbr/rail-core`. */
+export async function generateSpecimenPdf(input: WebSpecimenTicketInput): Promise<Rsps3030PdfArtifact> {
+  return Effect.runSync(renderRsps3030Pdf(await sealedRenderInput(input)));
 }
 
 /** Generates a real downloadable Apple Wallet `.pkpass` ZIP specimen bundle via `@open-gbr/rail-core`. */
-export async function generateSpecimenPkpass(
-  input: WebSpecimenTicketInput,
-): Promise<Rsps3030PkpassArtifact> {
-  const payload = buildPayloadSync(input);
-  const encoded = await Effect.runPromise(
-    encodeRsps3001Type06({
-      issuingSystemId: TEST_ISSUING_SYSTEM_ID,
-      payload,
-      signer: TEST_SIGNER,
-    }),
-  );
-  return Effect.runPromise(
-    buildRsps3030Pkpass(buildRenderInput(input, encoded.barcode, encoded.utn, encoded.ubi)),
-  );
+export async function generateSpecimenPkpass(input: WebSpecimenTicketInput): Promise<Rsps3030PkpassArtifact> {
+  return Effect.runPromise(buildRsps3030Pkpass(await sealedRenderInput(input)));
+}
+
+/** The specimen's Google Wallet class and object. Unsigned: only the gateway can hold an issuer's key. */
+export async function generateSpecimenGoogleWalletPass(input: WebSpecimenTicketInput): Promise<Rsps3030GoogleWalletPass> {
+  return Effect.runPromise(buildRsps3030GoogleWalletPass(await sealedRenderInput(input)));
 }

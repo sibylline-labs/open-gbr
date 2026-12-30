@@ -53,12 +53,26 @@ async function pollUntil<T>(
 describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
   // admits: integration: boots all 5 cf-built Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in real workerd to verify cross-Worker RPC serialization, Mandate refusal before DO writes, RARS2 holds, RSPS3001/3030 fulfilment, LENNON balance, Delay Repay queue idempotency, and Streamable HTTP /mcp.
   test("proves the full unmocked passenger journey, Mandate gate, TIS DO, Delay Repay queue & /mcp across all 5 Workers", async () => {
+    const rs256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+    const walletKey = await crypto.subtle.generateKey(
+      { ...rs256, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+      true,
+      ["sign", "verify"],
+    );
+    const walletKeyPem = Buffer.from(await crypto.subtle.exportKey("pkcs8", walletKey.privateKey)).toString("base64");
     const topology = await startTopology({
       workers: [
         { appDir: "apps/web" },
         {
           appDir: "apps/gateway",
-          secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" },
+          secrets: {
+            SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b",
+            GOOGLE_WALLET_ISSUER_ID: "3388000000012345678",
+            GOOGLE_WALLET_SERVICE_ACCOUNT_KEY: JSON.stringify({
+              client_email: "wallet@example.iam.gserviceaccount.com",
+              private_key: `-----BEGIN PRIVATE KEY-----\n${walletKeyPem}\n-----END PRIVATE KEY-----\n`,
+            }),
+          },
         },
         { appDir: "apps/journey" },
         {
@@ -320,6 +334,37 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(issued.eticket.rsps3030.pkpassByteLength).toBeGreaterThan(500);
       expect(issued.eticket.rsps3030.pkpassEntryNames).toContain("pass.json");
       expect(issued.eticket.rsps3030.pkpassPassJson.barcode.message).toBe(issued.eticket.barcode233);
+
+      // web -> gateway -> TisEntrypoint.verifyEticket(): the issued ticket becomes a Google Wallet link signed in workerd.
+      const walletRes = await web.fetch("/api/tickets/google-wallet", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          barcode233: issued.eticket.barcode233,
+          from: "PAD",
+          to: "CDF",
+          fromName: "London Paddington",
+          toName: "Cardiff Central",
+          ticketName: "ANYTIME S",
+          routeDescription: "Any Permitted",
+          couponType: "single",
+          purchaseDate: TRAVEL_DATE,
+        }),
+      });
+      expect(walletRes.status).toBe(200);
+      const walletBody = (await walletRes.json()) as {
+        readonly data?: { readonly saveUrl: string; readonly transitObject: { readonly barcode: { readonly value: string } } };
+      };
+      expect(walletBody.data?.transitObject.barcode.value).toBe(issued.eticket.barcode233);
+      const [walletHeader, walletClaims, walletSignature] = walletBody.data!.saveUrl.split("/").at(-1)!.split(".");
+      expect(
+        await crypto.subtle.verify(
+          rs256.name,
+          walletKey.publicKey,
+          Buffer.from(walletSignature!, "base64url"),
+          new TextEncoder().encode(`${walletHeader}.${walletClaims}`),
+        ),
+      ).toBe(true);
 
       const summaryAfterIssue = await ledgerStub.getLedgerSummary();
       expect(summaryAfterIssue.initialized).toBe(true);
