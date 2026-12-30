@@ -3,13 +3,20 @@ import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import type { HeraRpcResult, HttpRpcReply } from "@sibylline-labs/hera";
 import {
+  STATION_TIMETABLE_MANIFEST_KEY,
+  STATION_TIMETABLE_SCHEMA_VERSION,
   buildPartitionedSnapshot,
+  encodeBitmaskBase36,
   kvSnapshotStore,
   r2SnapshotStore,
   seedFeeds,
+  stationBucketIndex,
   writeSnapshotToStore,
   type KvNamespaceLike,
+  type R2BinaryBucketLike,
   type R2BucketLike,
+  type StationShardTripWire,
+  type StationTimetableManifest,
 } from "@open-gbr/rail-core";
 
 // Loaded after the preload has registered its `cloudflare:workers` stub.
@@ -530,5 +537,82 @@ describe("journey worker", () => {
     const modelled = await ticketOptions("from=PNZ&to=INV&time=08:00");
     expect(modelled.get("ADV-00000")).toMatchObject({ band: "advance", validForDeparture: true });
     expect(modelled.get("SVR-00000")).toMatchObject({ kind: "return", validForDeparture: false });
+  });
+
+  // admits: integration: verifies TIMETABLE_R2 returns published National Rail timetables with honest modelled-fare provenance while empty TIMETABLE_R2 falls back cleanly.
+  test("serves published National Rail timetables from TIMETABLE_R2 and falls back when empty", async () => {
+    const day0Bit = encodeBitmaskBase36(1n << 0n);
+    const ahtToWat: StationShardTripWire = [
+      "Q44384",
+      "SW",
+      0,
+      day0Bit,
+      [
+        ["AHT", 1234, 1234, "1", 1, 0],
+        ["WOK", 1252, 1254, "2", 1, 1],
+        ["WAT", 1288, 1288, "12", 0, 1],
+      ],
+    ];
+    const bucketCount = 16;
+    const manifest: StationTimetableManifest = {
+      schemaVersion: STATION_TIMETABLE_SCHEMA_VERSION,
+      feedVersion: "RJTTF066.ZIP",
+      builtAt: "2026-12-30T13:00:00.000Z",
+      validFrom: "2026-12-30",
+      validTo: "2027-01-05",
+      horizonDays: 7,
+      stationCount: 2,
+      tripCount: 1,
+      shardedStations: ["WAT"],
+      bucketCount,
+    };
+    const ahtBucketKey = `timetable/b-${String(stationBucketIndex("AHT", bucketCount)).padStart(3, "0")}.json.gz`;
+    const backing = new Map<string, Uint8Array>([
+      [STATION_TIMETABLE_MANIFEST_KEY, Buffer.from(JSON.stringify(manifest), "utf8")],
+      [ahtBucketKey, Bun.gzipSync(Buffer.from(JSON.stringify({ AHT: [ahtToWat] }), "utf8"))],
+      ["timetable/s/WAT-d2.json.gz", Bun.gzipSync(Buffer.from(JSON.stringify([ahtToWat]), "utf8"))],
+    ]);
+    const timetableBucket: R2BinaryBucketLike = {
+      async get(key) {
+        const bytes = backing.get(key);
+        if (!bytes) return null;
+        return {
+          text: async () => new TextDecoder().decode(bytes),
+          arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+        };
+      },
+    };
+
+    const res = await get(
+      "/v1/journeys/search?from=AHT&to=WAT&date=2026-12-30&departAfter=20:30&limit=3",
+      { TIMETABLE_R2: timetableBucket },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      dataSource: string;
+      journeys: readonly {
+        departure: { time: string };
+        arrival: { time: string };
+        changes: number;
+        legs: readonly { toc: string; calls: readonly { crs: string }[] }[];
+      }[];
+    };
+    expect(body.dataSource).toBe("published-timetable-modelled-fares");
+    expect(body.journeys).toHaveLength(1);
+    expect(body.journeys[0]!.departure.time).toBe("20:34");
+    expect(body.journeys[0]!.arrival.time).toBe("21:28");
+    expect(body.journeys[0]!.legs[0]!.toc).toBe("SW");
+    expect(body.journeys[0]!.legs[0]!.calls.map((c) => c.crs)).toEqual(["AHT", "WOK", "WAT"]);
+
+    // Empty TIMETABLE_R2 falls back cleanly (local dev / empty Miniflare bucket).
+    const emptyBucket: R2BinaryBucketLike = { async get() { return null; } };
+    const fallbackRes = await get(
+      "/v1/journeys/search?from=AHT&to=WAT&date=2026-12-30&departAfter=20:30&limit=1",
+      { TIMETABLE_R2: emptyBucket },
+    );
+    expect(fallbackRes.status).toBe(200);
+    expect((await fallbackRes.json()) as { dataSource: string }).toMatchObject({
+      dataSource: "national-network-model",
+    });
   });
 });

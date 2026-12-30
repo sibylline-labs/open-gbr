@@ -41,6 +41,7 @@ import {
 export type DataSourceProvenance =
   | "rdm-live-snapshot"
   | "exact-corridor-timetable"
+  | "published-timetable-modelled-fares"
   | "national-network-model";
 
 /** Trainline-compatible ticket search mode. */
@@ -1009,4 +1010,52 @@ export const planNationalJourneys = heraFn("RailCore.planNationalJourneys")(func
     ...(returnJourneys !== undefined ? { returnJourneys } : {}),
     fares,
   } satisfies NationalJourneyPlanResult;
+});
+
+/**
+ * Prices an externally-supplied real timetable `Journey` (e.g. from a published National Rail
+ * timetable snapshot) using the integer-pence fare estimator and Condition 19 split-ticket DP
+ * strictly over the real train's own calling points.
+ */
+export const evaluatePublishedJourneyWithModelFares = heraFn(
+  "RailCore.evaluatePublishedJourneyWithModelFares",
+)(function* (input: {
+  readonly journey: Journey;
+  readonly from: GbStation;
+  readonly to: GbStation;
+  readonly date: IsoDate;
+  readonly passengers: PassengerSelection;
+  readonly bankHolidays?: ReadonlySet<IsoDate>;
+}) {
+  const { journey, from, to, date, passengers } = input;
+  const bankHolidays = input.bankHolidays ?? DEFAULT_UK_BANK_HOLIDAYS;
+  const flat = flattenNationalJourneyStops(journey);
+  const totalDistanceTenths =
+    flat.length >= 2 ? segmentDistanceTenths(flat, 0, flat.length - 1) : railDistanceTenths(from, to);
+
+  const londonSeen = new Set<string>();
+  for (const leg of journey.legs) {
+    if (LONDON_TERMINALS.has(leg.from)) londonSeen.add(leg.from);
+    if (LONDON_TERMINALS.has(leg.to)) londonSeen.add(leg.to);
+    for (const call of leg.calls) {
+      if (LONDON_TERMINALS.has(call.crs)) londonSeen.add(call.crs);
+    }
+  }
+
+  const route: PlannedNationalRoute = {
+    from,
+    to,
+    segments: [],
+    totalDistanceTenths: Math.max(10, totalDistanceTenths),
+    matchedMaps: [],
+    crossLondonTransfer: londonSeen.size >= 2,
+  };
+
+  return yield* evaluateNationalJourney({
+    route,
+    journey,
+    date,
+    passengers,
+    bankHolidays,
+  });
 });

@@ -1,0 +1,859 @@
+/**
+ * Pure zero-Node station-indexed published National Rail timetable loader and multi-hop journey
+ * planner for Cloudflare Workers R2.
+ *
+ * Layout in R2 (prefix optional):
+ * - `timetable/manifest.json` — Effect Schema-validated feed metadata, date window, and list of
+ *   busy hubs sharded by day-of-week (`0=Mon..6=Sun`)
+ * - `timetable/s/<CRS>.json.gz` (or `timetable/s/<CRS>-d<0..6>.json.gz` for sharded hubs) —
+ *   gzip-compressed JSON array of deduplicated real passenger schedules calling at `<CRS>` across
+ *   the horizon, each carrying a base36 active-date bitmask.
+ *
+ * Zero `node:*`, `fetch`, `Date.now`, or `Math.random`: safe in Workers, Bun, and browsers.
+ */
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
+import { weekdayIndex, type IsoDate } from "./feeds/fixed-width.ts";
+import type { FixedLinkMode } from "./feeds/rsps5046.ts";
+import type { Journey, JourneyLeg } from "./planner.ts";
+import { LONDON_TRANSFER_LINKS, type LondonTransferLink } from "./network/graph.ts";
+import { getGbStation } from "./stations/index.ts";
+
+export const STATION_TIMETABLE_SCHEMA_VERSION = 1 as const;
+export const STATION_TIMETABLE_MANIFEST_KEY = "timetable/manifest.json";
+export const DEFAULT_MAX_STATION_SHARDS = 48;
+const MAX_INTERCHANGE_WAIT_MINUTES = 180;
+const DAY_MS = 86_400_000;
+
+/** Fail-closed error when a populated timetable store is corrupt or unreadable. */
+export class StationTimetableError extends HeraError.define("StationTimetableError", {
+  code: "service_unavailable",
+  status: 503,
+  publicMessage: "Published timetable snapshot is unreadable or corrupt",
+  fields: { key: Schema.String, reason: Schema.String },
+}) {}
+
+/** Schema for `timetable/manifest.json`. */
+export const StationTimetableManifestSchema = Schema.Struct({
+  schemaVersion: Schema.Literal(STATION_TIMETABLE_SCHEMA_VERSION),
+  feedVersion: Schema.String,
+  builtAt: Schema.String,
+  validFrom: Schema.String,
+  validTo: Schema.String,
+  horizonDays: Schema.Number,
+  stationCount: Schema.Number,
+  tripCount: Schema.Number,
+  shardedStations: Schema.Array(Schema.String),
+  /** When > 0, non-sharded stations are grouped into `timetable/b-<NNN>.json.gz` buckets. */
+  bucketCount: Schema.optionalKey(Schema.Number),
+});
+
+export type StationTimetableManifest = typeof StationTimetableManifestSchema.Type;
+
+/** Compact wire representation of one station call: `[crs, arrMin, depMin, plat, board, alight]`. */
+export type StationShardCallWire = readonly [
+  crs: string,
+  arr: number,
+  dep: number,
+  platform: string | null,
+  canBoard: 0 | 1,
+  canAlight: 0 | 1,
+];
+
+/** Compact wire representation of one real schedule calling at the shard's station. */
+export type StationShardTripWire = readonly [
+  uid: string,
+  toc: string,
+  isBus: 0 | 1,
+  activeBitsBase36: string,
+  calls: readonly StationShardCallWire[],
+];
+
+/** Structural subset of Cloudflare `R2ObjectBody` needed for binary/text reads. */
+export interface R2BinaryObjectLike {
+  text(): Promise<string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+/** Structural subset of Cloudflare `R2Bucket` needed for timetable shard reads. */
+export interface R2BinaryBucketLike {
+  get(key: string): Promise<R2BinaryObjectLike | null>;
+}
+
+/** Abstract read-only key/value store for station-indexed timetable shards. */
+export interface StationTimetableStore {
+  readonly getText: (key: string) => Promise<string | null>;
+  readonly getBytes: (key: string) => Promise<Uint8Array | null>;
+}
+
+function prefixedKey(prefix: string | undefined, key: string): string {
+  if (!prefix) return key;
+  const clean = prefix.replace(/^\/+|\/+$/g, "");
+  return clean.length === 0 ? key : `${clean}/${key}`;
+}
+
+/** Wraps a Cloudflare R2 bucket as a `StationTimetableStore`. */
+export function r2StationTimetableStore(
+  bucket: R2BinaryBucketLike,
+  prefix?: string,
+): StationTimetableStore {
+  return {
+    getText: async (key) => {
+      const obj = await bucket.get(prefixedKey(prefix, key));
+      return obj === null ? null : obj.text();
+    },
+    getBytes: async (key) => {
+      const obj = await bucket.get(prefixedKey(prefix, key));
+      if (obj === null) return null;
+      return new Uint8Array(await obj.arrayBuffer());
+    },
+  };
+}
+
+/** In-memory `StationTimetableStore` for pure unit and integration tests. */
+export function memoryStationTimetableStore(
+  entries: ReadonlyMap<string, string | Uint8Array>,
+): StationTimetableStore {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  return {
+    getText: async (key) => {
+      const val = entries.get(key);
+      if (val === undefined) return null;
+      return typeof val === "string" ? val : decoder.decode(val);
+    },
+    getBytes: async (key) => {
+      const val = entries.get(key);
+      if (val === undefined) return null;
+      return typeof val === "string" ? encoder.encode(val) : val;
+    },
+  };
+}
+
+/** Encodes a non-negative BigInt bitmask as compact base36. */
+export function encodeBitmaskBase36(bits: bigint): string {
+  return bits.toString(36);
+}
+
+/** Decodes a compact base36 string back into a BigInt bitmask. */
+export function decodeBitmaskBase36(raw: string): bigint {
+  let acc = 0n;
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    let digit: number;
+    if (code >= 48 && code <= 57) digit = code - 48;
+    else if (code >= 97 && code <= 122) digit = code - 87;
+    else if (code >= 65 && code <= 90) digit = code - 55;
+    else return 0n;
+    acc = acc * 36n + BigInt(digit);
+  }
+  return acc;
+}
+
+/** Exact UTC day difference `b - a` for `YYYY-MM-DD` dates. */
+export function isoDaysBetween(fromDate: string, toDate: string): number {
+  const [fy, fm, fd] = fromDate.split("-").map(Number);
+  const [ty, tm, td] = toDate.split("-").map(Number);
+  const a = Date.UTC(fy!, fm! - 1, fd!);
+  const b = Date.UTC(ty!, tm! - 1, td!);
+  return Math.round((b - a) / DAY_MS);
+}
+
+/** Deterministic FNV-1a bucket index (`0..bucketCount-1`) for a 3-letter CRS code. */
+export function stationBucketIndex(crs: string, bucketCount: number): number {
+  const upper = crs.toUpperCase();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < upper.length; i++) {
+    h ^= upper.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h % bucketCount;
+}
+
+/** Builds the R2 key for one station shard (or its hash bucket when `bucketCount > 0`). */
+export function stationShardKey(
+  crs: string,
+  dow: number,
+  sharded: ReadonlySet<string>,
+  bucketCount = 0,
+): string {
+  const upper = crs.toUpperCase();
+  if (sharded.has(upper)) return `timetable/s/${upper}-d${dow}.json.gz`;
+  if (bucketCount > 0) {
+    const id = String(stationBucketIndex(upper, bucketCount)).padStart(3, "0");
+    return `timetable/b-${id}.json.gz`;
+  }
+  return `timetable/s/${upper}.json.gz`;
+}
+
+async function decodeShardPayload(bytes: Uint8Array): Promise<string> {
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (!isGzip) {
+    return new TextDecoder().decode(bytes);
+  }
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).text();
+}
+
+interface DecodedCall {
+  readonly crs: string;
+  readonly arr: number;
+  readonly dep: number;
+  readonly platform: string | null;
+  readonly canBoard: boolean;
+  readonly canAlight: boolean;
+}
+
+interface DecodedTrip {
+  readonly uid: string;
+  readonly toc: string;
+  readonly isBus: boolean;
+  readonly bits: bigint;
+  readonly calls: readonly DecodedCall[];
+  /** First index of each CRS in `calls` for fast lookup. */
+  readonly indexByCrs: ReadonlyMap<string, number>;
+}
+
+function parseShardTrips(raw: unknown): readonly DecodedTrip[] {
+  if (!Array.isArray(raw)) {
+    throw new Error("shard payload is not an array");
+  }
+  const trips: DecodedTrip[] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length < 5) continue;
+    const uid = String(row[0]);
+    const toc = String(row[1]);
+    const isBus = row[2] === 1;
+    const bits = decodeBitmaskBase36(String(row[3]));
+    const rawCalls = row[4];
+    if (!Array.isArray(rawCalls) || rawCalls.length < 2) continue;
+    const calls: DecodedCall[] = [];
+    const indexByCrs = new Map<string, number>();
+    for (let i = 0; i < rawCalls.length; i++) {
+      const c = rawCalls[i] as StationShardCallWire;
+      const crs = String(c[0]);
+      if (!indexByCrs.has(crs)) indexByCrs.set(crs, i);
+      calls.push({
+        crs,
+        arr: Number(c[1]),
+        dep: Number(c[2]),
+        platform: c[3] === null || c[3] === undefined || c[3] === "" ? null : String(c[3]),
+        canBoard: c[4] !== 0,
+        canAlight: c[5] !== 0,
+      });
+    }
+    trips.push({ uid, toc, isBus, bits, calls, indexByCrs });
+  }
+  return trips;
+}
+
+function buildTransferMap(): ReadonlyMap<string, readonly LondonTransferLink[]> {
+  const map = new Map<string, LondonTransferLink[]>();
+  const push = (link: LondonTransferLink) => {
+    const list = map.get(link.from);
+    if (list) list.push(link);
+    else map.set(link.from, [link]);
+  };
+  for (const link of LONDON_TRANSFER_LINKS) {
+    push(link);
+    push({ from: link.to, to: link.from, mode: link.mode, minutes: link.minutes });
+  }
+  return map;
+}
+
+const TRANSFERS_BY_CRS = buildTransferMap();
+
+function stationChangeMinutes(crs: string): number {
+  return getGbStation(crs)?.changeMinutes ?? 5;
+}
+
+function sliceLeg(trip: DecodedTrip, fromIdx: number, toIdx: number): JourneyLeg {
+  const fromCall = trip.calls[fromIdx]!;
+  const toCall = trip.calls[toIdx]!;
+  const calls = trip.calls.slice(fromIdx, toIdx + 1).map((c, idx, arr) => ({
+    crs: c.crs,
+    arrival: idx === 0 ? null : c.arr,
+    departure: idx === arr.length - 1 ? null : c.dep,
+    platform: c.platform,
+  }));
+  return {
+    uid: trip.uid,
+    headcode: null,
+    toc: trip.toc,
+    ...(trip.isBus ? { mode: "BUS" as FixedLinkMode } : {}),
+    from: fromCall.crs,
+    to: toCall.crs,
+    departure: fromCall.dep,
+    arrival: toCall.arr,
+    calls,
+  };
+}
+
+function transferLeg(link: LondonTransferLink, depart: number): JourneyLeg {
+  const arrive = depart + link.minutes;
+  return {
+    uid: `ALF:${link.mode}:${link.from}-${link.to}`,
+    headcode: null,
+    toc: null,
+    mode: link.mode,
+    from: link.from,
+    to: link.to,
+    departure: depart,
+    arrival: arrive,
+    calls: [
+      { crs: link.from, arrival: null, departure: depart, platform: null },
+      { crs: link.to, arrival: arrive, departure: null, platform: null },
+    ],
+  };
+}
+
+interface OutboundHop {
+  readonly trip: DecodedTrip;
+  readonly fromIdx: number;
+  readonly toIdx: number;
+  readonly dep: number;
+  readonly arr: number;
+  readonly toCrs: string;
+}
+
+interface InboundHop {
+  readonly trip: DecodedTrip;
+  readonly fromIdx: number;
+  readonly toIdx: number;
+  readonly dep: number;
+  readonly arr: number;
+  readonly fromCrs: string;
+}
+
+function collectDirectJourneys(
+  fromTrips: readonly DecodedTrip[],
+  fromCrs: string,
+  toCrs: string,
+  departAfter: number,
+): Journey[] {
+  const out: Journey[] = [];
+  for (const trip of fromTrips) {
+    const iFrom = trip.indexByCrs.get(fromCrs);
+    const iTo = trip.indexByCrs.get(toCrs);
+    if (iFrom === undefined || iTo === undefined || iTo <= iFrom) continue;
+    const depCall = trip.calls[iFrom]!;
+    const arrCall = trip.calls[iTo]!;
+    if (!depCall.canBoard || !arrCall.canAlight) continue;
+    if (depCall.dep < departAfter) continue;
+    const leg = sliceLeg(trip, iFrom, iTo);
+    out.push({
+      departure: leg.departure,
+      arrival: leg.arrival,
+      changes: 0,
+      legs: [leg],
+    });
+  }
+  return out;
+}
+
+function indexInboundByOrigin(
+  toTrips: readonly DecodedTrip[],
+  toCrs: string,
+  minDeparture: number,
+): Map<string, InboundHop[]> {
+  const byFrom = new Map<string, InboundHop[]>();
+  for (const trip of toTrips) {
+    const iTo = trip.indexByCrs.get(toCrs);
+    if (iTo === undefined || iTo === 0) continue;
+    const arrCall = trip.calls[iTo]!;
+    if (!arrCall.canAlight) continue;
+    for (let i = 0; i < iTo; i++) {
+      const c = trip.calls[i]!;
+      if (!c.canBoard || c.dep < minDeparture) continue;
+      let list = byFrom.get(c.crs);
+      if (!list) {
+        list = [];
+        byFrom.set(c.crs, list);
+      }
+      list.push({
+        trip,
+        fromIdx: i,
+        toIdx: iTo,
+        dep: c.dep,
+        arr: arrCall.arr,
+        fromCrs: c.crs,
+      });
+    }
+  }
+  for (const list of byFrom.values()) {
+    list.sort((a, b) => a.dep - b.dep || a.arr - b.arr);
+  }
+  return byFrom;
+}
+
+/** Binary search for the earliest inbound hop departing at or after `minDep` with best arrival. */
+function findBestConnectingHop(
+  hops: readonly InboundHop[],
+  minDep: number,
+  maxDep: number,
+  excludeUid: string,
+): InboundHop | null {
+  let lo = 0;
+  let hi = hops.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (hops[mid]!.dep < minDep) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: InboundHop | null = null;
+  for (let i = lo; i < hops.length; i++) {
+    const cand = hops[i]!;
+    if (cand.dep > maxDep) break;
+    if (cand.trip.uid === excludeUid) continue;
+    if (best === null || cand.arr < best.arr) {
+      best = cand;
+    }
+    // Once candidate departs after our best arrival, no later departure can beat it.
+    if (best !== null && cand.dep >= best.arr) break;
+  }
+  return best;
+}
+
+function collectOneChangeJourneys(
+  fromTrips: readonly DecodedTrip[],
+  inboundByOrigin: ReadonlyMap<string, readonly InboundHop[]>,
+  fromCrs: string,
+  toCrs: string,
+  departAfter: number,
+): Journey[] {
+  const candidates: Journey[] = [];
+  for (const trip of fromTrips) {
+    const iFrom = trip.indexByCrs.get(fromCrs);
+    if (iFrom === undefined) continue;
+    const depCall = trip.calls[iFrom]!;
+    if (!depCall.canBoard || depCall.dep < departAfter) continue;
+
+    // Best 1-change itinerary for this specific departing train
+    let bestForTrip: Journey | null = null;
+
+    for (let iMid = iFrom + 1; iMid < trip.calls.length; iMid++) {
+      const midCall = trip.calls[iMid]!;
+      if (!midCall.canAlight || midCall.crs === toCrs || midCall.crs === fromCrs) continue;
+      if (bestForTrip !== null && midCall.arr >= bestForTrip.arrival) break;
+
+      // 1a. Same-station interchange
+      const sameStationHops = inboundByOrigin.get(midCall.crs);
+      if (sameStationHops) {
+        const mct = stationChangeMinutes(midCall.crs);
+        const hop = findBestConnectingHop(
+          sameStationHops,
+          midCall.arr + mct,
+          midCall.arr + MAX_INTERCHANGE_WAIT_MINUTES,
+          trip.uid,
+        );
+        if (hop && (bestForTrip === null || hop.arr < bestForTrip.arrival)) {
+          bestForTrip = {
+            departure: depCall.dep,
+            arrival: hop.arr,
+            changes: 1,
+            legs: [sliceLeg(trip, iFrom, iMid), sliceLeg(hop.trip, hop.fromIdx, hop.toIdx)],
+          };
+        }
+      }
+
+      // 1b. Cross-London / city fixed transfer link (e.g. WAT -> Tube -> KGX)
+      const transfers = TRANSFERS_BY_CRS.get(midCall.crs);
+      if (transfers) {
+        const mctFrom = stationChangeMinutes(midCall.crs);
+        for (const link of transfers) {
+          if (link.to === fromCrs || link.to === toCrs) continue;
+          const nextHops = inboundByOrigin.get(link.to);
+          if (!nextHops) continue;
+          const xferDep = midCall.arr + mctFrom;
+          const xferArr = xferDep + link.minutes;
+          const mctTo = stationChangeMinutes(link.to);
+          const hop = findBestConnectingHop(
+            nextHops,
+            xferArr + mctTo,
+            xferArr + MAX_INTERCHANGE_WAIT_MINUTES,
+            trip.uid,
+          );
+          if (hop && (bestForTrip === null || hop.arr < bestForTrip.arrival)) {
+            bestForTrip = {
+              departure: depCall.dep,
+              arrival: hop.arr,
+              changes: 1,
+              legs: [
+                sliceLeg(trip, iFrom, iMid),
+                transferLeg(link, xferDep),
+                sliceLeg(hop.trip, hop.fromIdx, hop.toIdx),
+              ],
+            };
+          }
+        }
+      }
+    }
+
+    if (bestForTrip !== null) {
+      candidates.push(bestForTrip);
+    }
+  }
+  return candidates;
+}
+
+function pickBridgeHubs(
+  fromTrips: readonly DecodedTrip[],
+  fromCrs: string,
+  toCrs: string,
+  departAfter: number,
+): readonly string[] {
+  const counts = new Map<string, number>();
+  for (const trip of fromTrips) {
+    const iFrom = trip.indexByCrs.get(fromCrs);
+    if (iFrom === undefined) continue;
+    const depCall = trip.calls[iFrom]!;
+    if (!depCall.canBoard || depCall.dep < departAfter) continue;
+    for (let i = iFrom + 1; i < trip.calls.length; i++) {
+      const c = trip.calls[i]!;
+      if (!c.canAlight || c.crs === fromCrs || c.crs === toCrs) continue;
+      const st = getGbStation(c.crs);
+      if (st?.isHub) {
+        counts.set(c.crs, (counts.get(c.crs) ?? 0) + 1);
+      }
+    }
+  }
+  return [...counts.entries()]
+    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 2)
+    .map(([crs]) => crs);
+}
+
+function collectTwoChangeJourneys(
+  fromTrips: readonly DecodedTrip[],
+  hubTrips: readonly DecodedTrip[],
+  hubCrs: string,
+  inboundByOrigin: ReadonlyMap<string, readonly InboundHop[]>,
+  fromCrs: string,
+  toCrs: string,
+  departAfter: number,
+): Journey[] {
+  // Earliest outbound legs from `fromCrs` to `hubCrs`
+  const leg1List: OutboundHop[] = [];
+  for (const trip of fromTrips) {
+    const iFrom = trip.indexByCrs.get(fromCrs);
+    const iHub = trip.indexByCrs.get(hubCrs);
+    if (iFrom === undefined || iHub === undefined || iHub <= iFrom) continue;
+    const depCall = trip.calls[iFrom]!;
+    const arrCall = trip.calls[iHub]!;
+    if (!depCall.canBoard || !arrCall.canAlight || depCall.dep < departAfter) continue;
+    leg1List.push({
+      trip,
+      fromIdx: iFrom,
+      toIdx: iHub,
+      dep: depCall.dep,
+      arr: arrCall.arr,
+      toCrs: hubCrs,
+    });
+  }
+  if (leg1List.length === 0) return [];
+  leg1List.sort((a, b) => a.dep - b.dep || a.arr - b.arr);
+
+  // Plan 1-change journeys from `hubCrs` to `toCrs` starting from earliest arrival at hub
+  const mctHub = stationChangeMinutes(hubCrs);
+  const earliestHubReady = leg1List[0]!.arr + mctHub;
+  const hubOnward = pruneJourneys(
+    collectOneChangeJourneys(hubTrips, inboundByOrigin, hubCrs, toCrs, earliestHubReady),
+    24,
+  );
+  if (hubOnward.length === 0) return [];
+
+  const results: Journey[] = [];
+  for (const leg1 of leg1List) {
+    const ready = leg1.arr + mctHub;
+    const maxReady = leg1.arr + MAX_INTERCHANGE_WAIT_MINUTES;
+    let bestTail: Journey | null = null;
+    for (const tail of hubOnward) {
+      if (tail.departure < ready) continue;
+      if (tail.departure > maxReady) break;
+      if (bestTail === null || tail.arrival < bestTail.arrival) {
+        bestTail = tail;
+      }
+    }
+    if (bestTail) {
+      results.push({
+        departure: leg1.dep,
+        arrival: bestTail.arrival,
+        changes: 2,
+        legs: [sliceLeg(leg1.trip, leg1.fromIdx, leg1.toIdx), ...bestTail.legs],
+      });
+    }
+  }
+  return results;
+}
+
+/** Pareto-prunes dominated itineraries and returns up to `limit` chronological journeys. */
+function pruneJourneys(candidates: readonly Journey[], limit: number): Journey[] {
+  if (candidates.length === 0) return [];
+  // Deduplicate exact (departure, arrival, leg UIDs)
+  const seen = new Set<string>();
+  const unique: Journey[] = [];
+  for (const j of candidates) {
+    const key = `${j.departure}|${j.arrival}|${j.legs.map((l) => `${l.uid}:${l.from}-${l.to}`).join(",")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(j);
+  }
+
+  // Sort by departure asc, arrival asc, changes asc
+  unique.sort((a, b) => a.departure - b.departure || a.arrival - b.arrival || a.changes - b.changes);
+
+  // Drop journeys strictly dominated by a later-or-equal departure with earlier-or-equal arrival
+  // and fewer-or-equal changes (or much faster arrival even with +1 change, >20 min faster).
+  const kept: Journey[] = [];
+  for (let i = 0; i < unique.length; i++) {
+    const a = unique[i]!;
+    let dominated = false;
+    for (let j = 0; j < unique.length; j++) {
+      if (i === j) continue;
+      const b = unique[j]!;
+      const startsNotEarlier = b.departure >= a.departure;
+      const arrivesNotLater = b.arrival <= a.arrival;
+      if (startsNotEarlier && arrivesNotLater) {
+        const strictlyBetterTime = b.departure > a.departure || b.arrival < a.arrival;
+        if (b.changes <= a.changes && (strictlyBetterTime || b.changes < a.changes)) {
+          dominated = true;
+          break;
+        }
+      }
+      // A connecting journey that only saves <= 15 minutes over a fewer-change train leaving
+      // at the same time (or later) is noise (e.g. getting off a direct Waterloo train at Woking).
+      if (a.changes > b.changes && b.departure >= a.departure && b.arrival <= a.arrival + 15) {
+        dominated = true;
+        break;
+      }
+    }
+    if (!dominated) kept.push(a);
+  }
+
+  return kept.slice(0, limit);
+}
+
+export interface StationTimetableSearchInput {
+  readonly from: string;
+  readonly to: string;
+  readonly date: IsoDate;
+  readonly departAfter: number;
+  readonly limit: number;
+}
+
+export interface StationTimetablePlanResult {
+  readonly manifest: StationTimetableManifest;
+  readonly journeys: readonly Journey[];
+}
+
+export interface StationTimetablePlanner {
+  readonly getManifest: () => Effect.Effect<StationTimetableManifest | null, StationTimetableError>;
+  readonly planJourneys: (
+    input: StationTimetableSearchInput,
+  ) => Effect.Effect<StationTimetablePlanResult | null, StationTimetableError>;
+}
+
+/**
+ * Creates a bounded-LRU, Worker-safe planner over a station-indexed published National Rail
+ * timetable stored in R2. Returns `null` when the bucket has no manifest (empty local dev store)
+ * and fails closed (`503`) if a present manifest or shard is corrupt.
+ */
+export function createStationTimetablePlanner(
+  store: StationTimetableStore,
+  options?: { readonly maxCachedShards?: number },
+): StationTimetablePlanner {
+  const maxCachedShards = Math.max(4, options?.maxCachedShards ?? DEFAULT_MAX_STATION_SHARDS);
+  let cachedManifest: StationTimetableManifest | null | undefined = undefined;
+  let shardedSet: ReadonlySet<string> = new Set();
+  let bucketCount = 0;
+  const shardCache = new Map<string, readonly DecodedTrip[]>();
+  const bucketCache = new Map<string, ReadonlyMap<string, readonly DecodedTrip[]>>();
+
+  const loadManifest = heraFn("RailCore.loadStationTimetableManifest")(function* () {
+    if (cachedManifest !== undefined) return cachedManifest;
+    const text = yield* Effect.tryPromise({
+      try: () => store.getText(STATION_TIMETABLE_MANIFEST_KEY),
+      catch: () =>
+        new StationTimetableError({
+          key: STATION_TIMETABLE_MANIFEST_KEY,
+          reason: "storage_read_failed",
+        }),
+    });
+    if (text === null) {
+      cachedManifest = null;
+      return null;
+    }
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(text);
+    } catch {
+      return yield* new StationTimetableError({
+        key: STATION_TIMETABLE_MANIFEST_KEY,
+        reason: "invalid_json",
+      });
+    }
+    const manifest = yield* Schema.decodeUnknownEffect(StationTimetableManifestSchema)(
+      parsedJson,
+    ).pipe(
+      Effect.mapError(
+        () =>
+          new StationTimetableError({
+            key: STATION_TIMETABLE_MANIFEST_KEY,
+            reason: "invalid_manifest_schema",
+          }),
+      ),
+    );
+    cachedManifest = manifest;
+    shardedSet = new Set(manifest.shardedStations.map((c) => c.toUpperCase()));
+    bucketCount = Math.max(0, Math.trunc(manifest.bucketCount ?? 0));
+    return manifest;
+  });
+
+  const loadStationShard = heraFn("RailCore.loadStationShard")(function* (crs: string, dow: number) {
+    const upper = crs.toUpperCase();
+    const isBucketed = !shardedSet.has(upper) && bucketCount > 0;
+    const key = stationShardKey(upper, dow, shardedSet, bucketCount);
+
+    if (isBucketed) {
+      const bucketHit = bucketCache.get(key);
+      if (bucketHit !== undefined) {
+        bucketCache.delete(key);
+        bucketCache.set(key, bucketHit);
+        return bucketHit.get(upper) ?? [];
+      }
+      const bytes = yield* Effect.tryPromise({
+        try: () => store.getBytes(key),
+        catch: () => new StationTimetableError({ key, reason: "storage_read_failed" }),
+      });
+      if (bytes === null) {
+        return [] as readonly DecodedTrip[];
+      }
+      const decodedBucket = yield* Effect.tryPromise({
+        try: async () => {
+          const text = await decodeShardPayload(bytes);
+          const parsed = JSON.parse(text) as unknown;
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            throw new Error("bucket payload is not an object");
+          }
+          const byStation = new Map<string, readonly DecodedTrip[]>();
+          for (const [stationCrs, rawList] of Object.entries(parsed as Record<string, unknown>)) {
+            byStation.set(stationCrs.toUpperCase(), parseShardTrips(rawList));
+          }
+          return byStation;
+        },
+        catch: () => new StationTimetableError({ key, reason: "corrupt_shard" }),
+      });
+      if (bucketCache.size >= maxCachedShards) {
+        const oldest = bucketCache.keys().next().value;
+        if (oldest !== undefined) bucketCache.delete(oldest);
+      }
+      bucketCache.set(key, decodedBucket);
+      return decodedBucket.get(upper) ?? [];
+    }
+
+    const hit = shardCache.get(key);
+    if (hit !== undefined) {
+      shardCache.delete(key);
+      shardCache.set(key, hit);
+      return hit;
+    }
+    const bytes = yield* Effect.tryPromise({
+      try: () => store.getBytes(key),
+      catch: () => new StationTimetableError({ key, reason: "storage_read_failed" }),
+    });
+    if (bytes === null) {
+      return [] as readonly DecodedTrip[];
+    }
+    const decoded = yield* Effect.tryPromise({
+      try: async () => {
+        const text = await decodeShardPayload(bytes);
+        return parseShardTrips(JSON.parse(text));
+      },
+      catch: () => new StationTimetableError({ key, reason: "corrupt_shard" }),
+    });
+    if (shardCache.size >= maxCachedShards) {
+      const oldest = shardCache.keys().next().value;
+      if (oldest !== undefined) shardCache.delete(oldest);
+    }
+    shardCache.set(key, decoded);
+    return decoded;
+  });
+
+  const planJourneys = heraFn("RailCore.planStationTimetableJourneys")(function* (
+    input: StationTimetableSearchInput,
+  ) {
+    const manifest = yield* loadManifest();
+    if (manifest === null) return null;
+
+    const dayIndex = isoDaysBetween(manifest.validFrom, input.date);
+    if (dayIndex < 0 || dayIndex >= manifest.horizonDays || input.date > manifest.validTo) {
+      return null;
+    }
+
+    const fromCrs = input.from.toUpperCase();
+    const toCrs = input.to.toUpperCase();
+    if (fromCrs === toCrs) {
+      return { manifest, journeys: [] } satisfies StationTimetablePlanResult;
+    }
+
+    const dow = weekdayIndex(input.date);
+    const dayBit = 1n << BigInt(dayIndex);
+    const activeOnly = (trips: readonly DecodedTrip[]) =>
+      trips.filter((t) => (t.bits & dayBit) !== 0n);
+
+    const [fromRaw, toRaw] = yield* Effect.all(
+      [loadStationShard(fromCrs, dow), loadStationShard(toCrs, dow)],
+      { concurrency: 2 },
+    );
+
+    const fromTrips = activeOnly(fromRaw);
+    const toTrips = activeOnly(toRaw);
+
+    const direct = collectDirectJourneys(fromTrips, fromCrs, toCrs, input.departAfter);
+    const inboundByOrigin = indexInboundByOrigin(toTrips, toCrs, input.departAfter);
+    const oneChange = collectOneChangeJourneys(
+      fromTrips,
+      inboundByOrigin,
+      fromCrs,
+      toCrs,
+      input.departAfter,
+    );
+
+    let allCandidates: Journey[] = [...direct, ...oneChange];
+    let pruned = pruneJourneys(allCandidates, input.limit);
+
+    // 2-change hub bridge when direct + 1-change did not fill the requested limit (e.g. rural -> hub -> mainline -> rural).
+    if (pruned.length < input.limit && fromTrips.length > 0 && toTrips.length > 0) {
+      const hubs = pickBridgeHubs(fromTrips, fromCrs, toCrs, input.departAfter);
+      if (hubs.length > 0) {
+        const hubShards = yield* Effect.all(
+          hubs.map((hub) => loadStationShard(hub, dow)),
+          { concurrency: 2 },
+        );
+        for (let i = 0; i < hubs.length; i++) {
+          const twoChange = collectTwoChangeJourneys(
+            fromTrips,
+            activeOnly(hubShards[i]!),
+            hubs[i]!,
+            inboundByOrigin,
+            fromCrs,
+            toCrs,
+            input.departAfter,
+          );
+          allCandidates = [...allCandidates, ...twoChange];
+        }
+        pruned = pruneJourneys(allCandidates, input.limit);
+      }
+    }
+
+    return { manifest, journeys: pruned } satisfies StationTimetablePlanResult;
+  });
+
+  return {
+    getManifest: loadManifest,
+    planJourneys,
+  };
+}

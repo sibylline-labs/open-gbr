@@ -21,6 +21,7 @@ import { Status } from "@/components/ui/status";
 const SOURCES: Readonly<Record<DataSourceProvenance, TranslationKey>> = {
   "rdm-live-snapshot": "source.live",
   "exact-corridor-timetable": "source.exact",
+  "published-timetable-modelled-fares": "source.publishedTimetable",
   "national-network-model": "source.model",
 };
 
@@ -90,7 +91,7 @@ export function Results({ search, now }: ResultsProps) {
             chosen={chosen?.train === train ? chosen.fare : null}
             onChoose={choose}
             nameOf={nameOf}
-            running={today ? board.data?.rows.find((row) => row.scheduledTime === train.departure.time) : undefined}
+            running={today && board.data?.live ? board.data.rows.find((row) => row.scheduledTime === train.departure.time) : undefined}
           />
         ))}
       </ul>

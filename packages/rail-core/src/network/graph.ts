@@ -31,7 +31,7 @@ export interface TrunkCorridor {
 }
 
 /** Fixed cross-London transfer link between London Group terminals. */
-interface LondonTransferLink {
+export interface LondonTransferLink {
   readonly from: string;
   readonly to: string;
   readonly mode: FixedLinkMode;
@@ -660,7 +660,7 @@ export const UK_TRUNK_CORRIDORS: readonly TrunkCorridor[] = [
 ];
 
 /** Authentic cross-London Tube and walking interchanges between London Group termini. */
-const LONDON_TRANSFER_LINKS: readonly LondonTransferLink[] = [
+export const LONDON_TRANSFER_LINKS: readonly LondonTransferLink[] = [
   { from: "KGX", to: "STP", mode: "WALK", minutes: 5 },
   { from: "KGX", to: "EUS", mode: "WALK", minutes: 8 },
   { from: "STP", to: "EUS", mode: "WALK", minutes: 9 },

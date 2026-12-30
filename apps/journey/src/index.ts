@@ -30,7 +30,7 @@ const routersByEnv = new WeakMap<JourneyEnv, ReturnType<typeof doorRouter>>();
 const rpcMethodsByEnv = new WeakMap<JourneyEnv, ReturnType<typeof Hera.httpRpcMethod>>();
 
 function hasLiveSnapshotBinding(env?: JourneyEnv): env is JourneyEnv {
-  return Boolean(env && (env.RDM_SNAPSHOT_R2 || env.RDM_SNAPSHOT_KV));
+  return Boolean(env && (env.RDM_SNAPSHOT_R2 || env.RDM_SNAPSHOT_KV || env.TIMETABLE_R2));
 }
 
 function routerFor(env?: JourneyEnv) {
