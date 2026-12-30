@@ -20,13 +20,16 @@ export interface LiveMapProps {
   /** The id of the chosen train. */
   readonly chosen: string | null;
   readonly isFollowed: boolean;
+  /** The signalling area to open on. */
+  readonly area: string | undefined;
   readonly onTrain: (train: LiveTrain) => void;
   readonly onStation: (crs: string) => void;
+  readonly onArea: (area: string) => void;
   readonly onUnfollow: () => void;
 }
 
 /** Every train in Great Britain on a map, with the same trains in a list beside it. */
-export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, onTrain, onStation, onUnfollow }: LiveMapProps) {
+export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, area, onTrain, onStation, onArea, onUnfollow }: LiveMapProps) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [held, setHeld] = useState<{ readonly picture: LivePicture; readonly at: number } | null>(null);
   const now = () => {
@@ -49,9 +52,11 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, o
           trains={matching}
           chosen={chosen}
           isFollowed={isFollowed}
+          area={area}
           now={now}
           onTrain={onTrain}
           onStation={onStation}
+          onArea={onArea}
           onGrab={onUnfollow}
         />
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">

@@ -7,17 +7,25 @@ import {
   type LiveSnapshot,
   type LiveTrain,
   type LiveTrainDetail,
+  type Schematic,
 } from "@open-gbr/live-rail";
 
 export interface LiveService {
   readonly now: () => number;
   readonly snapshot: (scope?: LiveScope) => LiveSnapshot;
   readonly train: (id: string) => LiveTrainDetail | null;
+  readonly schematic: (area: string) => Schematic;
+  /** Has the train describers say something of the test's own, in the feed's format. The next `advance` brings it to the page. */
+  readonly describe: (...messages: readonly object[]) => void;
+  /** Sets a signal to danger or clear as its area's describer would, by its one bit in the bitmap. */
+  readonly setSignal: (area: string, berth: string, state: "danger" | "clear") => void;
   /** Moves the clock on and returns what changed. `isFrozen` keeps the publishers silent, as in an outage. */
   readonly advance: (ms: number, isFrozen?: boolean) => LiveDelta;
   /** Makes one train run this late to every stop ahead. The replay's own delays never reach a claim. */
   readonly delay: (id: string, minutes: number) => void;
 }
+
+const hex = (value: number): string => value.toString(16).padStart(2, "0");
 
 /** `mode: "live"` drops the mark the replay puts on every frame, to stand in for the real feeds. */
 export function createLiveService(startAt: number, mode: "live" | "simulated"): LiveService {
@@ -31,6 +39,9 @@ export function createLiveService(startAt: number, mode: "live" | "simulated"): 
     }
   };
   const late = <Train extends LiveTrain>(train: Train): Train => ({ ...train, minutesLate: delays.get(train.id) ?? train.minutesLate });
+  const describe: LiveService["describe"] = (...payload) => {
+    rail.ingest({ feed: "td", receivedAt: at, payload, ...(mode === "simulated" ? { simulated: true } : {}) });
+  };
   ingest(false);
   rail.drain(at);
   return {
@@ -49,6 +60,14 @@ export function createLiveService(startAt: number, mode: "live" | "simulated"): 
           : call,
       );
       return { ...late(train), calls };
+    },
+    schematic: rail.schematic,
+    describe,
+    setSignal: (area, berth, state) => {
+      const { address, bit } = replay.reference.signalAt(area, berth)!;
+      const held = rail.state.bytes.get(`${area}:${address}`) ?? 0;
+      const byte = state === "clear" ? held | (1 << bit) : held & ~(1 << bit);
+      describe({ SF_MSG: { time: String(at), area_id: area, address: hex(address), msg_type: "SF", data: hex(byte) } });
     },
     advance: (ms, isFrozen = false) => {
       at += ms;

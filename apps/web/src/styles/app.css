@@ -78,6 +78,25 @@
   outline-offset: calc(-1 * var(--focus-width, 2px) - 2px);
 }
 
+/*
+ * On a phone the drawer's swipe area lies over the whole screen. The train's panel leaves the picture above it in use, so a
+ * press there goes through. The drawer sets its own `pointer-events` inline.
+ */
+[data-slot="drawer-viewport"]:has([data-train-panel]) {
+  pointer-events: none !important;
+}
+[data-train-panel] {
+  pointer-events: auto;
+}
+
+/*
+ * CUSTOM_STYLE: a signal at red is that red in every skin. The skins' own colour for danger is made for text, and on a dark ground it
+ * is a pink or an orange that could be read as a yellow signal.
+ */
+.signal-red {
+  fill: #ff3b30;
+}
+
 .skip-link {
   position: absolute;
   left: 1rem;

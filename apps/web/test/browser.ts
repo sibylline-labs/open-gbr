@@ -93,13 +93,13 @@ export async function leave(context: BrowserContext): Promise<void> {
 /**
  * Waits for a skin change to finish painting. Reduced motion shortens transitions to 0.01ms but does not
  * remove them, and an inherited colour starts a new one at each level of nesting. Transitions inside a
- * closed disclosure finish but stay listed.
+ * closed disclosure finish but stay listed. An animation tied to a scroll position never finishes.
  */
 export async function settled(page: Page): Promise<void> {
   await page.evaluate(async () => {
     for (let quiet = 0; quiet < 3; ) {
       await new Promise((painted) => requestAnimationFrame(painted));
-      const moving = document.getAnimations().some((animation) => animation.playState !== "finished");
+      const moving = document.getAnimations().some(({ playState, timeline }) => playState !== "finished" && timeline === document.timeline);
       quiet = moving ? 0 : quiet + 1;
     }
   });

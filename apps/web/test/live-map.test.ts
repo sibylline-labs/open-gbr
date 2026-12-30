@@ -1,61 +1,16 @@
 /** The live page in a real browser, against a live service whose clock and faults the test controls. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { scopeDelta, type LiveScope } from "@open-gbr/live-rail";
-import type { BrowserContext, Page, WebSocketRoute } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { CLEAN, defects, defectsBySkin, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { CLEAN, defects, defectsBySkin, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
+import { badge, connect, DESKTOP, EN, main, map, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
 import { createLiveService, type LiveService } from "./live-service.ts";
 
-const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
-const T0 = Date.UTC(2026, 11, 30, 12);
-const DESKTOP = { width: 1280, height: 840 } as const;
-const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true } as const;
 
 const browser = await launchBrowser();
 let topology: TopologyHandle;
-
-function scopeOf(url: string): LiveScope {
-  const area = new URL(url).searchParams.get("area");
-  return area === null ? { kind: "gb" } : { kind: "area", area };
-}
-
-/** Puts `service` behind the page's `/api/live/*`. The result moves its clock on and streams what changed. */
-async function connect(page: Page, service: LiveService): Promise<(ms: number, isFrozen?: boolean) => void> {
-  const sockets = new Map<WebSocketRoute, LiveScope>();
-  await page.route("**/api/live/snapshot*", (route) => route.fulfill({ json: service.snapshot(scopeOf(route.request().url())) }));
-  await page.route("**/api/live/trains/*", (route) => {
-    const train = service.train(decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!));
-    return route.fulfill(train ? { json: train } : { status: 404, json: { code: "not_found", detail: "Not running" } });
-  });
-  await page.routeWebSocket("**/api/live/stream*", (socket) => {
-    const scope = scopeOf(socket.url());
-    sockets.set(socket, scope);
-    socket.onClose(() => void sockets.delete(socket));
-    socket.send(JSON.stringify(service.snapshot(scope)));
-  });
-  return (ms, isFrozen) => {
-    const delta = service.advance(ms, isFrozen);
-    for (const [socket, scope] of sockets) socket.send(JSON.stringify(scopeDelta(delta, scope)));
-  };
-}
-
-const main = (page: Page) => page.getByRole("main");
-const badge = (page: Page) => page.getByRole("tabpanel").locator("[data-feed]");
-const panel = (page: Page) => page.getByRole("dialog");
-const map = (page: Page) => page.getByRole("region", { name: EN["map.label"] });
-const mapReport = (page: Page) => page.locator("[data-map-report]");
-
-async function openLive(path: string, service: LiveService, device: Parameters<NonNullable<typeof browser>["newContext"]>[0] = { viewport: DESKTOP }) {
-  const context: BrowserContext = await browser!.newContext({ ...device, reducedMotion: "reduce" });
-  const page = await watched(context);
-  const noise = listen(page);
-  const step = await connect(page, service);
-  await page.goto(`${topology.url}${path}`);
-  await page.evaluate(() => document.fonts.ready);
-  return { context, page, noise, step };
-}
+const openLive = (path: string, service: LiveService, device?: Parameters<typeof openLivePage>[4]) =>
+  openLivePage(browser!, topology.url, path, service, device);
 
 describe.skipIf(browser === null)("the live page in Chrome", () => {
   beforeAll(async () => {
@@ -196,7 +151,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await badge(page).getByText(/^Live · \d+s ago$/).waitFor();
       expect(await main(page).getByRole("region", { name: EN["trains.heading"] }).getByRole("listitem").count()).toBeGreaterThan(0);
       await tab(EN["live.viewSignals"]);
-      await main(page).getByRole("link", { name: /^Area/ }).first().click();
+      await main(page).getByRole("link", { name: /^Reading/ }).click();
       await badge(page).getByText(EN["feed.unavailable"], { exact: true }).waitFor();
       expect(await main(page).getByText(EN["feed.connecting"]).count()).toBe(0);
       expect(await page.getByText(EN["feed.simulated"]).count()).toBe(0);

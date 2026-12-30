@@ -6,6 +6,8 @@ import { createLiveFeed, type LiveFeed, type LivePicture } from "./live-feed.ts"
 import { startReplay } from "./live-replay.ts";
 
 const DETAIL_MS = 4_000;
+/** The track changes only when a train takes a way nobody has seen before. */
+const TRACK_MS = 30_000;
 const NOTHING: LivePicture = { snapshot: null, link: "connecting" };
 const subscribeToNothing = () => () => {};
 const nothing = () => NOTHING;
@@ -57,4 +59,14 @@ export const useTrainDetail = ({ feed, picture }: UsedFeed, id: string | null) =
     staleTime: 0,
     refetchInterval: DETAIL_MS,
     queryFn: () => feed!.readTrain(id!),
+  });
+
+/** The track in a signalling area. `null` while no train has been seen there. */
+export const useArea = ({ feed, picture }: UsedFeed, area: string) =>
+  useQuery({
+    queryKey: ["live-area", area, picture.link === "replay"],
+    enabled: feed !== null && picture.snapshot !== null,
+    staleTime: TRACK_MS,
+    refetchInterval: TRACK_MS,
+    queryFn: () => feed!.readArea(area),
   });

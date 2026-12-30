@@ -1,9 +1,12 @@
+import { Link } from "@tanstack/react-router";
 import type { LiveTrain } from "@open-gbr/live-rail";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { MapReport, MapView } from "../lib/map-view.ts";
+import { areaOf } from "../lib/signal-areas.ts";
 import { stationName } from "../lib/stations.ts";
+import { LiveFrame } from "./LiveFrame.tsx";
 import { Button } from "@/components/ui/button";
 import { Status } from "@/components/ui/status";
 import { useSkin } from "@/lib/sibylline-skin";
@@ -14,10 +17,13 @@ export interface RailMapProps {
   /** The id of the train to ring. */
   readonly chosen: string | null;
   readonly isFollowed: boolean;
+  /** The signalling area to open on. */
+  readonly area: string | undefined;
   /** The time by the feed's clock. */
   readonly now: () => number;
   readonly onTrain: (train: LiveTrain) => void;
   readonly onStation: (crs: string) => void;
+  readonly onArea: (area: string) => void;
   /** The visitor took hold of the map, so it should stop following. */
   readonly onGrab: () => void;
 }
@@ -25,7 +31,6 @@ export interface RailMapProps {
 /** The live map. It and its library load after the page, and only here. */
 export function RailMap(props: RailMapProps) {
   const { locale, trains, chosen, isFollowed } = props;
-  const frame = useRef<HTMLDivElement>(null);
   const holder = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<MapView | null>(null);
@@ -52,9 +57,11 @@ export function RailMap(props: RailMapProps) {
         canvas: overlay.current!,
         label: t(locale, "map.label"),
         locale,
+        area: latest.current.area,
         now: () => latest.current.now(),
         onTrain: (train) => latest.current.onTrain(train),
         onStation: (crs) => latest.current.onStation(crs),
+        onArea: (area) => latest.current.onArea(area),
         onGrab: () => latest.current.onGrab(),
         onReport: setReport,
         signal,
@@ -78,16 +85,11 @@ export function RailMap(props: RailMapProps) {
     view?.restyle();
   }, [view, skin]);
 
-  // On a phone the train's panel comes up over the lower half of the screen, so the map moves to the upper half.
-  useEffect(() => {
-    if (chosen === null || !view || matchMedia("(min-width: 64rem)").matches) return;
-    frame.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-  }, [view, chosen]);
-
+  const near = report?.near ? areaOf(report.near) : null;
   const control = "bg-panel";
   return (
     <div className="grid gap-2">
-      <div ref={frame} className="reg-night relative h-[60dvh] max-lg:-scroll-mt-14 min-h-72 overflow-hidden rounded-lg border border-hairline-strong bg-sunken lg:h-[44rem]">
+      <LiveFrame chosen={view ? chosen : null}>
         <div ref={holder} className="size-full" />
         <canvas ref={overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" />
         {!view && (
@@ -120,11 +122,19 @@ export function RailMap(props: RailMapProps) {
             </Button>
           </div>
         )}
-      </div>
+      </LiveFrame>
       {report && (
         <p data-map-report className="text-ui text-ink-2 tabular-nums">
           {t(locale, "map.inView", { count: report.trains })}
           {report.near !== null && ` ${t(locale, "map.near", { station: stationName(report.near, locale) })}`}
+          {near !== null && (
+            <>
+              {" "}
+              <Link to="/live" search={{ view: "signals", area: near }} resetScroll={false} className="font-semibold text-accent underline">
+                {t(locale, "map.signalsNear", { area: near })}
+              </Link>
+            </>
+          )}
         </p>
       )}
     </div>

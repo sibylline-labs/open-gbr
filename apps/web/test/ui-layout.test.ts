@@ -32,7 +32,7 @@ const PATHS = [
   ...NAV_ROUTES.map((route) => route.href),
   "/live?station=PAD",
   "/live?view=signals",
-  "/live?view=signals&area=Y8",
+  "/live?view=signals&area=R1",
   `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
   `/checkout?${SEARCH}&type=single`,
   "/no-such-page",
@@ -77,7 +77,8 @@ async function openPage(
     await page.getByText(/^\d+ms$/).first().waitFor();
   }
   if (path === "/live") await page.locator("[data-map-report]").waitFor();
-  if (path.startsWith("/live?view=signals")) await main(page).locator("li a, tbody tr").first().waitFor();
+  if (path === "/live?view=signals") await main(page).locator("li a").first().waitFor();
+  if (path.includes("&area=")) await main(page).locator("[data-berth]").first().waitFor();
   return { page, context };
 }
 

@@ -12,21 +12,26 @@ import {
   type StyleSpecification,
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import { getGbStations } from "@open-gbr/rail-core";
+import { getGbStation, getGbStations } from "@open-gbr/rail-core";
 import type { LiveTrain } from "@open-gbr/live-rail";
 import landUrl from "../assets/map/gb-land.json?url";
 import railUrl from "../assets/map/gb-rail.json?url";
-import type { Locale } from "./i18n.ts";
+import { t, type Locale } from "./i18n.ts";
 import { bandOf, type Band } from "./live-trains.ts";
+import { coverOf } from "./panel-cover.ts";
 import type { Position } from "./polyline.ts";
 import { createRailMap, metresBetween, placeTrain, type RailMap, type RailMapFiles } from "./rail-map.ts";
+import { MAIN_LINE_STOPS } from "./signal-areas.ts";
 import { stationName } from "./stations.ts";
 import { TRAIN_MARKS } from "./train-marks.ts";
 
 const GREAT_BRITAIN: [number, number, number, number] = [-7.8, 49.8, 2, 58.8];
 const ROAMING: [number, number, number, number] = [-20, 46, 13, 63];
 const FOLLOW_ZOOM = 10.5;
+/** An area of several stations is shown whole, but one with a single station is not shown closer than this. */
+const AREA_ZOOM = 10.5;
 const LABEL_ZOOM = 8.5;
+const AREA_LABEL_ZOOM = 7.5;
 const MOVE_MS = 900;
 const ZOOM_MS = 250;
 /** How far from a train a press still counts, in pixels. Half of a 44px target. */
@@ -36,8 +41,6 @@ const EASE_MS = 350;
 /** Further than this and the train was somewhere else all along, so it is moved at once. */
 const LARGEST_EASE_METRES = 20_000;
 const REPORT_MS = 1_000;
-/** The camera aims at what is left of the map, and there is always this much less than all of it. */
-const MOST_COVERED = 0.7;
 
 export interface MapReport {
   /** The station nearest the middle of the map, or `null` while the map shows too much for that to mean anything. */
@@ -50,10 +53,13 @@ export interface MapViewOptions {
   readonly canvas: HTMLCanvasElement;
   readonly label: string;
   readonly locale: Locale;
+  /** The signalling area to open on. Without one the map opens on all of Great Britain. */
+  readonly area: string | undefined;
   /** The time by the feed's clock. */
   readonly now: () => number;
   readonly onTrain: (train: LiveTrain) => void;
   readonly onStation: (crs: string) => void;
+  readonly onArea: (area: string) => void;
   /** The visitor took hold of the map. */
   readonly onGrab: () => void;
   readonly onReport: (report: MapReport) => void;
@@ -112,6 +118,28 @@ const stationsAsGeoJson = (locale: Locale) => ({
   })),
 });
 
+/** Each main line station names the signalling area it is in, a line below its own name. */
+const areasAsGeoJson = (locale: Locale) => ({
+  type: "FeatureCollection" as const,
+  features: MAIN_LINE_STOPS.flatMap(({ crs, area }) => {
+    const station = getGbStation(crs);
+    if (!station) return [];
+    return {
+      type: "Feature" as const,
+      properties: { area, name: t(locale, "map.signals", { area }) },
+      geometry: { type: "Point" as const, coordinates: [station.lon, station.lat] },
+    };
+  }),
+});
+
+/** The box around an area's stations, or `null` when none of them is known. */
+function boundsOf(area: string): [number, number, number, number] | null {
+  const places = MAIN_LINE_STOPS.flatMap((stop) => (stop.area === area ? (getGbStation(stop.crs) ?? []) : []));
+  if (places.length === 0) return null;
+  const [lons, lats] = [places.map(({ lon }) => lon), places.map(({ lat }) => lat)];
+  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+}
+
 function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification {
   const { colour } = theme;
   const font = theme.sans.split(",").map((family) => family.trim().replaceAll('"', ""));
@@ -150,6 +178,7 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
         },
       },
       stations: { type: "geojson", data: stationsAsGeoJson(locale) },
+      areas: { type: "geojson", data: areasAsGeoJson(locale) },
     },
     layers: [
       { id: "sea", type: "background", paint: { "background-color": colour.sunken } },
@@ -186,6 +215,14 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
           "circle-stroke-width": byZoom(5, 0.75, 14, 2),
         },
       },
+      {
+        ...label,
+        id: "area-names",
+        source: "areas",
+        minzoom: AREA_LABEL_ZOOM,
+        layout: { ...label.layout, "text-offset": [0.7, 1.15], "text-size": 12 },
+        paint: { ...label.paint, "text-color": colour.ink },
+      },
       { ...label, id: "stop-names", minzoom: 10.5, filter: ["!", ["get", "isHub"]] },
       { ...label, id: "hub-names", minzoom: 6.5, filter: ["get", "isHub"], paint: { ...label.paint, "text-color": colour.ink } },
     ],
@@ -220,7 +257,7 @@ interface Drawn {
 
 /** Fails when the browser has no WebGL or the geography cannot be read. */
 export async function createMapView(options: MapViewOptions): Promise<MapView> {
-  const { container, canvas, label, locale, now, onTrain, onStation, onGrab, onReport, signal } = options;
+  const { container, canvas, label, locale, area, now, onTrain, onStation, onArea, onGrab, onReport, signal } = options;
   const railMap = await loadGeography();
   let theme = readTheme(container);
   await document.fonts.load(`500 14px ${theme.sans}`).catch(() => []);
@@ -231,7 +268,8 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
   const map = new GlMap({
     container,
     style: styleOf(theme, railMap, locale),
-    bounds: GREAT_BRITAIN,
+    bounds: (area !== undefined && boundsOf(area)) || GREAT_BRITAIN,
+    fitBoundsOptions: { maxZoom: AREA_ZOOM, padding: 60 },
     maxBounds: ROAMING,
     minZoom: 4,
     maxZoom: 15,
@@ -338,18 +376,6 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     onReport({ near, trains: [...trains.values()].filter(({ place }) => bounds.contains(place as [number, number])).length });
   };
 
-  /** How much of the map lies under the train's panel, going by where the panel comes to rest and not where it is now. */
-  const covered = () => {
-    const none = { top: 0, right: 0, bottom: 0, left: 0 };
-    const panel = document.querySelector<HTMLElement>("[data-train-panel]");
-    if (!panel) return none;
-    const { right, bottom, width, height } = container.getBoundingClientRect();
-    const isBeside = panel.offsetHeight >= window.innerHeight;
-    return isBeside
-      ? { ...none, right: Math.min(width * MOST_COVERED, Math.max(0, right - (window.innerWidth - panel.offsetWidth))) }
-      : { ...none, bottom: Math.min(height * MOST_COVERED, Math.max(0, bottom - (window.innerHeight - panel.offsetHeight))) };
-  };
-
   const travel = (ms: number): number => {
     const duration = isStill.matches ? 0 : ms;
     travelsUntil = performance.now() + duration;
@@ -365,12 +391,12 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       map.easeTo({
         center,
         zoom: Math.max(map.getZoom(), FOLLOW_ZOOM),
-        padding: covered(),
+        padding: coverOf(container),
         duration: travel(MOVE_MS),
         essential: true,
       });
     } else if (time > travelsUntil && !map.isZooming()) {
-      map.jumpTo({ center, padding: covered() });
+      map.jumpTo({ center, padding: coverOf(container) });
     }
   };
 
@@ -402,19 +428,23 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     }
     return found;
   };
-  const stationAt = ({ x, y }: { readonly x: number; readonly y: number }): string | null => {
-    const box: [PointLike, PointLike] = [[x - 8, y - 8], [x + 8, y + 8]];
-    const layers = ["hub-names", "stop-names", "hubs", "stops"].filter((id) => map.getLayer(id));
-    return (map.queryRenderedFeatures(box, { layers })[0]?.properties["crs"] as string | undefined) ?? null;
+  /** The station or the signalling area whose name or mark is here. */
+  const placeAt = ({ x, y }: { readonly x: number; readonly y: number }): { readonly crs?: string; readonly area?: string } | undefined => {
+    const layers = ["area-names", "hub-names", "stop-names", "hubs", "stops"].filter((id) => map.getLayer(id));
+    const near: [PointLike, PointLike] = [[x - 8, y - 8], [x + 8, y + 8]];
+    // Two names stand close together, so the one pressed comes before one that is only near.
+    const [found] = [...map.queryRenderedFeatures([x, y], { layers }), ...map.queryRenderedFeatures(near, { layers })];
+    return found?.properties;
   };
   map.on("click", ({ point }) => {
     const train = trainAt(point);
     if (train) return onTrain(train);
-    const crs = stationAt(point);
-    if (crs !== null) onStation(crs);
+    const place = placeAt(point);
+    if (place?.area !== undefined) onArea(place.area);
+    else if (place?.crs !== undefined) onStation(place.crs);
   });
   map.on("mousemove", ({ point }) => {
-    map.getCanvas().style.cursor = trainAt(point) || stationAt(point) !== null ? "pointer" : "";
+    map.getCanvas().style.cursor = trainAt(point) || placeAt(point) ? "pointer" : "";
   });
 
   await new Promise<void>((resolve) => void map.once("load", () => resolve()));
@@ -445,7 +475,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     },
     zoomBy: (steps) => void map.easeTo({ zoom: map.getZoom() + steps, duration: travel(ZOOM_MS), essential: true }),
     showAll: () => {
-      map.setPadding(covered());
+      map.setPadding(coverOf(container));
       map.fitBounds(GREAT_BRITAIN, { duration: travel(MOVE_MS), essential: true });
     },
   };

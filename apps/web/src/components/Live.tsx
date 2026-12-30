@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { LiveScope, LiveTrain } from "@open-gbr/live-rail";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { t } from "../lib/i18n.ts";
 import { liveView, type LiveSearch, type LiveView } from "../lib/live-search.ts";
 import { trainRef, trainsNamed } from "../lib/live-trains.ts";
@@ -14,7 +14,7 @@ import { LiveTrainPanel } from "./LiveTrainPanel.tsx";
 import { Page } from "./Page.tsx";
 import { Tabs } from "@/components/ui/tabs";
 
-/** Trains on a map, trains by signal section, and departure boards. The address says which, and which train is open. */
+/** Trains on a map, trains on the track in each signalling area, and departure boards. The address says which, and which train is open. */
 export function Live({ search }: { readonly search: LiveSearch }) {
   const { locale } = useApp();
   const navigate = useNavigate();
@@ -36,6 +36,13 @@ export function Live({ search }: { readonly search: LiveSearch }) {
     setIsFollowed(false);
     go({ ...search, view, train: trainRef(train) });
   };
+  const chosen = named.length === 1 ? named[0]! : null;
+
+  // The address follows a followed train into its next signalling area, and the diagram follows the address.
+  const onward = view === "signals" && isFollowed ? chosen?.berths[0]?.area : undefined;
+  useEffect(() => {
+    if (onward !== undefined && onward !== area) go({ ...search, area: onward });
+  }, [onward]);
 
   return (
     <Page title={t(locale, "live.heading")} lead={t(locale, "live.lead")}>
@@ -53,10 +60,12 @@ export function Live({ search }: { readonly search: LiveSearch }) {
                 <LiveMap
                   locale={locale}
                   live={live}
-                  chosen={named.length === 1 ? named[0]!.id : null}
+                  chosen={chosen?.id ?? null}
                   isFollowed={isFollowed}
+                  area={area}
                   onTrain={open}
                   onStation={(station) => go({ view: "board", station })}
+                  onArea={(next) => go({ ...search, view: "signals", area: next })}
                   onUnfollow={() => setIsFollowed(false)}
                 />
               </div>
@@ -68,7 +77,15 @@ export function Live({ search }: { readonly search: LiveSearch }) {
             panel: (
               <div className="grid gap-5">
                 <FeedStatus locale={locale} live={live} />
-                <LiveSignals locale={locale} area={area} picture={live.picture} onTrain={open} />
+                <LiveSignals
+                  locale={locale}
+                  area={area}
+                  live={live}
+                  chosen={chosen?.id ?? null}
+                  isFollowed={isFollowed}
+                  onTrain={open}
+                  onUnfollow={() => setIsFollowed(false)}
+                />
               </div>
             ),
           },
@@ -80,12 +97,11 @@ export function Live({ search }: { readonly search: LiveSearch }) {
         live={live}
         name={view === "board" ? null : name}
         named={named}
-        isFollowed={isFollowed && view === "map"}
-        onFollow={(follow) => {
-          setIsFollowed(follow);
-          if (follow && view !== "map") go({ ...search, view: "map" });
-        }}
+        isFollowed={isFollowed}
+        onFollow={setIsFollowed}
         onChoose={open}
+        isOnMap={view === "map"}
+        onMap={(train) => go({ view: "map", train: trainRef(train) })}
         onSignals={(next, train) => go({ ...search, view: "signals", area: next, train: trainRef(train) })}
         onClose={() => {
           setIsFollowed(false);

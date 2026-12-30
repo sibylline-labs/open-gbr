@@ -212,12 +212,14 @@ export interface LiveTrainPanelProps {
   readonly isFollowed: boolean;
   readonly onFollow: (isFollowed: boolean) => void;
   readonly onChoose: (train: LiveTrain) => void;
+  readonly isOnMap: boolean;
+  readonly onMap: (train: LiveTrain) => void;
   readonly onSignals: (area: string, train: LiveTrain) => void;
   readonly onClose: () => void;
 }
 
-/** One train, in a panel beside the map. The map stays in use, so a passenger can watch the train they are reading about. */
-export function LiveTrainPanel({ locale, live, name, named, isFollowed, onFollow, onChoose, onSignals, onClose }: LiveTrainPanelProps) {
+/** One train, in a panel beside the map or the berth diagram. Either stays in use, so a passenger can watch the train they are reading about. */
+export function LiveTrainPanel({ locale, live, name, named, isFollowed, onFollow, onChoose, isOnMap, onMap, onSignals, onClose }: LiveTrainPanelProps) {
   const isWide = useIsWide();
   const only = named.length === 1 ? named[0]! : null;
   const { data, error, isPending } = useTrainDetail(live, named.length > 1 ? null : (only?.id ?? name));
@@ -289,7 +291,12 @@ export function LiveTrainPanel({ locale, live, name, named, isFollowed, onFollow
                 <Button size="sm" variant={isFollowed ? "primary" : "secondary"} aria-pressed={isFollowed} onClick={() => onFollow(!isFollowed)}>
                   {t(locale, "train.follow")}
                 </Button>
-                {area !== undefined && (
+                {!isOnMap && (
+                  <Button size="sm" onClick={() => onMap(summary)}>
+                    {t(locale, "train.onMap")}
+                  </Button>
+                )}
+                {isOnMap && area !== undefined && (
                   <Button size="sm" onClick={() => onSignals(area, summary)}>
                     {t(locale, "train.signals")}
                   </Button>
