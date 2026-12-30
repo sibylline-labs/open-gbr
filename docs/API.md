@@ -8,11 +8,11 @@ For the human-first overview, see [`README.md`](../README.md).
 
 ## Public Gateway & Worker Routes
 
-`open-gbr-gateway` (`apps/gateway`) routes every external call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`) with zero direct vendor credentials or owned state:
+`open-gbr-gateway` (`apps/gateway`) routes every external call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST`) with zero direct vendor credentials or owned state:
 
 | Method & Path | Upstream Binding | Purpose |
 |---|---|---|
-| `GET /healthz` | Self (`gateway`, `journey`, `darwin-ingest`, `tis`) | Service & binding health status |
+| `GET /healthz` | Self (`gateway`, `journey`, `darwin-ingest`, `tis`, `live-ingest`) | Service & binding health status |
 | `GET /v1/stations?q=<text>[&limit=1-50]` | `open-gbr-journey` (`JourneyEntrypoint`) | Station search by CRS code, name, or alias |
 | `GET /v1/fares?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&railcard=YNG\|TSU\|2TR\|NEW\|SRN\|FAM&departAt=HH:MM]` | `open-gbr-journey` | RSPS5045 fares + Railcard discount & £12.00 morning minimum evaluation |
 | `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&time=HH:MM&limit=1-20&railcard=...&adults=1-9&children=0-9&ticketType=single\|return\|open_return&returnDate=...&returnTime=HH:MM]` | `open-gbr-journey` | Plans trains between any two GB stations. Each train carries its £0-fee Condition 19 split and `ticketOptions`: every fare, priced for the whole party, with `validForDeparture` saying whether its restriction code allows that train. `dataSource` (and `returnDataSource`, when the trains back differ) says whether times are published or modelled |
@@ -20,7 +20,57 @@ For the human-first overview, see [`README.md`](../README.md).
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
+| `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS` | Streamable HTTP MCP server (`2025-03-26`) for AI agents |
+
+---
+
+## Live Trains (`/v1/live/*`)
+
+Served by `open-gbr-live-ingest`. The shapes are the Effect schemas in [`packages/live-rail/src/wire.ts`](../packages/live-rail/src/wire.ts) and [`apps/live-ingest/src/contract.ts`](../apps/live-ingest/src/contract.ts).
+
+| Path | Returns |
+|---|---|
+| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again |
+| `GET /v1/live/snapshot` | A `LiveSnapshot` |
+| `GET /v1/live/areas/:areaId` | `{ at, feed, schematic }`: the berth diagram of a signalling area such as `D1` |
+| `GET /v1/live/trains/:id` | A `LiveTrainDetail` with `at` and `feed`: calling points, coaches, delay reason, and what is in front |
+| `GET /v1/live/health` | `{ at, feed }`, with a `200` in every state, including switched off |
+
+The stream and the snapshot take at most one of these. With none, they cover Great Britain, trains only:
+
+| Query | View |
+|---|---|
+| `area=D1` | One signalling area, with its berths, signals and routes |
+| `bbox=west,south,east,north` | Trains on a map view. The box is widened to a half-degree grid, so the `scope` in the reply can be larger than the one asked for |
+| `train=<id>` | One train, by the `id` in a snapshot |
+
+* **Provenance.** Every reply carries `feed`, a `FeedHealth`: `mode` (`live` or `simulated`), `health` (`fresh`, `stale` or `unavailable`) and why. Show it. A simulated train is never marked `live`.
+* **Caching.** Replies are cached at Cloudflare's edge for 3 seconds (`Cache-Control: public, s-maxage=3`).
+* **When the stream is full.** At 2,000 viewers, or 10 from one address, the upgrade is refused with `429`, code `live_stream_full` and `X-Live-Fallback: poll`. Read the snapshot every 3 seconds instead. A browser's `WebSocket` hides the status, so treat any stream that will not open the same way.
+* **Other refusals.** `503` with `live_ingest_disabled` (switched off), `live_ingest_starting` (the engine is booting; see `Retry-After`) or `live_ingest_unavailable` (the service cannot be reached).
+
+### Connect the real feeds
+
+With no credential set, the engine runs a simulated replay of about 80 trains on three main lines. Each secret holds one supplier's settings as JSON. Set any of them and the engine reads only real feeds:
+
+| Secret on `open-gbr-live-ingest` | Feed | Where to get it |
+|---|---|---|
+| `RDM_KAFKA_DARWIN` | Darwin Push Port, the JSON topic | The Pub/Sub tab of the product on [Rail Data Marketplace](https://raildata.org.uk/) |
+| `RDM_KAFKA_TD` | Network Rail Train Describer | As above |
+| `RDM_KAFKA_TRUST` | Network Rail Train Movements | As above |
+| `NROD_STOMP` | Train Describer and Train Movements, for whichever the marketplace does not supply | Your [Network Rail Open Data](https://publicdatafeeds.networkrail.co.uk/) login. Network Rail offers no encrypted connection, so prefer the marketplace |
+
+```jsonc
+// RDM_KAFKA_DARWIN, RDM_KAFKA_TD, RDM_KAFKA_TRUST
+{ "brokers": ["<bootstrap server>:9092"], "topic": "<topic>", "groupId": "<consumer group>", "username": "<consumer username>", "password": "<consumer password>" }
+// NROD_STOMP
+{ "username": "<email>", "password": "<password>" }
+```
+
+`bun run deploy` uploads any of these it finds in its environment. `health` can be `fresh` only when both Darwin and Train Describer messages are arriving. A secret that does not match its layout stops the engine, and the log line `live.start_failed` names it.
+
+**To switch the service off**, set `LIVE_INGEST_ENABLED` to `false`, either in the Cloudflare dashboard or in [`apps/live-ingest/cloudflare.config.ts`](../apps/live-ingest/cloudflare.config.ts) followed by a deploy.
 
 ---
 
