@@ -74,6 +74,8 @@ const readPdf = async (input: Rsps3030RenderInput) => {
   );
   return { source, shown };
 };
+const ticketName = (ticketTypeName: string, travelClass: "standard" | "first" = "standard") =>
+  buildRsps3030DisplayModel({ ...WALK_UP, ticketTypeName, travelClass }).header.ticketType.value;
 const pairs = (fields: readonly PkpassField[]) => fields.map(({ label, value }) => [label, value]);
 
 describe("RSPS3030 v05-02 eTicket display", () => {
@@ -164,17 +166,15 @@ describe("RSPS3030 v05-02 eTicket display", () => {
 
   // admits: algorithmic: the fares feed names tickets in capitals, and Field 00211 is title case with codes and class markers left alone; no type tells the two apart.
   test("ticket names from the fares feed print in title case", () => {
-    const shown = (ticketTypeName: string, travelClass: "standard" | "first" = "standard") =>
-      buildRsps3030DisplayModel({ ...WALK_UP, ticketTypeName, travelClass }).header.ticketType.value;
-    expect(["ADVANCE SINGLE", "SUPER OFF-PEAK S", "ANYTIME 1ST R", "SVR", "Off-Peak Return"].map((name) => shown(name))).toEqual([
+    expect(["ADVANCE SINGLE", "SUPER OFF-PEAK S", "ANYTIME 1ST R", "SVR", "Off-Peak Return"].map((name) => ticketName(name))).toEqual([
       "Advance Single",
       "Super Off-Peak S",
       "Anytime 1ST R",
       "SVR",
       "Off-Peak Return",
     ]);
-    expect(shown("ADVANCE SINGLE", "first")).toBe("Advance Single 1ST");
-    expect(shown("FIRST ADVANCE S", "first")).toBe("First Advance S");
+    expect(ticketName("ADVANCE SINGLE", "first")).toBe("Advance Single 1ST");
+    expect(ticketName("FIRST ADVANCE S", "first")).toBe("First Advance S");
   });
 
   // admits: algorithmic: section 6.1 moves Ticket Details to a second page from six legs, which no shorter journey reaches.
@@ -187,6 +187,9 @@ describe("RSPS3030 v05-02 eTicket display", () => {
 
 const google = (input: Rsps3030RenderInput, issuerId?: string): Promise<Rsps3030GoogleWalletPass> =>
   Effect.runPromise(buildRsps3030GoogleWalletPass(input, issuerId ? { issuerId } : {}));
+
+const text = (value: string) => ({ defaultValue: { language: "en-GB", value } });
+const readJwtPart = (part: string): unknown => JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
 
 /** What each row of the card shows, read through the class's field paths as Google does. */
 const cardRows = ({ transitClass, transitObject }: Rsps3030GoogleWalletPass) =>
@@ -244,7 +247,6 @@ describe("RSPS3030 v05-02 section 5 Google Wallet pass", () => {
 
   // admits: algorithmic: the three-way choice of section 5.2 (accreditation test 8.2.15) and dates across midnight.
   test("the itinerary follows methods A, B and C of section 5.2", async () => {
-    const text = (value: string) => ({ defaultValue: { language: "en-GB", value } });
     const fareOnly = [
       { originStationCode: "PAD", originName: text("LONDON PADDINGTON"), destinationStationCode: "CDF", destinationName: text("CARDIFF CENTRAL") },
     ];
@@ -318,10 +320,9 @@ describe("RSPS3030 v05-02 section 5 Google Wallet pass", () => {
     expect(saveUrl).toBe(`https://pay.google.com/gp/v/save/${jwt}`);
 
     const [header, claims, signature] = jwt.split(".") as [string, string, string];
-    const read = (part: string): unknown => JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
     expect(jwt).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
-    expect(read(header)).toEqual({ alg: "RS256", typ: "JWT", kid: "key-1" });
-    expect(read(claims)).toEqual({
+    expect(readJwtPart(header)).toEqual({ alg: "RS256", typ: "JWT", kid: "key-1" });
+    expect(readJwtPart(claims)).toEqual({
       iss: keyFile.client_email,
       aud: "google",
       typ: "savetowallet",
