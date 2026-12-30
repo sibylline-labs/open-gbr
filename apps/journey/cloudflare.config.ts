@@ -1,4 +1,4 @@
-import { defineConfig } from "cf/config";
+import { bindings, defineConfig } from "cf/config";
 
 export default defineConfig({
   worker: {
@@ -7,5 +7,8 @@ export default defineConfig({
     entrypoint: "src/index.ts",
     workersDev: false,
     previewUrls: false,
+    env: {
+      TIMETABLE_R2: bindings.r2({ name: "open-gbr-rdm-snapshots" }),
+    },
   },
 });

@@ -2,29 +2,38 @@ import * as Effect from "effect/Effect";
 import {
   buildRailDataset,
   createSnapshotLoader,
+  createStationTimetablePlanner,
   kvSnapshotStore,
   r2SnapshotStore,
+  r2StationTimetableStore,
   seedFeeds,
   type FeedParseError,
   type IsoDate,
   type KvNamespaceLike,
+  type R2BinaryBucketLike,
   type R2BucketLike,
   type RailDataset,
   type SnapshotLoaderError,
+  type StationTimetableError,
+  type StationTimetablePlanner,
 } from "@open-gbr/rail-core";
 
 export interface JourneyEnv {
   readonly RDM_SNAPSHOT_R2?: R2BucketLike;
   readonly RDM_SNAPSHOT_KV?: KvNamespaceLike;
   readonly RDM_SNAPSHOT_PREFIX?: string;
+  /** Optional R2 bucket holding station-indexed published National Rail timetable shards. */
+  readonly TIMETABLE_R2?: R2BinaryBucketLike;
+  readonly TIMETABLE_PREFIX?: string;
 }
 
 export type JourneySnapshotSourceKind = "seed" | "r2" | "kv";
-export type JourneyDatasetError = FeedParseError | SnapshotLoaderError;
+export type JourneyDatasetError = FeedParseError | SnapshotLoaderError | StationTimetableError;
 
 export interface JourneySnapshotMeta {
   readonly source: JourneySnapshotSourceKind;
   readonly snapshotId: string | null;
+  readonly timetableFeed?: string | null;
 }
 
 export interface JourneyDatasetSource {
@@ -39,6 +48,7 @@ export interface JourneyDatasetSource {
     date: IsoDate,
     fareOriginCrs: readonly string[],
   ) => Effect.Effect<RailDataset, JourneyDatasetError>;
+  readonly stationTimetable?: StationTimetablePlanner;
   readonly snapshotMeta: () => Effect.Effect<JourneySnapshotMeta, never>;
 }
 
@@ -72,6 +82,12 @@ export const seedJourneySource: JourneyDatasetSource = {
  */
 export function createJourneySource(env?: JourneyEnv): JourneyDatasetSource {
   if (!env) return seedJourneySource;
+  const stationTimetable = env.TIMETABLE_R2
+    ? createStationTimetablePlanner(
+        r2StationTimetableStore(env.TIMETABLE_R2, env.TIMETABLE_PREFIX),
+      )
+    : undefined;
+
   const live = env.RDM_SNAPSHOT_R2
     ? {
         kind: "r2" as const,
@@ -84,7 +100,22 @@ export function createJourneySource(env?: JourneyEnv): JourneyDatasetSource {
         }
       : null;
 
-  if (!live) return seedJourneySource;
+  if (!live) {
+    if (!stationTimetable) return seedJourneySource;
+    return {
+      ...seedJourneySource,
+      stationTimetable,
+      snapshotMeta: () =>
+        Effect.match(stationTimetable.getManifest(), {
+          onFailure: () => ({ source: "seed" as const, snapshotId: null, timetableFeed: null }),
+          onSuccess: (manifest) => ({
+            source: "seed" as const,
+            snapshotId: null,
+            timetableFeed: manifest?.feedVersion ?? null,
+          }),
+        }),
+    };
+  }
 
   const loader = createSnapshotLoader(live.store);
   return {
@@ -93,6 +124,7 @@ export function createJourneySource(env?: JourneyEnv): JourneyDatasetSource {
     faresDataset: (from, date) => loader.loadFaresDataset(from, date),
     timetableDataset: (date) => loader.loadTimetableDataset(date),
     journeyFaresDataset: (date, fareOriginCrs) => loader.loadJourneyDataset(date, fareOriginCrs),
+    ...(stationTimetable ? { stationTimetable } : {}),
     snapshotMeta: () =>
       Effect.match(loader.getManifest(), {
         onFailure: () => ({ source: live.kind, snapshotId: null }),
@@ -105,7 +137,9 @@ const sources = new WeakMap<JourneyEnv, JourneyDatasetSource>();
 
 /** Returns one cached dataset source per Worker `env` object so shard caches survive requests. */
 export function sourceForEnv(env?: JourneyEnv): JourneyDatasetSource {
-  if (!env || (!env.RDM_SNAPSHOT_R2 && !env.RDM_SNAPSHOT_KV)) return seedJourneySource;
+  if (!env || (!env.RDM_SNAPSHOT_R2 && !env.RDM_SNAPSHOT_KV && !env.TIMETABLE_R2)) {
+    return seedJourneySource;
+  }
   const existing = sources.get(env);
   if (existing !== undefined) return existing;
   const created = createJourneySource(env);

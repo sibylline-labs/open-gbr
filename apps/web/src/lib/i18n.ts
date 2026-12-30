@@ -15,7 +15,7 @@ const EN_GB = {
   "a11y.skinToggle": "Choose appearance",
   "backfill.title": "We're still backfilling the data guys. It takes a minute",
   "backfill.body":
-    "Live National Rail timetables, fares, and Darwin departures are being backfilled right now. Routes and fares shown outside published corridors are modelled placeholders in the meantime.",
+    "Published National Rail timetables are live across Great Britain. Full Rail Data Marketplace fares and live Darwin departure feeds are being backfilled while our data feed approval completes — fares outside published corridors are estimates in the meantime.",
   "backfill.dismiss": "Got it",
   "backfill.close": "Close notice",
   "demo.label": "Demonstrator notice",
@@ -407,6 +407,7 @@ const EN_GB = {
   "results.continue": "Continue to checkout",
   "source.live": "Live Rail Data feed",
   "source.exact": "Published timetable and fares",
+  "source.publishedTimetable": "Published National Rail timetable \u00b7 estimated fares",
   "source.model": "Modelled timetable and fares",
   "source.fallback": "Built-in sample data",
   "summary.heading": "Your journey",
@@ -453,7 +454,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "a11y.skinToggle": "Dewis gwedd",
   "backfill.title": "Rydym yn dal i lenwi\u2019r data. Mae\u2019n cymryd munud",
   "backfill.body":
-    "Mae amserlenni byw National Rail, prisiau, ac ymadawiadau Darwin yn cael eu llenwi ar hyn o bryd. Mae llwybrau a phrisiau a ddangosir y tu allan i goridorau cyhoeddedig yn lleoedd cadw wedi\u2019u modelu yn y cyfamser.",
+    "Mae amserlenni cyhoeddedig National Rail yn fyw ledled Prydain. Mae prisiau llawn Rail Data Marketplace ac ymadawiadau byw Darwin yn cael eu llenwi tra bod ein cymeradwyaeth ffrwd ddata yn cwblhau — amcangyfrifon yw prisiau y tu allan i goridorau cyhoeddedig yn y cyfamser.",
   "backfill.dismiss": "Deall",
   "backfill.close": "Cau\u2019r hysbysiad",
   "demo.label": "Hysbysiad arddangosydd",
@@ -856,6 +857,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "results.continue": "Ymlaen i dalu",
   "source.live": "Ffrwd fyw Rail Data",
   "source.exact": "Amserlen a phrisiau cyhoeddedig",
+  "source.publishedTimetable": "Amserlen cyhoeddedig National Rail \u00b7 prisiau wedi\u2019u hamcangyfrif",
   "source.model": "Amserlen a phrisiau wedi\u2019u modelu",
   "source.fallback": "Data sampl mewnol",
   "summary.heading": "Eich taith",

@@ -9,6 +9,7 @@ import {
   RailcardQuerySchema,
   ZERO_PENCE,
   computeGroupPricing,
+  evaluatePublishedJourneyWithModelFares,
   evaluateRailcardDiscount,
   evaluateRestriction,
   findFares,
@@ -812,6 +813,127 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
             journeys: [],
             fares: [],
           };
+        }
+
+        // Layer 3: Real published National Rail timetable from R2 (honestly priced with modelled fares
+        // until full RSPS5045 fares are loaded into RDM_SNAPSHOT_R2).
+        if (source.stationTimetable) {
+          const published = yield* source.stationTimetable.planJourneys({
+            from: gbFrom.crs,
+            to: gbTo.crs,
+            date,
+            departAfter: departAfterMinutes,
+            limit,
+          });
+          if (published !== null) {
+            const items: PlannedNationalJourneyItem[] = [];
+            for (const journey of published.journeys) {
+              items.push(
+                yield* evaluatePublishedJourneyWithModelFares({
+                  journey,
+                  from: gbFrom,
+                  to: gbTo,
+                  date,
+                  passengers,
+                }),
+              );
+            }
+            const evaluatedJourneys = yield* nationalJourneyBodies({
+              items,
+              from: gbFrom,
+              to: gbTo,
+              date,
+              passengers,
+            });
+
+            let returnJourneys: readonly ReturnType<typeof journeyBody>[] | undefined;
+            if (ticketType === "return" || returnDate !== undefined) {
+              const retDate = returnDate ?? date;
+              const retAfter =
+                returnTimeMinutes ??
+                Math.min(1380, (published.journeys[0]?.arrival ?? departAfterMinutes) + 60);
+              const publishedRet = yield* source.stationTimetable.planJourneys({
+                from: gbTo.crs,
+                to: gbFrom.crs,
+                date: retDate,
+                departAfter: retAfter,
+                limit,
+              });
+              if (publishedRet !== null) {
+                const retItems: PlannedNationalJourneyItem[] = [];
+                for (const journey of publishedRet.journeys) {
+                  retItems.push(
+                    yield* evaluatePublishedJourneyWithModelFares({
+                      journey,
+                      from: gbTo,
+                      to: gbFrom,
+                      date: retDate,
+                      passengers,
+                    }),
+                  );
+                }
+                returnJourneys = yield* nationalJourneyBodies({
+                  items: retItems,
+                  from: gbTo,
+                  to: gbFrom,
+                  date: retDate,
+                  passengers,
+                });
+              } else {
+                const modelledReturn = yield* planNationalJourneys({
+                  from: gbTo.crs,
+                  to: gbFrom.crs,
+                  date: retDate,
+                  departAfter: retAfter,
+                  limit,
+                  ticketType: "single",
+                  adults,
+                  children,
+                  railcards: railcardCodes,
+                });
+                returnJourneys = modelledReturn
+                  ? yield* nationalJourneyBodies({
+                      items: modelledReturn.journeys,
+                      from: modelledReturn.from,
+                      to: modelledReturn.to,
+                      date: retDate,
+                      passengers,
+                    })
+                  : [];
+              }
+            }
+
+            const rawFares = yield* quoteNationalFares({
+              from: gbFrom.crs,
+              to: gbTo.crs,
+              date,
+              ticketType,
+            });
+            const fareList = yield* priceFareList({
+              fares: rawFares,
+              fromCrs: gbFrom.crs,
+              toCrs: gbTo.crs,
+              date,
+              departureMinutes: published.journeys[0]?.departure ?? departAfterMinutes,
+              ...(primaryRailcard ? { railcard: primaryRailcard } : {}),
+            });
+
+            return {
+              dataSource: "published-timetable-modelled-fares" satisfies DataSourceProvenance,
+              from: { crs: gbFrom.crs, name: gbFrom.name },
+              to: { crs: gbTo.crs, name: gbTo.name },
+              date: query.date,
+              ticketType,
+              passengers,
+              timetable: {
+                validFrom: published.manifest.validFrom,
+                validTo: published.manifest.validTo,
+              },
+              journeys: evaluatedJourneys,
+              ...(returnJourneys !== undefined ? { returnJourneys } : {}),
+              fares: fareList,
+            };
+          }
         }
 
         const planned = yield* planNationalJourneys({
