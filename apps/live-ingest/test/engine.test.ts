@@ -9,6 +9,7 @@ import {
   type LiveRail,
   type LiveSnapshot,
 } from "@open-gbr/live-rail";
+import { createIntake } from "../engine/intake.ts";
 import { createEngineLogger } from "../engine/log.ts";
 import { LiveAreaReply } from "../src/contract.ts";
 import { serveEngine, type EngineLimits, type EngineServer } from "../engine/server.ts";
@@ -102,7 +103,8 @@ describe("connection caps", () => {
     expect(readEnvelope(await snapshot.text()).kind).toBe("snapshot");
 
     engine.tick();
-    expect(lines).toContainEqual(expect.objectContaining({ event: "live.streams_refused", refused: 1, viewers: 2 }));
+    engine.tick();
+    expect(lines).toEqual([expect.objectContaining({ event: "live.streams_refused", refused: 1, viewers: 2 })]);
 
     first.socket.close();
     await settle(() => engine.viewers() === 1);
@@ -110,11 +112,14 @@ describe("connection caps", () => {
   });
 
   // admits: boundary-io: one address filling the service is an abuse case the total cap does not see.
-  test("one address is capped on its own", async () => {
+  test("one address is capped on its own, and gets its place back when it leaves", async () => {
     start({ perIp: 1 });
-    await watch("", "203.0.113.1");
+    const { socket } = await watch("", "203.0.113.1");
     expect((await askToUpgrade("", "203.0.113.1")).status).toBe(429);
     expect((await askToUpgrade("", "203.0.113.2")).status).toBe(101);
+    socket.close();
+    await settle(() => engine.viewers() === 0);
+    expect((await askToUpgrade("", "203.0.113.1")).status).toBe(101);
   });
 
   // admits: boundary-io: slow readers hold their backlog in this process, which has 1 GiB for everyone.
@@ -168,6 +173,20 @@ describe("broadcast", () => {
     await settle(() => area.frames.length > 1 && elsewhere.frames.length > 1);
     expect(area.frames[1]!.berths.map(({ berth }) => berth)).toEqual(["0003"]);
     expect(elsewhere.frames[1]!.berths).toHaveLength(0);
+  });
+});
+
+describe("intake", () => {
+  // admits: integration: a feed that changes its layout stops moving trains without failing, and this line is the only sign.
+  test("reports what it could not read once, with a count and no contents", () => {
+    start();
+    const intake = createIntake(rail, createEngineLogger((line) => void lines.push(JSON.parse(line))));
+    for (let i = 0; i < 3; i++) intake.take({ feed: "td", receivedAt: T0, payload: [{ XX_MSG: { secret: "contents" } }] });
+    intake.report();
+    intake.report();
+    const reports = lines.filter(({ event }) => event === "live.frames_refused");
+    expect(reports).toEqual([expect.objectContaining({ feed: "td", count: 3 })]);
+    expect(JSON.stringify(reports)).not.toContain("contents");
   });
 });
 

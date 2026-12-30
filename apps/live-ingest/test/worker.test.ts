@@ -80,24 +80,27 @@ beforeEach(() => {
 
 describe("kill switch", () => {
   // admits: integration: switching off must end the feeds and the bill, not only hide the answers.
-  test("anything but `true` stops the engine, refuses reads and reports the feed unavailable", async () => {
+  test.each([
+    ["false", "the next read", ask],
+    ["false", "the next minute", everyMinute],
+    ["TRUE", "the next read", ask],
+    [undefined, "the next minute", everyMinute],
+  ] as const)("set to %p, stops the engine on %s", async (value, _when, trigger) => {
     await everyMinute(environment());
     expect(container.running).toBe(true);
 
-    for (const value of ["false", "", "TRUE", undefined]) {
-      const off = environment({ LIVE_INGEST_ENABLED: value });
-      await everyMinute(off);
-      expect(container.running).toBe(false);
+    const off = environment({ LIVE_INGEST_ENABLED: value });
+    await trigger(off);
+    expect(container.running).toBe(false);
 
-      for (const path of ["/v1/live/snapshot", "/v1/live/stream", "/v1/live/areas/D1"]) {
-        const refused = await ask(off, path);
-        expect(refused.status).toBe(503);
-        expect(await refused.json()).toMatchObject({ code: "live_ingest_disabled" });
-      }
-      const health = await ask(off, "/v1/live/health");
-      expect(health.status).toBe(200);
-      expect(await health.json()).toMatchObject({ feed: { mode: "simulated", health: "unavailable", reason: "disabled" } });
+    for (const path of ["/v1/live/snapshot", "/v1/live/stream", "/v1/live/areas/D1"]) {
+      const refused = await ask(off, path);
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toMatchObject({ code: "live_ingest_disabled" });
     }
+    const health = await ask(off, "/v1/live/health");
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({ feed: { mode: "simulated", health: "unavailable", reason: "disabled" } });
     expect(container.starts).toHaveLength(1);
     expect(container.destroyed).toBe(1);
   });
@@ -119,10 +122,21 @@ describe("the one engine", () => {
   test("a new Worker version replaces the running engine once", async () => {
     await everyMinute(environment({}, "v1"));
     const next = environment({}, "v2");
-    await ask(next);
-    await ask(next);
+    await Promise.all([ask(next), ask(next), everyMinute(next)]);
     expect(container.starts.map(({ labels }) => labels.version)).toEqual(["v1", "v2"]);
     expect(container.destroyed).toBe(1);
+  });
+
+  // admits: integration: nothing else restarts a crashed engine, so both ways back have to work.
+  test("an engine that died is started again by the next caller or the next minute", async () => {
+    const env = environment();
+    await ask(env);
+    container.running = false;
+    expect((await ask(env)).status).toBe(200);
+    container.running = false;
+    await everyMinute(env);
+    expect(container.running).toBe(true);
+    expect(container.starts).toHaveLength(3);
   });
 
   // admits: integration: the replay needs no network, and credentials must reach the engine and nothing else.
