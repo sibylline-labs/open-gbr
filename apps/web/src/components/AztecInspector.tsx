@@ -19,9 +19,17 @@ import {
   type WebTamperMode,
 } from "../lib/eticket.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { SectionHeading, type HeadingLevel } from "./SectionHeading.tsx";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 
 export interface AztecInspectorProps {
   readonly locale: Locale;
+  readonly headingLevel: HeadingLevel;
   readonly ticketInput: WebSpecimenTicketInput;
   readonly tamperMode: WebTamperMode;
   readonly onInputChange: (next: WebSpecimenTicketInput) => void;
@@ -44,8 +52,17 @@ function triggerBrowserDownload(bytes: Uint8Array, mimeType: string, filename: s
   URL.revokeObjectURL(url);
 }
 
+const COUPON_TYPES: readonly CouponType[] = ["outward", "return", "single", "season"];
+
+const TAMPERS = [
+  ["mutate-base26", "aztec.tamperClass"],
+  ["forge-live-toc", "aztec.tamperIssuer"],
+  ["mutate-header-utn", "aztec.tamperUtn"],
+] as const;
+
 export function AztecInspector({
   locale,
+  headingLevel,
   ticketInput,
   tamperMode,
   onInputChange,
@@ -101,43 +118,37 @@ export function AztecInspector({
     <section
       id="aztec-inspector"
       aria-labelledby="aztec-heading"
-      className="scroll-mt-20 border-y border-hairline bg-sunken py-20 lg:py-24"
+      className="border-y border-hairline bg-sunken py-14 lg:py-24"
     >
-      <div className="mx-auto max-w-wide px-6 lg:px-10">
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <p className="eyebrow eyebrow-dot">{t(locale, "aztec.eyebrow")}</p>
-            <h2 id="aztec-heading" className="mt-2 font-display text-h2 text-ink">
-              {t(locale, "aztec.heading")}
-            </h2>
-          </div>
-          <div className="lg:col-span-7 lg:self-end">
-            <p className="max-w-copy text-lead text-ink-2">
-              {t(locale, "aztec.lead")}
-            </p>
-          </div>
-        </div>
+      <div className="mx-auto max-w-site px-4 sm:px-6">
+        <SectionHeading
+          id="aztec-heading"
+          eyebrow={t(locale, "aztec.eyebrow")}
+          title={t(locale, "aztec.heading")}
+          lead={t(locale, "aztec.lead")}
+          level={headingLevel}
+        />
 
         <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12">
-          <div className="specimen-reticles lit rounded-xl border border-hairline-strong bg-panel p-6 lg:col-span-5">
-            <div className="rounded-lg border border-danger/30 bg-danger/8 px-3 py-2 text-center font-mono text-micro font-semibold text-danger">
+          <Card className="specimen-reticles lg:col-span-5">
+            <div className="rounded-sm border border-danger/30 bg-danger/8 px-3 py-2 text-center font-mono text-micro font-semibold text-danger">
               {t(locale, "aztec.watermarkBanner")}
             </div>
 
             <div className="mt-5 flex flex-col items-center">
-              <div className="relative rounded-xl border border-hairline-strong bg-sheet p-4">
+              <div className="relative rounded-sm border border-hairline-strong bg-panel p-4">
                 {inspection.valid && inspection.aztecSvg ? (
                   <img
                     src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(inspection.aztecSvg)}`}
                     alt={`RSPS3001 Type 06 watermarked test Aztec barcode ${inspection.utn}`}
-                    className="h-60 w-60 object-contain sm:h-64 sm:w-64"
+                    className="mx-auto h-60 w-60 object-contain sm:h-64 sm:w-64"
                   />
                 ) : (
                   <svg
                     role="img"
                     aria-label={`Tampered RSPS3001 Type 06 Aztec barcode ${inspection.utn} rejected by verifier`}
                     viewBox={`0 0 ${symbol.size} ${symbol.size}`}
-                    className="h-52 w-52 sm:h-56 sm:w-56"
+                    className="mx-auto h-52 w-52 sm:h-56 sm:w-56"
                     shapeRendering="crispEdges"
                   >
                     <rect width={symbol.size} height={symbol.size} fill="#fdfcfb" />
@@ -168,7 +179,7 @@ export function AztecInspector({
 
               <div
                 aria-live="polite"
-                className={`mt-4 flex w-full items-start gap-2.5 rounded-lg border px-3.5 py-3 text-ui ${
+                className={`mt-4 flex w-full items-start gap-2.5 rounded-sm border px-3.5 py-3 text-ui ${
                   inspection.valid
                     ? "border-ok/30 bg-ok/8 text-ok"
                     : "border-danger/35 bg-danger/10 text-danger"
@@ -195,205 +206,118 @@ export function AztecInspector({
             </div>
 
             <div className="mt-5 grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="aztec-utn"
-                  className="block font-mono text-micro text-ink-3"
-                >
-                  {t(locale, "aztec.fieldUtn")}
-                </label>
-                <input
-                  id="aztec-utn"
+              <Field label={t(locale, "aztec.fieldUtn")}>
+                <Input
                   type="text"
                   maxLength={9}
                   value={ticketInput.sequence9}
-                  onChange={(e) =>
-                    onInputChange({ ...ticketInput, sequence9: e.target.value })
-                  }
-                  className="mt-1 h-10 w-full rounded-lg border border-hairline-strong bg-ground px-3 font-mono text-ui uppercase text-ink"
+                  onValueChange={(sequence9) => onInputChange({ ...ticketInput, sequence9 })}
+                  className="font-mono uppercase tabular-nums"
                 />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="aztec-fare"
-                  className="block font-mono text-micro text-ink-3"
-                >
-                  {t(locale, "aztec.fieldFare")}
-                </label>
-                <input
-                  id="aztec-fare"
+              </Field>
+              <Field label={t(locale, "aztec.fieldFare")}>
+                <Input
                   type="number"
                   min={0}
                   max={999999}
                   step={5}
-                  value={ticketInput.farePence}
-                  onChange={(e) => {
-                    const parsed = Number.parseInt(e.target.value, 10);
+                  value={String(ticketInput.farePence)}
+                  onValueChange={(text) => {
+                    const parsed = Number.parseInt(text, 10);
                     onInputChange({
                       ...ticketInput,
                       farePence: (Number.isFinite(parsed) && parsed >= 0 ? parsed : 0) as Pence,
                     });
                   }}
-                  className="mt-1 h-10 w-full rounded-lg border border-hairline-strong bg-ground px-3 font-mono text-ui tabular-nums text-ink"
                 />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="aztec-class"
-                  className="block font-mono text-micro text-ink-3"
-                >
-                  {t(locale, "aztec.fieldClass")}
-                </label>
-                <select
-                  id="aztec-class"
+              </Field>
+              <Field label={t(locale, "aztec.fieldClass")}>
+                <Select<Rsps3001TravelClass>
                   value={ticketInput.travelClass}
-                  onChange={(e) =>
-                    onInputChange({
-                      ...ticketInput,
-                      travelClass: e.target.value as Rsps3001TravelClass,
-                    })
-                  }
-                  className="mt-1 h-10 w-full rounded-lg border border-hairline-strong bg-ground px-3 text-ui text-ink"
-                >
-                  <option value="standard">{t(locale, "aztec.classStandard")}</option>
-                  <option value="first">{t(locale, "aztec.classFirst")}</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="aztec-coupon"
-                  className="block font-mono text-micro text-ink-3"
-                >
-                  {t(locale, "aztec.fieldCoupon")}
-                </label>
-                <select
-                  id="aztec-coupon"
+                  onValueChange={(travelClass) => onInputChange({ ...ticketInput, travelClass })}
+                  options={[
+                    { value: "standard", label: t(locale, "aztec.classStandard") },
+                    { value: "first", label: t(locale, "aztec.classFirst") },
+                  ]}
+                />
+              </Field>
+              <Field label={t(locale, "aztec.fieldCoupon")}>
+                <Select<CouponType>
                   value={ticketInput.couponType}
-                  onChange={(e) =>
-                    onInputChange({
-                      ...ticketInput,
-                      couponType: e.target.value as CouponType,
-                    })
-                  }
-                  className="mt-1 h-10 w-full rounded-lg border border-hairline-strong bg-ground px-3 text-ui text-ink"
-                >
-                  <option value="outward">outward</option>
-                  <option value="return">return</option>
-                  <option value="single">single</option>
-                  <option value="season">season</option>
-                </select>
-              </div>
+                  onValueChange={(couponType) => onInputChange({ ...ticketInput, couponType })}
+                  options={COUPON_TYPES.map((value) => ({ value, label: value }))}
+                />
+              </Field>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-2">
-              <button
-                type="button"
-                aria-pressed={tamperMode === "mutate-base26"}
-                onClick={() => onTamperChange("mutate-base26")}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/8 px-3 py-1.5 text-micro font-semibold text-danger hover:bg-danger/15"
-              >
-                <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>{t(locale, "aztec.tamperClass")}</span>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={tamperMode === "forge-live-toc"}
-                onClick={() => onTamperChange("forge-live-toc")}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/8 px-3 py-1.5 text-micro font-semibold text-danger hover:bg-danger/15"
-              >
-                <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>{t(locale, "aztec.tamperIssuer")}</span>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={tamperMode === "mutate-header-utn"}
-                onClick={() => onTamperChange("mutate-header-utn")}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/8 px-3 py-1.5 text-micro font-semibold text-danger hover:bg-danger/15"
-              >
-                <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>{t(locale, "aztec.tamperUtn")}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onTamperChange("none")}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-hairline-strong bg-ground px-3 py-1.5 text-micro font-medium text-ink hover:bg-sunken"
-              >
-                <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>{t(locale, "aztec.tamperReset")}</span>
-              </button>
+            <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {TAMPERS.map(([mode, labelKey]) => (
+                <Button
+                  key={mode}
+                  variant="danger"
+                  size="sm"
+                  className="aria-pressed:border-notice aria-pressed:bg-notice aria-pressed:text-notice-ink"
+                  aria-pressed={tamperMode === mode}
+                  onClick={() => onTamperChange(mode)}
+                >
+                  <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  {t(locale, labelKey)}
+                </Button>
+              ))}
+              <Button size="sm" onClick={() => onTamperChange("none")}>
+                <RotateCcw aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                {t(locale, "aztec.tamperReset")}
+              </Button>
             </div>
 
-            <div className="mt-4 space-y-2 border-t border-hairline pt-4">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={downloading !== null}
-                  onClick={() => void handleDownloadPdf()}
-                  className="btn-primary w-full text-micro"
-                >
-                  <FileText aria-hidden="true" className="h-4 w-4" />
-                  <span>
-                    {downloading === "pdf"
-                      ? t(locale, "aztec.downloading")
-                      : t(locale, "aztec.downloadPdf")}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={downloading !== null}
-                  onClick={() => void handleDownloadPkpass()}
-                  className="btn-secondary w-full text-micro"
-                >
-                  <Download aria-hidden="true" className="h-4 w-4 text-gold" />
-                  <span>
-                    {downloading === "pkpass"
-                      ? t(locale, "aztec.downloading")
-                      : t(locale, "aztec.downloadPkpass")}
-                  </span>
-                </button>
-              </div>
-
-              <button
-                type="button"
+            <div className="mt-5 grid grid-cols-1 gap-2 border-t border-hairline pt-5">
+              <Button
+                variant="primary"
+                disabled={downloading !== null}
+                onClick={() => void handleDownloadPdf()}
+              >
+                <FileText aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {downloading === "pdf" ? t(locale, "aztec.downloading") : t(locale, "aztec.downloadPdf")}
+              </Button>
+              <Button disabled={downloading !== null} onClick={() => void handleDownloadPkpass()}>
+                <Download aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
+                {downloading === "pkpass"
+                  ? t(locale, "aztec.downloading")
+                  : t(locale, "aztec.downloadPkpass")}
+              </Button>
+              <Button
                 onClick={() =>
                   onCacheTicket(inspection.utn, inspection.barcode, inspection.watermark)
                 }
-                className="btn-secondary w-full"
               >
-                <BookmarkPlus aria-hidden="true" className="h-4 w-4 text-gold" />
-                <span>{t(locale, "aztec.saveWallet")}</span>
-              </button>
+                <BookmarkPlus aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
+                {t(locale, "aztec.saveWallet")}
+              </Button>
             </div>
-          </div>
+          </Card>
 
-          <div className="lit rounded-xl border border-hairline-strong bg-panel p-6 lg:col-span-7">
+          <Card className="lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-              <h3 className="font-display text-h3 font-medium text-ink">
-                FOIA RSPS3001 v{inspection.specVersion} Bitfield Decode
+              <h3 className="type-h3 text-ink">
+                RSPS3001 <span className="whitespace-nowrap">v{inspection.specVersion}</span>:{" "}
+                {t(locale, "aztec.decodeHeading")}
               </h3>
               <span className="font-mono text-micro tabular-nums text-ink-3">
                 {inspection.barcode.length} chars · 108B payload + 8B SHA-256 + RSA-1024 ({inspection.keyId})
               </span>
             </div>
 
-            <div className="mt-4 overflow-x-auto">
+            <div className="mt-4">
               <table className="w-full border-collapse text-left text-ui">
                 <thead>
                   <tr className="border-b border-hairline-strong font-mono text-micro text-ink-3">
-                    <th scope="col" className="py-2 pr-3 font-medium">
+                    <th scope="col" className="py-2 pr-3 font-medium max-sm:hidden">
                       {t(locale, "aztec.colBits")}
                     </th>
                     <th scope="col" className="py-2 pr-3 font-medium">
                       {t(locale, "aztec.colField")}
                     </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
+                    <th scope="col" className="py-2 pr-3 font-medium max-sm:hidden">
                       {t(locale, "aztec.colHex")}
                     </th>
                     <th scope="col" className="py-2 font-medium">
@@ -405,26 +329,32 @@ export function AztecInspector({
                   {inspection.fields.map((row) => (
                     <tr
                       key={`${row.bitRange}-${row.field}`}
-                      className={row.tampered ? "bg-danger/8" : undefined}
+                      className={row.tampered ? "bg-danger/8 align-top" : "align-top"}
                     >
-                      <td className="py-2.5 pr-3 font-mono text-micro tabular-nums text-ink-3">
+                      <td className="py-2.5 pr-3 font-mono text-micro tabular-nums text-ink-3 max-sm:hidden">
                         {row.bitRange}
                       </td>
                       <td className="py-2.5 pr-3 font-medium text-ink">
                         <div>{row.field}</div>
                         <div className="font-mono text-micro text-ink-3">
+                          <span className="sm:hidden">
+                            {t(locale, "aztec.colBits")} {row.bitRange} ·{" "}
+                          </span>
                           {row.specRef}
                         </div>
                       </td>
-                      <td className="py-2.5 pr-3 font-mono text-micro tabular-nums text-ink-2">
+                      <td className="py-2.5 pr-3 font-mono text-micro wrap-anywhere tabular-nums text-ink-2 max-sm:hidden">
                         {row.raw}
                       </td>
                       <td
-                        className={`py-2.5 font-mono text-micro ${
+                        className={`py-2.5 font-mono text-micro wrap-anywhere ${
                           row.tampered ? "font-semibold text-danger" : "text-ink"
                         }`}
                       >
                         {row.decoded}
+                        <div className="mt-1 font-normal text-ink-3 sm:hidden">
+                          {t(locale, "aztec.colHex")}: {row.raw}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -432,12 +362,21 @@ export function AztecInspector({
               </table>
             </div>
 
-            <div className="mt-4 rounded-lg border border-hairline bg-sunken p-3 font-mono text-micro break-all text-ink-2">
+            <div className="mt-4 rounded-sm border border-hairline bg-sunken p-3 font-mono text-micro break-all text-ink-2">
               <span className="text-ink-3">TYPE-06 WIRE ({inspection.barcode.length}c): </span>
-              <span className="font-semibold text-gold">{inspection.barcode.slice(0, 15)}</span>
+              <span className="font-semibold text-accent">{inspection.barcode.slice(0, 15)}</span>
               {inspection.barcode.slice(15)}
             </div>
-          </div>
+            <CopyButton
+              size="sm"
+              className="mt-3"
+              text={inspection.barcode}
+              doneLabel={t(locale, "copy.done")}
+              refusedLabel={t(locale, "copy.refused")}
+            >
+              {t(locale, "aztec.copyWire")}
+            </CopyButton>
+          </Card>
         </div>
       </div>
     </section>

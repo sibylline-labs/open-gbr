@@ -21,19 +21,25 @@
     "@sibylline-labs/pragma": "2.0.0-alpha5",
     "@tanstack/react-router": "1.170.41",
     "@tanstack/react-start": "1.168.60",
+    "@ui-sdk/core": "0.1.0-beta.26",
+    "@ui-sdk/react": "0.1.0-beta.26",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
     "effect": "4.2.1",
     "lucide-react": "1.38.0",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.1",
     "@tailwindcss/vite": "4.1.18",
-    "@types/react": "19.2.0",
+    "@types/react": "19.2.18",
     "@types/react-dom": "19.2.0",
     "@vitejs/plugin-react": "6.0.1",
     "axe-core": "4.14.1",
     "happy-dom": "21.0.4",
+    "playwright-core": "1.66.1",
     "tailwindcss": "4.1.18",
     "vite": "8.3.5"
   }

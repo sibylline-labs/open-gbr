@@ -85,6 +85,20 @@ bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants kill
 
 Cloudflare Workers use the GA **`cf` CLI** (`cloudflare.config.ts`) — **never add `wrangler`, `wrangler.jsonc`, or `wrangler.toml`**.
 
+### Change the Passenger UI (`apps/web`)
+
+Components and design tokens come from the public [Sibylline UI](https://github.com/sibylline-labs/ui) shadcn registry, set up in `apps/web/components.json`:
+
+```bash
+cd apps/web && bunx shadcn@4.24.1 add @sibylline/dialog   # add a component, or name an installed one to update it
+bun run build:cf && bun test test/ui-layout.test.ts       # layout, keyboard & WCAG 2.2 AA in Chrome
+```
+
+* `src/components/ui/`, `src/lib/sibylline-*.ts` and `styles/sibylline-tokens.css` are installed files. Fix a defect in the registry rather than here. The one local change is the list of skins in `sibylline-skin-names.ts`; keep it when you update.
+* Use token utilities (`bg-panel`, `text-ink-2`, `rounded-sm`), never a raw colour, so all three skins work: `?skin=sibylline`, `?skin=gbr` and `?skin=govuk`.
+* Controls are rectangles. The `no-pill-controls` ast-grep rule fails CI on `rounded-full` and similar.
+* The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.
+
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 
 Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packages/rail-core/src/seed/`) and `apps/darwin-ingest` serves an offline London Paddington (`PAD`) departure fixture covering every Delay Repay band. To test against live National Rail trains across Great Britain:

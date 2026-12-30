@@ -5,7 +5,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { toIsoDate, type Pence } from "@open-gbr/rail-core";
 import { OpenGbrApp } from "../src/components/OpenGbrApp.tsx";
-import { contrastRatio, DESIGN_SYSTEM_CONTRAST_PAIRS } from "../src/lib/contrast.ts";
 import {
   evaluateCoreRailcardDiscount,
   formatGbp,
@@ -46,7 +45,7 @@ async function runAxeOnLocale(locale: Locale) {
         values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
       },
       rules: {
-        // Happy-DOM does not compute external Tailwind v4 stylesheets; contrast pairs are mathematically proven below.
+        // Happy-DOM does not compute external Tailwind v4 stylesheets; ui-layout.test.ts checks contrast in Chrome.
         "color-contrast": { enabled: false },
       },
     });
@@ -58,15 +57,6 @@ async function runAxeOnLocale(locale: Locale) {
 }
 
 describe("WCAG 2.2 AA Accessibility, Contrast & Bilingual (en-GB / cy-GB) Support", () => {
-  // admits: algorithmic: verifies every foreground/background pair across paper, bone, sheet, teal, and night registers exceeds WCAG 2.2 AA contrast ratios.
-  test("verifies every design-system token pair exceeds WCAG 2.2 AA contrast thresholds", () => {
-    expect(DESIGN_SYSTEM_CONTRAST_PAIRS.length).toBeGreaterThanOrEqual(20);
-    for (const pair of DESIGN_SYSTEM_CONTRAST_PAIRS) {
-      const ratio = contrastRatio(pair.fg, pair.bgHex);
-      expect(ratio).toBeGreaterThanOrEqual(pair.minRatio);
-    }
-  });
-
   // admits: algorithmic: ensures en-GB and cy-GB dictionaries have 100% key parity and distinct Welsh translations, plus real @open-gbr/rail-core Paddington-Cardiff split math and 16-25 £12 morning floor + July/August exemption.
   test("maintains complete en-GB/cy-GB key parity and real @open-gbr/rail-core split & Railcard math", () => {
     const enKeys = Object.keys(DICTIONARIES["en-GB"]).toSorted();

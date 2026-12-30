@@ -23,19 +23,46 @@ import {
   saveOfflineTicket,
   type CachedOfflineTicket,
 } from "../lib/pwa-wallet.ts";
+import type { ViewId } from "../lib/views.ts";
+import { setSkin } from "@/lib/sibylline-skin";
+import { isSkinName } from "@/lib/sibylline-skin-names";
 import { AztecInspector } from "./AztecInspector.tsx";
+import { CorridorPicker } from "./CorridorPicker.tsx";
 import { DarwinBoard } from "./DarwinBoard.tsx";
+import { DocsIndex } from "./DocsIndex.tsx";
 import { Footer } from "./Footer.tsx";
 import { Header } from "./Header.tsx";
 import { JourneySearch, type DataSourceMode } from "./JourneySearch.tsx";
 import { OfflineWalletDrawer } from "./OfflineWalletDrawer.tsx";
 import { PragmaGraph } from "./PragmaGraph.tsx";
 import { ReceiptBanner } from "./ReceiptBanner.tsx";
+import { SectionHeading } from "./SectionHeading.tsx";
 import { SixWalls } from "./SixWalls.tsx";
 import { ThreatSimLab } from "./ThreatSimLab.tsx";
 
 export interface OpenGbrAppProps {
   readonly initialLocale?: Locale;
+  readonly view?: ViewId;
+}
+
+const LOCALE_KEY = "open-gbr:locale:v1";
+
+/** The visitor's saved language, or `null` when unset or when storage is blocked. */
+function readSavedLocale(): Locale | null {
+  try {
+    const saved = window.localStorage.getItem(LOCALE_KEY);
+    return saved === "en-GB" || saved === "cy-GB" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocale(locale: Locale): void {
+  try {
+    window.localStorage.setItem(LOCALE_KEY, locale);
+  } catch {
+    // Storage blocked: the choice lasts for this page only.
+  }
 }
 
 function buildTicketInputFromPriced(priced: PricedCorridorResult): WebSpecimenTicketInput {
@@ -60,7 +87,7 @@ function buildTicketInputFromPriced(priced: PricedCorridorResult): WebSpecimenTi
   };
 }
 
-export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
+export function OpenGbrApp({ initialLocale = "en-GB", view = "home" }: OpenGbrAppProps) {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [corridorId, setCorridorId] = useState<string>("pad-cdf");
   const [band, setBand] = useState<FareBand>("offpeak");
@@ -88,6 +115,11 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
   useEffect(() => {
     registerPwaServiceWorker();
     setCachedTickets(readOfflineTickets());
+    const savedLocale = readSavedLocale();
+    if (savedLocale) setLocale(savedLocale);
+    // The head script applies a shared `?skin=` without saving it. Saving it here keeps it on the next page.
+    const { skin } = document.documentElement.dataset;
+    if (isSkinName(skin) && new URLSearchParams(window.location.search).has("skin")) setSkin(skin);
     if (typeof navigator !== "undefined") {
       setIsOffline(!navigator.onLine);
     }
@@ -205,6 +237,11 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
     setSavedRecently(false);
   };
 
+  const handleLocaleChange = (next: Locale) => {
+    setLocale(next);
+    saveLocale(next);
+  };
+
   const handleCorridorChange = (id: string) => {
     setCorridorId(id);
     syncCorridorToAztec(id, band, railcard);
@@ -256,92 +293,155 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
     });
   };
 
+  const departures = (
+    <DarwinBoard
+      locale={locale}
+      priced={priced}
+      departures={liveDepartures}
+      dataSource={departuresSource}
+    />
+  );
+
+  const inspector = (headingLevel: 1 | 2) => (
+    <AztecInspector
+      locale={locale}
+      headingLevel={headingLevel}
+      ticketInput={ticketInput}
+      tamperMode={tamperMode}
+      onInputChange={setTicketInput}
+      onTamperChange={setTamperMode}
+      onCacheTicket={handleCacheTicket}
+    />
+  );
+
+  const renderView = () => {
+    switch (view) {
+      case "home":
+        return (
+          <>
+            <ReceiptBanner locale={locale} />
+            <section
+              id="split-fares"
+              aria-labelledby="hero-heading"
+              className="relative overflow-hidden py-10 lg:py-20"
+            >
+              <div
+                aria-hidden="true"
+                className="drafting-grid drafting-grid-fade pointer-events-none absolute inset-0 z-0"
+              />
+              <div className="relative z-10 mx-auto max-w-site px-4 sm:px-6">
+                <div className="max-w-4xl">
+                  <p className="type-eyebrow eyebrow-dot text-ink-3">{t(locale, "hero.eyebrow")}</p>
+                  <h1 id="hero-heading" className="mt-4 type-display text-ink">
+                    {t(locale, "hero.titleLead")}{" "}
+                    <em className="text-accent italic">{t(locale, "hero.titleAccent")}</em>
+                    {t(locale, "hero.titleTail")}
+                  </h1>
+                  <p className="mt-5 max-w-copy text-lead text-ink-2">
+                    {t(locale, "hero.subtitle")}
+                  </p>
+                </div>
+
+                <div className="mt-10 grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
+                  <div className="min-w-0 lg:col-span-7">
+                    <JourneySearch
+                      locale={locale}
+                      corridorId={corridorId}
+                      band={band}
+                      railcard={railcard}
+                      priced={priced}
+                      dataSource={dataSource}
+                      savedRecently={savedRecently}
+                      onCorridorChange={handleCorridorChange}
+                      onBandChange={handleBandChange}
+                      onRailcardChange={handleRailcardChange}
+                      onInspectTicket={handleInspectTicket}
+                      onSaveOffline={handleSaveCurrentJourneyOffline}
+                    />
+                  </div>
+                  <div className="min-w-0 lg:col-span-5">{departures}</div>
+                </div>
+              </div>
+            </section>
+            {inspector(2)}
+            <ThreatSimLab locale={locale} headingLevel={2} />
+            <PragmaGraph locale={locale} headingLevel={2} />
+            <SixWalls locale={locale} />
+          </>
+        );
+      case "live":
+        return (
+          <section aria-labelledby="live-heading" className="py-14 lg:py-20">
+            <div className="mx-auto max-w-site px-4 sm:px-6">
+              <SectionHeading
+                id="live-heading"
+                title={t(locale, "nav.live")}
+                lead={t(locale, "live.lead")}
+                level={1}
+              />
+              <div className="mt-10 max-w-4xl space-y-6">
+                <CorridorPicker
+                  locale={locale}
+                  corridorId={corridorId}
+                  onChange={handleCorridorChange}
+                />
+                {departures}
+              </div>
+            </div>
+          </section>
+        );
+      case "tickets":
+        return inspector(1);
+      case "proofs":
+        return <ThreatSimLab locale={locale} headingLevel={1} />;
+      case "architecture":
+        return (
+          <>
+            <PragmaGraph locale={locale} headingLevel={1} />
+            <SixWalls locale={locale} />
+          </>
+        );
+      case "docs":
+        return <DocsIndex locale={locale} />;
+      case "missing":
+        return (
+          <section aria-labelledby="missing-heading" className="py-14 lg:py-20">
+            <div className="mx-auto max-w-site px-4 sm:px-6">
+              <SectionHeading
+                id="missing-heading"
+                title={t(locale, "missing.heading")}
+                lead={t(locale, "missing.lead")}
+                level={1}
+              />
+              <a
+                href="/"
+                className="mt-8 inline-block text-ui font-semibold text-accent"
+              >
+                {t(locale, "missing.cta")}
+              </a>
+            </div>
+          </section>
+        );
+    }
+  };
+
   return (
-    <div id="top" className="site paper-bed relative min-h-screen text-ink">
+    <div className="reg-paper relative flex min-h-screen flex-col">
       <a href="#main-content" className="skip-link">
         {t(locale, "a11y.skipToMain")}
       </a>
 
       <Header
         locale={locale}
-        onLocaleChange={setLocale}
+        view={view}
+        onLocaleChange={handleLocaleChange}
         cachedCount={cachedTickets.length}
         isOffline={isOffline}
         onOpenWallet={() => setWalletOpen(true)}
       />
 
-      <ReceiptBanner locale={locale} />
-
-      <main id="main-content">
-        <section
-          id="split-fares"
-          aria-labelledby="hero-heading"
-          className="relative overflow-hidden py-14 lg:py-20"
-        >
-          <div
-            aria-hidden="true"
-            className="paper-grid pointer-events-none absolute inset-0 z-0"
-          />
-          <div className="relative z-10 mx-auto max-w-wide px-6 lg:px-10">
-            <div className="max-w-4xl">
-              <p className="eyebrow eyebrow-dot">{t(locale, "hero.eyebrow")}</p>
-              <h1
-                id="hero-heading"
-                className="mt-4 font-display text-display font-medium text-ink"
-              >
-                {t(locale, "hero.titleLead")}{" "}
-                <em className="italic text-gold">{t(locale, "hero.titleAccent")}</em>
-                {t(locale, "hero.titleTail")}
-              </h1>
-              <p className="mt-5 max-w-copy text-lead text-ink-2">
-                {t(locale, "hero.subtitle")}
-              </p>
-            </div>
-
-            <div className="mt-10 grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <JourneySearch
-                  locale={locale}
-                  corridorId={corridorId}
-                  band={band}
-                  railcard={railcard}
-                  priced={priced}
-                  dataSource={dataSource}
-                  savedRecently={savedRecently}
-                  onCorridorChange={handleCorridorChange}
-                  onBandChange={handleBandChange}
-                  onRailcardChange={handleRailcardChange}
-                  onInspectTicket={handleInspectTicket}
-                  onSaveOffline={handleSaveCurrentJourneyOffline}
-                />
-              </div>
-
-              <div className="lg:col-span-5">
-                <DarwinBoard
-                  locale={locale}
-                  priced={priced}
-                  departures={liveDepartures}
-                  dataSource={departuresSource}
-                />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <AztecInspector
-          locale={locale}
-          ticketInput={ticketInput}
-          tamperMode={tamperMode}
-          onInputChange={setTicketInput}
-          onTamperChange={setTamperMode}
-          onCacheTicket={handleCacheTicket}
-        />
-
-        <ThreatSimLab locale={locale} />
-
-        <PragmaGraph locale={locale} />
-
-        <SixWalls locale={locale} />
+      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+        {renderView()}
       </main>
 
       <Footer locale={locale} />

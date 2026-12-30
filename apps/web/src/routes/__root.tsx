@@ -1,5 +1,7 @@
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { OpenGbrApp } from "../components/OpenGbrApp.tsx";
+import { SKIN_BOOT_SCRIPT } from "@/lib/sibylline-skin";
 import appCss from "../styles/app.css?url";
 
 export const Route = createRootRoute({
@@ -22,15 +24,17 @@ export const Route = createRootRoute({
     ],
   }),
   shellComponent: RootDocument,
+  notFoundComponent: () => <OpenGbrApp view="missing" />,
 });
 
 function RootDocument({ children }: { readonly children: ReactNode }) {
   return (
-    <html lang="en-GB">
+    <html lang="en-GB" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: SKIN_BOOT_SCRIPT }} />
         <HeadContent />
       </head>
-      <body className="bg-ground text-ink antialiased">
+      <body className="reg-paper">
         {children}
         <Scripts />
       </body>
