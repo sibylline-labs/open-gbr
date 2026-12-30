@@ -16,16 +16,26 @@
         color: #0a0a0a;
         font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
         display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
+        flex-direction: column;
+      }
+      .demonstrator {
+        background: #a3142b;
+        color: #fdfcfb;
+        font-size: 13px;
+        line-height: 1.5;
+        margin: 0;
+        padding: 8px 24px;
+      }
+      .card {
+        box-sizing: border-box;
+        margin: auto;
       }
       .card {
         max-width: 34rem;
-        width: 100%;
+        width: calc(100% - 32px);
         background: #fdfcfb;
         border: 1px solid rgba(10, 10, 10, 0.16);
-        border-radius: 14px;
+        border-radius: 8px;
         padding: 28px;
       }
       .eyebrow {
@@ -51,7 +61,7 @@
       .ticket {
         background: #0d2e2b;
         color: #f5f2ee;
-        border-radius: 10px;
+        border-radius: 4px;
         padding: 14px 16px;
         margin-bottom: 12px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -64,7 +74,7 @@
       }
       button {
         border: 0;
-        border-radius: 9999px;
+        border-radius: 4px;
         background: #8bc540;
         color: #0a0a0a;
         font-weight: 600;
@@ -79,6 +89,10 @@
     </style>
   </head>
   <body>
+    <p class="demonstrator">
+      <strong>DEMONSTRATOR —</strong> These are real RSPS3001 TEST tickets (not valid at station
+      barriers)… for now.
+    </p>
     <main class="card">
       <p class="eyebrow">OPEN GBR · ZERO-SIGNAL TUNNEL MODE</p>
       <h1>You are offline.</h1>
