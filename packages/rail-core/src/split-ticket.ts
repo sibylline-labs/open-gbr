@@ -301,13 +301,31 @@ function segmentIsDirect(
   fromStop: FlattenedStop,
   toStop: FlattenedStop,
 ): boolean {
-  if (journey.legs.length === 1) return true;
-  if (fromStop.legIndex === toStop.legIndex) return true;
+  const hasFixedLink = journey.legs.some((leg) => leg.mode !== undefined && leg.mode !== "RAIL");
+  if (journey.legs.length === 1 && !hasFixedLink) return true;
+  if (fromStop.legIndex === toStop.legIndex) {
+    const leg = journey.legs[fromStop.legIndex];
+    return !leg?.mode || leg.mode === "RAIL";
+  }
   // If `fromStop` was merged as an interchange with legIndex = k+1, a segment from it to a stop
   // on leg k+1 has equal legIndex. If `toStop` is an interchange merged with leg k+1 while
   // `fromStop` is on leg k, `toStop.isInterchange && toStop.legIndex === fromStop.legIndex + 1`
-  // is still a direct single-train segment on leg k!
-  return toStop.isInterchange && toStop.legIndex === fromStop.legIndex + 1;
+  // is still a direct single-train segment on leg k.
+  if (toStop.isInterchange && toStop.legIndex === fromStop.legIndex + 1) {
+    const leg = journey.legs[fromStop.legIndex];
+    return !leg?.mode || leg.mode === "RAIL";
+  }
+  // Stay-on-board `AA` portion splits/joins across consecutive rail legs count as a direct train.
+  if (toStop.legIndex > fromStop.legIndex) {
+    const lastLegIdx = toStop.isInterchange ? toStop.legIndex - 1 : toStop.legIndex;
+    for (let k = fromStop.legIndex; k <= lastLegIdx; k++) {
+      const leg = journey.legs[k];
+      if (!leg || (leg.mode && leg.mode !== "RAIL")) return false;
+      if (k > fromStop.legIndex && !leg.association) return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -333,11 +351,12 @@ export const optimizeJourneySplit = heraFn("RailCore.optimizeJourneySplit")(func
 
   const flat = flattenJourneyStops(journey);
   const allStations = flat.map((s) => s.crs);
+  const hasFixedLink = journey.legs.some((leg) => leg.mode !== undefined && leg.mode !== "RAIL");
   const wholeRouteing = yield* evaluatePermittedRoute({
     origin: allStations[0] ?? "",
     destination: allStations[allStations.length - 1] ?? "",
     stations: allStations,
-    isDirectTrain: journey.legs.length === 1,
+    isDirectTrain: journey.changes === 0 && !hasFixedLink,
     date,
     departureMinutes: journey.departure,
     toc: journey.legs[0]?.toc ?? null,
@@ -415,6 +434,7 @@ export const optimizeJourneySplit = heraFn("RailCore.optimizeJourneySplit")(func
           ticketCode: fare.ticket.code,
           routeCode: fare.route.code,
           routeDescription: fare.route.description,
+          ...(fare.crossLondon ? { crossLondonMarker: true } : {}),
           guide: dataset.routeingGuide,
         });
         if (!routeing.permitted) continue;

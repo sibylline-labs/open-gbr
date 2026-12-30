@@ -14,4 +14,5 @@ export * from "./feeds/rsps5046.ts";
 export * from "./feeds/rsps5047.ts";
 export * from "./dataset.ts";
 export * from "./planner.ts";
+export * from "./snapshot.ts";
 export { seedFeeds } from "./seed/index.ts";

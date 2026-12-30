@@ -1,9 +1,18 @@
 /**
- * RSPS5046 (P-04-02) timetable feed: the CIF schedule file (`.MCA`) and the Master Station Names
- * file (`.MSN`). Full refreshes only; an update record is refused rather than half-applied.
+ * RSPS5046 (P-04-02) timetable feed: the CIF schedule & association file (`.MCA`), the Master
+ * Station Names file (`.MSN`), and the Additional Fixed Links file (`.ALF`). Full refreshes only;
+ * an update record is refused rather than half-applied.
  */
 import { fn as heraFn } from "@sibylline-labs/hera/core";
-import { parseFeed, refuse, type FeedLine, type IsoDate } from "./fixed-width.ts";
+import {
+  parseDdSlashMmSlashYyyy,
+  parseFeed,
+  parseHhmm,
+  parseHhmmAllow2400,
+  refuse,
+  type FeedLine,
+  type IsoDate,
+} from "./fixed-width.ts";
 
 export interface Tiploc {
   readonly tiploc: string;
@@ -14,6 +23,30 @@ export interface Tiploc {
 
 /** `C` cancels, `O` overlays and `P` is the permanent schedule; `N` is a new short-term one. */
 export type StpIndicator = "C" | "N" | "O" | "P";
+
+/** RSPS5046 §5.5.8 association categories (`JJ` join, `VV` divide, `NP` operating next/prev). */
+export type AssociationCategory = "join" | "divide" | "next" | null;
+
+/** RSPS5046 §5.5.8 date relation of the associated train relative to the base train. */
+export type AssociationDateIndicator = "same" | "next" | "previous" | null;
+
+export interface TrainAssociation {
+  readonly baseUid: string;
+  readonly assocUid: string;
+  readonly runsFrom: IsoDate;
+  readonly runsTo: IsoDate;
+  /** Seven `0`/`1` flags, Monday first, referring to the base train's start date. */
+  readonly daysRun: string;
+  readonly category: AssociationCategory;
+  readonly dateIndicator: AssociationDateIndicator;
+  /** TIPLOC where the association occurs. */
+  readonly location: string;
+  readonly baseSuffix: string | null;
+  readonly assocSuffix: string | null;
+  /** `true` for `'P'` (passenger use); `'O'` or blank defaults to operating (`false`). */
+  readonly passenger: boolean;
+  readonly stp: StpIndicator;
+}
 
 /**
  * One location of a schedule. Public times are minutes past midnight of the day the train starts,
@@ -45,11 +78,72 @@ export interface Schedule {
 export interface TimetableFile {
   readonly tiplocs: readonly Tiploc[];
   readonly schedules: readonly Schedule[];
+  readonly associations: readonly TrainAssociation[];
   /** Record types that are recognised but not modelled, with how many were seen. */
   readonly ignored: Readonly<Record<string, number>>;
 }
 
-const IGNORED = new Set(["HD", "AA", "CR", "ZZ"]);
+const IGNORED = new Set(["HD", "CR", "ZZ"]);
+
+const ASSOCIATION_CATEGORY: Readonly<Record<string, Exclude<AssociationCategory, null>>> = {
+  JJ: "join",
+  VV: "divide",
+  NP: "next",
+};
+
+const ASSOCIATION_DATE_IND: Readonly<Record<string, Exclude<AssociationDateIndicator, null>>> = {
+  S: "same",
+  N: "next",
+  P: "previous",
+};
+
+function parseAssociation(line: FeedLine): TrainAssociation {
+  if (line.slice(3, 3) !== "N") refuse("transaction type");
+  const stp = line.match("STP indicator", 80, 80, /^[CNOP]$/) as StpIndicator;
+  const allowBlankOverride = stp === "C" || stp === "O";
+
+  const rawCat = line.slice(35, 36);
+  let category: AssociationCategory;
+  if (rawCat.trim() === "" && allowBlankOverride) {
+    category = null;
+  } else {
+    category = ASSOCIATION_CATEGORY[rawCat] ?? refuse("association category");
+  }
+
+  const rawDateInd = line.slice(37, 37);
+  let dateIndicator: AssociationDateIndicator;
+  if (rawDateInd.trim() === "" && allowBlankOverride) {
+    dateIndicator = null;
+  } else {
+    dateIndicator = ASSOCIATION_DATE_IND[rawDateInd] ?? refuse("association date indicator");
+  }
+
+  const diagram = line.slice(47, 47);
+  if (diagram !== "T" && !(stp === "C" && diagram.trim() === "")) {
+    refuse("diagram type");
+  }
+
+  const rawType = line.slice(48, 48);
+  let passenger: boolean;
+  if (rawType === "P") passenger = true;
+  else if (rawType === "O" || rawType === " " || rawType === "") passenger = false;
+  else refuse("association type");
+
+  return {
+    baseUid: line.required("base UID", 4, 9),
+    assocUid: line.required("assoc UID", 10, 15),
+    runsFrom: line.cifDate("association start date", 16),
+    runsTo: line.cifDate("association end date", 22),
+    daysRun: line.match("association days", 28, 34, /^[01]{7}$/),
+    category,
+    dateIndicator,
+    location: line.required("association location", 38, 44),
+    baseSuffix: line.text(45, 45) || null,
+    assocSuffix: line.text(46, 46) || null,
+    passenger,
+    stp,
+  };
+}
 
 function activities(field: string): ReadonlySet<string> {
   return new Set((field.match(/.{1,2}/g) ?? []).map((code) => code.trim()).filter(Boolean));
@@ -156,6 +250,7 @@ export const parseTimetable = heraFn("RailCore.parseTimetable")(function* (
 ) {
   const tiplocs: Tiploc[] = [];
   const schedules: Schedule[] = [];
+  const associations: TrainAssociation[] = [];
   const ignored: Record<string, number> = {};
   let open: ScheduleReader | null = null;
   const close = () => {
@@ -182,6 +277,10 @@ export const parseTimetable = heraFn("RailCore.parseTimetable")(function* (
           return current().intermediate(line);
         case "LT":
           return current().terminus(line);
+        case "AA":
+          close();
+          associations.push(parseAssociation(line));
+          return;
         case "TI":
           tiplocs.push({
             tiploc: line.required("TIPLOC", 3, 9),
@@ -197,7 +296,7 @@ export const parseTimetable = heraFn("RailCore.parseTimetable")(function* (
     },
     close,
   );
-  return { tiplocs, schedules, ignored } satisfies TimetableFile;
+  return { tiplocs, schedules, associations, ignored } satisfies TimetableFile;
 });
 
 export interface StationName {
@@ -239,4 +338,119 @@ export const parseStationNames = heraFn("RailCore.parseStationNames")(function* 
     }
   });
   return { stations, aliases } satisfies StationNamesFile;
+});
+
+export const FIXED_LINK_MODES = [
+  "BUS",
+  "TUBE",
+  "WALK",
+  "FERRY",
+  "METRO",
+  "TRAM",
+  "TRANSFER",
+] as const;
+
+export type FixedLinkMode = (typeof FIXED_LINK_MODES)[number];
+
+const FIXED_LINK_MODE_SET: ReadonlySet<string> = new Set(FIXED_LINK_MODES);
+const ALF_CRS_RE = /^[A-Z]{3}$/;
+const ALF_KEYS = new Set(["M", "O", "D", "T", "S", "E", "P", "F", "U", "R"]);
+
+/**
+ * RSPS5046 §5.11 Additional Fixed Link (`.ALF`), e.g. London Underground or walk links between
+ * National Rail terminals. Transit times are summated with origin and destination station minimum
+ * change times (§5.11.1.3).
+ */
+export interface FixedLink {
+  readonly mode: FixedLinkMode;
+  readonly from: string;
+  readonly to: string;
+  readonly minutes: number;
+  /** Start of daily operating window in minutes past midnight (`0..1439`). */
+  readonly startMinutes: number;
+  /** End of daily operating window in minutes past midnight (`0..1440`). */
+  readonly endMinutes: number;
+  /** `1` (lowest) to `7` (highest) per RSPS5046 §5.11.2. */
+  readonly priority: number;
+  readonly fromDate: IsoDate | null;
+  readonly toDate: IsoDate | null;
+  /** Seven `0`/`1` flags, Monday first; defaults to `"1111111"` when `R=` is absent. */
+  readonly daysRun: string;
+}
+
+/** `.ALF` (Additional Fixed Links, RSPS5046 §5.11). */
+export const parseFixedLinks = heraFn("RailCore.parseFixedLinks")(function* (
+  text: string,
+  file: string = "ALF",
+) {
+  const links: FixedLink[] = [];
+  yield* parseFeed(file, text, (line) => {
+    const trimmed = line.raw.trim();
+    const fields = new Map<string, string>();
+    for (const token of trimmed.split(",")) {
+      const part = token.trim();
+      if (part === "") continue;
+      const eq = part.indexOf("=");
+      if (eq !== 1) refuse("field format");
+      const key = part.slice(0, 1);
+      const val = part.slice(2).trim();
+      if (!ALF_KEYS.has(key)) refuse("field key");
+      if (fields.has(key)) refuse(`duplicate ${key}`);
+      fields.set(key, val);
+    }
+
+    const mode = fields.get("M") ?? refuse("mode");
+    if (!FIXED_LINK_MODE_SET.has(mode)) refuse("mode");
+
+    const from = fields.get("O") ?? refuse("origin");
+    if (!ALF_CRS_RE.test(from)) refuse("origin");
+
+    const to = fields.get("D") ?? refuse("destination");
+    if (!ALF_CRS_RE.test(to)) refuse("destination");
+
+    const timeRaw = fields.get("T") ?? refuse("time");
+    if (!/^\d{1,3}$/.test(timeRaw)) refuse("time");
+    const minutes = Number(timeRaw);
+    if (minutes < 1 || minutes > 999) refuse("time");
+
+    const startRaw = fields.get("S") ?? refuse("start time");
+    const startMinutes = parseHhmm(startRaw) ?? refuse("start time");
+
+    const endRaw = fields.get("E") ?? refuse("end time");
+    const endMinutes = parseHhmmAllow2400(endRaw) ?? refuse("end time");
+
+    const priorityRaw = fields.get("P") ?? refuse("priority");
+    if (!/^[1-7]$/.test(priorityRaw)) refuse("priority");
+    const priority = Number(priorityRaw);
+
+    const fromRaw = fields.get("F");
+    const fromDate =
+      fromRaw !== undefined && fromRaw !== ""
+        ? (parseDdSlashMmSlashYyyy(fromRaw) ?? refuse("start date"))
+        : null;
+
+    const toRaw = fields.get("U");
+    const toDate =
+      toRaw !== undefined && toRaw !== ""
+        ? (parseDdSlashMmSlashYyyy(toRaw) ?? refuse("end date"))
+        : null;
+
+    const daysRaw = fields.get("R");
+    const daysRun = daysRaw !== undefined && daysRaw !== "" ? daysRaw : "1111111";
+    if (!/^[01]{7}$/.test(daysRun)) refuse("days run");
+
+    links.push({
+      mode: mode as FixedLinkMode,
+      from,
+      to,
+      minutes,
+      startMinutes,
+      endMinutes,
+      priority,
+      fromDate,
+      toDate,
+      daysRun,
+    });
+  });
+  return links;
 });

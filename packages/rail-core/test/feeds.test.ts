@@ -2,14 +2,19 @@ import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
   parseEasements,
+  parseFixedLinks,
   parseFlows,
+  parseNonDerivableFareOverrides,
   parsePermittedRoutes,
   parseRailcardMinimumFares,
   parseRestrictions,
   parseRouteingStations,
   parseTimetable,
+  toIsoDate,
   type Pence,
 } from "../src/index.ts";
+
+const day = (iso: string) => toIsoDate(iso)!;
 
 /** Places each text at its 1-based column, as the RSPS specs number them. */
 function row(width: number, cells: Readonly<Record<number, string>>): string {
@@ -56,6 +61,192 @@ describe("RSPS5046 timetable", () => {
   test("refuses a schedule with no terminating location", async () => {
     const error = await Effect.runPromise(Effect.flip(parseTimetable(file(...SLEEPER.slice(0, -1)))));
     expect(error).toMatchObject({ _tag: "FeedParseError", line: 6, field: "terminating location" });
+  });
+
+  // admits: boundary-io: RSPS5046 AA association columns, date indicators, and blank STP C/O overrides are positional CIF text.
+  test("parses AA join, divide, operating, and blank-override STP cancellation records", async () => {
+    const aaJoin = row(80, {
+      1: "AAN",
+      4: "P10001",
+      10: "P10002",
+      16: "261213",
+      22: "270515",
+      28: "1111100",
+      35: "JJS",
+      38: "DIDCOTP",
+      47: "TP",
+      80: "P",
+    });
+    const aaDivideNextDay = row(80, {
+      1: "AAN",
+      4: "C04561",
+      10: "C04562",
+      16: "260518",
+      22: "261207",
+      28: "1000000",
+      35: "VVN",
+      38: "CARLILE",
+      45: " 2",
+      47: "TP",
+      80: "P",
+    });
+    const aaOperatingNext = row(80, {
+      1: "AAN",
+      4: "P20001",
+      10: "P20002",
+      16: "261213",
+      22: "270515",
+      28: "1111100",
+      35: "NPS",
+      38: "PADTON ",
+      47: "TO",
+      80: "P",
+    });
+    // RSPS5046 §5.5.8.2 allows blank category/dateIndicator/type on STP C cancellations & O overlays.
+    const aaCancelBlank = row(80, {
+      1: "AAN",
+      4: "P10001",
+      10: "P10002",
+      16: "270112",
+      22: "270112",
+      28: "0100000",
+      38: "DIDCOTP",
+      47: "T ",
+      80: "C",
+    });
+
+    const parsed = await Effect.runPromise(
+      parseTimetable(file(aaJoin, aaDivideNextDay, aaOperatingNext, aaCancelBlank)),
+    );
+    expect(parsed.associations).toEqual([
+      {
+        baseUid: "P10001",
+        assocUid: "P10002",
+        runsFrom: day("2026-12-13"),
+        runsTo: day("2027-05-15"),
+        daysRun: "1111100",
+        category: "join",
+        dateIndicator: "same",
+        location: "DIDCOTP",
+        baseSuffix: null,
+        assocSuffix: null,
+        passenger: true,
+        stp: "P",
+      },
+      {
+        baseUid: "C04561",
+        assocUid: "C04562",
+        runsFrom: day("2026-05-18"),
+        runsTo: day("2026-12-07"),
+        daysRun: "1000000",
+        category: "divide",
+        dateIndicator: "next",
+        location: "CARLILE",
+        baseSuffix: null,
+        assocSuffix: "2",
+        passenger: true,
+        stp: "P",
+      },
+      {
+        baseUid: "P20001",
+        assocUid: "P20002",
+        runsFrom: day("2026-12-13"),
+        runsTo: day("2027-05-15"),
+        daysRun: "1111100",
+        category: "next",
+        dateIndicator: "same",
+        location: "PADTON",
+        baseSuffix: null,
+        assocSuffix: null,
+        passenger: false,
+        stp: "P",
+      },
+      {
+        baseUid: "P10001",
+        assocUid: "P10002",
+        runsFrom: day("2027-01-12"),
+        runsTo: day("2027-01-12"),
+        daysRun: "0100000",
+        category: null,
+        dateIndicator: null,
+        location: "DIDCOTP",
+        baseSuffix: null,
+        assocSuffix: null,
+        passenger: false,
+        stp: "C",
+      },
+    ]);
+
+    const badTx = await Effect.runPromise(
+      Effect.flip(parseTimetable(file(aaJoin.replace("AAN", "AAD")))),
+    );
+    expect(badTx).toMatchObject({ _tag: "FeedParseError", line: 1, field: "transaction type" });
+  });
+
+  // admits: boundary-io: RSPS5046 .ALF comma-separated key=value fields, out-of-order optionals, and dd/mm/yyyy dates require runtime parsing.
+  test("parses .ALF additional fixed links and refuses malformed records", async () => {
+    const alfText = file(
+      "/!! Start of file",
+      "/!! Records: 0000003",
+      "M=TUBE,O=EUS,D=LST,T=13,S=0530,E=2359,P=4,R=1111110",
+      "M=METRO,O=MAN,D=MCV,T=8,S=0001,E=2400,P=5,F=07/01/2027,U=28/02/2027",
+      "M=TRANSFER,O=PAD,D=KGX,T=30,S=0000,E=0529,P=2,R=1111111,F=01/01/2027",
+      "/!! End of file (3 records) (09/01/2027)",
+    );
+    const links = await Effect.runPromise(parseFixedLinks(alfText));
+    expect(links).toEqual([
+      {
+        mode: "TUBE",
+        from: "EUS",
+        to: "LST",
+        minutes: 13,
+        startMinutes: 330,
+        endMinutes: 1439,
+        priority: 4,
+        fromDate: null,
+        toDate: null,
+        daysRun: "1111110",
+      },
+      {
+        mode: "METRO",
+        from: "MAN",
+        to: "MCV",
+        minutes: 8,
+        startMinutes: 1,
+        endMinutes: 1440,
+        priority: 5,
+        fromDate: day("2027-01-07"),
+        toDate: day("2027-02-28"),
+        daysRun: "1111111",
+      },
+      {
+        mode: "TRANSFER",
+        from: "PAD",
+        to: "KGX",
+        minutes: 30,
+        startMinutes: 0,
+        endMinutes: 329,
+        priority: 2,
+        fromDate: day("2027-01-01"),
+        toDate: null,
+        daysRun: "1111111",
+      },
+    ]);
+
+    const badMode = await Effect.runPromise(
+      Effect.flip(parseFixedLinks("M=HELI,O=PAD,D=KGX,T=5,S=0000,E=2359,P=5\r\n")),
+    );
+    expect(badMode).toMatchObject({ _tag: "FeedParseError", field: "mode" });
+
+    const badPriority = await Effect.runPromise(
+      Effect.flip(parseFixedLinks("M=TUBE,O=PAD,D=KGX,T=20,S=0530,E=2359,P=9\r\n")),
+    );
+    expect(badPriority).toMatchObject({ _tag: "FeedParseError", field: "priority" });
+
+    const badDate = await Effect.runPromise(
+      Effect.flip(parseFixedLinks("M=WALK,O=KGX,D=EUS,T=12,S=0000,E=2359,P=5,F=31/02/2027\r\n")),
+    );
+    expect(badDate).toMatchObject({ _tag: "FeedParseError", field: "start date" });
   });
 });
 
@@ -110,6 +301,95 @@ describe("RSPS5045 fares", () => {
       parseRailcardMinimumFares("YNGSVS311229990103202500001200\n"),
     );
     expect(minimums[0]).toMatchObject({ railcardCode: "YNG", pence: 1200 as Pence });
+  });
+
+  // admits: boundary-io: RSPS5045 .NFO 67-char positional columns, 99999999 unavailable sentinel, and composite Y/N flags are fixed-width text.
+  test("parses .NFO non-derivable fare overrides with 99999999 sentinel and refuses non-refresh rows", async () => {
+    const nfoAdultCrossLondon = row(67, {
+      1: "R",
+      2: "3899",
+      6: "9328",
+      10: "00000",
+      15: "   ",
+      18: "SOS",
+      21: "O",
+      22: "31122999",
+      30: "01042025",
+      38: "01042025",
+      46: "N",
+      47: "00024900",
+      55: "00012450",
+      63: "WW",
+      65: "Y",
+      66: "Y",
+      67: "N",
+    });
+    const nfoChildOnlyRailcard = row(67, {
+      1: "R",
+      2: "1072",
+      6: "3149",
+      10: "00000",
+      15: "YNG",
+      18: "SDS",
+      21: "N",
+      22: "31122999",
+      30: "01042025",
+      46: "N",
+      47: "99999999",
+      55: "00001600",
+      63: "  ",
+      65: "N",
+      66: "N",
+      67: "Y",
+    });
+    const parsed = await Effect.runPromise(
+      parseNonDerivableFareOverrides(
+        file("/!! Start of file", "/!! Records: 0000002", nfoAdultCrossLondon, nfoChildOnlyRailcard),
+      ),
+    );
+    expect(parsed).toEqual([
+      {
+        origin: "3899",
+        destination: "9328",
+        routeCode: "00000",
+        railcardCode: null,
+        ticketCode: "SOS",
+        recordType: "O",
+        to: day("2999-12-31"),
+        from: day("2025-04-01"),
+        quoteDate: day("2025-04-01"),
+        suppressed: false,
+        adultPence: 24900 as Pence,
+        childPence: 12450 as Pence,
+        restrictionCode: "WW",
+        composite: true,
+        crossLondon: true,
+        privateSettlement: false,
+      },
+      {
+        origin: "1072",
+        destination: "3149",
+        routeCode: "00000",
+        railcardCode: "YNG",
+        ticketCode: "SDS",
+        recordType: "N",
+        to: day("2999-12-31"),
+        from: day("2025-04-01"),
+        quoteDate: null,
+        suppressed: false,
+        adultPence: null,
+        childPence: 1600 as Pence,
+        restrictionCode: null,
+        composite: false,
+        crossLondon: false,
+        privateSettlement: true,
+      },
+    ]);
+
+    const badMarker = await Effect.runPromise(
+      Effect.flip(parseNonDerivableFareOverrides(file(nfoAdultCrossLondon.replace(/^R/, "A")))),
+    );
+    expect(badMarker).toMatchObject({ _tag: "FeedParseError", line: 1, field: "update marker" });
   });
 });
 
