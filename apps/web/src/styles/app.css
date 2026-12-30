@@ -90,12 +90,20 @@
   transform: none;
 }
 
-/* On short viewports (landscape phones, high zoom) the sticky stack would cover the page. */
+/*
+ * On short viewports (a phone with its keyboard open, landscape, high zoom) the whole sticky stack would cover
+ * the page. The banner stays pinned by itself and the navigation scrolls away, without moving anything.
+ */
 @media (max-height: 30rem) {
   html {
-    scroll-padding-top: 0;
+    scroll-padding-top: 6rem;
   }
   .site-masthead {
-    position: static;
+    display: contents;
+  }
+  .site-masthead > aside {
+    position: sticky;
+    top: 0;
+    z-index: 40;
   }
 }
