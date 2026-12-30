@@ -11,14 +11,27 @@ export function stationName(crs: string, locale: Locale): string {
   return getGbStation(crs)?.name ?? crs;
 }
 
+/** The busiest long-distance terminals, in the order an unsearched list shows them. */
+const TERMINALS = [
+  "PAD", "EUS", "KGX", "WAT", "VIC", "STP", "LST", "MAN", "BHM", "EDB", "GLC", "CDF",
+  "BRI", "LDS", "YRK", "LIV", "NCL", "SHF", "BTN", "RDG", "OXF", "CBG", "EXD", "SWA",
+];
+const TERMINAL_ORDER = new Map(TERMINALS.map((crs, at) => [crs, at]));
+const terminalOrder = (crs: string): number => TERMINAL_ORDER.get(crs) ?? TERMINALS.length;
+
 const built = new Map<Locale, readonly SearchOption[]>();
 
-/** Big stations first, so an unsearched list opens on the likely ones. */
+/** The major terminals, then the other big stations, then the rest, so an unsearched list opens on the likely ones. */
 export function stationOptions(locale: Locale): readonly SearchOption[] {
   const existing = built.get(locale);
   if (existing) return existing;
   const options = getGbStations()
-    .toSorted((a, b) => Number(b.isHub) - Number(a.isHub) || a.name.localeCompare(b.name))
+    .toSorted(
+      (a, b) =>
+        terminalOrder(a.crs) - terminalOrder(b.crs) ||
+        Number(b.isHub) - Number(a.isHub) ||
+        a.name.localeCompare(b.name),
+    )
     .map(({ crs, name, aliases, isHub }) => ({
       value: crs,
       label: stationName(crs, locale),

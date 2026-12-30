@@ -75,7 +75,7 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
   };
 
   return (
-    <form noValidate onSubmit={submit} aria-label={t(locale, "search.heading")} className="grid gap-5">
+    <form noValidate onSubmit={submit} aria-label={t(locale, "search.heading")} className="grid gap-4 sm:gap-5">
       <SegmentedControl
         aria-label={t(locale, "search.tripType")}
         value={type}
@@ -87,7 +87,8 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
         ]}
       />
 
-      <div className="grid items-start gap-3 sm:grid-cols-[1fr_auto_1fr]">
+      {/* On a phone, Swap shares the row of the second label, so the two fields sit together at full width. */}
+      <div className="grid grid-cols-1 items-start gap-4 sm:gap-3 sm:grid-cols-[1fr_auto_1fr]">
         <StationField
           locale={locale}
           label={t(locale, "search.fromLabel")}
@@ -103,7 +104,7 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
             setFrom(to);
             setTo(from);
           }}
-          className="justify-self-end sm:mt-6.5"
+          className="z-10 max-sm:col-start-1 max-sm:row-start-2 max-sm:-mt-3 max-sm:size-9 max-sm:justify-self-end sm:mt-6.5"
         >
           <ArrowUpDown aria-hidden="true" className="sm:rotate-90" />
         </Button>
@@ -112,6 +113,7 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
           label={t(locale, "search.toLabel")}
           value={to}
           onChange={setTo}
+          className="max-sm:col-start-1 max-sm:row-start-2"
           error={checked ? errors.to : undefined}
         />
       </div>

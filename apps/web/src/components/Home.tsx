@@ -20,13 +20,13 @@ export function Home({ now }: { readonly now: LondonNow }) {
   const { locale } = useApp();
   return (
     <>
-      <section aria-labelledby="home-heading" className="reg-teal border-b border-hairline pt-10 pb-14 lg:pt-16 lg:pb-20">
+      <section aria-labelledby="home-heading" className="reg-teal border-b border-hairline pt-6 pb-8 sm:pt-10 sm:pb-14 lg:pt-16 lg:pb-20">
         <div className="mx-auto max-w-site px-4 sm:px-6">
           <h1 id="home-heading" className="type-display text-ink">
             {t(locale, "home.heading")}
           </h1>
-          <p className="mt-4 max-w-copy text-lead text-ink-2">{t(locale, "home.lead")}</p>
-          <Card on="paper" className="mt-8 bg-panel shadow-panel">
+          <p className="mt-3 max-w-copy sm:mt-4 text-lead text-ink-2">{t(locale, "home.lead")}</p>
+          <Card on="paper" className="mt-5 bg-panel shadow-panel max-sm:p-4 sm:mt-8">
             <SearchForm now={now} />
           </Card>
         </div>

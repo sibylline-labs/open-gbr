@@ -20,6 +20,10 @@ const VIEWPORTS = [
   { width: 1280, height: 840 },
 ] as const;
 
+/** A phone held upright, and the same phone once its keyboard has taken the bottom of the page. */
+const PHONE = { viewport: VIEWPORTS[0], hasTouch: true, isMobile: true } as const;
+const KEYBOARD_OPEN = { width: 375, height: 420 } as const;
+
 /** Within the modelled timetable whatever day the suite runs. */
 const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=2&children=1&railcard=2TR`;
@@ -43,6 +47,19 @@ const browser: Browser | null = await chromium
 let topology: TopologyHandle;
 /** A device whose wallet holds a ticket the ticketing system really issued. */
 let wallet: Awaited<ReturnType<BrowserContext["storageState"]>>;
+
+/** Collects what the page logs as an error or a warning, and what it throws. */
+function listen(page: Page): string[] {
+  const noise: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") noise.push(message.text());
+  });
+  page.on("pageerror", (error) => noise.push(String(error)));
+  return noise;
+}
+
+/** On a phone a closed station field is a button, named by its label and what it holds. */
+const phoneField = (page: Page, label: string) => main(page).getByRole("button", { name: new RegExp(`^${RegExp.escape(label)}`) });
 
 const main = (page: Page) => page.getByRole("main");
 
@@ -272,37 +289,159 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     }
   }
 
+  for (const path of PATHS.filter((each) => each !== "/no-such-page")) {
+    // admits: integration: sticky position, a page shortened by a keyboard and touch emulation exist only in a browser.
+    test(
+      `${path} keeps its banner whole when a phone keyboard opens`,
+      async () => {
+        const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce", storageState: wallet });
+        const page = await context.newPage();
+        const noise = listen(page);
+        await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
+        await page.evaluate(() => document.fonts.ready);
+        const heading = page.getByRole("heading", { level: 1 });
+        const before = await heading.boundingBox();
+        await page.setViewportSize(KEYBOARD_OPEN);
+        expect(await heading.boundingBox()).toEqual(before);
+
+        const banner = page.getByRole("complementary", { name: EN["demo.label"] });
+        for (const top of [0, 30, 90, 400]) {
+          await page.evaluate((y) => window.scrollTo(0, y), top);
+          expect((await banner.boundingBox())?.y).toBe(0);
+        }
+        expect(await defects(page)).toEqual([]);
+        expect(noise).toEqual([]);
+        await context.close();
+      },
+      TIMEOUT_MS,
+    );
+  }
+
+  for (const [path, labels] of [
+    ["/", [EN["search.fromLabel"], EN["search.toLabel"]]],
+    ["/live", [EN["live.station"], EN["live.callingAt"]]],
+  ] as const) {
+    // admits: integration: focus, the top layer and the boxes of a form under a full-screen picker exist only in a browser.
+    test(
+      `the station picker on ${path} opens in one tap, clears the keyboard and moves nothing`,
+      async () => {
+        const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce" });
+        const page = await context.newPage();
+        const noise = listen(page);
+        await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
+        await page.evaluate(() => document.fonts.ready);
+        const boxes = () =>
+          page.evaluate(() =>
+            [...document.querySelectorAll("main :is(button, input, label, h1, h2)")]
+              .filter((el) => !el.closest("[role=dialog]"))
+              .map((el) => {
+                const { x, y, width, height } = el.getBoundingClientRect();
+                return [x, y + window.scrollY, width, height];
+              }),
+          );
+
+        for (const label of labels) {
+          const field = phoneField(page, label);
+          const before = await boxes();
+          await field.tap();
+          const picker = page.getByRole("dialog", { name: label, exact: true });
+          await picker.getByRole("heading", { name: label, exact: true }).waitFor();
+          const search = picker.getByRole("combobox", { name: label, exact: true });
+          expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
+          expect(await search.getAttribute("autocomplete")).toBe("off");
+          expect(await boxes()).toEqual(before);
+
+          await page.setViewportSize(KEYBOARD_OPEN);
+          await page.waitForFunction(() => document.querySelector("[role=dialog]")!.getBoundingClientRect().height <= window.innerHeight);
+          const seen = await picker.evaluate((dialog) => {
+            const list = dialog.querySelector("[role=listbox]")!.getBoundingClientRect();
+            const { left, top, width, height } = dialog.getBoundingClientRect();
+            return {
+              frame: [left, top, width, height],
+              overBanner: dialog.contains(document.elementFromPoint(20, 5)),
+              names: [...dialog.querySelectorAll("[role=option]")]
+                .filter((option) => {
+                  const box = option.getBoundingClientRect();
+                  return box.top >= list.top && box.bottom <= Math.min(list.bottom, window.innerHeight);
+                })
+                .map((option) => option.querySelector("span")!.textContent),
+            };
+          });
+          expect(seen).toMatchObject({ frame: [0, 0, 375, 420], overBanner: true });
+          expect(seen.names.length).toBeGreaterThanOrEqual(4);
+          expect(seen.names[0]).toBe("London Paddington");
+          expect(await defects(page)).toEqual([]);
+
+          await page.setViewportSize(PHONE.viewport);
+          await search.fill("zzz");
+          await picker.getByRole("button", { name: EN["search.clearStation"], exact: true }).tap();
+          expect(await search.inputValue()).toBe("");
+          await picker.getByRole("button", { name: EN["search.closeStations"], exact: true }).tap();
+          await picker.waitFor({ state: "hidden" });
+          expect(await boxes()).toEqual(before);
+        }
+        expect(noise).toEqual([]);
+        await context.close();
+      },
+      TIMEOUT_MS,
+    );
+  }
+
+  // admits: integration: whether two controls overlap, and how far apart they stand, is decided by real CSS layout.
+  test(
+    "on a phone Swap touches neither station field and adds no row between them",
+    async () => {
+      const context = await browser!.newContext(PHONE);
+      const page = await context.newPage();
+      await page.goto(topology.url, { waitUntil: "networkidle" });
+      await page.evaluate(() => document.fonts.ready);
+      const gaps = async () => {
+        const from = (await phoneField(page, EN["search.fromLabel"]).boundingBox())!;
+        const to = (await phoneField(page, EN["search.toLabel"]).boundingBox())!;
+        const swap = (await page.getByRole("button", { name: EN["search.swap"] }).boundingBox())!;
+        return { above: swap.y - (from.y + from.height), below: to.y - (swap.y + swap.height), between: to.y - (from.y + from.height) };
+      };
+      const closed = await gaps();
+      expect(closed.above).toBeGreaterThan(0);
+      expect(closed.below).toBeGreaterThan(0);
+      expect(closed.between).toBeLessThan(48);
+      // An error under the first field pushes Swap down with the second.
+      await page.getByRole("button", { name: EN["search.submit"] }).tap();
+      const refused = await gaps();
+      expect(refused.above).toBeGreaterThan(0);
+      expect(refused.below).toBeCloseTo(closed.below, 0);
+      await context.close();
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: search, planner, fares, Mandate, ticketing ledger, wallet storage, file rendering and Delay Repay only join up in a browser over all five Workers.
   test(
     "a passenger searches, buys, downloads and claims without a page load or a console error",
     async () => {
-      const context = await browser!.newContext({ viewport: VIEWPORTS[0], acceptDownloads: true });
+      const context = await browser!.newContext({ ...PHONE, acceptDownloads: true });
       const page = await context.newPage();
-      const noise: string[] = [];
+      const noise = listen(page);
       let documents = 0;
-      page.on("console", (message) => {
-        if (message.type() === "error" || message.type() === "warning") noise.push(message.text());
-      });
-      page.on("pageerror", (error) => noise.push(String(error)));
       page.on("request", (request) => {
         if (request.resourceType() === "document") documents += 1;
       });
 
       await page.goto(topology.url, { waitUntil: "networkidle" });
       expect(await main(page).getByRole("heading", { level: 2 }).allInnerTexts()).toEqual([EN["home.popular"]]);
-      const from = page.getByRole("combobox", { name: EN["search.fromLabel"], exact: true });
-      const to = page.getByRole("combobox", { name: EN["search.toLabel"], exact: true });
+      const from = phoneField(page, EN["search.fromLabel"]);
+      const to = phoneField(page, EN["search.toLabel"]);
       const pick = async (field: typeof from, query: string) => {
-        await field.click();
-        // On a phone the list is a sheet with a field of its own.
+        await field.tap();
         const typed = page.locator("input:focus");
         await typed.fill(query);
         await typed.press("Enter");
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
       };
       await pick(from, "PNZ");
       await pick(to, "padd");
       await page.getByRole("button", { name: EN["search.swap"] }).click();
-      expect([await from.inputValue(), await to.inputValue()]).toEqual(["London Paddington (PAD)", "Penzance (PNZ)"]);
+      expect([await from.locator("span").first().innerText(), await to.locator("span").first().innerText()]).toEqual(["London Paddington (PAD)", "Penzance (PNZ)"]);
       await page.getByLabel(EN["search.outDate"]).fill(TRAVEL_DATE);
       await page.getByLabel(EN["search.outTime"]).fill("10:00");
       await page.getByRole("button", { name: EN["search.submit"] }).click();
