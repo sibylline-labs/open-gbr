@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const ROOT = process.cwd();
-const IGNORE = new Set(["node_modules", ".git", "dist", ".cloudflare", ".output"]);
+const IGNORE = new Set(["node_modules", ".git", "dist", "dst", ".cloudflare", ".output"]);
 const RETIRED_FILE_RE = /^(wrangler\.(toml|json|jsonc)|eris\.ya?ml|pragma(\.boundaries)?\.ya?ml)$/i;
 const PRIVATE_KEY_RE = /\b(SKW|FLUID|ENG|HYP|SDK)-\d+\b/;
 
