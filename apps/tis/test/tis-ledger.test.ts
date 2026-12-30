@@ -14,6 +14,7 @@ const {
   TisEntrypoint,
   TisLedger,
   getTisLedgerStub,
+  usNamespace,
 } = await import("../src/index.ts");
 
 function makeMandate(overrides?: Partial<VerifiedSpendMandate>): VerifiedSpendMandate {
@@ -559,5 +560,32 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(summary.claimCount).toBe(1);
     expect(summary.balanced).toBe(true);
     expect(summary.totalDebitPence).toBe(16800); // 11200p sale + 5600p Delay Repay
+  });
+
+  // admits: boundary-io: pins fail-closed US jurisdiction enforcement vs explicit local workerd HERA_LOCAL_WORKERD="1" fallback.
+  test("usNamespace falls back only on local workerd jurisdiction error when HERA_LOCAL_WORKERD is '1'", () => {
+    const throwingNs = {
+      jurisdiction() {
+        throw new Error("Jurisdiction restrictions are not implemented in workerd.");
+      },
+    } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+
+    expect(() => usNamespace(throwingNs)).toThrow("Jurisdiction restrictions are not implemented");
+    expect(() => usNamespace(throwingNs, { HERA_LOCAL_WORKERD: "0" })).toThrow(
+      "Jurisdiction restrictions are not implemented",
+    );
+    expect(() => usNamespace(throwingNs, { HERA_LOCAL_WORKERD: "true" })).toThrow(
+      "Jurisdiction restrictions are not implemented",
+    );
+    expect(usNamespace(throwingNs, { HERA_LOCAL_WORKERD: "1" })).toBe(throwingNs);
+
+    const otherErrorNs = {
+      jurisdiction() {
+        throw new Error("Unexpected jurisdiction quota failure");
+      },
+    } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+    expect(() => usNamespace(otherErrorNs, { HERA_LOCAL_WORKERD: "1" })).toThrow(
+      "Unexpected jurisdiction quota failure",
+    );
   });
 });
