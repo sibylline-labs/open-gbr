@@ -36,5 +36,11 @@ export default defineService("open-gbr-darwin-ingest", {
       to: "srn:res:cloudflare/queue/rail-events",
       via: "queue:push",
     }),
+    // @pragma-allow arch-ingest-must-queue: rail-events queue consumer dispatches Delay Repay claims asynchronously after queue decoupling
+    delayRepay: defineClient({
+      to: "srn:door:open-gbr-tis/delay-repay",
+      via: "binding",
+      entrypoint: "TisDelayRepayEntrypoint",
+    }),
   },
 });

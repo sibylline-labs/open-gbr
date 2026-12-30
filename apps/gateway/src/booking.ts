@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Hera, HeraError, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
-import { bffClient, rpcBoundary, type BffFetcher } from "@sibylline-labs/hera/v1";
+import { rpcBoundary } from "@sibylline-labs/hera/v1";
 import type { ReplayStore } from "@sibylline-labs/mandate";
 import {
   assessDelayRepay,
@@ -17,13 +17,19 @@ import {
   formatGbp,
   mintPence,
   type Pence,
+  RailcardQuerySchema,
+  RSPS3001_BARCODE_LENGTH,
+  RSPS3001_SPEC_VERSION,
+  type Rsps3030PassJson,
+  TEST_ISSUING_SYSTEM_ID,
+  TEST_UNACCREDITED_WATERMARK_BANNER,
+  TEST_UNACCREDITED_WATERMARK_SHORT,
 } from "@open-gbr/rail-core";
 import {
-  buildTestEticket,
-  searchSplitTickets,
-  type SplitLegSummary,
-  type TestEticket,
-} from "./corridors.ts";
+  OPEN_GBR_DEFAULT_ORG_ID,
+  type SplitTicketLegInput,
+  type TisBinding,
+} from "../../tis/src/contract.ts";
 import type { JourneyBinding } from "./journey.ts";
 import {
   formatCrsRoute,
@@ -34,23 +40,82 @@ import {
 } from "./mandate.ts";
 
 const MAX_ISSUE_BODY_BYTES = 65_536;
+const ALPHANUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
+
+/** Default weekday travel date inside the built-in RSPS5046 seed timetable window when omitted. */
+export const DEFAULT_TRAVEL_DATE = "2027-01-12" as const;
+
+const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+
+/** Maps 3-character RSPS5045 fare-setter codes to 2-character ATOC TOC codes for LENNON journals. */
+const FARE_SETTER_TO_ATOC_TOC: Readonly<Record<string, string>> = {
+  GWR: "GW",
+  IEC: "GR",
+  XCC: "XC",
+  IWC: "VT",
+  LBR: "LN",
+};
 
 export interface BookingEnv {
   readonly SESSION_SIGNING_KEY: string;
   readonly DARWIN?: DarwinBoardBinding;
-  readonly JOURNEY?: JourneyBinding | BffFetcher;
-  readonly TIS?: BffFetcher;
+  readonly JOURNEY?: JourneyBinding;
+  readonly TIS?: TisBinding;
 }
 
 export const IssueTicketRequest = Schema.Struct({
   from: CrsCode,
   to: CrsCode,
+  date: Schema.optionalKey(TravelDate),
+  departAfter: Schema.optionalKey(ClockTime),
+  railcard: Schema.optionalKey(RailcardQuerySchema),
   farePence: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }))),
   couponType: Schema.optionalKey(Schema.Literals(["single", "season", "outward", "return"])),
   scheme: Schema.optionalKey(Schema.Literals(["dr15", "dr30"])),
   mandate: Schema.optionalKey(Schema.Unknown),
 });
 export type IssueTicketRequest = typeof IssueTicketRequest.Type;
+
+export interface SplitLegSummary {
+  readonly from: string;
+  readonly to: string;
+  readonly farePence: Pence;
+  readonly fareDisplay: string;
+  readonly ticketType: string;
+  readonly tocCode: string;
+}
+
+export interface SplitSearchResult {
+  readonly source: "open-gbr-journey";
+  readonly from: CrsCode;
+  readonly fromName: string;
+  readonly to: CrsCode;
+  readonly toName: string;
+  readonly date: string;
+  readonly crsRoute: string;
+  readonly departureTime: string | null;
+  readonly arrivalTime: string | null;
+  readonly operatorCode: string;
+  readonly legs: ReadonlyArray<SplitLegSummary>;
+  readonly isSplit: boolean;
+  readonly splitStations: ReadonlyArray<string>;
+  readonly totalPence: Pence;
+  readonly totalDisplay: string;
+  readonly throughPence: Pence | null;
+  readonly throughDisplay: string | null;
+  readonly savingsPence: Pence;
+  readonly savingsDisplay: string;
+  readonly bookingFeePence: Pence;
+  readonly bookingFeeDisplay: string;
+  readonly routeing: {
+    readonly permitted: boolean;
+    readonly reason: string;
+    readonly matchedMaps: ReadonlyArray<string>;
+  } | null;
+  readonly journeysCount: number;
+}
 
 export interface BookingDelayRepayStatus {
   readonly status: "live_assessed" | "unavailable";
@@ -64,6 +129,64 @@ export interface BookingDelayRepayStatus {
   readonly sampleAssessment?: DelayRepayResult | null;
 }
 
+export interface FulfilledEticketResponse {
+  readonly barcodeType: "06";
+  readonly utn: string;
+  readonly ubi: string;
+  readonly issuingSystemId: string;
+  readonly couponType: CouponType;
+  readonly unaccreditedTestWatermark: typeof TEST_UNACCREDITED_WATERMARK_SHORT;
+  readonly watermarkBanner: typeof TEST_UNACCREDITED_WATERMARK_BANNER | null;
+  readonly crsRoute: string;
+  readonly from: CrsCode;
+  readonly to: CrsCode;
+  readonly totalPence: Pence;
+  readonly totalDisplay: string;
+  /** Real 233-character RSPS3001 v03-00 Type 06 signed barcode. */
+  readonly barcode233: string;
+  /** Alias for `barcode233` carrying the real 233-character RSPS3001 barcode. */
+  readonly payload: string;
+  readonly validForRailTravel: false;
+  readonly barrierAccepted: false;
+  readonly rsps3001: {
+    readonly specVersion: typeof RSPS3001_SPEC_VERSION;
+    readonly barcodeLength: number;
+    readonly originNlc: string;
+    readonly destinationNlc: string;
+    readonly startDateIso: string;
+    readonly keyId: string;
+    readonly signatureHex: string;
+  };
+  readonly rsps3030: {
+    readonly aztecSvg: string;
+    readonly aztecSize: number;
+    readonly pdfByteLength: number;
+    readonly pkpassByteLength: number;
+    readonly pkpassEntryNames: ReadonlyArray<string>;
+    readonly pkpassPassJson: Rsps3030PassJson;
+  };
+}
+
+export interface InspectedEticket {
+  readonly validFormat: true;
+  readonly barcodeType: "06";
+  readonly utn: string;
+  readonly ubi: string;
+  readonly issuingSystemId: string;
+  readonly sequence9: string;
+  readonly isUnaccreditedTestKey: boolean;
+  readonly unaccreditedTestWatermark: typeof TEST_UNACCREDITED_WATERMARK_SHORT | null;
+  readonly watermarkBanner: typeof TEST_UNACCREDITED_WATERMARK_BANNER | null;
+  readonly validForRailTravel: false;
+  readonly barrierAccepted: false;
+  readonly originNlc: string;
+  readonly destinationNlc: string;
+  readonly startDateIso: string;
+  readonly couponType: CouponType;
+  readonly totalPence?: Pence;
+  readonly totalDisplay?: string;
+}
+
 export interface IssuedTicketResponse {
   readonly ok: true;
   readonly mode: "test-unaccredited";
@@ -75,8 +198,13 @@ export interface IssuedTicketResponse {
   readonly bookingFeePence: Pence;
   readonly bookingFeeDisplay: string;
   readonly legs: ReadonlyArray<SplitLegSummary>;
+  readonly reconcileKey: string;
+  readonly tocAllocations: ReadonlyArray<{ readonly tocCode: string; readonly pence: number }>;
+  readonly rars2HoldId: string | null;
+  readonly todCtr: string | null;
+  readonly gatewayAttestation: string;
   readonly mandate: VerifiedMandate;
-  readonly eticket: TestEticket;
+  readonly eticket: FulfilledEticketResponse;
   readonly delayRepay: BookingDelayRepayStatus;
   readonly tisService: string;
 }
@@ -91,49 +219,261 @@ export interface BookTicketOptions {
   readonly now?: number;
 }
 
-function makeTisClient(getBinding: () => BffFetcher | null | undefined) {
-  return bffClient({
-    to: "srn:door:open-gbr-tis/issue",
-    in: ["srn:obj:tis/mandate#verified"],
-    getBinding,
-    service: "tis",
+interface JourneySearchWireLeg {
+  readonly from: { readonly crs: string; readonly name: string };
+  readonly to: { readonly crs: string; readonly name: string };
+  readonly amountPence: number;
+  readonly ticket: { readonly code: string; readonly description?: string };
+  readonly route?: { readonly code: string; readonly description: string };
+  readonly toc: string;
+}
+
+interface JourneySearchWireItem {
+  readonly departure: { readonly time: string; readonly dayOffset: number };
+  readonly arrival: { readonly time: string; readonly dayOffset: number };
+  readonly legs: ReadonlyArray<{ readonly toc: string }>;
+  readonly splitTicket: {
+    readonly throughPence: number | null;
+    readonly splitPence: number | null;
+    readonly savingsPence: number;
+    readonly bookingFeePence: number;
+    readonly isSplit: boolean;
+    readonly splitStations: ReadonlyArray<string>;
+    readonly routeing: {
+      readonly permitted: boolean;
+      readonly reason: string;
+      readonly matchedMaps: ReadonlyArray<string>;
+    };
+    readonly legs: ReadonlyArray<JourneySearchWireLeg>;
+  };
+}
+
+interface JourneySearchWireResponse {
+  readonly from: { readonly crs: string; readonly name: string };
+  readonly to: { readonly crs: string; readonly name: string };
+  readonly date: string;
+  readonly journeys: ReadonlyArray<JourneySearchWireItem>;
+}
+
+function normalizeTocCode(raw: string | undefined, fallback?: string): string {
+  const upper = (raw ?? "").trim().toUpperCase();
+  if (TOC_CODE_RE.test(upper)) return upper;
+  const mapped = FARE_SETTER_TO_ATOC_TOC[upper];
+  if (mapped !== undefined) return mapped;
+  const fb = (fallback ?? "").trim().toUpperCase();
+  if (TOC_CODE_RE.test(fb)) return fb;
+  return "ZZ";
+}
+
+function makeTisRpcClient(binding: TisBinding) {
+  return rpcBoundary(
+    { to: "srn:door:open-gbr-tis/issue", in: ["srn:obj:tis/mandate#verified"] },
+    () => binding,
+    { service: "tis" },
+  );
+}
+
+function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
+  return Effect.tryPromise({
+    try: async () => {
+      const bytes = new TextEncoder().encode(seed);
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      let sequence9 = "";
+      for (let i = 0; i < 9; i++) {
+        const byte = digest[i] ?? 0;
+        sequence9 += ALPHANUM[byte % ALPHANUM.length]!;
+      }
+      return sequence9;
+    },
+    catch: () => HeraError.serviceUnavailable("Failed to derive deterministic RSPS3001 UTN sequence"),
   });
-}
-
-function makeJourneyClient(getBinding: () => BffFetcher | null | undefined) {
-  return bffClient({
-    to: "srn:door:open-gbr-journey/search",
-    in: ["srn:obj:journey/query#raw"],
-    getBinding,
-    service: "journey",
-  });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isBffFetcher(binding: JourneyBinding | BffFetcher): binding is BffFetcher {
-  return "fetch" in binding && typeof binding.fetch === "function";
 }
 
 /**
- * Probes the optional `JOURNEY` service binding (when bound) before resolving a split-ticket
- * search through the corridor solver. Never fails open on invalid CRS inputs.
+ * Queries the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient`
+ * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 19 split tickets.
+ * Fails closed (`503`) if `env.JOURNEY` is unbound.
  */
 export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function* (
   getEnv: () => BookingEnv,
-  input: { readonly from: CrsCode; readonly to: CrsCode; readonly throughOnly?: boolean },
+  input: {
+    readonly from: CrsCode;
+    readonly to: CrsCode;
+    readonly date?: string;
+    readonly departAfter?: string;
+    readonly limit?: number;
+    readonly railcard?: string;
+    readonly throughOnly?: boolean;
+  },
 ) {
+  if (input.from === input.to) {
+    return yield* HeraError.notFound("Origin and destination CRS codes must differ");
+  }
   const binding = getEnv().JOURNEY;
-  if (binding !== undefined && isBffFetcher(binding)) {
-    const journey = makeJourneyClient(() => binding);
-    yield* journey.send({
-      method: "GET",
-      path: `/v1/journeys/search?from=${input.from}&to=${input.to}`,
+  if (binding === undefined) {
+    return yield* new HeraError({
+      code: "journey_unavailable",
+      httpStatus: 503,
+      publicMessage: "Journey planning service binding is not configured",
     });
   }
-  return yield* searchSplitTickets(input);
+
+  const travelDate = input.date ?? DEFAULT_TRAVEL_DATE;
+  const params = new URLSearchParams({
+    from: input.from,
+    to: input.to,
+    date: travelDate,
+  });
+  if (input.departAfter !== undefined) params.set("departAfter", input.departAfter);
+  if (input.limit !== undefined) params.set("limit", String(input.limit));
+  if (input.railcard !== undefined) params.set("railcard", input.railcard);
+
+  const journeyClient = Hera.httpRpcClient(() => binding, {
+    service: "journey",
+    propagate: true,
+  });
+  const response = yield* journeyClient.fetch(
+    new Request(`https://open-gbr-journey.internal/v1/journeys/search?${params.toString()}`, {
+      method: "GET",
+    }),
+  );
+
+  if (response.status === 404) {
+    return yield* HeraError.notFound("No station or corridor timetable found for that station pair");
+  }
+  if (!response.ok) {
+    return yield* new HeraError({
+      code: response.status === 400 ? "invalid_request" : "journey_unavailable",
+      httpStatus: response.status === 400 ? 400 : 503,
+      publicMessage: "Journey planning service refused search request",
+    });
+  }
+
+  const payload = yield* Effect.tryPromise({
+    try: () => response.json() as Promise<JourneySearchWireResponse>,
+    catch: () => HeraError.badGateway("Malformed JSON response from Journey service"),
+  });
+
+  if (!Array.isArray(payload.journeys) || payload.journeys.length === 0) {
+    return yield* HeraError.notFound("No scheduled journeys found for that corridor and date");
+  }
+
+  let bestJourney: JourneySearchWireItem | undefined;
+  let bestPrice = Number.POSITIVE_INFINITY;
+  for (const candidate of payload.journeys) {
+    const price = input.throughOnly
+      ? candidate.splitTicket.throughPence
+      : (candidate.splitTicket.splitPence ?? candidate.splitTicket.throughPence);
+    if (price !== null && price < bestPrice) {
+      bestPrice = price;
+      bestJourney = candidate;
+    }
+  }
+
+  if (bestJourney === undefined || !Number.isSafeInteger(bestPrice)) {
+    return yield* HeraError.notFound("No priced fare found for that corridor and date");
+  }
+
+  const trainToc = normalizeTocCode(bestJourney.legs[0]?.toc);
+  const split = bestJourney.splitTicket;
+  const bookingFeePence = yield* mintPence(split.bookingFeePence);
+  const throughPence = split.throughPence === null ? null : yield* mintPence(split.throughPence);
+  const totalPence = yield* mintPence(bestPrice);
+  const savingsPence = input.throughOnly ? yield* mintPence(0) : yield* mintPence(split.savingsPence);
+
+  const legs: SplitLegSummary[] = [];
+  if (input.throughOnly) {
+    legs.push({
+      from: input.from,
+      to: input.to,
+      farePence: totalPence,
+      fareDisplay: formatGbp(totalPence),
+      ticketType: split.legs[0]?.ticket.code ?? "SVR",
+      tocCode: trainToc,
+    });
+  } else {
+    for (const leg of split.legs) {
+      const farePence = yield* mintPence(leg.amountPence);
+      legs.push({
+        from: leg.from.crs,
+        to: leg.to.crs,
+        farePence,
+        fareDisplay: formatGbp(farePence),
+        ticketType: leg.ticket.code,
+        tocCode: normalizeTocCode(leg.toc, trainToc),
+      });
+    }
+  }
+
+  return {
+    source: "open-gbr-journey",
+    from: input.from,
+    fromName: payload.from.name,
+    to: input.to,
+    toName: payload.to.name,
+    date: payload.date,
+    crsRoute: formatCrsRoute(input.from, input.to),
+    departureTime: bestJourney.departure.time,
+    arrivalTime: bestJourney.arrival.time,
+    operatorCode: trainToc,
+    legs,
+    isSplit: !input.throughOnly && split.isSplit,
+    splitStations: input.throughOnly ? [] : split.splitStations,
+    totalPence,
+    totalDisplay: formatGbp(totalPence),
+    throughPence,
+    throughDisplay: throughPence === null ? null : formatGbp(throughPence),
+    savingsPence,
+    savingsDisplay: formatGbp(savingsPence),
+    bookingFeePence,
+    bookingFeeDisplay: formatGbp(bookingFeePence),
+    routeing: split.routeing,
+    journeysCount: payload.journeys.length,
+  } satisfies SplitSearchResult;
+});
+
+/**
+ * Verifies an RSPS3001 Type 06 barcode via `TisEntrypoint.verifyEticket()` over `rpcBoundary`.
+ * Fails closed when `TIS` is unbound, when the signature/seal is tampered, or when a live TOC
+ * `IssuingSystemID` is impersonated.
+ */
+export const verifyEticketWithTis = Hera.fn("Gateway.verifyEticketWithTis")(function* (
+  getEnv: () => BookingEnv,
+  input: { readonly barcode233: string; readonly utn?: string },
+) {
+  const binding = getEnv().TIS;
+  if (binding === undefined) {
+    return yield* new HeraError({
+      code: "tis_unavailable",
+      httpStatus: 503,
+      publicMessage: "Ticket Issuing System binding is not configured",
+    });
+  }
+  const tis = makeTisRpcClient(binding);
+  const decoded = yield* tis.verifyEticket(input.barcode233);
+  if (input.utn !== undefined && decoded.utn.toUpperCase() !== input.utn.trim().toUpperCase()) {
+    return yield* HeraError.badRequest("Provided UTN does not match signed RSPS3001 barcode UTN");
+  }
+  const price = decoded.payload.purchaseDetails?.purchasePricePence;
+  const isUnaccredited = decoded.header.issuingSystemId === TEST_ISSUING_SYSTEM_ID;
+  return {
+    validFormat: true,
+    barcodeType: "06",
+    utn: decoded.utn,
+    ubi: decoded.ubi,
+    issuingSystemId: decoded.header.issuingSystemId,
+    sequence9: decoded.header.utnSequence9,
+    isUnaccreditedTestKey: isUnaccredited,
+    unaccreditedTestWatermark: isUnaccredited ? TEST_UNACCREDITED_WATERMARK_SHORT : null,
+    watermarkBanner: decoded.watermark,
+    validForRailTravel: false,
+    barrierAccepted: false,
+    originNlc: decoded.payload.originNlc,
+    destinationNlc: decoded.payload.destinationNlc,
+    startDateIso: decoded.startDateIso,
+    couponType: decoded.payload.couponType,
+    ...(price === undefined ? {} : { totalPence: price, totalDisplay: formatGbp(price) }),
+  } satisfies InspectedEticket;
 });
 
 const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(function* (
@@ -228,8 +568,9 @@ const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(fun
 
 /**
  * Verifies a passkey-signed `@sibylline-labs/mandate` proof, mints `srn:obj:tis/mandate#verified`,
- * forwards the HMAC-attested issuance request to `apps/tis` over `bffClient`, and returns a
- * test-watermarked RSPS3001 Type 06 eTicket plus Delay Repay status.
+ * invokes `TisEntrypoint.issue()` and `TisEntrypoint.fulfilEticket()` over Cloudflare `WorkerEntrypoint`
+ * RPC (`rpcBoundary`) writing into `TisLedger` SQLite DO, and returns the real `RSPS3001` Type 06
+ * barcode + `RSPS3030` fulfilment metadata alongside live Delay Repay status.
  *
  * Fail-closed guarantee: any cryptographic, expiry, attenuation, route, or spend-cap failure
  * returns HTTP 403 (`MandateVerificationError`) BEFORE `env.TIS` is ever invoked.
@@ -242,32 +583,49 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   const crsRoute = formatCrsRoute(rawInput.from, rawInput.to);
   const couponType: CouponType = rawInput.couponType ?? "single";
   const scheme: DelayRepayScheme = rawInput.scheme ?? "dr15";
+  const travelDate = rawInput.date ?? DEFAULT_TRAVEL_DATE;
 
-  const corridorResult = yield* searchSplitTickets({ from: rawInput.from, to: rawInput.to }).pipe(
+  const corridorLookup = yield* queryCorridorSplit(getEnv, {
+    from: rawInput.from,
+    to: rawInput.to,
+    date: travelDate,
+    ...(rawInput.departAfter === undefined ? {} : { departAfter: rawInput.departAfter }),
+    ...(rawInput.railcard === undefined ? {} : { railcard: rawInput.railcard }),
+  }).pipe(
     Effect.map((split) => ({ found: true as const, split })),
-    Effect.catch(() => Effect.succeed({ found: false as const })),
+    Effect.catch((err) => Effect.succeed({ found: false as const, error: err })),
   );
 
   let farePence: Pence;
   let legs: ReadonlyArray<SplitLegSummary>;
+  let departureTime: string | undefined;
+
   if (rawInput.farePence !== undefined) {
     farePence = yield* mintPence(rawInput.farePence);
-    legs = corridorResult.found
-      ? corridorResult.split.legs
-      : [
-          {
-            from: rawInput.from,
-            to: rawInput.to,
-            farePence,
-            fareDisplay: formatGbp(farePence),
-            ticketType: "STD",
-          },
-        ];
-  } else if (corridorResult.found) {
-    farePence = corridorResult.split.totalPence;
-    legs = corridorResult.split.legs;
+    if (corridorLookup.found && corridorLookup.split.totalPence === farePence) {
+      legs = corridorLookup.split.legs;
+      departureTime = corridorLookup.split.departureTime ?? undefined;
+    } else {
+      const tocCode = corridorLookup.found ? corridorLookup.split.operatorCode : "GW";
+      const ticketType = corridorLookup.found ? (corridorLookup.split.legs[0]?.ticketType ?? "STD") : "STD";
+      legs = [
+        {
+          from: rawInput.from,
+          to: rawInput.to,
+          farePence,
+          fareDisplay: formatGbp(farePence),
+          ticketType,
+          tocCode,
+        },
+      ];
+      departureTime = corridorLookup.found ? (corridorLookup.split.departureTime ?? undefined) : undefined;
+    }
+  } else if (corridorLookup.found) {
+    farePence = corridorLookup.split.totalPence;
+    legs = corridorLookup.split.legs;
+    departureTime = corridorLookup.split.departureTime ?? undefined;
   } else {
-    return yield* HeraError.badRequest("farePence is required for routes outside the corridor seed pack");
+    return yield* corridorLookup.error;
   }
 
   const presented: PresentedMandate = rawInput.mandate;
@@ -292,48 +650,62 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   const env = getEnv();
   const attestation = yield* signGatewayAttestation(env.SESSION_SIGNING_KEY, verified);
 
-  const tis = makeTisClient(() => getEnv().TIS);
-  const tisReply = yield* tis.send({
-    method: "POST",
-    path: "/v1/issue",
-    headers: {
-      "x-mandate-verified-digest": verified.chainDigest,
-      "x-gateway-mandate-attestation": attestation,
-    },
-    body: {
-      mandate: verified,
-      from: rawInput.from,
-      to: rawInput.to,
-      crsRoute,
-      farePence,
-      couponType,
-      legs,
-    },
-  });
-
-  if (!tisReply.ok) {
+  if (env.TIS === undefined) {
     return yield* new HeraError({
-      code: tisReply.status === 503 ? "service_unavailable" : "upstream_error",
-      httpStatus: tisReply.status === 503 ? 503 : 502,
-      publicMessage: "Ticket Issuing System failed to issue ticket",
+      code: "tis_unavailable",
+      httpStatus: 503,
+      publicMessage: "Ticket Issuing System binding is not configured",
     });
   }
 
-  const tisData = isRecord(tisReply.value) ? tisReply.value : {};
-  const tisService = typeof tisData.service === "string" ? tisData.service : "open-gbr-tis";
+  const tis = makeTisRpcClient(env.TIS);
+  const seed = `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}:${travelDate}`;
+  const sequence9 = yield* deriveSequence9(seed);
+  const reconcileKey = `sale:${verified.chainDigest.slice(0, 24)}:${crsRoute}:${farePence}:${couponType}`;
 
-  const eticket = yield* buildTestEticket({
-    from: rawInput.from,
-    to: rawInput.to,
-    totalPence: farePence,
+  const tisLegs: readonly SplitTicketLegInput[] = legs.map((leg) => ({
+    originCrs: leg.from,
+    destinationCrs: leg.to,
+    farePence: leg.farePence,
+    ticketType: leg.ticketType,
+    tocShares: [{ tocCode: normalizeTocCode(leg.tocCode), weight: 1 }],
+  }));
+
+  const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
+    quote: {
+      reconcileKey,
+      sequence9,
+      couponType,
+      validDate: travelDate,
+      fulfilmentMethod: "eticket",
+      retailerId: "open-gbr-gateway",
+      isReturnTicket: couponType === "return",
+      delayRepayScheme: scheme,
+      legs: tisLegs,
+    },
+    mandate: {
+      mandateId: verified.mandateId,
+      maxPence: verified.maxPence,
+      allowedOriginCrs: rawInput.from,
+      allowedDestinationCrs: rawInput.to,
+    },
+  });
+
+  const primaryTicketType = legs[0]?.ticketType ?? "SVR";
+  const fulfilled = yield* tis.fulfilEticket({
+    barcode233: issued.barcode.payload,
+    originCrs: rawInput.from,
+    destinationCrs: rawInput.to,
+    ticketTypeCode: primaryTicketType,
+    ticketTypeName: legs.length > 1 ? `${primaryTicketType} (Condition 19 Split)` : primaryTicketType,
     couponType,
-    seed: `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}`,
+    ...(departureTime === undefined ? {} : { departureTime }),
   });
 
   const delayRepay = yield* assessCorridorDelayRepay(() => getEnv().DARWIN, {
     from: rawInput.from,
     to: rawInput.to,
-    farePence,
+    farePence: issued.totalPence,
     couponType,
     scheme,
   });
@@ -346,15 +718,54 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     from: rawInput.from,
     to: rawInput.to,
     crsRoute,
-    farePence,
-    fareDisplay: formatGbp(farePence),
+    farePence: issued.totalPence,
+    fareDisplay: formatGbp(issued.totalPence),
     bookingFeePence,
     bookingFeeDisplay: formatGbp(bookingFeePence),
     legs,
+    reconcileKey: issued.reconcileKey,
+    tocAllocations: issued.tocAllocations,
+    rars2HoldId: issued.rars2HoldId,
+    todCtr: issued.todCtr,
+    gatewayAttestation: attestation,
     mandate: verified,
-    eticket,
+    eticket: {
+      barcodeType: "06",
+      utn: fulfilled.utn,
+      ubi: fulfilled.ubi,
+      issuingSystemId: issued.barcode.issuingSystemId,
+      couponType,
+      unaccreditedTestWatermark: TEST_UNACCREDITED_WATERMARK_SHORT,
+      watermarkBanner: fulfilled.watermark,
+      crsRoute,
+      from: rawInput.from,
+      to: rawInput.to,
+      totalPence: issued.totalPence,
+      totalDisplay: formatGbp(issued.totalPence),
+      barcode233: fulfilled.barcode233,
+      payload: fulfilled.barcode233,
+      validForRailTravel: false,
+      barrierAccepted: false,
+      rsps3001: {
+        specVersion: RSPS3001_SPEC_VERSION,
+        barcodeLength: fulfilled.barcode233.length,
+        originNlc: fulfilled.decoded.payload.originNlc,
+        destinationNlc: fulfilled.decoded.payload.destinationNlc,
+        startDateIso: fulfilled.decoded.startDateIso,
+        keyId: issued.barcode.keyId,
+        signatureHex: issued.barcode.signatureHex,
+      },
+      rsps3030: {
+        aztecSvg: fulfilled.aztecSvg.svg,
+        aztecSize: fulfilled.aztecSvg.symbol.size,
+        pdfByteLength: fulfilled.pdf.byteLength,
+        pkpassByteLength: fulfilled.pkpass.byteLength,
+        pkpassEntryNames: fulfilled.pkpass.entryNames,
+        pkpassPassJson: fulfilled.pkpass.passJson,
+      },
+    },
     delayRepay,
-    tisService,
+    tisService: "open-gbr-tis",
   } satisfies IssuedTicketResponse;
 });
 
@@ -414,3 +825,5 @@ export function makeBookingRoutes(
   return (request: Request): Promise<Response> =>
     router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
 }
+
+export { RSPS3001_BARCODE_LENGTH };

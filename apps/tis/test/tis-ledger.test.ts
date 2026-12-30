@@ -8,7 +8,13 @@ import { makeTwinBackedTisPortsLayer } from "../src/ports.ts";
 import type { TisEnv, VerifiedSpendMandate } from "../src/tis-ledger.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
-const { TisLedger, getTisLedgerStub } = await import("../src/index.ts");
+const {
+  OPEN_GBR_DEFAULT_ORG_ID,
+  TisDelayRepayEntrypoint,
+  TisEntrypoint,
+  TisLedger,
+  getTisLedgerStub,
+} = await import("../src/index.ts");
 
 function makeMandate(overrides?: Partial<VerifiedSpendMandate>): VerifiedSpendMandate {
   return {
@@ -424,5 +430,134 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       `idFromName:org:${HeraTest.SAMPLE_IDS.orgId}`,
       "get",
     ]);
+  });
+
+  // admits: integration: proves TisEntrypoint.issue + fulfilEticket + verifyEticket and TisDelayRepayEntrypoint.delayRepay run over RPC against TisLedger DO with idempotent eventId dedupe.
+  test("TisEntrypoint and TisDelayRepayEntrypoint issue, fulfil, verify, and settle Darwin Delay Repay idempotently", async () => {
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: OPEN_GBR_DEFAULT_ORG_ID,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+    const fakeNs = {
+      jurisdiction() {
+        return this;
+      },
+      idFromName(name: string) {
+        return name as unknown as DurableObjectId;
+      },
+      get() {
+        return harness.instance as unknown as DurableObjectStub<InstanceType<typeof TisLedger>>;
+      },
+    } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+
+    const tisEnv: TisEnv = { TIS_ATTESTATION_KEY: "test-attestation-key", TisLedger: fakeNs };
+    const tisEntrypoint = Reflect.construct(TisEntrypoint, [{}, tisEnv]) as InstanceType<typeof TisEntrypoint>;
+    const drEntrypoint = Reflect.construct(TisDelayRepayEntrypoint, [{}, tisEnv]) as InstanceType<
+      typeof TisDelayRepayEntrypoint
+    >;
+
+    // Uninitialized DO handles Darwin delay event without initializing or writing.
+    const emptyBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
+      kind: "darwin_event",
+      eventId: "fixture/2027-01-12/PAD/svc-1/30",
+      boardingCrs: "PAD",
+      alightingCrs: "CDF",
+      delayMinutes: 35,
+      delayedToc: "GW",
+      serviceId: "svc-1",
+      scheduledDeparture: "09:18",
+      observedAt: "2027-01-12T11:42:00Z",
+      source: "fixture",
+    });
+    expect(emptyBatch.ok).toBe(true);
+    if (!emptyBatch.ok) return;
+    expect(emptyBatch.value.matchedTickets).toBe(0);
+    expect(harness.instance.isInitialized()).toBe(false);
+
+    // Issue real ticket via TisEntrypoint.issue (no Effect Layer passed over RPC).
+    const issued = await tisEntrypoint.issue(OPEN_GBR_DEFAULT_ORG_ID, {
+      quote: {
+        reconcileKey: "rk-rpc-e2e-01",
+        sequence9: "RPC000001",
+        couponType: "single",
+        validDate: "2027-01-12",
+        fulfilmentMethod: "eticket",
+        retailerId: "open-gbr-ref",
+        isReturnTicket: false,
+        delayRepayScheme: "dr15",
+        legs: [
+          {
+            originCrs: "PAD",
+            destinationCrs: "SWI",
+            farePence: 8790,
+            ticketType: "SDS",
+            tocShares: [{ tocCode: "GW", weight: 1 }],
+          },
+          {
+            originCrs: "SWI",
+            destinationCrs: "CDF",
+            farePence: 2410,
+            ticketType: "SSS",
+            tocShares: [{ tocCode: "GW", weight: 1 }],
+          },
+        ],
+      },
+      mandate: makeMandate({ maxPence: 12_000 }),
+    });
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) return;
+    expect(issued.value.utn).toBe("ZZRPC000001");
+    expect(issued.value.barcode.payload).toHaveLength(233);
+
+    const fulfilled = await tisEntrypoint.fulfilEticket({
+      barcode233: issued.value.barcode.payload,
+      originCrs: "PAD",
+      destinationCrs: "CDF",
+    });
+    expect(fulfilled.ok).toBe(true);
+    if (!fulfilled.ok) return;
+    expect(fulfilled.value.barcode233).toBe(issued.value.barcode.payload);
+    expect(fulfilled.value.pdf.byteLength).toBeGreaterThan(1000);
+    expect(fulfilled.value.pkpass.byteLength).toBeGreaterThan(500);
+
+    const verified = await tisEntrypoint.verifyEticket(issued.value.barcode.payload);
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) return;
+    expect(verified.value.utn).toBe("ZZRPC000001");
+
+    // Darwin Delay Repay 30m band settles 50% of 11200p = 5600p once, and replays idempotently.
+    const drEvent = {
+      kind: "darwin_event" as const,
+      eventId: "fixture/2027-01-12/PAD/svc-1/30",
+      boardingCrs: "PAD",
+      alightingCrs: "CDF",
+      delayMinutes: 39,
+      delayedToc: "GW",
+      serviceId: "svc-1",
+      scheduledDeparture: "09:18",
+      observedAt: "2027-01-12T11:46:00Z",
+      source: "fixture" as const,
+    };
+    const firstBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, drEvent);
+    expect(firstBatch.ok).toBe(true);
+    if (!firstBatch.ok) return;
+    expect(firstBatch.value.matchedTickets).toBe(1);
+    expect(firstBatch.value.settledCount).toBe(1);
+    expect(firstBatch.value.duplicateCount).toBe(0);
+    expect(firstBatch.value.totalDeltaPence).toBe(5600 as Pence);
+
+    const dupBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, drEvent);
+    expect(dupBatch.ok).toBe(true);
+    if (!dupBatch.ok) return;
+    expect(dupBatch.value.matchedTickets).toBe(1);
+    expect(dupBatch.value.settledCount).toBe(0);
+    expect(dupBatch.value.duplicateCount).toBe(1);
+    expect(dupBatch.value.totalDeltaPence).toBe(0 as Pence);
+
+    const summary = await harness.instance.getLedgerSummary();
+    expect(summary.ticketCount).toBe(1);
+    expect(summary.claimCount).toBe(1);
+    expect(summary.balanced).toBe(true);
+    expect(summary.totalDebitPence).toBe(16800); // 11200p sale + 5600p Delay Repay
   });
 });

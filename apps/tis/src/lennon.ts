@@ -5,7 +5,6 @@ import {
   allocateMultiTocRevenuePence,
   type LennonJournalLine,
   type TocRevenueAllocation,
-  type TocWeightShare,
 } from "../../../packages/rail-twins/src/index.ts";
 
 export class LennonBalanceError extends HeraError.define("LennonBalanceError", {
@@ -27,38 +26,17 @@ export class LennonAllocationError extends HeraError.define("LennonAllocationErr
   },
 }) {}
 
-export interface SplitTicketLegInput {
-  readonly originCrs: string;
-  readonly destinationCrs: string;
-  readonly farePence: number;
-  readonly ticketType: string;
-  readonly tocShares: readonly TocWeightShare[];
-}
+import type {
+  LennonNightlyExport,
+  SplitTicketLegInput,
+  TocSettlementSummary,
+} from "./contract.ts";
+
+export type { LennonNightlyExport, SplitTicketLegInput, TocSettlementSummary };
 
 export interface SplitRevenueResult {
   readonly totalFarePence: Pence;
   readonly perToc: readonly TocRevenueAllocation[];
-}
-
-export interface TocSettlementSummary {
-  readonly tocCode: string;
-  readonly revenueCreditPence: Pence;
-  readonly delayRepayDebitPence: Pence;
-  readonly netSettlementPence: number;
-}
-
-export interface LennonNightlyExport {
-  readonly batchId: string;
-  readonly reconcileKey: string;
-  readonly businessDate: string;
-  readonly externalRef: string;
-  readonly totalDebitPence: Pence;
-  readonly totalCreditPence: Pence;
-  readonly totalDebitGbp: string;
-  readonly totalCreditGbp: string;
-  readonly lineCount: number;
-  readonly tocSummaries: readonly TocSettlementSummary[];
-  readonly records: readonly string[];
 }
 
 /**

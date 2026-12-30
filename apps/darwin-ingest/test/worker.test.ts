@@ -5,6 +5,13 @@ import type { DarwinSourceEnv } from "../src/source.ts";
 
 // Loaded after the preload has registered its stub: static imports would resolve first.
 const { Hera } = await import("@sibylline-labs/hera");
+const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
+const {
+  OPEN_GBR_DEFAULT_ORG_ID,
+  TisDelayRepayEntrypoint,
+  TisEntrypoint,
+  TisLedger,
+} = await import("../../tis/src/index.ts");
 const { makeDelaysDoor, makeLogger, publishDelays } = await import("../src/events.ts");
 const { makeBoardSource } = await import("../src/source.ts");
 const { DarwinEntrypoint, default: worker } = await import("../src/index.ts");
@@ -104,5 +111,127 @@ describe("rail-events queue", () => {
       handler: () => publishDelays(["KGX", "PAD"], makeBoardSource({}), queue, makeLogger(() => {})),
     })();
     expect(result).toMatchObject({ ok: true, value: { published: 4, failed: 1 } });
+  });
+
+  // admits: integration: proves delaysDoor invokes real TisDelayRepayEntrypoint.delayRepay into SQLite TisLedger DO, settles exact integer pence, dedupes duplicate eventId deliveries, and retries batch fail-closed on RPC outage.
+  test("dispatches delayed services to TisDelayRepayEntrypoint.delayRepay idempotently and retries on RPC failure", async () => {
+    const doHarness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: OPEN_GBR_DEFAULT_ORG_ID,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as never,
+    });
+    const fakeNs = {
+      jurisdiction() {
+        return this;
+      },
+      idFromName(name: string) {
+        return name as unknown as DurableObjectId;
+      },
+      get() {
+        return doHarness.instance as unknown as DurableObjectStub<InstanceType<typeof TisLedger>>;
+      },
+    } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+
+    const tisEnv = { TIS_ATTESTATION_KEY: "test-attestation-key", TisLedger: fakeNs };
+    const tisIssue = Reflect.construct(TisEntrypoint, [{}, tisEnv]) as InstanceType<typeof TisEntrypoint>;
+    const tisDelayRepay = Reflect.construct(TisDelayRepayEntrypoint, [{}, tisEnv]) as InstanceType<
+      typeof TisDelayRepayEntrypoint
+    >;
+
+    // Issue a real PAD -> CDF £60.20 (6020p) ticket into TisLedger DO.
+    const issued = await tisIssue.issue(OPEN_GBR_DEFAULT_ORG_ID, {
+      quote: {
+        reconcileKey: "rk-darwin-e2e-01",
+        sequence9: "DRW000001",
+        couponType: "single",
+        validDate: "2027-01-12",
+        fulfilmentMethod: "eticket",
+        retailerId: "open-gbr-gateway",
+        isReturnTicket: false,
+        delayRepayScheme: "dr15",
+        legs: [
+          {
+            originCrs: "PAD",
+            destinationCrs: "CDF",
+            farePence: 6020,
+            ticketType: "SSS",
+            tocShares: [{ tocCode: "GW", weight: 1 }],
+          },
+        ],
+      },
+      mandate: {
+        mandateId: "mnd_darwin_e2e",
+        maxPence: 6500,
+        allowedOriginCrs: "PAD",
+        allowedDestinationCrs: "CDF",
+      },
+    });
+    expect(issued.ok).toBe(true);
+
+    // Poll fixture PAD departures onto rail-events queue.
+    const queue = recordingQueue();
+    const scheduled = worker.scheduled as (...args: ReadonlyArray<unknown>) => Promise<void>;
+    await scheduled({}, { RAIL_EVENTS: queue }, { waitUntil() {} });
+    expect(queue.sent.length).toBe(4);
+
+    // Deliver the batch to delaysDoor with real TisDelayRepayEntrypoint bound.
+    const settledLogs: Array<Record<string, unknown>> = [];
+    const door = makeDelaysDoor(
+      makeLogger((_line, entry) => {
+        if (entry.event === "darwin.delay_repay_settled") settledLogs.push({ ...entry });
+      }),
+    );
+
+    let acked = 0;
+    let retried = 0;
+    const messages = queue.sent.map((body, i) => ({ id: `m${i}`, timestamp: new Date(0), attempts: 1, body }));
+    await door(
+      { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
+      { TIS: tisDelayRepay },
+    );
+
+    expect(acked).toBe(1);
+    expect(retried).toBe(0);
+    expect(settledLogs).toHaveLength(4);
+
+    // The PAD -> CDF fixture train (16 min late = 15m band = 25% of 6020p = 1505p) settled once.
+    const summaryAfterFirst = await doHarness.instance.getLedgerSummary();
+    expect(summaryAfterFirst.ticketCount).toBe(1);
+    expect(summaryAfterFirst.claimCount).toBe(1);
+    expect(summaryAfterFirst.balanced).toBe(true);
+    expect(summaryAfterFirst.totalDebitPence).toBe(6020 + 1505);
+
+    // Replay the exact same queue batch (at-least-once delivery, identical eventIds): zero double-payout.
+    settledLogs.length = 0;
+    await door(
+      { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
+      { TIS: tisDelayRepay },
+    );
+    expect(acked).toBe(2);
+    expect(settledLogs.reduce((sum, l) => sum + Number(l["totalDeltaPence"] ?? 0), 0)).toBe(0);
+    expect(settledLogs.reduce((sum, l) => sum + Number(l["duplicateCount"] ?? 0), 0)).toBe(1);
+
+    const summaryAfterReplay = await doHarness.instance.getLedgerSummary();
+    expect(summaryAfterReplay.claimCount).toBe(1);
+    expect(summaryAfterReplay.totalDebitPence).toBe(6020 + 1505);
+
+    // Fail-closed: if TisDelayRepayEntrypoint returns 503, queueDoor retries the batch instead of acking.
+    let failAck = 0;
+    let failRetry = 0;
+    await door(
+      { queue: "rail-events", messages, ackAll: () => void failAck++, retryAll: () => void failRetry++ } as never,
+      {
+        TIS: {
+          delayRepay: async () => ({
+            ok: false as const,
+            status: 503 as const,
+            code: "tis_unavailable" as const,
+            error: "tis_unavailable" as const,
+            message: "Simulated TIS outage",
+          }),
+        },
+      },
+    );
+    expect(failAck).toBe(0);
+    expect(failRetry).toBe(1);
   });
 });

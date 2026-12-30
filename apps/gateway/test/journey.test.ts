@@ -1,6 +1,7 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import type { JourneyBinding } from "../src/index.ts";
+import type { TisBinding } from "../../tis/src/contract.ts";
 
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
@@ -17,7 +18,7 @@ function makeEnv(overrides?: { readonly journey?: JourneyBinding | undefined }) 
     SESSION_SIGNING_KEY: "",
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
     JOURNEY: journey as JourneyBinding,
-    TIS: undefined as unknown as Fetcher,
+    TIS: undefined as unknown as TisBinding,
   };
 }
 

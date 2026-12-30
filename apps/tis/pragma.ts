@@ -33,15 +33,19 @@ export default defineService("open-gbr-tis", {
       accepts: ["srn:obj:tis/ticket#quoted", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,
-      mandateScope: { family: "rail:ticket:issue", predicates: ["max_pence", "crs_route"] },
+      mandateScope: { family: "rail:ticket_issue", predicates: ["max_pence", "crs_route"] },
     }),
     delayRepay: defineDoor({
       door: "srn:door:open-gbr-tis/delay-repay",
-      entrypoint: "TisEntrypoint",
-      accepts: ["srn:obj:tis/ticket#issued", "srn:obj:tis/mandate#verified"],
+      entrypoint: "TisDelayRepayEntrypoint",
+      accepts: [
+        "srn:obj:tis/ticket#issued",
+        "srn:obj:tis/mandate#verified",
+        "srn:obj:darwin/event#recorded",
+      ],
       allowedCallers: ["open-gbr-gateway", "open-gbr-darwin-ingest"],
       money: true,
-      mandateScope: { family: "rail:delay_repay:payout", predicates: ["max_pence", "ticket_utn"] },
+      mandateScope: { family: "rail:delay_repay", predicates: ["max_pence", "ticket_utn"] },
     }),
   },
   clients: {

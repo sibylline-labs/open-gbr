@@ -1,134 +1,163 @@
 import { Effect, type Layer } from "effect";
-import { Hera, TenantDurableObject, type HeraMigration, type HeraSqlClient } from "@sibylline-labs/hera";
+import {
+  Hera,
+  HeraError,
+  TenantDurableObject,
+  type HeraErrorStatus,
+  type HeraMigration,
+  type HeraRpcResult,
+  type HeraSqlClient,
+  type HeraWireErrorCode,
+} from "@sibylline-labs/hera";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
 import {
+  addPence,
   buildTestRsps3001Header,
   calculateDelayRepay,
   mintPence,
-  type CouponType,
-  type DelayRepayScheme,
   type Pence,
 } from "../../../packages/rail-core/src/index.ts";
-import type {
-  FulfilmentMethod,
-  LennonJournalLine,
-  LennonSettledBatch,
-  RspSignedBarcode,
-  TocRevenueAllocation,
+import {
+  createRailTwinSuite,
+  type LennonJournalLine,
+  type LennonSettledBatch,
+  type RspSignedBarcode,
+  type TocRevenueAllocation,
 } from "../../../packages/rail-twins/src/index.ts";
+import type {
+  DarwinDelayEventClaimRequest,
+  DarwinDelayRepayBatchReceipt,
+  DelayRepayClaimReceipt,
+  DelayRepayClaimRequest,
+  ExportNightlyLennonRequest,
+  IssuedTicketPayload,
+  IssueTicketRequest,
+  LennonNightlyExport,
+  QuotedTicketInput,
+  ReservedSettlementPayload,
+  TisLedgerSummary,
+  TocSettlementSummary,
+  VerifiedSpendMandate,
+} from "./contract.ts";
+import { makeTestSignerTisPortsLayer } from "./eticket.ts";
 import {
   assertDoubleEntryBalanced,
   buildDelayRepayJournal,
   buildTicketSaleJournal,
   formatLennonNightlyExport,
-  type LennonNightlyExport,
-  type SplitTicketLegInput,
-  type TocSettlementSummary,
+  LennonAllocationError,
+  LennonBalanceError,
 } from "./lennon.ts";
 import {
   LennonExportPort,
+  LennonExportPortError,
   Rars2Port,
+  Rars2PortError,
   RcsPort,
+  RcsPortError,
   RspSigningPort,
+  RspSigningPortError,
   TisLedgerError,
   TisMandateError,
   TisValidationError,
   TodPort,
+  TodPortError,
   type TisPorts,
 } from "./ports.ts";
 
-// ---------------------------------------------------------------------------
-// Pragma Object State Types & Anchored Mint Verifiers
-// ---------------------------------------------------------------------------
+export type {
+  DarwinDelayEventClaimRequest,
+  DarwinDelayRepayBatchReceipt,
+  DelayRepayClaimReceipt,
+  DelayRepayClaimRequest,
+  ExportNightlyLennonRequest,
+  IssuedTicketPayload,
+  IssueTicketRequest,
+  QuotedTicketInput,
+  ReservedSettlementPayload,
+  TisLedgerSummary,
+  VerifiedSpendMandate,
+};
 
-/** @pragma:obj srn:obj:tis/ticket#quoted (entry) */
-export interface QuotedTicketInput {
-  readonly reconcileKey: string;
-  readonly sequence9: string;
-  readonly couponType: CouponType;
-  readonly validDate: string;
-  readonly fulfilmentMethod: FulfilmentMethod;
-  readonly retailerId: string;
-  readonly isReturnTicket: boolean;
-  readonly delayRepayScheme: DelayRepayScheme;
-  readonly legs: readonly SplitTicketLegInput[];
-  readonly seatReservation?: {
-    readonly holdId: string;
-    readonly trainKey: string;
-    readonly seats: number;
+const CRS_CODE_RE = /^[A-Z]{3}$/;
+const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
+
+function toTisRpcFailure(err: unknown): HeraRpcResult<never> {
+  if (err instanceof TisValidationError || err instanceof LennonAllocationError) {
+    return {
+      ok: false,
+      status: 400,
+      code: "invalid_request",
+      error: "invalid_request",
+      message: err.publicMessage,
+      fields: { reason: err.reason },
+    };
+  }
+  if (err instanceof TisMandateError) {
+    return {
+      ok: false,
+      status: 403,
+      code: "forbidden",
+      error: "forbidden",
+      message: err.publicMessage,
+      fields: { reason: err.reason },
+    };
+  }
+  if (err instanceof TisLedgerError) {
+    return {
+      ok: false,
+      status: 409,
+      code: "conflict",
+      error: "conflict",
+      message: err.publicMessage,
+      fields: { reason: err.reason },
+    };
+  }
+  if (err instanceof LennonBalanceError) {
+    return {
+      ok: false,
+      status: 500,
+      code: "internal_error",
+      error: "internal_error",
+      message: err.publicMessage,
+      fields: { debitPence: err.debitPence, creditPence: err.creditPence },
+    };
+  }
+  if (
+    err instanceof Rars2PortError ||
+    err instanceof RcsPortError ||
+    err instanceof TodPortError ||
+    err instanceof RspSigningPortError ||
+    err instanceof LennonExportPortError
+  ) {
+    const code: HeraWireErrorCode = "tis_unavailable";
+    return {
+      ok: false,
+      status: 503,
+      code,
+      error: code,
+      message: err.publicMessage,
+      fields: { reasonCode: err.reasonCode, retryable: err.retryable },
+    };
+  }
+  if (HeraError.is(err)) {
+    const status: HeraErrorStatus = err.status;
+    const code: HeraWireErrorCode = err.code;
+    return {
+      ok: false,
+      status,
+      code,
+      error: code,
+      message: err.publicMessage,
+    };
+  }
+  return {
+    ok: false,
+    status: 503,
+    code: "tis_unavailable",
+    error: "tis_unavailable",
+    message: "TIS ledger unavailable",
   };
-}
-
-/** @pragma:obj srn:obj:tis/mandate#verified (minted: open-gbr-gateway) */
-export interface VerifiedSpendMandate {
-  readonly mandateId: string;
-  readonly maxPence: number;
-  readonly allowedOriginCrs: string;
-  readonly allowedDestinationCrs: string;
-}
-
-/** @pragma:obj srn:obj:tis/settlement#reserved (minted: open-gbr-tis) */
-export interface ReservedSettlementPayload {
-  readonly batchId: string;
-  readonly reconcileKey: string;
-  readonly businessDate: string;
-  readonly totalPence: Pence;
-  readonly lines: readonly LennonJournalLine[];
-}
-
-/** @pragma:obj srn:obj:tis/ticket#issued (minted: open-gbr-tis) */
-export interface IssuedTicketPayload {
-  readonly utn: string;
-  readonly reconcileKey: string;
-  readonly originCrs: string;
-  readonly destinationCrs: string;
-  readonly totalPence: Pence;
-  readonly tocAllocations: readonly TocRevenueAllocation[];
-  readonly rars2HoldId: string | null;
-  readonly todCtr: string | null;
-  readonly barcode: RspSignedBarcode;
-}
-
-export interface IssueTicketRequest {
-  readonly quote: QuotedTicketInput;
-  readonly mandate: VerifiedSpendMandate;
-}
-
-export interface DelayRepayClaimRequest {
-  readonly claimReconcileKey: string;
-  readonly utn: string;
-  readonly legIndex: 0 | 1;
-  readonly delayMinutes: number;
-  readonly delayedToc: string;
-  readonly mandate: VerifiedSpendMandate;
-}
-
-export interface DelayRepayClaimReceipt {
-  readonly claimReconcileKey: string;
-  readonly utn: string;
-  readonly eligible: boolean;
-  readonly bandMinutes: 0 | 15 | 30 | 60 | 120;
-  readonly deltaPence: Pence;
-  readonly cumulativePaidPence: Pence;
-  readonly duplicate: boolean;
-}
-
-export interface ExportNightlyLennonRequest {
-  readonly batchId: string;
-  readonly reconcileKey: string;
-  readonly businessDate: string;
-  readonly mandate: VerifiedSpendMandate;
-}
-
-export interface TisLedgerSummary {
-  readonly initialized: boolean;
-  readonly ticketCount: number;
-  readonly claimCount: number;
-  readonly settledBatchCount: number;
-  readonly totalDebitPence: number;
-  readonly totalCreditPence: number;
-  readonly balanced: boolean;
-  readonly tocSummaries: readonly TocSettlementSummary[];
 }
 
 export interface TisEnv {
@@ -393,15 +422,21 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   service: "open-gbr-tis",
   migrations: TIS_LEDGER_MIGRATIONS,
 }) {
-  issueTicket(
-    request: IssueTicketRequest,
-    portsLayer: Layer.Layer<TisPorts>,
-  ): Promise<IssuedTicketPayload> {
+  private defaultPortsLayer: Layer.Layer<TisPorts> | undefined;
+
+  /** Lazily initializes the twin-backed RSPS3001 test-signer ports layer (`NFR-FAILCLOSED-6`). */
+  private resolvePortsLayer(portsLayer?: Layer.Layer<TisPorts>): Layer.Layer<TisPorts> {
+    if (portsLayer !== undefined) return portsLayer;
+    this.defaultPortsLayer ??= makeTestSignerTisPortsLayer(createRailTwinSuite());
+    return this.defaultPortsLayer;
+  }
+
+  private issueTicketEffect(request: IssueTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
     const db = this.db;
     const isInit = () => this.isInitialized();
+    const resolvedPorts = this.resolvePortsLayer(portsLayer);
 
-    return this.runWithTenantCtx(
-      Hera.fn("TisLedger.issueTicket")(function* () {
+    return Hera.fn("TisLedger.issueTicket")(function* () {
         const { quote, mandate } = request;
         if (!quote.reconcileKey || quote.legs.length === 0) {
           return yield* new TisValidationError({ reason: "reconcileKey and at least one journey leg are required" });
@@ -642,16 +677,30 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         });
 
         return issued;
-      })().pipe(Effect.provide(portsLayer)),
+      })().pipe(Effect.provide(resolvedPorts));
+  }
+
+  issueTicket(
+    request: IssueTicketRequest,
+    portsLayer?: Layer.Layer<TisPorts>,
+  ): Promise<IssuedTicketPayload> {
+    return this.runWithTenantCtx(this.issueTicketEffect(request, portsLayer));
+  }
+
+  issueTicketRpc(request: IssueTicketRequest): Promise<HeraRpcResult<IssuedTicketPayload>> {
+    return this.runWithTenantCtx(
+      this.issueTicketEffect(request).pipe(
+        Effect.map((value): HeraRpcResult<IssuedTicketPayload> => ({ ok: true, value })),
+        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
+      ),
     );
   }
 
-  claimDelayRepay(request: DelayRepayClaimRequest): Promise<DelayRepayClaimReceipt> {
+  private claimDelayRepayEffect(request: DelayRepayClaimRequest) {
     const db = this.db;
     const isInit = () => this.isInitialized();
 
-    return this.runWithTenantCtx(
-      Hera.fn("TisLedger.claimDelayRepay")(function* () {
+    return Hera.fn("TisLedger.claimDelayRepay")(function* () {
         if (!isInit()) {
           return yield* new TisLedgerError({ reason: "ticket_not_found" });
         }
@@ -831,19 +880,287 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           cumulativePaidPence,
           duplicate: false,
         } satisfies DelayRepayClaimReceipt;
-      })(),
+      })();
+  }
+
+  claimDelayRepay(request: DelayRepayClaimRequest): Promise<DelayRepayClaimReceipt> {
+    return this.runWithTenantCtx(this.claimDelayRepayEffect(request));
+  }
+
+  claimDelayRepayRpc(request: DelayRepayClaimRequest): Promise<HeraRpcResult<DelayRepayClaimReceipt>> {
+    return this.runWithTenantCtx(
+      this.claimDelayRepayEffect(request).pipe(
+        Effect.map((value): HeraRpcResult<DelayRepayClaimReceipt> => ({ ok: true, value })),
+        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
+      ),
     );
   }
 
-  exportNightlyLennon(
-    request: ExportNightlyLennonRequest,
-    portsLayer: Layer.Layer<TisPorts>,
-  ): Promise<LennonNightlyExport> {
+  private processDarwinDelayEventEffect(request: DarwinDelayEventClaimRequest) {
     const db = this.db;
     const isInit = () => this.isInitialized();
 
+    return Hera.fn("TisLedger.processDarwinDelayEvent")(function* () {
+      if (!request.eventId || request.eventId.trim().length === 0) {
+        return yield* new TisValidationError({ reason: "eventId is required" });
+      }
+      if (!CRS_CODE_RE.test(request.boardingCrs)) {
+        return yield* new TisValidationError({ reason: "boardingCrs must be a 3-letter CRS code" });
+      }
+      if (request.alightingCrs !== null && !CRS_CODE_RE.test(request.alightingCrs)) {
+        return yield* new TisValidationError({ reason: "alightingCrs must be a 3-letter CRS code or null" });
+      }
+      if (!Number.isSafeInteger(request.delayMinutes) || request.delayMinutes < 0) {
+        return yield* new TisValidationError({ reason: "delayMinutes must be a non-negative integer" });
+      }
+
+      const zero = yield* mintPence(0);
+      if (!isInit()) {
+        return {
+          eventId: request.eventId,
+          boardingCrs: request.boardingCrs,
+          alightingCrs: request.alightingCrs,
+          delayMinutes: request.delayMinutes,
+          matchedTickets: 0,
+          settledCount: 0,
+          duplicateCount: 0,
+          totalDeltaPence: zero,
+          receipts: [],
+        } satisfies DarwinDelayRepayBatchReceipt;
+      }
+
+      const targetDestinations = new Set<string>();
+      if (request.alightingCrs !== null) targetDestinations.add(request.alightingCrs);
+      for (const crs of request.callingCrs ?? []) {
+        if (!CRS_CODE_RE.test(crs)) {
+          return yield* new TisValidationError({ reason: "callingCrs entries must be 3-letter CRS codes" });
+        }
+        targetDestinations.add(crs);
+      }
+
+      const originTickets = yield* db.query<TicketRow>(
+        `SELECT utn, reconcile_key, origin_crs, destination_crs, total_pence, is_return,
+                delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json
+         FROM tis_tickets
+         WHERE status = 'issued' AND origin_crs = ?
+         ORDER BY created_at ASC, utn ASC`,
+        [request.boardingCrs],
+      );
+      const matchingTickets =
+        targetDestinations.size > 0
+          ? originTickets.filter((t) => targetDestinations.has(t.destination_crs))
+          : originTickets;
+
+      const receipts: DelayRepayClaimReceipt[] = [];
+      let settledCount = 0;
+      let duplicateCount = 0;
+      let totalDeltaPence = zero;
+
+      for (const ticket of matchingTickets) {
+        const claimReconcileKey = `${request.eventId}:${ticket.utn}`;
+
+        const existingClaims = yield* db.query<ClaimRow>(
+          `SELECT claim_reconcile_key, utn, band_minutes, delta_pence, cumulative_paid_pence
+           FROM tis_delay_repay_claims WHERE claim_reconcile_key = ?`,
+          [claimReconcileKey],
+        );
+        const existingClaim = existingClaims[0];
+        if (existingClaim) {
+          const delta = yield* mintPence(existingClaim.delta_pence);
+          const cumulative = yield* mintPence(existingClaim.cumulative_paid_pence);
+          duplicateCount += 1;
+          receipts.push({
+            claimReconcileKey: existingClaim.claim_reconcile_key,
+            utn: existingClaim.utn,
+            eligible: delta > 0,
+            bandMinutes: existingClaim.band_minutes as 0 | 15 | 30 | 60 | 120,
+            deltaPence: delta,
+            cumulativePaidPence: cumulative,
+            duplicate: true,
+          });
+          continue;
+        }
+
+        const isReturn = ticket.is_return === 1;
+        const singleLegBase = isReturn ? Math.floor((ticket.total_pence + 1) / 2) : ticket.total_pence;
+        const singleLegPence = yield* mintPence(singleLegBase);
+        const calc = calculateDelayRepay({
+          delayMinutes: request.delayMinutes,
+          singleLegPence,
+          isReturnTicket: isReturn,
+          scheme: ticket.delay_repay_scheme === "dr30" ? "dr30" : "dr15",
+        });
+
+        const priorRows = yield* db.query<{ readonly total_paid: number | null; readonly leg_paid: number | null }>(
+          `SELECT
+             COALESCE(SUM(delta_pence), 0) AS total_paid,
+             COALESCE(SUM(CASE WHEN leg_index = 0 THEN delta_pence ELSE 0 END), 0) AS leg_paid
+           FROM tis_delay_repay_claims WHERE utn = ?`,
+          [ticket.utn],
+        );
+        const priorTotalPaid = priorRows[0]?.total_paid ?? 0;
+        const priorLegPaid = priorRows[0]?.leg_paid ?? 0;
+
+        const maxCapPence = ticket.total_pence;
+        let rawDelta: number;
+        if (!calc.eligible) {
+          rawDelta = 0;
+        } else if (calc.bandMinutes === 120) {
+          rawDelta = Math.max(0, maxCapPence - priorTotalPaid);
+        } else {
+          const legRemaining = Math.max(0, calc.refundPence - priorLegPaid);
+          const ticketRemaining = Math.max(0, maxCapPence - priorTotalPaid);
+          rawDelta = Math.min(legRemaining, ticketRemaining);
+        }
+
+        const deltaPence = yield* mintPence(rawDelta);
+        const cumulativePaidPence = yield* mintPence(priorTotalPaid + deltaPence);
+
+        if (deltaPence === 0) {
+          receipts.push({
+            claimReconcileKey,
+            utn: ticket.utn,
+            eligible: false,
+            bandMinutes: calc.bandMinutes,
+            deltaPence,
+            cumulativePaidPence,
+            duplicate: false,
+          });
+          continue;
+        }
+
+        const allocations = JSON.parse(ticket.allocations_json) as readonly TocRevenueAllocation[];
+        const fallbackToc = allocations[0]?.tocCode ?? "ZZ";
+        const candidateToc = request.delayedToc?.toUpperCase() ?? "";
+        const delayedToc = TOC_CODE_RE.test(candidateToc) ? candidateToc : fallbackToc;
+
+        const drJournal = yield* buildDelayRepayJournal({
+          utn: ticket.utn,
+          claimReconcileKey,
+          delayedToc,
+          deltaPence,
+        });
+
+        const nowMs = yield* Effect.sync(() => Date.now());
+        yield* writeReconcileKey(db, {
+          reconcileKey: claimReconcileKey,
+          kind: "delay_repay",
+          amountPence: deltaPence,
+          payloadJson: JSON.stringify({
+            eventId: request.eventId,
+            utn: ticket.utn,
+            legIndex: 0,
+            bandMinutes: calc.bandMinutes,
+          }),
+          createdAtMs: nowMs,
+        });
+
+        yield* db.transactWithOutbox(function* (tx) {
+          yield* tx.exec(
+            `INSERT INTO tis_delay_repay_claims
+             (claim_reconcile_key, utn, leg_index, delay_minutes, band_minutes, delta_pence,
+              cumulative_paid_pence, delayed_toc, created_at)
+             VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+            [
+              claimReconcileKey,
+              ticket.utn,
+              request.delayMinutes,
+              calc.bandMinutes,
+              deltaPence,
+              cumulativePaidPence,
+              delayedToc,
+              nowMs,
+            ],
+          );
+
+          for (const line of drJournal.lines) {
+            yield* tx.exec(
+              `INSERT INTO tis_lennon_journal
+               (posting_id, batch_id, reconcile_key, entry_kind, toc_code, account, side, amount_pence, utn, created_at)
+               VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                line.postingId,
+                claimReconcileKey,
+                line.entryKind,
+                line.tocCode,
+                line.account,
+                line.side,
+                line.amountPence,
+                line.utn,
+                nowMs,
+              ],
+            );
+          }
+
+          yield* tx.exec(
+            `UPDATE tis_reconcile_keys SET status = 'completed' WHERE reconcile_key = ?`,
+            [claimReconcileKey],
+          );
+
+          yield* tx.enqueueOutbox({
+            type: "tis.delay_repay.settled@1",
+            payload: {
+              eventId: request.eventId,
+              utn: ticket.utn,
+              claimReconcileKey,
+              deltaPence,
+              cumulativePaidPence,
+              bandMinutes: calc.bandMinutes,
+            },
+          });
+        });
+
+        settledCount += 1;
+        totalDeltaPence = addPence(totalDeltaPence, deltaPence);
+        receipts.push({
+          claimReconcileKey,
+          utn: ticket.utn,
+          eligible: true,
+          bandMinutes: calc.bandMinutes,
+          deltaPence,
+          cumulativePaidPence,
+          duplicate: false,
+        });
+      }
+
+      return {
+        eventId: request.eventId,
+        boardingCrs: request.boardingCrs,
+        alightingCrs: request.alightingCrs,
+        delayMinutes: request.delayMinutes,
+        matchedTickets: matchingTickets.length,
+        settledCount,
+        duplicateCount,
+        totalDeltaPence,
+        receipts,
+      } satisfies DarwinDelayRepayBatchReceipt;
+    })();
+  }
+
+  processDarwinDelayEvent(request: DarwinDelayEventClaimRequest): Promise<DarwinDelayRepayBatchReceipt> {
+    return this.runWithTenantCtx(this.processDarwinDelayEventEffect(request));
+  }
+
+  processDarwinDelayEventRpc(
+    request: DarwinDelayEventClaimRequest,
+  ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>> {
     return this.runWithTenantCtx(
-      Hera.fn("TisLedger.exportNightlyLennon")(function* () {
+      this.processDarwinDelayEventEffect(request).pipe(
+        Effect.map((value): HeraRpcResult<DarwinDelayRepayBatchReceipt> => ({ ok: true, value })),
+        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
+      ),
+    );
+  }
+
+  private exportNightlyLennonEffect(
+    request: ExportNightlyLennonRequest,
+    portsLayer?: Layer.Layer<TisPorts>,
+  ) {
+    const db = this.db;
+    const isInit = () => this.isInitialized();
+    const resolvedPorts = this.resolvePortsLayer(portsLayer);
+
+    return Hera.fn("TisLedger.exportNightlyLennon")(function* () {
         if (!isInit()) {
           return yield* new TisLedgerError({ reason: "no_unexported_journal_entries" });
         }
@@ -984,7 +1301,24 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           externalRef: settled.externalRef,
           lines: reserved.lines,
         });
-      })().pipe(Effect.provide(portsLayer)),
+      })().pipe(Effect.provide(resolvedPorts));
+  }
+
+  exportNightlyLennon(
+    request: ExportNightlyLennonRequest,
+    portsLayer?: Layer.Layer<TisPorts>,
+  ): Promise<LennonNightlyExport> {
+    return this.runWithTenantCtx(this.exportNightlyLennonEffect(request, portsLayer));
+  }
+
+  exportNightlyLennonRpc(
+    request: ExportNightlyLennonRequest,
+  ): Promise<HeraRpcResult<LennonNightlyExport>> {
+    return this.runWithTenantCtx(
+      this.exportNightlyLennonEffect(request).pipe(
+        Effect.map((value): HeraRpcResult<LennonNightlyExport> => ({ ok: true, value })),
+        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
+      ),
     );
   }
 

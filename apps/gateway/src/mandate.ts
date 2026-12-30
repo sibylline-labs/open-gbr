@@ -18,10 +18,13 @@ import {
 import { HeraError } from "@sibylline-labs/hera";
 import { verifier } from "@sibylline-labs/hera/v1";
 import { type CrsCode, mintPence, type Pence } from "@open-gbr/rail-core";
+import {
+  RAIL_TICKET_ISSUE_ACTION,
+  RAIL_TICKET_ISSUE_DOMAIN,
+  RAIL_TICKET_ISSUE_VERB,
+} from "../../tis/src/contract.ts";
 
-export const RAIL_TICKET_ISSUE_DOMAIN = "rail" as const;
-export const RAIL_TICKET_ISSUE_ACTION = "ticket_issue" as const;
-export const RAIL_TICKET_ISSUE_VERB = `${RAIL_TICKET_ISSUE_DOMAIN}:${RAIL_TICKET_ISSUE_ACTION}` as const;
+export { RAIL_TICKET_ISSUE_ACTION, RAIL_TICKET_ISSUE_DOMAIN, RAIL_TICKET_ISSUE_VERB };
 
 const CRS_ROUTE_RE = /^[A-Z]{3}-[A-Z]{3}$/;
 const MIN_SIGNING_KEY_BYTES = 16;
@@ -34,7 +37,7 @@ export const RAIL_MANDATE_REGISTRY: MandateRegistry = {
   [RAIL_TICKET_ISSUE_VERB]: {
     params: {
       crs_route: { type: "set", required: true },
-      max_pence: { type: "int", required: true, min: 0, max: Number.MAX_SAFE_INTEGER },
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
     },
     role_eligible: false,
     enforcement_locus: "server",

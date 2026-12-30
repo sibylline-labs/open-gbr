@@ -9,6 +9,7 @@ export default defineConfig({
     previewUrls: false,
     env: {
       RAIL_EVENTS: bindings.queue({ name: "rail-events" }),
+      TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisDelayRepayEntrypoint" }),
     },
     triggers: [
       triggers.scheduled({ schedule: "*/5 * * * *" }),

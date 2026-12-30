@@ -40,6 +40,8 @@ export interface DepartureService {
   readonly destination: string | null;
   /** Station the arrival delay is measured at: the requested `to`, else the last calling point. */
   readonly alightingCrs: string | null;
+  /** Non-cancelled subsequent calling points on the service (used to match intermediate passenger journeys). */
+  readonly callingCrs?: ReadonlyArray<string>;
   readonly platform: string | null;
   readonly scheduledDeparture: string;
   /** Darwin's own text: a time, `On time`, `Delayed` or `Cancelled`. */
@@ -72,6 +74,7 @@ export const DarwinDelayEvent = Schema.Struct({
   operatorCode: Schema.NullOr(Schema.String),
   boardingCrs: CrsCode,
   alightingCrs: Schema.NullOr(CrsCode),
+  callingCrs: Schema.optionalKey(Schema.Array(CrsCode)),
   scheduledDeparture: Schema.NonEmptyString,
   delay: Delay,
 });

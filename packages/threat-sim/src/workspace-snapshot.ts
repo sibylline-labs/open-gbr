@@ -140,7 +140,19 @@ export default defineService("open-gbr-tis", {
       accepts: ["srn:obj:tis/ticket#quoted", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,
-      mandateScope: { family: "rail:ticket:issue", predicates: ["max_pence", "crs_route"] },
+      mandateScope: { family: "rail:ticket_issue", predicates: ["max_pence", "crs_route"] },
+    }),
+    delayRepay: defineDoor({
+      door: "srn:door:open-gbr-tis/delay-repay",
+      entrypoint: "TisDelayRepayEntrypoint",
+      accepts: [
+        "srn:obj:tis/ticket#issued",
+        "srn:obj:tis/mandate#verified",
+        "srn:obj:darwin/event#recorded",
+      ],
+      allowedCallers: ["open-gbr-gateway", "open-gbr-darwin-ingest"],
+      money: true,
+      mandateScope: { family: "rail:delay_repay", predicates: ["max_pence", "ticket_utn"] },
     }),
   },
 });
@@ -151,6 +163,15 @@ import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 export const issueDoor = defineDoor({
   door: "srn:door:open-gbr-tis/issue",
   accepts: ["srn:obj:tis/mandate#verified"],
+});
+
+export const delayRepayDoor = defineDoor({
+  door: "srn:door:open-gbr-tis/delay-repay",
+  accepts: [
+    "srn:obj:tis/ticket#issued",
+    "srn:obj:tis/mandate#verified",
+    "srn:obj:darwin/event#recorded",
+  ],
 });
 
 export default Hera.worker(
@@ -182,6 +203,12 @@ export default defineService("open-gbr-darwin-ingest", {
     events: defineClient({
       to: "srn:res:cloudflare/queue/rail-events",
       via: "queue:push",
+    }),
+    // @pragma-allow arch-ingest-must-queue: rail-events queue consumer dispatches Delay Repay claims asynchronously after queue decoupling
+    delayRepay: defineClient({
+      to: "srn:door:open-gbr-tis/delay-repay",
+      via: "binding",
+      entrypoint: "TisDelayRepayEntrypoint",
     }),
   },
 });
