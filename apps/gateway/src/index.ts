@@ -1,6 +1,7 @@
 import { Hera } from "@sibylline-labs/hera";
 import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import type { TisBinding } from "../../tis/src/contract.ts";
 import { makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { isJourneyPath, makeJourneyRoutes, type JourneyBinding } from "./journey.ts";
@@ -20,25 +21,20 @@ export {
   type VerifyRailMandateInput,
 } from "./mandate.ts";
 export {
-  buildTestEticket,
-  CorridorNotFoundError,
-  inspectTestEticket,
-  InvalidEticketError,
-  searchSplitTickets,
-  type InspectedEticket,
-  type SplitLegSummary,
-  type SplitSearchResult,
-  type TestEticket,
-} from "./corridors.ts";
-export {
   bookTicketWithMandate,
+  DEFAULT_TRAVEL_DATE,
   IssueTicketRequest,
   makeBookingRoutes,
   queryCorridorSplit,
+  verifyEticketWithTis,
   type BookingDelayRepayStatus,
   type BookingEnv,
   type BookTicketOptions,
+  type FulfilledEticketResponse,
+  type InspectedEticket,
   type IssuedTicketResponse,
+  type SplitLegSummary,
+  type SplitSearchResult,
 } from "./booking.ts";
 export {
   isJourneyPath,
@@ -54,7 +50,7 @@ export interface GatewayEnv {
   readonly SESSION_SIGNING_KEY: string;
   readonly DARWIN: DarwinBoardBinding;
   readonly JOURNEY: JourneyBinding;
-  readonly TIS: Fetcher;
+  readonly TIS: TisBinding;
 }
 
 /** @pragma:obj srn:obj:journey/query#raw (entry) */

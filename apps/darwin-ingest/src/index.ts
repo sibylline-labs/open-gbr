@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Hera, HeraError, type HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import type { TisDelayRepayBinding } from "../../tis/src/contract.ts";
 import { BoardQuery, type DarwinBoardBinding } from "./contract.ts";
 import { makeDelaysDoor, makeLogger, POLLED_STATIONS, publishDelays } from "./events.ts";
 import { FIXTURE_CRS } from "./fixture.ts";
@@ -12,6 +13,7 @@ export interface DarwinIngestEnv {
   /** @pragma:key srn:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY */
   readonly RDM_DARWIN_API_KEY?: string;
   readonly RAIL_EVENTS: Queue;
+  readonly TIS?: TisDelayRepayBinding;
 }
 
 /** @pragma:obj srn:obj:darwin/board-query#raw (entry) */
@@ -56,6 +58,7 @@ export default Hera.worker(
           service: SERVICE,
           darwinConfigured: Boolean(env.RDM_DARWIN_API_KEY),
           queueBound: Boolean(env.RAIL_EVENTS),
+          tisBound: Boolean(env.TIS),
         });
       }
       return HeraError.toResponse(HeraError.notFound());

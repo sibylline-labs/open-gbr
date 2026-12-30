@@ -20,18 +20,10 @@ import {
   renderRsps3030Pdf,
   RspTestSigner,
   TEST_ISSUING_SYSTEM_ID,
-  TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
   ZERO_PENCE,
-  type CouponType,
-  type RenderedAztecSvg,
   type RspSigningPort as RailCoreRspSigningPort,
-  type Rsps3001DecodedBarcode,
-  type Rsps3001TravelClass,
   type Rsps3001Type06Payload,
-  type Rsps3030ItineraryLeg,
-  type Rsps3030PdfArtifact,
-  type Rsps3030PkpassArtifact,
 } from "../../../packages/rail-core/src/index.ts";
 import type { RailTwinSuite, RspSignedBarcode } from "../../../packages/rail-twins/src/index.ts";
 import {
@@ -53,19 +45,38 @@ interface StationMeta {
 const STATION_META_BY_CRS: Readonly<Record<string, StationMeta>> = {
   PAD: { nlc: "1072", name: "London Paddington" },
   RDG: { nlc: "3149", name: "Reading" },
+  DID: { nlc: "3030", name: "Didcot Parkway" },
   SWI: { nlc: "3335", name: "Swindon" },
+  CPM: { nlc: "3267", name: "Chippenham" },
+  BTH: { nlc: "3271", name: "Bath Spa" },
   BPW: { nlc: "3230", name: "Bristol Parkway" },
   BRI: { nlc: "3231", name: "Bristol Temple Meads" },
+  FIT: { nlc: "3235", name: "Filton Abbey Wood" },
+  NWP: { nlc: "3674", name: "Newport (S Wales)" },
   CDF: { nlc: "3087", name: "Cardiff Central" },
   SWA: { nlc: "3067", name: "Swansea" },
   OXF: { nlc: "3115", name: "Oxford" },
   KGX: { nlc: "6121", name: "London Kings Cross" },
   PBO: { nlc: "6153", name: "Peterborough" },
+  NNG: { nlc: "6144", name: "Newark North Gate" },
+  DON: { nlc: "6550", name: "Doncaster" },
   YRK: { nlc: "8263", name: "York" },
+  DAR: { nlc: "7877", name: "Darlington" },
+  DHM: { nlc: "7745", name: "Durham" },
   NCL: { nlc: "7728", name: "Newcastle" },
+  ALM: { nlc: "7701", name: "Alnmouth" },
+  BWK: { nlc: "7706", name: "Berwick-upon-Tweed" },
   EDB: { nlc: "9328", name: "Edinburgh" },
   EUS: { nlc: "1444", name: "London Euston" },
   MKC: { nlc: "1385", name: "Milton Keynes Central" },
+  RUG: { nlc: "1420", name: "Rugby" },
+  NUN: { nlc: "1400", name: "Nuneaton" },
+  STA: { nlc: "1274", name: "Stafford" },
+  SOT: { nlc: "1280", name: "Stoke-on-Trent" },
+  CRE: { nlc: "1243", name: "Crewe" },
+  MAC: { nlc: "2945", name: "Macclesfield" },
+  WML: { nlc: "2774", name: "Wilmslow" },
+  SPT: { nlc: "2771", name: "Stockport" },
   BHM: { nlc: "1127", name: "Birmingham New Street" },
   MAN: { nlc: "2968", name: "Manchester Piccadilly" },
 };
@@ -187,35 +198,12 @@ export function makeTestSignerTisPortsLayer(
 // RSPS3030 Multi-Format eTicket Fulfilment & Verification Operations
 // ---------------------------------------------------------------------------
 
-export interface FulfilEticketRequest {
-  /** Verified 233-char RSPS3001 v03-00 Type 06 barcode emitted by `TisLedger.issueTicket`. */
-  readonly barcode233: string;
-  readonly originCrs: string;
-  readonly destinationCrs: string;
-  readonly originName?: string;
-  readonly destinationName?: string;
-  readonly ticketTypeCode?: string;
-  readonly ticketTypeName?: string;
-  readonly routeDescription?: string;
-  readonly travelClass?: Rsps3001TravelClass;
-  readonly couponType?: CouponType;
-  readonly validUntilDate?: string;
-  readonly departureTime?: string;
-  readonly railcardLabel?: string;
-  readonly itineraryLegs?: readonly Rsps3030ItineraryLeg[];
+import type { FulfilEticketRpcRequest, FulfilledEticketBundle } from "./contract.ts";
+export type { FulfilEticketRpcRequest, FulfilledEticketBundle };
+
+export interface FulfilEticketRequest extends FulfilEticketRpcRequest {
   /** Verifier bound to the signing key (defaults to `new RspTestSigner()`). */
   readonly verifier?: RailCoreRspSigningPort;
-}
-
-export interface FulfilledEticketBundle {
-  readonly utn: string;
-  readonly ubi: string;
-  readonly barcode233: string;
-  readonly decoded: Rsps3001DecodedBarcode;
-  readonly aztecSvg: RenderedAztecSvg;
-  readonly pdf: Rsps3030PdfArtifact;
-  readonly pkpass: Rsps3030PkpassArtifact;
-  readonly watermark: typeof TEST_UNACCREDITED_WATERMARK_BANNER | null;
 }
 
 /**

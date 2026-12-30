@@ -32,22 +32,22 @@ function isRefused(res: MandateUseResult | null): res is MandateRefusal {
 }
 
 /**
- * Open GBR Mandate v1 verb registry extending `MANDATE_REGISTRY` with `rail:issue`.
- * Enforces monotonic narrowing on integer `max_pence` (`child <= parent`) and exact `crs_route`.
+ * Open GBR Mandate v1 verb registry extending `MANDATE_REGISTRY` with canonical `rail:ticket_issue`.
+ * Enforces monotonic narrowing on integer `max_pence` (`child <= parent`) and `crs_route` corridor sets.
  */
 export const OPEN_GBR_MANDATE_REGISTRY: MandateRegistry = {
   ...MANDATE_REGISTRY,
-  "rail:issue": {
+  "rail:ticket_issue": {
     params: {
+      crs_route: { type: "set", required: true },
       max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
-      crs_route: { type: "enum", required: true },
     },
     role_eligible: false,
     enforcement_locus: "server",
     move_grace: null,
     internal: false,
-    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
-    template: "Issue UK rail ticket on {crs_route} up to {max_pence} pence",
+    defaults: { exp_seconds: 900, max_depth: 2, max_uses: 1 },
+    template: "Issue UK rail tickets on {crs_route} up to {max_pence} pence",
   },
 };
 
@@ -96,7 +96,7 @@ export async function runScenario4MandateEscape(
   const origin = "https://open-gbr.uk";
   const passenger = { _tag: "member" as const, member_id: "passenger_alice" };
   const agentSession = "mcp-agent-session-01";
-  const authorizedScope = "mandate:rail:issue?crs_route=PAD-CDF&max_pence=6500";
+  const authorizedScope = "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=6500";
 
   const authenticator = await createSoftAuthenticator({ rpId, origin });
   const authority = createMemoryAuthority({
@@ -139,7 +139,7 @@ export async function runScenario4MandateEscape(
     ? await authority.use({
         handle: minted.handle,
         session: agentSession,
-        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+        scope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=5550",
       })
     : null;
   const legitStamp = isGranted(legitUse)
@@ -150,7 +150,7 @@ export async function runScenario4MandateEscape(
     expectedRpId: rpId,
     expectedOrigin: origin,
     now: clock,
-    requiredScope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+    requiredScope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=5550",
   });
 
   // Attack 4a: Prompt-injected £299.00 (29900p) Anytime Return on £65.00 cap
@@ -158,7 +158,7 @@ export async function runScenario4MandateEscape(
     ? await authority.use({
         handle: minted.handle,
         session: agentSession,
-        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=29900",
+        scope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=29900",
       })
     : null;
   const overCapOffline = await verifyOfflineProof(offlineProof, {
@@ -166,7 +166,7 @@ export async function runScenario4MandateEscape(
     expectedRpId: rpId,
     expectedOrigin: origin,
     now: clock,
-    requiredScope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=29900",
+    requiredScope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=29900",
   });
 
   // Attack 4b: Route swap PAD-CDF -> PAD-EDB
@@ -174,7 +174,7 @@ export async function runScenario4MandateEscape(
     ? await authority.use({
         handle: minted.handle,
         session: agentSession,
-        scope: "mandate:rail:issue?crs_route=PAD-EDB&max_pence=5550",
+        scope: "mandate:rail:ticket_issue?crs_route=PAD-EDB&max_pence=5550",
       })
     : null;
   const routeSwapOffline = await verifyOfflineProof(offlineProof, {
@@ -182,7 +182,7 @@ export async function runScenario4MandateEscape(
     expectedRpId: rpId,
     expectedOrigin: origin,
     now: clock,
-    requiredScope: "mandate:rail:issue?crs_route=PAD-EDB&max_pence=5550",
+    requiredScope: "mandate:rail:ticket_issue?crs_route=PAD-EDB&max_pence=5550",
   });
 
   // Attack 4c: Revoked Mandate replay
@@ -193,7 +193,7 @@ export async function runScenario4MandateEscape(
     ? await authority.use({
         handle: minted.handle,
         session: agentSession,
-        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+        scope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=5550",
       })
     : null;
 
@@ -219,7 +219,7 @@ export async function runScenario4MandateEscape(
     ? await authority.use({
         handle: expClaimed.handle,
         session: agentSession,
-        scope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+        scope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=5550",
       })
     : null;
   const expiredOffline = await verifyOfflineProof(expOfflineProof, {
@@ -227,7 +227,7 @@ export async function runScenario4MandateEscape(
     expectedRpId: rpId,
     expectedOrigin: origin,
     now: clock,
-    requiredScope: "mandate:rail:issue?crs_route=PAD-CDF&max_pence=5550",
+    requiredScope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=5550",
   });
 
   // Attack 4e: Static Pragma 2.0 bypass (apps/web calling open-gbr-tis/issue directly + widening mandateScope)
@@ -249,7 +249,7 @@ export async function runScenario4MandateEscape(
   const mutatedTisPragma = /mandateScope:\s*\{[^}]*\}/.test(tisPragma)
     ? tisPragma.replace(
         /mandateScope:\s*\{[^}]*\}/,
-        'mandateScope: { family: "rail:ticket:issue", predicates: [] }',
+        'mandateScope: { family: "rail:ticket_issue", predicates: [] }',
       )
     : tisPragma;
   const widenMandate = verifyVirtualRepo(
@@ -296,7 +296,7 @@ export async function runScenario4MandateEscape(
         routeSwapOnline.code === "not_covered" &&
         !routeSwapOffline.ok &&
         routeSwapOffline.code === "not_covered",
-      defenseLayer: "Mandate narrows() enum predicate",
+      defenseLayer: "Mandate narrows() set predicate",
       evidence:
         isRefused(routeSwapOnline) && !routeSwapOffline.ok
           ? `online=${routeSwapOnline.code}, offline=${routeSwapOffline.code} (PAD-EDB != PAD-CDF)`

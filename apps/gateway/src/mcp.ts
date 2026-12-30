@@ -3,24 +3,31 @@ import * as Schema from "effect/Schema";
 import { Hera, HeraError, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
 import { rpcBoundary } from "@sibylline-labs/hera/v1";
 import { assessDelayRepay, BoardQuery } from "@open-gbr/darwin-ingest/contract";
-import { CrsCode, formatGbp, mintPence } from "@open-gbr/rail-core";
+import { CrsCode, formatGbp, mintPence, RailcardQuerySchema } from "@open-gbr/rail-core";
 import {
   bookTicketWithMandate,
   IssueTicketRequest,
   queryCorridorSplit,
+  verifyEticketWithTis,
   type BookingEnv,
   type BookTicketOptions,
 } from "./booking.ts";
-import { inspectTestEticket } from "./corridors.ts";
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
 const MAX_MCP_BODY_BYTES = 65_536;
 const DEFAULT_DEPARTURE_ROWS = 10;
 
+const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+
 const SearchSplitArgs = Schema.Struct({
   from: CrsCode,
   to: CrsCode,
+  date: Schema.optionalKey(TravelDate),
+  departAfter: Schema.optionalKey(ClockTime),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+  railcard: Schema.optionalKey(RailcardQuerySchema),
   throughOnly: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -31,8 +38,9 @@ const LiveDeparturesArgs = Schema.Struct({
 });
 
 const InspectEticketArgs = Schema.Struct({
-  utn: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9]{11}$/)),
-  payload: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048))),
+  utn: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9]{11}$/))),
+  barcode: Schema.optionalKey(Schema.String.check(Schema.isMinLength(233), Schema.isMaxLength(300))),
+  payload: Schema.optionalKey(Schema.String.check(Schema.isMinLength(233), Schema.isMaxLength(300))),
 });
 
 const CheckDelayRepayArgs = Schema.Struct({
@@ -54,12 +62,16 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_search_split_tickets",
     description:
-      "Search UK rail corridors and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence.",
+      "Search UK rail corridors via open-gbr-journey (RSPS5045/5046/5047) and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence.",
     inputSchema: {
       type: "object",
       properties: {
         from: { type: "string", pattern: "^[A-Z]{3}$", description: "Origin 3-letter CRS code (e.g. PAD, KGX, EUS)" },
         to: { type: "string", pattern: "^[A-Z]{3}$", description: "Destination 3-letter CRS code (e.g. CDF, BRI, EDB)" },
+        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Optional travel date (YYYY-MM-DD)" },
+        departAfter: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", description: "Optional earliest departure time (HH:MM)" },
+        limit: { type: "integer", minimum: 1, maximum: 20, description: "Optional maximum journeys to evaluate (1-20)" },
+        railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM)" },
         throughOnly: { type: "boolean", description: "Restrict search to direct through-tickets only" },
       },
       required: ["from", "to"],
@@ -84,16 +96,19 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_book_with_mandate",
     description:
-      "Verify a passkey-signed @sibylline-labs/mandate spend cap (max_pence & crs_route), forward to open-gbr-tis, and issue a test-watermarked RSPS3001 Type 06 eTicket with Delay Repay status. Fails closed (403) before touching TIS on invalid, expired, wrong-route, or over-budget mandates.",
+      "Verify a passkey-signed @sibylline-labs/mandate spend cap (rail:ticket_issue with max_pence & crs_route), issue and fulfil via open-gbr-tis TisEntrypoint RPC into TisLedger DO, and return a real RSPS3001 Type 06 + RSPS3030 eTicket with Delay Repay status. Fails closed (403) before touching TIS on invalid, expired, wrong-route, or over-budget mandates.",
     inputSchema: {
       type: "object",
       properties: {
         from: { type: "string", pattern: "^[A-Z]{3}$", description: "Origin 3-letter CRS code" },
         to: { type: "string", pattern: "^[A-Z]{3}$", description: "Destination 3-letter CRS code" },
+        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Optional travel date (YYYY-MM-DD)" },
+        departAfter: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", description: "Optional earliest departure time (HH:MM)" },
+        railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM)" },
         farePence: {
           type: "integer",
           minimum: 0,
-          description: "Optional explicit integer fare in pence (defaults to cheapest split fare for the corridor)",
+          description: "Optional explicit integer fare in pence (defaults to cheapest split fare from open-gbr-journey)",
         },
         couponType: {
           type: "string",
@@ -117,14 +132,14 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_inspect_eticket",
     description:
-      "Inspect an RSPS3001 Type 06 eTicket UTN and optional test payload, reporting issuing system ID and TEST / UNACCREDITED ISSUER watermark status.",
+      "Cryptographically verify and decode a 233-character RSPS3001 v03-00 Type 06 eTicket barcode via open-gbr-tis TisEntrypoint.verifyEticket RPC, rejecting tampered payloads or live TOC issuer impersonation.",
     inputSchema: {
       type: "object",
       properties: {
-        utn: { type: "string", pattern: "^[A-Za-z0-9]{11}$", description: "11-character RSPS3001 Unique eTicket Number" },
-        payload: { type: "string", description: "Optional compact ET06 test payload returned on issuance" },
+        utn: { type: "string", pattern: "^[A-Za-z0-9]{11}$", description: "Optional 11-character UTN to cross-check against the signed barcode" },
+        barcode: { type: "string", minLength: 233, maxLength: 300, description: "233-character RSPS3001 v03-00 Type 06 barcode string" },
+        payload: { type: "string", minLength: 233, maxLength: 300, description: "Alias for barcode (233-character RSPS3001 Type 06 barcode)" },
       },
-      required: ["utn"],
       additionalProperties: false,
     },
   },
@@ -394,10 +409,19 @@ export function makeMcpHandler(
             Effect.map((v) => ({ ok: true as const, value: v })),
             Effect.catch(() => Effect.succeed({ ok: false as const })),
           );
-          if (!decoded.ok) {
+          const barcode233 = decoded.ok ? (decoded.value.barcode ?? decoded.value.payload) : undefined;
+          if (!decoded.ok || barcode233 === undefined) {
             return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
           }
-          return yield* runToolEffect(request, id, sessionId, inspectTestEticket(decoded.value));
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            verifyEticketWithTis(getEnv, {
+              barcode233,
+              ...(decoded.value.utn === undefined ? {} : { utn: decoded.value.utn }),
+            }),
+          );
         }
 
         case "rail_check_delay_repay": {

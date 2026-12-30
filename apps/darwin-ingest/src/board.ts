@@ -48,9 +48,23 @@ function serviceDelay(service: LdbwsService, alighting: LdbwsCallingPoint | unde
   return departure === null ? null : { minutes: departure, basis: "departure" };
 }
 
+function callingCrsList(service: LdbwsService): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  for (const list of service.subsequentCallingPoints ?? []) {
+    for (const point of list.callingPoint ?? []) {
+      if (point.isCancelled === true) continue;
+      if (typeof point.crs === "string" && /^[A-Z]{3}$/.test(point.crs)) {
+        seen.add(point.crs);
+      }
+    }
+  }
+  return [...seen];
+}
+
 function toService(service: LdbwsService, to: string | undefined): DepartureService | null {
   if (!service.serviceID || !service.std) return null;
   const alighting = alightingPoint(service, to);
+  const callingCrs = callingCrsList(service);
   const cancelled =
     service.isCancelled === true || service.filterLocationCancelled === true || alighting?.isCancelled === true;
   return {
@@ -60,6 +74,7 @@ function toService(service: LdbwsService, to: string | undefined): DepartureServ
     origin: service.origin?.[0]?.locationName ?? null,
     destination: service.destination?.[0]?.locationName ?? null,
     alightingCrs: alighting?.crs ?? null,
+    ...(callingCrs.length > 0 ? { callingCrs } : {}),
     platform: service.platform ?? null,
     scheduledDeparture: service.std,
     expectedDeparture: service.etd ?? null,
@@ -114,6 +129,9 @@ export function toDelayEvents(board: DepartureBoard): ReadonlyArray<DarwinDelayE
         operatorCode: service.operatorCode,
         boardingCrs: board.crs as CrsCode,
         alightingCrs: service.alightingCrs as CrsCode | null,
+        ...(service.callingCrs && service.callingCrs.length > 0
+          ? { callingCrs: service.callingCrs as ReadonlyArray<CrsCode> }
+          : {}),
         scheduledDeparture: service.scheduledDeparture,
         delay: service.delay,
       } satisfies DarwinDelayEvent,

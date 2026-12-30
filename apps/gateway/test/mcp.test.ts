@@ -1,11 +1,19 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
-import type { Pence } from "@open-gbr/rail-core";
+import {
+  RSPS3001_BARCODE_LENGTH,
+  tamperBase26PayloadChar,
+  TEST_UNACCREDITED_WATERMARK_BANNER,
+  type Pence,
+} from "@open-gbr/rail-core";
+import type { TisBinding, TisEnv } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
 
+const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
-const { default: tisWorker } = await import("../../tis/src/index.ts");
+const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
+const { OPEN_GBR_DEFAULT_ORG_ID, TisEntrypoint, TisLedger } = await import("../../tis/src/index.ts");
 const { buildRailTicketScope, createGatewayFetch, MCP_PROTOCOL_VERSION } = await import("../src/index.ts");
 
 const TEST_SIGNING_KEY = "test-gateway-session-signing-key-32bytes-min";
@@ -13,29 +21,62 @@ const RP_ID = "open-gbr.example";
 const ORIGIN = "https://open-gbr.example";
 const FIXED_NOW = 1_767_000_000;
 
-function makeTisSpy() {
-  let callCount = 0;
-  const tisFetch = tisWorker.fetch as (...args: ReadonlyArray<unknown>) => Response | Promise<Response>;
-  const fetcher = {
-    async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      callCount += 1;
-      const req = input instanceof Request ? input : new Request(input, init);
-      return tisFetch(req, {}, { waitUntil() {} });
+function makeRealTis() {
+  const doHarness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+    orgId: OPEN_GBR_DEFAULT_ORG_ID,
+    env: { TIS_ATTESTATION_KEY: "test-tis-attestation-key" } as unknown as TisEnv,
+  });
+  const fakeNs = {
+    jurisdiction() {
+      return this;
     },
-  } as unknown as Fetcher;
+    idFromName(name: string) {
+      return name as unknown as DurableObjectId;
+    },
+    get() {
+      return doHarness.instance as unknown as DurableObjectStub<InstanceType<typeof TisLedger>>;
+    },
+  } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+
+  const realEntrypoint = Reflect.construct(TisEntrypoint, [
+    {},
+    { TIS_ATTESTATION_KEY: "test-tis-attestation-key", TisLedger: fakeNs },
+  ]) as InstanceType<typeof TisEntrypoint>;
+
+  let issueCallCount = 0;
+  const tis: TisBinding = {
+    issue(orgId, request, meta) {
+      issueCallCount += 1;
+      return realEntrypoint.issue(orgId, request, meta);
+    },
+    delayRepay(orgId, request, meta) {
+      return realEntrypoint.delayRepay(orgId, request, meta);
+    },
+    exportNightlyLennon(orgId, request, meta) {
+      return realEntrypoint.exportNightlyLennon(orgId, request, meta);
+    },
+    fulfilEticket(request, meta) {
+      return realEntrypoint.fulfilEticket(request, meta);
+    },
+    verifyEticket(barcode233, meta) {
+      return realEntrypoint.verifyEticket(barcode233, meta);
+    },
+  };
+
   return {
-    fetcher,
-    get calls() {
-      return callCount;
+    tis,
+    ledger: doHarness.instance,
+    get issueCalls() {
+      return issueCallCount;
     },
   };
 }
 
-function makeEnv(tis: Fetcher) {
+function makeEnv(tis: TisBinding, journey?: JourneyBinding) {
   return {
     SESSION_SIGNING_KEY: TEST_SIGNING_KEY,
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
-    JOURNEY: undefined as unknown as JourneyBinding,
+    JOURNEY: journey ?? (Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding),
     TIS: tis,
   };
 }
@@ -59,17 +100,18 @@ async function rpc(
     status: response.status,
     headers: response.headers,
     text,
-    body: text.length > 0 && (response.headers.get("content-type") ?? "").includes("json")
-      ? (JSON.parse(text) as any)
-      : null,
+    body:
+      text.length > 0 && (response.headers.get("content-type") ?? "").includes("json")
+        ? (JSON.parse(text) as any)
+        : null,
   };
 }
 
 describe("gateway Streamable HTTP MCP server (/mcp)", () => {
   // admits: boundary-io: verifies MCP 2025-03-26 Streamable HTTP lifecycle, headers, 405 GET, 204 DELETE, SSE framing, and tool catalog.
   test("handles initialize, notifications, ping, tools/list, SSE framing, GET 405, and DELETE 204", async () => {
-    const spy = makeTisSpy();
-    const env = makeEnv(spy.fetcher);
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
     const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
 
     const init = await rpc(fetchGateway, env, {
@@ -129,45 +171,64 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(delRes.status).toBe(204);
   });
 
-  // admits: algorithmic: verifies rail_search_split_tickets computes Condition 19 £0-fee split savings in exact integer pence across real UK corridors.
-  test("rail_search_split_tickets finds £0-fee splits on GWML and ECML in exact integer pence", async () => {
-    const spy = makeTisSpy();
-    const env = makeEnv(spy.fetcher);
+  // admits: integration: verifies rail_search_split_tickets routes through real env.JOURNEY (RSPS5045/5046/5047) and fails closed if JOURNEY is unbound.
+  test("rail_search_split_tickets queries real JourneyEntrypoint for £0-fee splits on GWML and ECML", async () => {
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
     const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
 
-    const padCdf = await rpc(fetchGateway, env, {
+    const padCdfPeak = await rpc(fetchGateway, env, {
       id: 10,
       method: "tools/call",
-      params: { name: "rail_search_split_tickets", arguments: { from: "PAD", to: "CDF" } },
+      params: {
+        name: "rail_search_split_tickets",
+        arguments: { from: "PAD", to: "CDF", date: "2027-01-12", departAfter: "08:00", limit: 2 },
+      },
     });
-    expect(padCdf.status).toBe(200);
-    const gwml = padCdf.body.result.structuredContent;
-    expect(padCdf.body.result.isError).toBe(false);
+    expect(padCdfPeak.status).toBe(200);
+    const gwml = padCdfPeak.body.result.structuredContent;
+    expect(padCdfPeak.body.result.isError).toBe(false);
+    expect(gwml.source).toBe("open-gbr-journey");
     expect(gwml.isSplit).toBe(true);
-    expect(gwml.totalPence).toBe(5550);
-    expect(gwml.throughPence).toBe(9250);
-    expect(gwml.savingsPence).toBe(3700);
-    expect(gwml.savingsDisplay).toBe("£37.00");
+    expect(gwml.splitStations).toEqual(["SWI"]);
+    expect(gwml.totalPence).toBe(11200);
+    expect(gwml.throughPence).toBe(14950);
+    expect(gwml.savingsPence).toBe(3750);
+    expect(gwml.savingsDisplay).toBe("£37.50");
     expect(gwml.bookingFeePence).toBe(0);
     expect(gwml.legs).toHaveLength(2);
 
     const kgxEdb = await rpc(fetchGateway, env, {
       id: 11,
       method: "tools/call",
-      params: { name: "rail_search_split_tickets", arguments: { from: "KGX", to: "EDB" } },
+      params: { name: "rail_search_split_tickets", arguments: { from: "KGX", to: "EDB", date: "2027-01-12" } },
     });
     expect(kgxEdb.status).toBe(200);
     const ecml = kgxEdb.body.result.structuredContent;
-    expect(ecml.totalPence).toBe(8950);
-    expect(ecml.throughPence).toBe(19500);
-    expect(ecml.savingsPence).toBe(10550);
+    expect(ecml.source).toBe("open-gbr-journey");
+    expect(ecml.isSplit).toBe(true);
+    expect(ecml.splitStations).toEqual(["PBO"]);
+    expect(ecml.totalPence).toBe(19200);
+    expect(ecml.throughPence).toBe(20480);
+    expect(ecml.savingsPence).toBe(1280);
     expect(ecml.bookingFeePence).toBe(0);
+
+    // Unbound JOURNEY must fail closed (isError=true, 503 journey_unavailable), never fall back to local data.
+    const unboundEnv = { ...env, JOURNEY: undefined as unknown as JourneyBinding };
+    const unbound = await rpc(fetchGateway, unboundEnv, {
+      id: 12,
+      method: "tools/call",
+      params: { name: "rail_search_split_tickets", arguments: { from: "PAD", to: "CDF" } },
+    });
+    expect(unbound.status).toBe(200);
+    expect(unbound.body.result.isError).toBe(true);
+    expect(unbound.body.result.structuredContent.error.status).toBe(503);
   });
 
   // admits: integration: proves rail_live_departures and rail_check_delay_repay execute end to end over real DarwinEntrypoint with exact integer-pence refunds.
   test("rail_live_departures and rail_check_delay_repay execute end to end against real DarwinEntrypoint", async () => {
-    const spy = makeTisSpy();
-    const env = makeEnv(spy.fetcher);
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
     const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
 
     const deps = await rpc(fetchGateway, env, {
@@ -200,26 +261,26 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(refunds).toEqual([0, 1026, 2051, 4101, 8202, null, null]);
   });
 
-  // admits: integration: exercises the full agent journey (search -> passkey Mandate -> rail_book_with_mandate -> TIS -> test-watermarked eTicket + Delay Repay -> rail_inspect_eticket).
-  test("executes search -> passkey book -> eTicket inspect -> Delay Repay end to end", async () => {
-    const spy = makeTisSpy();
-    const env = makeEnv(spy.fetcher);
+  // admits: integration: exercises the full agent journey (JourneyEntrypoint search -> passkey Mandate -> TisEntrypoint.issue + fulfilEticket into TisLedger DO -> TisEntrypoint.verifyEticket).
+  test("executes search -> passkey book -> real RSPS3001 eTicket inspect -> Delay Repay end to end", async () => {
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
     const fetchGateway = createGatewayFetch({
       now: FIXED_NOW,
       expectedRpId: RP_ID,
       expectedOrigin: ORIGIN,
     });
 
-    // 1. Agent searches PAD -> CDF split tickets.
+    // 1. Agent searches PAD -> CDF split tickets via real JourneyEntrypoint.
     const search = await rpc(fetchGateway, env, {
       id: 30,
       method: "tools/call",
-      params: { name: "rail_search_split_tickets", arguments: { from: "PAD", to: "CDF" } },
+      params: { name: "rail_search_split_tickets", arguments: { from: "PAD", to: "CDF", date: "2027-01-12" } },
     });
-    const splitFarePence = search.body.result.structuredContent.totalPence as number;
-    expect(splitFarePence).toBe(5550);
+    const farePence = search.body.result.structuredContent.totalPence as number;
+    expect(farePence).toBe(6020);
 
-    // 2. Passenger approves passkey Mandate capped at 6000p for PAD-CDF.
+    // 2. Passenger approves passkey Mandate capped at 6500p for PAD-CDF.
     const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
     const proof = await auth.signRootProof({
       request_id: "req_mcp_book_001",
@@ -227,43 +288,60 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6000 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6500 as Pence })],
       principal: { _tag: "member", member_id: "passenger_mcp_1" },
     });
 
-    // 3. Agent books via MCP rail_book_with_mandate.
+    // 3. Agent books via MCP rail_book_with_mandate -> real TisEntrypoint.issue + fulfilEticket.
     const book = await rpc(fetchGateway, env, {
       id: 31,
       method: "tools/call",
       params: {
         name: "rail_book_with_mandate",
-        arguments: { from: "PAD", to: "CDF", couponType: "outward", scheme: "dr15", mandate: proof },
+        arguments: {
+          from: "PAD",
+          to: "CDF",
+          date: "2027-01-12",
+          couponType: "outward",
+          scheme: "dr15",
+          mandate: proof,
+        },
       },
     });
     expect(book.status).toBe(200);
     expect(book.body.result.isError).toBe(false);
-    expect(spy.calls).toBe(1);
+    expect(spy.issueCalls).toBe(1);
 
     const booked = book.body.result.structuredContent;
-    expect(booked.farePence).toBe(5550);
+    expect(booked.farePence).toBe(6020);
     expect(booked.bookingFeePence).toBe(0);
     expect(booked.eticket.barcodeType).toBe("06");
     expect(booked.eticket.issuingSystemId).toBe("ZZ");
     expect(booked.eticket.utn).toMatch(/^ZZ[A-Z0-9]{9}$/);
+    expect(booked.eticket.barcode233).toHaveLength(RSPS3001_BARCODE_LENGTH);
     expect(booked.eticket.unaccreditedTestWatermark).toBe("TEST / UNACCREDITED ISSUER");
+    expect(booked.eticket.watermarkBanner).toBe(TEST_UNACCREDITED_WATERMARK_BANNER);
     expect(booked.eticket.validForRailTravel).toBe(false);
+    expect(booked.eticket.rsps3030.pdfByteLength).toBeGreaterThan(1000);
+    expect(booked.eticket.rsps3030.pkpassByteLength).toBeGreaterThan(500);
     expect(booked.delayRepay.status).toBe("live_assessed");
     expect(booked.delayRepay.matchingServices).toBeGreaterThan(0);
     expect(booked.delayRepay.eligibleServices).toBeGreaterThan(0);
     expect(booked.delayRepay.maxRefundPence).toBeGreaterThan(0);
 
-    // 4. Agent inspects the issued eTicket via rail_inspect_eticket.
+    // Confirm persistence in real SQLite TisLedger DO.
+    const ledgerSummary = await spy.ledger.getLedgerSummary();
+    expect(ledgerSummary.ticketCount).toBe(1);
+    expect(ledgerSummary.balanced).toBe(true);
+    expect(ledgerSummary.totalDebitPence).toBe(6020);
+
+    // 4. Agent cryptographically verifies the real 233-char RSPS3001 barcode via TisEntrypoint.verifyEticket.
     const inspect = await rpc(fetchGateway, env, {
       id: 32,
       method: "tools/call",
       params: {
         name: "rail_inspect_eticket",
-        arguments: { utn: booked.eticket.utn, payload: booked.eticket.payload },
+        arguments: { utn: booked.eticket.utn, barcode: booked.eticket.barcode233 },
       },
     });
     expect(inspect.status).toBe(200);
@@ -275,29 +353,31 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       issuingSystemId: "ZZ",
       isUnaccreditedTestKey: true,
       unaccreditedTestWatermark: "TEST / UNACCREDITED ISSUER",
+      watermarkBanner: TEST_UNACCREDITED_WATERMARK_BANNER,
       validForRailTravel: false,
       barrierAccepted: false,
-      crsRoute: "PAD-CDF",
-      couponType: "outward",
-      totalPence: 5550,
-      totalDisplay: "£55.50",
+      originNlc: "1072",
+      destinationNlc: "3087",
+      totalPence: 6020,
+      totalDisplay: "£60.20",
     });
 
-    // Tampered eTicket payload mismatch is rejected cleanly.
+    // Tampered 233-char RSPS3001 barcode is rejected fail-closed by TisEntrypoint.verifyEticket.
+    const tamperedBarcode = tamperBase26PayloadChar(booked.eticket.barcode233, 17);
     const badInspect = await rpc(fetchGateway, env, {
       id: 33,
       method: "tools/call",
       params: {
         name: "rail_inspect_eticket",
-        arguments: { utn: booked.eticket.utn, payload: "ET06|ZZWRONG0001|PAD-CDF|5550|outward|TEST-UNACCREDITED" },
+        arguments: { utn: booked.eticket.utn, barcode: tamperedBarcode },
       },
     });
     expect(badInspect.status).toBe(200);
     expect(badInspect.body.result.isError).toBe(true);
   });
 
-  // admits: boundary-io: proves MCP rail_book_with_mandate fails closed with HTTP 403 and zero apps/tis calls on over-budget, wrong-route, expired, or tampered Mandates.
-  test("rail_book_with_mandate fails closed (403) before apps/tis on forged, expired, wrong-route, or over-budget Mandates", async () => {
+  // admits: boundary-io: proves MCP rail_book_with_mandate fails closed with HTTP 403 and zero TisEntrypoint calls on over-budget, wrong-route, expired, or tampered Mandates.
+  test("rail_book_with_mandate fails closed (403) before TisEntrypoint on forged, expired, wrong-route, or over-budget Mandates", async () => {
     const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
     const underBudgetProof = await auth.signRootProof({
       request_id: "req_mcp_under",
@@ -305,7 +385,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 5500 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6000 as Pence })],
       principal: { _tag: "member", member_id: "passenger_mcp_2" },
     });
 
@@ -320,15 +400,15 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       },
     };
 
-    const spy = makeTisSpy();
-    const env = makeEnv(spy.fetcher);
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
     const fetchGateway = createGatewayFetch({
       now: FIXED_NOW,
       expectedRpId: RP_ID,
       expectedOrigin: ORIGIN,
     });
 
-    // Over-budget against corridor split fare (5550 > 5500).
+    // Over-budget against JourneyEntrypoint fare (6020 > 6000).
     const overBudget = await rpc(fetchGateway, env, {
       id: 40,
       method: "tools/call",
@@ -373,6 +453,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(expired.status).toBe(403);
     expect(expired.body.error.data.reason).toBe("expired");
 
-    expect(spy.calls).toBe(0);
+    expect(spy.issueCalls).toBe(0);
+    expect(spy.ledger.isInitialized()).toBe(false);
   });
 });

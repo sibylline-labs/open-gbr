@@ -29,7 +29,7 @@ export const rars2Client = defineClient({
 export const rcsClient = defineClient({
   to: "srn:res:rdg/service/rcs",
   via: "https",
-  in: ["srn:obj:tis/ticket#quoted"],
+  in: ["srn:obj:tis/ticket#quoted", "srn:obj:tis/mandate#verified"],
 });
 
 export const todClient = defineClient({
