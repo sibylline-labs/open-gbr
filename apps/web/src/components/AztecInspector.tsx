@@ -6,6 +6,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  WalletCards,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { CouponType, Pence, Rsps3001TravelClass, Rsps3030Format } from "@open-gbr/rail-core";
@@ -13,6 +14,7 @@ import { downloadBytes } from "../lib/download.ts";
 import {
   asSpecimenFormat,
   buildSyncSpecimenPreview,
+  generateSpecimenGoogleWalletPass,
   generateSpecimenPdf,
   generateSpecimenPkpass,
   inspectSpecimenTicket,
@@ -22,7 +24,7 @@ import {
   type WebTamperMode,
 } from "../lib/eticket.ts";
 import { t, type Locale } from "../lib/i18n.ts";
-import { barcodePicture } from "../lib/ticket-files.ts";
+import { barcodePicture, googleWalletJson } from "../lib/ticket-files.ts";
 import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { SectionHeading, type HeadingLevel } from "./SectionHeading.tsx";
 import { Button } from "@/components/ui/button";
@@ -68,7 +70,7 @@ export function AztecInspector({
   const [inspection, setInspection] = useState<SpecimenInspectionState>(() =>
     buildSyncSpecimenPreview(ticketInput),
   );
-  const [downloading, setDownloading] = useState<"pdf" | "pkpass" | null>(null);
+  const [downloading, setDownloading] = useState<"pdf" | "pkpass" | "google" | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -102,6 +104,20 @@ export function AztecInspector({
         artifact.bytes,
         "application/vnd.apple.pkpass",
         `open-gbr-specimen-${artifact.utn}.pkpass`,
+      );
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const handleDownloadGoogleWallet = async () => {
+    setDownloading("google");
+    try {
+      const pass = await generateSpecimenGoogleWalletPass(ticketInput);
+      downloadBytes(
+        googleWalletJson(pass),
+        "application/json",
+        `open-gbr-specimen-${pass.transitObject.barcode.alternateText}-google-wallet.json`,
       );
     } finally {
       setDownloading(null);
@@ -296,6 +312,12 @@ export function AztecInspector({
                 {downloading === "pkpass"
                   ? t(locale, "aztec.downloading")
                   : t(locale, "aztec.downloadPkpass")}
+              </Button>
+              <Button disabled={downloading !== null} onClick={() => void handleDownloadGoogleWallet()}>
+                <WalletCards aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
+                {downloading === "google"
+                  ? t(locale, "aztec.downloading")
+                  : t(locale, "aztec.downloadGoogleWallet")}
               </Button>
               <Button
                 onClick={() =>

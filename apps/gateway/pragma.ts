@@ -3,7 +3,11 @@ import { EdgeGateway } from "@sibylline-labs/pragma/arch";
 
 export default defineService("open-gbr-gateway", {
   archetype: EdgeGateway,
-  keys: [defineKey({ name: "SESSION_SIGNING_KEY", category: "signing" })],
+  keys: [
+    defineKey({ name: "SESSION_SIGNING_KEY", category: "signing" }),
+    defineKey({ name: "GOOGLE_WALLET_ISSUER_ID", category: "signing" }),
+    defineKey({ name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", category: "signing" }),
+  ],
   doors: {
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",

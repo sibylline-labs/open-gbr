@@ -1,6 +1,7 @@
 /**
  * The picture, PDF and Apple Wallet pass of a ticket, made on the device from its signed barcode by
- * the same renderers the ticketing system uses, so they work without a signal.
+ * the same renderers the ticketing system uses, so they work without a signal. A Google Wallet pass
+ * needs the gateway, which alone can sign one.
  */
 import * as Effect from "effect/Effect";
 import {
@@ -16,8 +17,10 @@ import {
   type AztecSymbol,
   type Rsps3030Colours,
   type Rsps3030DisplayModel,
+  type Rsps3030GoogleWalletPass,
   type Rsps3030RenderInput,
 } from "@open-gbr/rail-core";
+import { postApi } from "./api.ts";
 import type { WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
@@ -85,4 +88,34 @@ export async function ticketPdf(ticket: WalletTicket): Promise<Uint8Array> {
 
 export async function ticketPkpass(ticket: WalletTicket): Promise<Uint8Array> {
   return (await Effect.runPromise(buildRsps3030Pkpass(await renderInput(ticket)))).bytes;
+}
+
+/** Mirrors the reply of `POST /v1/tickets/google-wallet`. */
+export interface GoogleWalletReply extends Rsps3030GoogleWalletPass {
+  readonly configured: boolean;
+  readonly saveUrl: string | null;
+}
+
+/** A Google Wallet pass as the JSON file Google's own tools read. */
+export const googleWalletJson = ({ transitClass, transitObject }: Rsps3030GoogleWalletPass): Uint8Array =>
+  new TextEncoder().encode(`${JSON.stringify({ transitClass, transitObject }, null, 2)}\n`);
+
+export async function ticketGoogleWallet(ticket: WalletTicket): Promise<GoogleWalletReply> {
+  const input = await renderInput(ticket);
+  const { data } = await postApi<GoogleWalletReply>("/api/tickets/google-wallet", {
+    barcode233: input.barcode,
+    from: input.originCrs,
+    to: input.destinationCrs,
+    fromName: input.originName,
+    toName: input.destinationName,
+    ticketName: input.ticketTypeName,
+    routeDescription: input.routeDescription,
+    couponType: input.couponType,
+    purchaseDate: input.purchaseDate,
+    ...(input.departureTime ? { departureTime: input.departureTime } : {}),
+    ...(input.restrictionCode ? { restrictionCode: input.restrictionCode } : {}),
+    ...(ticket.trip?.railcard ? { railcard: ticket.trip.railcard } : {}),
+    ...(input.itineraryLegs ? { legs: input.itineraryLegs } : {}),
+  });
+  return data;
 }

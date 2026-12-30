@@ -20,6 +20,7 @@ For the human-first overview, see [`README.md`](../README.md).
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
+| `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS` | Streamable HTTP MCP server (`2025-03-26`) for AI agents |
 
@@ -134,7 +135,28 @@ Implemented as pure zero-Node ES2023 + WebCrypto modules in `packages/rail-core/
     * The web ticket at `/tickets` and `/proofs`
     * Pure zero-dependency PDF 1.4 (Appendix B non-live pink/magenta styling + `SPECIMEN` banner)
     * Apple Wallet `.pkpass` ZIP archive (`PKBarcodeFormatAztec` + WebCrypto SHA-1 `manifest.json`)
+    * Google Wallet `transitClass` and `transitObject` (RSPS3030 §5)
   * Every test artefact carries `TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL`.
+
+---
+
+## Google Wallet Passes
+
+`POST /v1/tickets/google-wallet` returns `{ configured, saveUrl, transitClass, transitObject }`.
+
+* Send `barcode233`, `from`, `to`, `fromName`, `toName`, `ticketName`, `routeDescription`, `couponType` and `purchaseDate`. `departureTime`, `restrictionCode`, `railcard` and `legs` are optional. The fare, travel date, class and passenger come from the barcode, which `open-gbr-tis` verifies first.
+* `buildRsps3030GoogleWalletPass()` lays out formats `D01`, `D10` and `D11`, and chooses between the three itinerary methods of RSPS3030 §5.2.
+* Without both secrets below, `configured` is `false` and `saveUrl` is `null`. The pass JSON is still complete, with `UNCONFIGURED` where the issuer id goes.
+* With both, `saveUrl` is a signed `https://pay.google.com/gp/v/save/<jwt>` link. If either is malformed, the route answers `503 google_wallet_unavailable`.
+
+To turn on signing, get an issuer id from the [Google Wallet console](https://pay.google.com/business/console), give a Google Cloud service account access to it, and store both on the gateway:
+
+```bash
+bunx cf workers secrets update GOOGLE_WALLET_ISSUER_ID --worker open-gbr-gateway --text:file ./issuer-id.txt
+bunx cf workers secrets update GOOGLE_WALLET_SERVICE_ACCOUNT_KEY --worker open-gbr-gateway --text:file ./service-account.json
+```
+
+Google documents 1,800 characters as the safe length of a save link. A complete rail pass is longer, so test the link in the browsers you support.
 
 ---
 

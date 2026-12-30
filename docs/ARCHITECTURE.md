@@ -34,7 +34,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, bindings to `journey`, `darwin-ingest`, `tis`, and `live-ingest` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, and `live-ingest` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: Darwin `LDBWS` cron poller (`RDM_DARWIN_API_KEY`), `rail-events` queue producer/consumer, and board RPC door |

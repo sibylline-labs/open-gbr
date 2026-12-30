@@ -33,6 +33,7 @@ const ROUTES: readonly (readonly [route: string, purpose: TranslationKey])[] = [
   ["GET /v1/stations/:crs/delay-repay", "docs.apiPreview"],
   ["POST /v1/tickets/issue", "docs.apiIssue"],
   ["POST /v1/tickets/delay-repay", "docs.apiClaim"],
+  ["POST /v1/tickets/google-wallet", "docs.apiGoogleWallet"],
 ];
 
 const KEY_COMMAND = `bunx cf workers secrets update RDM_DARWIN_API_KEY \\

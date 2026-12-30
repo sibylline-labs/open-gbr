@@ -48,8 +48,8 @@ const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
 /** Default weekday travel date inside the built-in RSPS5046 seed timetable window when omitted. */
 export const DEFAULT_TRAVEL_DATE = "2027-01-12" as const;
 
-const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
-const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+export const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+export const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
 
 /** Maps 3-character RSPS5045 fare-setter codes to 2-character ATOC TOC codes for LENNON journals. */
 const FARE_SETTER_TO_ATOC_TOC: Readonly<Record<string, string>> = {
@@ -295,7 +295,7 @@ function normalizeTocCode(raw: string | undefined, fallback?: string): string {
   return "ZZ";
 }
 
-function makeTisRpcClient(binding: TisBinding) {
+export function makeTisRpcClient(binding: TisBinding) {
   return rpcBoundary(
     { to: "srn:door:open-gbr-tis/issue", in: ["srn:obj:tis/mandate#verified"] },
     () => binding,
@@ -917,7 +917,7 @@ function readBoundedBody(request: Request, maxBytes: number): Effect.Effect<Uint
   });
 }
 
-const readJsonBody = Hera.fn("Gateway.readJsonBody")(function* (request: Request) {
+export const readJsonBody = Hera.fn("Gateway.readJsonBody")(function* (request: Request) {
   const rawBody = yield* readBoundedBody(request, MAX_ISSUE_BODY_BYTES);
   const parsed = yield* Effect.try({
     try: (): unknown => JSON.parse(new TextDecoder().decode(rawBody)),

@@ -11,6 +11,7 @@
  *   - `GET  /v1/live/{snapshot,health,areas/:area,trains/:id}` and the `/v1/live/stream` WebSocket
  *   - `POST /v1/tickets/issue`
  *   - `POST /v1/tickets/delay-repay`
+ *   - `POST /v1/tickets/google-wallet`
  *
  * Fail-closed rules:
  * - When `env.GATEWAY` is bound, upstream status codes and RFC 7807 `problem+json`
@@ -675,8 +676,12 @@ async function handleLegacyCorridorJourneys(url: URL, env: WebEnv): Promise<Resp
   });
 }
 
-/** Each needs a Mandate, which only the gateway can verify. */
-const TICKET_ACTIONS: ReadonlySet<string> = new Set(["/api/tickets/issue", "/api/tickets/delay-repay"]);
+/** Each needs the gateway: to verify a Mandate, or to verify a ticket and sign its wallet pass. */
+const TICKET_ACTIONS: ReadonlySet<string> = new Set([
+  "/api/tickets/issue",
+  "/api/tickets/delay-repay",
+  "/api/tickets/google-wallet",
+]);
 
 async function handleTicketAction(request: Request, env: WebEnv, pathname: string): Promise<Response> {
   if (request.method !== "POST") {
@@ -707,7 +712,7 @@ async function handleTicketAction(request: Request, env: WebEnv, pathname: strin
       503,
       "gateway_unbound",
       "Gateway binding required for ticketing",
-      `POST ${pathname} requires the open-gbr-gateway service binding and a verified Mandate`,
+      `POST ${pathname} requires the open-gbr-gateway service binding`,
     );
   }
 
