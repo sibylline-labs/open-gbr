@@ -24,7 +24,7 @@ export type BoundaryMutationId =
   | "bff-to-tis"
   | "open-money-door"
   | "custody-leak"
-  | "retired-config";
+  | "gateway-vendor";
 
 export const OPEN_GBR_VIRTUAL_REPO: VirtualRepo = {
   "pragma.ts": "import { defineEstate, defineObject } from \"@sibylline-labs/pragma\";\nimport { ArchPropertyPack } from \"@sibylline-labs/pragma/arch\";\nimport { FinancePropertyPack } from \"@sibylline-labs/pragma/finance\";\n\nexport const JourneyQuery = defineObject({\n  id: \"srn:obj:journey/query\",\n  domain: \"journey\",\n  states: { raw: \"entry\", priced: \"minted\" },\n});\n\nexport const RailTicket = defineObject({\n  id: \"srn:obj:tis/ticket\",\n  domain: \"tis\",\n  states: { quoted: \"entry\", issued: \"minted\" },\n});\n\nexport const SpendMandate = defineObject({\n  id: \"srn:obj:tis/mandate\",\n  domain: \"tis\",\n  states: { presented: \"entry\", verified: \"minted\" },\n});\n\nexport const DarwinEvent = defineObject({\n  id: \"srn:obj:darwin/event\",\n  domain: \"darwin\",\n  states: { raw: \"entry\", recorded: \"minted\" },\n});\n\nexport default defineEstate({\n  name: \"open-gbr\",\n  packs: [ArchPropertyPack, FinancePropertyPack],\n});\n",
@@ -66,10 +66,13 @@ export function mutateVirtualRepo(mutation: BoundaryMutationId): VirtualRepo {
         "apps/tis/src/custody-leak.ts":
           "export function logPayment(pan: string, cvv: string) { LogfireSpan.record({ pan, cvv }); }\n",
       };
-    case "retired-config":
+    case "gateway-vendor":
       return {
         ...OPEN_GBR_VIRTUAL_REPO,
-        "apps/web/eris.yaml": "service: open-gbr-web\n",
+        "apps/gateway/pragma.ts": OPEN_GBR_VIRTUAL_REPO["apps/gateway/pragma.ts"]!.replace(
+          "archetype: EdgeGateway,",
+          'archetype: EdgeGateway,\n  vendors: ["national-rail/service/darwin"],',
+        ),
       };
   }
 }

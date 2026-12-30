@@ -38,7 +38,7 @@ Those 8 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-
 * **Source:** [github.com/sibylline-labs/pragma](https://github.com/sibylline-labs/pragma)
 * **Key rules in this repo:**
   * Architecture lives in directory-level **`pragma.ts`** files (`defineEstate`, `defineService`, `defineObject`, `defineDoor`, `defineClient`, `defineDurableObject`, `defineKey`) using `@sibylline-labs/pragma`, `@sibylline-labs/pragma/arch`, and `@sibylline-labs/pragma/finance`.
-  * **Zero YAML manifests:** never add `pragma.yaml` or `eris.yaml` (Pragma 2.0 and `scripts/ci.ts` fail closed).
+  * **Typed boundary declarations:** declare all boundaries in `pragma.ts` so Pragma 2.0 and `scripts/ci.ts` can verify them statically.
   * **Zero home-rolled Pragma shims:** import all `define*` constructors and archetypes directly from `@sibylline-labs/pragma*`.
   * Useful authoring verbs with live expected output:
 
@@ -75,7 +75,7 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 ```bash
 bun install --frozen-lockfile
 bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (5 Workers), unit tests, 5-Worker workerd E2E & 7/7 threat-sim
-bun run build:workers         # build & verify all 5 Cloudflare Workers via cf build (zero wrangler)
+bun run build:workers         # build & verify all 5 Cloudflare Workers via cf build
 bun run test:e2e              # boot all 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, and check every page's link-preview tags
 CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 5 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
@@ -83,7 +83,7 @@ bun run --cwd apps/web dev    # local TanStack Start passenger web app & interac
 bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds
 ```
 
-Cloudflare Workers use the GA **`cf` CLI** (`cloudflare.config.ts`) — **never add `wrangler`, `wrangler.jsonc`, or `wrangler.toml`**.
+Cloudflare Workers are configured with `cloudflare.config.ts` and deployed via the **`cf` CLI**.
 
 ### Change the Passenger UI (`apps/web`)
 
@@ -131,7 +131,7 @@ Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packa
 3. **Strict Pragma 2.0 boundary separation:** Public search (`apps/gateway`, `apps/web`) never holds vendor settlement keys or owned ledger state; TIS money doors (`apps/tis`) require explicit Mandate verification and reconcile keys before calling external rails.
 4. **Watermarked test eTickets only:** Any `RSPS3001` Type 06 Aztec output produced without an accredited RDG key must carry `IssuingSystemID = "ZZ"` and the `TEST / UNACCREDITED ISSUER` watermark, and must reject live TOC issuer IDs fail-closed.
 5. **Supply-chain hardening:** Never weaken `.npmrc` or `bunfig.toml` (`minimumReleaseAge`, `ignore-scripts=true`).
-6. **Public repository hygiene:** Never commit private tracker keys, internal URLs or paths, planning scratch directories, or retired config files (`wrangler.*`, `eris.yaml`, `pragma.yaml`). `scripts/ci.ts` fails closed on every PR.
+6. **Public repository hygiene:** Never commit secrets, private tracker IDs, internal URLs or paths, or planning scratch directories. `scripts/ci.ts` fails closed on every PR.
 
 ---
 

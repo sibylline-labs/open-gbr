@@ -78,7 +78,8 @@ describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced 
     const custody = evaluatePragmaEstate("custody-leak");
     expect(custody.verification.errors.some((e) => e.slug === "custody-sink-violation")).toBe(true);
 
-    const retired = evaluatePragmaEstate("retired-config");
-    expect(retired.verification.errors.some((e) => e.slug === "yaml-manifest-deprecated")).toBe(true);
+    const gatewayVendor = evaluatePragmaEstate("gateway-vendor");
+    expect(gatewayVendor.verification.errors.length).toBeGreaterThan(0);
+    expect(gatewayVendor.verification.errors.some((e) => e.slug === "arch-vendor-forbidden")).toBe(true);
   });
 });

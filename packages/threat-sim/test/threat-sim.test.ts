@@ -107,8 +107,8 @@ describe("@open-gbr/threat-sim", () => {
     expect(res.mutantKilled).toBe(true);
   });
 
-  // admits: integration: executes real @sibylline-labs/pragma/browser verifyVirtualRepo against custody leaks, illegal vendors, open money doors, retired configs, and toothless shim mutant.
-  test("S6 catches Pragma 2.0 custody leaks, EdgeGateway/Bff vendors, open money door & retired configs", () => {
+  // admits: integration: executes real @sibylline-labs/pragma/browser verifyVirtualRepo against custody leaks, illegal vendors, open money doors, and toothless shim mutant.
+  test("S6 catches Pragma 2.0 custody leaks, EdgeGateway/Bff vendors & open money door", () => {
     const res = runScenario6PragmaErosion(DEFAULT_OPEN_GBR_WORKSPACE);
     expect(res.attackBlocked).toBe(true);
     expect(res.mutantKilled).toBe(true);

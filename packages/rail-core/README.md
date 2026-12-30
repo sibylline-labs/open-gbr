@@ -43,7 +43,7 @@ Full national `RSPS5045`/`RSPS5046` refreshes (~100 MB `.FFL` + ~50 MB `.NFO` + 
 - **Worker-safe lazy loader (`createSnapshotLoader`):** Zero I/O on construction, validates `manifest.json` with `effect/Schema`, verifies per-shard FNV-1a 64-bit checksums fail-closed (`SnapshotLoadError`, HTTP `503`), and maintains a bounded LRU shard cache (`maxCacheBytes = 24 MiB` default). Station search loads only `core.json`; `/v1/fares` loads only the 1–4 origin fare shards for `from`; `/v1/journeys/search` loads only `date`/`date - 1` timetable shards plus fare shards for planned calling stations.
 - **Storage adapters (`r2SnapshotStore`, `kvSnapshotStore`, `memorySnapshotStore`):** Structural zero-Node adapters compatible with Cloudflare `R2Bucket` and `KVNamespace`. In `apps/journey`, binding `RDM_SNAPSHOT_R2` or `RDM_SNAPSHOT_KV` (with optional `RDM_SNAPSHOT_PREFIX`) activates live partitioned snapshots while keeping the zero-key seed pack as the default when unbound; a bound store with a missing or corrupt manifest fails closed (`503 application/problem+json`).
 
-Example `apps/journey/cloudflare.config.ts` binding (using GA `cf` CLI, never `wrangler`):
+Example `apps/journey/cloudflare.config.ts` binding (configured via `cf`):
 
 ```ts
 import { bindings, defineConfig } from "cf/config";
