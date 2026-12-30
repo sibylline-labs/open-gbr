@@ -44,7 +44,9 @@ export function createLiveService(startAt: number, mode: "live" | "simulated"): 
       const minutesLate = delays.get(id);
       if (!train || minutesLate === undefined) return train;
       const calls = train.calls.map((call) =>
-        call.arrival && !call.arrival.isActual ? { ...call, arrival: { ...call.arrival, minutesLate } } : call,
+        call.arrival && call.arrival.scheduled !== null && !call.arrival.isActual
+          ? { ...call, arrival: { ...call.arrival, minutesLate, expected: call.arrival.scheduled + minutesLate * 60_000 } }
+          : call,
       );
       return { ...late(train), calls };
     },
