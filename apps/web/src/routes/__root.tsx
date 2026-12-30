@@ -4,6 +4,7 @@ import { AppShell } from "../components/AppShell.tsx";
 import { AppStateProvider } from "../components/AppState.tsx";
 import { NotFound } from "../components/NotFound.tsx";
 import { SKIN_BOOT_SCRIPT } from "@/lib/sibylline-skin";
+import { HOME_PAGE, pageHead, SITE_META } from "@/lib/page-head";
 import appCss from "../styles/app.css?url";
 
 export const Route = createRootRoute({
@@ -12,17 +13,16 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, interactive-widget=resizes-content" },
       { name: "theme-color", content: "#0d2e2b" },
-      { title: "Open GBR: UK train tickets with no booking fee" },
-      {
-        name: "description",
-        content:
-          "Search trains between any two Great Britain stations, split tickets for less with no booking fee, and get a test eTicket. An open-source demonstrator.",
-      },
+      ...SITE_META,
+      // A page with no head of its own, such as "not found", previews as the site.
+      ...pageHead(HOME_PAGE).meta,
     ],
     links: [
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32x32.png" },
       { rel: "icon", type: "image/svg+xml", href: "/icon.svg" },
+      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
     ],
   }),
   shellComponent: RootDocument,
