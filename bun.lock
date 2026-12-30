@@ -75,6 +75,7 @@
       },
       "devDependencies": {
         "@cloudflare/vite-plugin": "2.0.1",
+        "@sibylline-labs/ui": "0.3.0",
         "@tailwindcss/vite": "4.1.18",
         "@types/react": "19.2.18",
         "@types/react-dom": "19.2.0",
@@ -346,6 +347,8 @@
     "@sibylline-labs/mandate": ["@sibylline-labs/mandate@0.4.0", "", { "peerDependencies": { "@sibylline-labs/mandate": "^0.4.0" }, "bin": { "mandate": "dist/cli/bin.js" } }, "sha512-8RtTKooVsB7jLUbLOHyQf67Wrtknmg48fKNQgcq0uLtfM0lhP5lVK7BAQaRVManhQsD5sV41wkYafpnkcchi7w=="],
 
     "@sibylline-labs/pragma": ["@sibylline-labs/pragma@2.0.0-alpha5", "", { "dependencies": { "zod": "^3.23.0" }, "bin": { "pragma": "bin/pragma.ts", "pragma-v1": "bin/pragma.ts" } }, "sha512-MkiBVldcij9IzBYGOB2qr/CrJJXIu6ZDty+NkaARQbPMnOT7RyUusWT+ISOq4+RfJqI9ggxKPTMeQ6WWCXeEtw=="],
+
+    "@sibylline-labs/ui": ["@sibylline-labs/ui@0.3.0", "", { "dependencies": { "@ui-sdk/core": "0.1.0-beta.26", "@ui-sdk/react": "0.1.0-beta.26", "class-variance-authority": "0.7.1", "clsx": "2.1.1", "lucide-react": "1.38.0", "tailwind-merge": "3.7.3" }, "peerDependencies": { "playwright-core": ">=1.50.0", "react": ">=19", "react-dom": ">=19", "tailwindcss": "^4.1.0" }, "optionalPeers": ["playwright-core", "tailwindcss"] }, "sha512-bP78m0SztsAqYkJBTPv9r6quFZn7K910fB1uBjWFgP98IxC3bt2ULsM6FkBtYM9qhrXdU+pOymaxKWgWjW0kdw=="],
 
     "@sindresorhus/is": ["@sindresorhus/is@7.2.0", "", {}, "sha512-P1Cz1dWaFfR4IR+U13mqqiGsLFf1KbayybWwdd2vfctdV6hDpUkgCY0nKOLLTMSoRd/jJNjtbqzf13K8DCCXQw=="],
 
