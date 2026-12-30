@@ -29,7 +29,11 @@ export interface LiveMapProps {
 export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, onTrain, onStation, onUnfollow }: LiveMapProps) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [held, setHeld] = useState<{ readonly picture: LivePicture; readonly at: number } | null>(null);
-  const now = () => held?.at ?? drawnAt(picture.snapshot?.feed ?? null, feed?.now() ?? Date.now());
+  const now = () => {
+    if (held) return held.at;
+    const at = feed?.now() ?? Date.now();
+    return picture.snapshot ? drawnAt(picture.snapshot.feed, at) : at;
+  };
   const trains = (held?.picture ?? picture).snapshot?.trains ?? NONE;
   const matching = useMemo(
     // The chosen train stays on the map whatever the filter says.

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FeedHealth, LiveTrain } from "@open-gbr/live-rail";
+import type { FeedHealth, LiveSnapshot, LiveTrain } from "@open-gbr/live-rail";
 import { getGbStation } from "@open-gbr/rail-core";
 import type { Pence } from "@open-gbr/rail-core";
-import { drawnAt, feedStatus } from "../src/lib/feed-status.ts";
+import { drawnAt, feedStatus, pictureStatus } from "../src/lib/feed-status.ts";
 import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
-import { refundsFor, trainsNamed } from "../src/lib/live-trains.ts";
+import { refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
 import { createRailMap, metresBetween, placeTrain } from "../src/lib/rail-map.ts";
 import type { Position } from "../src/lib/polyline.ts";
 
@@ -108,11 +108,35 @@ describe("what may be said about the feed", () => {
     // Trains stop where they were last known to be.
     expect([3_000, 60_000, 600_000].map((ms) => drawnAt(fresh, T0 + ms) - T0)).toEqual([3_000, 0, 0]);
   });
+
+  // admits: algorithmic: a picture can be missing, on its way or left over from before, and each has its own thing to say.
+  test("says when nothing came, and marks invented trains even while it connects again", () => {
+    const invented = { feed: { ...fresh, mode: "simulated" } } as LiveSnapshot;
+    expect(pictureStatus({ link: "connecting", snapshot: null }, T0)).toEqual({ isSimulated: false, state: "connecting", age: null });
+    expect(pictureStatus({ link: "connecting", snapshot: invented }, T0)).toEqual({ isSimulated: true, state: "connecting", age: null });
+    expect(pictureStatus({ link: "lost", snapshot: null }, T0).state).toBe("unavailable");
+    expect(pictureStatus({ link: "lost", snapshot: { feed: fresh } as LiveSnapshot }, T0 + 9_000)).toEqual({ isSimulated: false, state: "fresh", age: 9 });
+  });
 });
 
 /** What each scheme pays on £149.51 now, and once it starts to pay. */
 const pence = (minutes: number, isReturn = false): unknown =>
   refundsFor(minutes, 14_951 as Pence, isReturn).map(({ due, from }) => [due.refundPence, from.refundPence]);
+
+const timeAt = (isActual: boolean) => ({ scheduled: T0, expected: T0, isActual, minutesLate: 0 });
+const callAt = (crs: string, over: Partial<LiveCall>): LiveCall => ({
+  tiploc: crs,
+  crs,
+  name: crs,
+  isPublic: true,
+  cancelled: false,
+  platform: null,
+  arrival: timeAt(false),
+  departure: null,
+  pass: null,
+  loading: null,
+  ...over,
+});
 
 describe("a chosen train", () => {
   // admits: algorithmic: an id names one train, but a headcode can name several, and guessing would show a passenger the wrong one.
@@ -125,6 +149,20 @@ describe("a chosen train", () => {
     expect(trainsNamed(all, "1e23")).toEqual([other]);
     expect(trainsNamed(all, "1S70")).toEqual([scotland, wales]);
     expect(trainsNamed(all, "9Z99")).toEqual([]);
+  });
+
+  // admits: algorithmic: reports go missing, and a stop the train has passed or will skip is no place to change.
+  test("offers only stops that are still ahead and still served", () => {
+    const calls = [
+      callAt("SLO", {}),
+      callAt("RDG", { arrival: timeAt(true) }),
+      callAt("DID", {}),
+      callAt("CHI", { isPublic: false, arrival: null, pass: timeAt(true) }),
+      callAt("SWI", { cancelled: true }),
+      callAt("CPM", {}),
+      callAt("BRI", {}),
+    ];
+    expect(stopsAhead({ calls }).map(({ crs }) => crs)).toEqual(["CPM", "BRI"]);
   });
 
   // admits: algorithmic: rounding and the start of each band differ by scheme, and a return pays both halves from two hours.

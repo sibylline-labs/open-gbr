@@ -3,6 +3,7 @@
  * age is worked out here on every reading and never taken on trust from the feed.
  */
 import { DISCONNECT_LIMIT_MS, SILENCE_LIMIT_MS, type FeedHealth } from "@open-gbr/live-rail";
+import type { LivePicture } from "./live-feed.ts";
 
 export interface FeedStatus {
   /** Anything not declared live is simulated. */
@@ -13,8 +14,7 @@ export interface FeedStatus {
 }
 
 /** `now` is the time by the feed's own clock. */
-export function feedStatus(feed: FeedHealth | null, now: number): FeedStatus {
-  if (feed === null) return { isSimulated: false, state: "connecting", age: null };
+export function feedStatus(feed: FeedHealth, now: number): FeedStatus {
   const silence = feed.lastFreshAt === null ? null : Math.max(0, now - feed.lastFreshAt);
   const base = { isSimulated: feed.mode !== "live", age: silence === null ? null : Math.floor(silence / 1_000) };
   if (feed.health === "unavailable") {
@@ -24,8 +24,14 @@ export function feedStatus(feed: FeedHealth | null, now: number): FeedStatus {
   return { ...base, state: feed.health === "fresh" && silence <= SILENCE_LIMIT_MS ? "fresh" : "stale" };
 }
 
+/** The same for all that is on the screen, which may still be on its way or may never have come. */
+export function pictureStatus({ link, snapshot }: LivePicture, now: number): FeedStatus {
+  if (link === "connecting") return { isSimulated: snapshot !== null && snapshot.feed.mode !== "live", state: "connecting", age: null };
+  return snapshot ? feedStatus(snapshot.feed, now) : { isSimulated: false, state: "unavailable", age: null };
+}
+
 /** The moment to draw trains at. Once the feed cannot be trusted they stay where it last put them, and are not moved on by guesswork. */
-export function drawnAt(feed: FeedHealth | null, now: number): number {
+export function drawnAt(feed: FeedHealth, now: number): number {
   const { state } = feedStatus(feed, now);
-  return state === "stale" || state === "unavailable" ? (feed?.lastFreshAt ?? now) : now;
+  return state === "stale" || state === "unavailable" ? (feed.lastFreshAt ?? now) : now;
 }

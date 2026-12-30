@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { LiveBerth, LiveSnapshot, LiveTrain } from "@open-gbr/live-rail";
+import type { LivePicture } from "../lib/live-feed.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
 import { bandOf } from "../lib/live-trains.ts";
@@ -104,13 +105,13 @@ function Berths({ locale, area, snapshot, onTrain }: BerthsProps) {
 export interface LiveSignalsProps {
   readonly locale: Locale;
   readonly area: string | undefined;
-  readonly snapshot: LiveSnapshot | null;
+  readonly picture: LivePicture;
   readonly onTrain: (train: LiveTrain) => void;
 }
 
 /** Which train is in each signal section of one area. */
-export function LiveSignals({ locale, area, snapshot, onTrain }: LiveSignalsProps) {
-  if (snapshot === null) return <Status live tone="busy">{t(locale, "feed.connecting")}</Status>;
+export function LiveSignals({ locale, area, picture: { snapshot, link }, onTrain }: LiveSignalsProps) {
+  if (snapshot === null) return link === "connecting" && <Status live tone="busy">{t(locale, "feed.connecting")}</Status>;
   if (area === undefined) return <Areas locale={locale} trains={snapshot.trains} />;
   return (
     <Card on="night" render={<section />} aria-label={t(locale, "signals.area", { area })}>

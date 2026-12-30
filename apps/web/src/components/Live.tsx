@@ -68,7 +68,7 @@ export function Live({ search }: { readonly search: LiveSearch }) {
             panel: (
               <div className="grid gap-5">
                 <FeedStatus locale={locale} live={live} />
-                <LiveSignals locale={locale} area={area} snapshot={live.picture.snapshot} onTrain={open} />
+                <LiveSignals locale={locale} area={area} picture={live.picture} onTrain={open} />
               </div>
             ),
           },

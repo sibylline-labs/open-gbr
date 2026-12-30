@@ -18,6 +18,7 @@ import { operatorName } from "../lib/operators.ts";
 import { stationName } from "../lib/stations.ts";
 import { useTrainDetail, type UsedFeed } from "../lib/use-live-feed.ts";
 import { DEFAULT_FARE, FareFields } from "./FareFields.tsx";
+import { FeedBadge, FeedWarning } from "./FeedStatus.tsx";
 import { TrainButton } from "./LiveTrains.tsx";
 import { Problem } from "./Problem.tsx";
 import { TrainMark } from "./TrainMark.tsx";
@@ -249,12 +250,17 @@ export function LiveTrainPanel({ locale, live, name, named, isFollowed, onFollow
                 ? t(locale, "train.from", { operator: operatorName(summary.operator), from: summary.origin })
                 : t(locale, "live.heading")}
             </DrawerDescription>
+            {/* On a phone the panel hides the one on the page. */}
+            <div className="mt-1.5 flex">
+              <FeedBadge locale={locale} live={live} />
+            </div>
           </div>
           <DrawerClose aria-label={t(locale, "train.close")} className={buttonVariants({ variant: "ghost", size: "icon" })}>
             <X aria-hidden="true" />
           </DrawerClose>
         </div>
         <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto overscroll-contain p-5">
+          <FeedWarning locale={locale} live={live} />
           {named.length > 1 && (
             <>
               <p className="text-row text-ink">{t(locale, "trains.several", { headcode: shownName })}</p>

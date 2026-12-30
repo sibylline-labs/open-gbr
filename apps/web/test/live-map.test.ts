@@ -42,7 +42,7 @@ async function connect(page: Page, service: LiveService): Promise<(ms: number, i
 }
 
 const main = (page: Page) => page.getByRole("main");
-const badge = (page: Page) => main(page).locator("[data-feed]");
+const badge = (page: Page) => page.getByRole("tabpanel").locator("[data-feed]");
 const panel = (page: Page) => page.getByRole("dialog");
 const map = (page: Page) => page.getByRole("region", { name: EN["map.label"] });
 const mapReport = (page: Page) => page.locator("[data-map-report]");
@@ -72,7 +72,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
     "a frozen feed is called stale until two fresh heartbeats have come in",
     async () => {
       const service = createLiveService(T0, "live");
-      const { context, page, noise, step } = await openLive("/live", service);
+      const { context, page, noise, step } = await openLive(`/live?train=${service.snapshot().trains[0]!.rid}`, service);
       await badge(page).getByText(/^Live · \d+s ago$/).waitFor();
       await mapReport(page).waitFor();
       const warning = main(page).getByRole("status").filter({ hasText: EN["feed.stale"] });
@@ -81,7 +81,16 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       step(60_000, true);
       await badge(page).getByText(EN["feed.stale"], { exact: true }).waitFor();
       expect(await warning.innerText()).toContain("reported at 12:00");
+      expect(await panel(page).getByText("reported at 12:00").count()).toBe(1);
       expect(await defectsBySkin(page)).toEqual(CLEAN);
+      // On a phone the header and the panel leave no room for the page's own warning, so the panel has to give it.
+      await page.setViewportSize(PHONE.viewport);
+      const isInSight = await panel(page).getByText(EN["feed.stale"], { exact: true }).evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(isInSight).toBe(true);
+      expect(await defects(page)).toEqual([]);
 
       // One heartbeat is not enough to be called live again.
       step(20_000);
@@ -166,9 +175,34 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
     );
   }
 
+  // admits: integration: only a page that leaves the feed and comes back to it can lose what the feed knew.
+  test(
+    "an outage never brings in invented trains, on whichever tab it is seen",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const { context, page } = await openLive("/live", service);
+      const tab = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+      await badge(page).getByText(/^Live · \d+s ago$/).waitFor();
+      await page.route("**/api/live/**", (route) => route.fulfill({ status: 503, json: { code: "live_ingest_disabled", detail: "Switched off" } }));
+
+      await tab(EN["live.viewBoard"]);
+      await main(page).getByRole("table").waitFor();
+      await tab(EN["live.viewMap"]);
+      await badge(page).getByText(/^Live · \d+s ago$/).waitFor();
+      expect(await main(page).getByRole("region", { name: EN["trains.heading"] }).getByRole("listitem").count()).toBeGreaterThan(0);
+      await tab(EN["live.viewSignals"]);
+      await main(page).getByRole("link", { name: /^Area/ }).first().click();
+      await badge(page).getByText(EN["feed.unavailable"], { exact: true }).waitFor();
+      expect(await main(page).getByText(EN["feed.connecting"]).count()).toBe(0);
+      expect(await page.getByText(EN["feed.simulated"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: the camera, the feed's clock and a train that changes signalling area only meet in a browser.
   test(
-    "a shared link follows its train from one signalling area into the next, until the map is dragged",
+    "a shared link follows its train from one signalling area into the next, until the map is moved",
     async () => {
       const service = createLiveService(T0, "live");
       const later = createLiveService(T0, "live");
@@ -197,6 +231,11 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await page.mouse.down();
       await page.mouse.move(box.x + 320, box.y + 200, { steps: 5 });
       await page.mouse.up();
+      expect(await follow.getAttribute("aria-pressed")).toBe("false");
+      await follow.click();
+      expect(await follow.getAttribute("aria-pressed")).toBe("true");
+      await map(page).focus();
+      await page.keyboard.press("ArrowLeft");
       expect(await follow.getAttribute("aria-pressed")).toBe("false");
       await panel(page).getByRole("button", { name: EN["train.signals"] }).click();
       await main(page).getByRole("heading", { level: 2, name: `Area ${after.berths[0]!.area}` }).waitFor();
