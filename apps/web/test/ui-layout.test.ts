@@ -7,17 +7,13 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
-import axe from "axe-core";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import type { BrowserContext, Page } from "playwright-core";
+import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { SKIN_LABELS, SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
+import { SKIN_LABELS, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { NAV_ROUTES } from "../src/lib/nav.ts";
 import { createWebFetchHandler } from "../src/server/gateway.ts";
+import { CLEAN, defects, defectsBySkin, launchBrowser, leave, listen, settled, startWebTopology, watched } from "./browser.ts";
 
 const VIEWPORTS = [
   { width: 375, height: 812 },
@@ -34,6 +30,9 @@ const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0,
 const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=2&children=1&railcard=2TR`;
 const PATHS = [
   ...NAV_ROUTES.map((route) => route.href),
+  "/live?station=PAD",
+  "/live?view=signals",
+  "/live?view=signals&area=Y8",
   `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
   `/checkout?${SEARCH}&type=single`,
   "/no-such-page",
@@ -41,69 +40,11 @@ const PATHS = [
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
 
-function cachedChromiumShell(): string | undefined {
-  const roots = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    join(homedir(), ".cache", "ms-playwright"),
-    join(homedir(), "Library", "Caches", "ms-playwright"),
-  ].filter((dir): dir is string => typeof dir === "string" && dir.length > 0 && existsSync(dir));
-  for (const root of roots) {
-    const dirs = readdirSync(root).filter((name) => name.startsWith("chromium_headless_shell-")).toSorted().toReversed();
-    for (const dir of dirs) {
-      for (const sub of [
-        "chrome-headless-shell-linux64/chrome-headless-shell",
-        "chrome-headless-shell-mac-arm64/chrome-headless-shell",
-        "chrome-headless-shell-mac-x64/chrome-headless-shell",
-      ]) {
-        const candidate = join(root, dir, sub);
-        if (existsSync(candidate)) return candidate;
-      }
-    }
-  }
-  return undefined;
-}
-
-const browser: Browser | null = await chromium
-  .launch({ channel: "chrome" })
-  .catch(() => chromium.launch())
-  .catch((error: unknown) => {
-    const executablePath = cachedChromiumShell();
-    if (executablePath) return chromium.launch({ executablePath });
-    if (process.env.CI) throw error;
-    console.warn("Skipping browser layout checks: Google Chrome is not installed.");
-    return null;
-  });
+const browser = await launchBrowser();
 
 let topology: TopologyHandle;
 /** A device whose wallet holds a ticket the ticketing system really issued. */
 let wallet: Awaited<ReturnType<BrowserContext["storageState"]>>;
-
-/** Collects what the page logs as an error or a warning, and what it throws. */
-function listen(page: Page): string[] {
-  const noise: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning") noise.push(message.text());
-  });
-  page.on("pageerror", (error) => noise.push(String(error)));
-  return noise;
-}
-
-/** The largest radius any skin gives. */
-const CORNERS = { maxRadius: 8 } as const;
-const journeys = new WeakMap<BrowserContext, Watched[]>();
-
-/** A page whose every state is checked, after each tap and key press. `leave` reads the verdict. */
-async function watched(context: BrowserContext): Promise<Page> {
-  const page = await context.newPage();
-  journeys.set(context, [...(journeys.get(context) ?? []), await watch(page, CORNERS)]);
-  return page;
-}
-
-/** Ends a journey. Every state it passed through has to stand clean, whatever the test was about. */
-async function leave(context: BrowserContext): Promise<void> {
-  for (const journey of journeys.get(context) ?? []) expect(await journey.found()).toEqual([]);
-  await context.close();
-}
 
 /** On a phone a closed station field is a button, named by its label and what it holds. */
 const phoneField = (page: Page, label: string) => main(page).getByRole("button", { name: new RegExp(`^${RegExp.escape(label)}`) });
@@ -135,79 +76,14 @@ async function openPage(
   if (path === "/proofs") {
     await page.getByText(/^\d+ms$/).first().waitFor();
   }
+  if (path === "/live") await page.locator("[data-map-report]").waitFor();
+  if (path.startsWith("/live?view=signals")) await main(page).locator("li a, tbody tr").first().waitFor();
   return { page, context };
 }
 
-/**
- * Waits for a skin change to finish painting. Reduced motion shortens transitions to 0.01ms but does not
- * remove them, and an inherited colour starts a new one at each level of nesting. Transitions inside a
- * closed disclosure finish but stay listed.
- */
-async function settled(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    for (let quiet = 0; quiet < 3; ) {
-      await new Promise((painted) => requestAnimationFrame(painted));
-      const moving = document.getAnimations().some((animation) => animation.playState !== "finished");
-      quiet = moving ? 0 : quiet + 1;
-    }
-  });
-}
-
-/** Everything wrong with the page as it is currently rendered; an empty list is a pass. */
-async function defects(page: Page): Promise<string[]> {
-  // From the top, so the sticky masthead is not covering part of a control when axe measures it.
-  await page.evaluate(() => window.scrollTo(0, 0));
-
-  const layout = await checkPage(page, CORNERS);
-  await page.evaluate(axe.source);
-  const violations = await page.evaluate(async () => {
-    const results = await (window as unknown as { axe: typeof axe }).axe.run(document, {
-      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
-    });
-    return results.violations.map(
-      (v) => `axe ${v.id}: ${v.nodes.map((node) => node.target.join(" ")).join(" | ")}`,
-    );
-  });
-
-  return [...layout, ...violations];
-}
-
-async function wear(page: Page, skin: SkinName): Promise<void> {
-  await page.evaluate((id) => {
-    document.documentElement.dataset.skin = id;
-  }, skin);
-  await settled(page);
-}
-
-/** Audits the page in every skin and leaves it in the one it came in, keyed so one assertion reports them all. */
-async function defectsBySkin(page: Page): Promise<Record<SkinName, string[]>> {
-  const found: Record<SkinName, string[]> = { sibylline: [], gbr: [], govuk: [] };
-  const worn = await page.evaluate(() => document.documentElement.dataset.skin as SkinName);
-  for (const skin of SKIN_NAMES) {
-    await wear(page, skin);
-    found[skin] = await defects(page);
-  }
-  await wear(page, worn);
-  return found;
-}
-
-const CLEAN: Record<SkinName, string[]> = { sibylline: [], gbr: [], govuk: [] };
-
 describe.skipIf(browser === null)("web UI in Chrome", () => {
   beforeAll(async () => {
-    topology = await startTopology({
-      workers: [
-        { appDir: "apps/web" },
-        { appDir: "apps/gateway", secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" } },
-        { appDir: "apps/journey" },
-        { appDir: "apps/darwin-ingest" },
-        {
-          appDir: "apps/tis",
-          vars: { HERA_LOCAL_WORKERD: "1" },
-          secrets: { TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b" },
-        },
-      ],
-    });
+    topology = await startWebTopology();
     const context = await browser!.newContext();
     await buyTicket(await context.newPage(), `${SEARCH}&type=open_return`);
     wallet = await context.storageState();
@@ -281,7 +157,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
 
   for (const [path, labels] of [
     ["/", [EN["search.fromLabel"], EN["search.toLabel"]]],
-    ["/live", [EN["live.station"], EN["live.callingAt"]]],
+    ["/live?view=board", [EN["live.station"], EN["live.callingAt"]]],
   ] as const) {
     // admits: integration: focus, the top layer and the boxes of a form under a full-screen picker exist only in a browser.
     test(

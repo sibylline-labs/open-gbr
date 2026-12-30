@@ -1,0 +1,106 @@
+import type { LiveTrain } from "@open-gbr/live-rail";
+import { t, type Locale } from "../lib/i18n.ts";
+import { BANDS, bandOf, byDelay, delayText, type Band, type TrainFilter } from "../lib/live-trains.ts";
+import { operatorName } from "../lib/operators.ts";
+import { TRAIN_MARKS } from "../lib/train-marks.ts";
+import { TrainMark } from "./TrainMark.tsx";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+
+/** As many as anyone would read. The filters reach the rest. */
+const MOST_SHOWN = 60;
+const EVERY = "every";
+
+const placeName = (name: string | null, locale: Locale): string => name ?? t(locale, "trains.noRoute");
+
+export const routeText = ({ origin, destination }: LiveTrain, locale: Locale): string =>
+  origin === null || destination === null
+    ? placeName(destination ?? origin, locale)
+    : t(locale, "home.route", { from: origin, to: destination });
+
+export interface TrainButtonProps {
+  readonly locale: Locale;
+  readonly train: LiveTrain;
+  readonly isChosen?: boolean;
+  readonly onChoose: (train: LiveTrain) => void;
+}
+
+/** One train in a list: its headcode, where it runs and how late it is. */
+export const TrainButton = ({ locale, train, isChosen = false, onChoose }: TrainButtonProps) => (
+  <button
+    type="button"
+    aria-current={isChosen}
+    onClick={() => onChoose(train)}
+    className="grid w-full cursor-pointer grid-cols-[auto_auto_1fr] items-center gap-x-2.5 rounded-xs border-l-3 border-transparent px-2.5 py-2 text-left hover:bg-sunken aria-current:border-accent aria-current:bg-sunken"
+  >
+    <TrainMark band={bandOf(train)} />
+    <span className="font-mono text-row font-semibold text-ink">{train.headcode}</span>
+    <span className="text-right text-ui font-semibold text-ink tabular-nums">{delayText(train, locale)}</span>
+    <span className="col-span-2 col-start-2 text-micro text-ink-2">{routeText(train, locale)}</span>
+  </button>
+);
+
+export interface LiveTrainsProps {
+  readonly locale: Locale;
+  /** Every train on the feed, before the filter. */
+  readonly trains: readonly LiveTrain[];
+  readonly matching: readonly LiveTrain[];
+  readonly filter: TrainFilter;
+  readonly onFilter: (filter: TrainFilter) => void;
+  readonly chosen: string | null;
+  readonly onChoose: (train: LiveTrain) => void;
+}
+
+/** Everything on the map as a list, for the keyboard, for a screen reader and for a browser that cannot draw the map. */
+export function LiveTrains({ locale, trains, matching, filter, onFilter, chosen, onChoose }: LiveTrainsProps) {
+  const operators = [...new Set(trains.flatMap(({ operator }) => operator ?? []))]
+    .map((code) => ({ value: code, label: operatorName(code) }))
+    .toSorted((a, b) => a.label.localeCompare(b.label));
+  const shown = matching.toSorted(byDelay).slice(0, MOST_SHOWN);
+  return (
+    <section aria-label={t(locale, "trains.heading")} className="grid min-w-0 content-start gap-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+        <Field label={t(locale, "trains.search")} className="sm:col-span-2 lg:col-span-1">
+          <Input
+            type="search"
+            autoComplete="off"
+            value={filter.text}
+            onChange={(e) => onFilter({ ...filter, text: e.currentTarget.value })}
+          />
+        </Field>
+        <Field label={t(locale, "trains.operator")}>
+          <Select
+            value={filter.operator ?? EVERY}
+            onValueChange={(value) => onFilter({ ...filter, operator: value === EVERY ? null : value })}
+            options={[{ value: EVERY, label: t(locale, "trains.everyOperator") }, ...operators]}
+          />
+        </Field>
+        <Field label={t(locale, "trains.delay")}>
+          <Select<Band | typeof EVERY>
+            value={filter.band ?? EVERY}
+            onValueChange={(value) => onFilter({ ...filter, band: value === EVERY ? null : value })}
+            options={[
+              { value: EVERY, label: t(locale, "trains.anyDelay") },
+              ...BANDS.map((band) => ({ value: band, label: t(locale, TRAIN_MARKS[band].labelKey) })),
+            ]}
+          />
+        </Field>
+      </div>
+      <p role="status" className="text-ui text-ink-2">
+        {matching.length === 0
+          ? t(locale, "trains.none")
+          : t(locale, "trains.shown", { shown: shown.length, total: matching.length })}
+      </p>
+      {shown.length > 0 && (
+        <ul className="grid max-h-96 list-none content-start divide-y divide-hairline overflow-y-auto border-y border-hairline-strong p-0 lg:max-h-[26rem]">
+          {shown.map((train) => (
+            <li key={train.id}>
+              <TrainButton locale={locale} train={train} isChosen={train.id === chosen} onChoose={onChoose} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
