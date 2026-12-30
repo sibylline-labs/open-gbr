@@ -1,6 +1,6 @@
 # Open GBR Architecture & Pragma 2.0 Topology
 
-Every bounded context in Open GBR is a Cloudflare Worker configured with the GA **`cf` CLI** (`cloudflare.config.ts`, zero `wrangler`), built on **Effect v4 LTS + [`@sibylline-labs/hera`](https://docs.sibylline.group/hera/)**, and checked statically by **[`@sibylline-labs/pragma`](https://docs.sibylline.group/pragma/) (`pragma.ts`)** — zero YAML manifests, zero hand-drawn diagrams that rot.
+Every bounded context in Open GBR is a Cloudflare Worker configured with `cloudflare.config.ts` via the **`cf` CLI**, built on **Effect v4 LTS + [`@sibylline-labs/hera`](https://docs.sibylline.group/hera/)**, and checked statically by **[`@sibylline-labs/pragma`](https://docs.sibylline.group/pragma/) (`pragma.ts`)** — typed boundary declarations, zero hand-drawn diagrams that rot.
 
 For the high-level overview, see [`README.md`](../README.md) and [`assets/architecture.svg`](assets/architecture.svg).
 

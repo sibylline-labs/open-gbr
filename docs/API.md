@@ -148,7 +148,7 @@ Without any API key, `open-gbr-darwin-ingest` serves a fixed London Paddington (
    ```dotenv
    RDM_DARWIN_API_KEY=your-rdm-darwin-api-key
    ```
-4. **Deployed Cloudflare Worker (GA `cf` CLI, zero `wrangler`):** save the key in a local non-tracked file and upload it as a Worker secret:
+4. **Deployed Cloudflare Worker (`cf` CLI):** save the key in a local non-tracked file and upload it as a Worker secret:
    ```bash
    bunx cf workers secrets update RDM_DARWIN_API_KEY \
      --worker open-gbr-darwin-ingest \

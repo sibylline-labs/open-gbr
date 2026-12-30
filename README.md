@@ -67,7 +67,7 @@ Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22
 ```bash
 bun install --frozen-lockfile
 bun run --cwd apps/web dev    # open the passenger app & proof labs (sample corridors, no ticketing)
-bun run build:workers         # build all 6 Workers via cf build (zero wrangler; needs Docker)
+bun run build:workers         # build all 6 Workers via cf build (needs Docker)
 bun run test:e2e              # boot 5 Workers + SQLite DO + Queue in real workerd, and check every page's link-preview tags
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
 bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
