@@ -1,5 +1,10 @@
+import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { createWebFetchHandler, type WebEnv, type WorkerWaitUntil } from "../src/server/gateway.ts";
+
+const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
+const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
+const { default: liveGateway } = await import("../../gateway/src/index.ts");
 
 const mockCtx: WorkerWaitUntil = {
   waitUntil() {
@@ -7,55 +12,223 @@ const mockCtx: WorkerWaitUntil = {
   },
 };
 
+function makeLiveGatewayBinding(seenPaths: string[]): Fetcher {
+  const gatewayEnv = {
+    SESSION_SIGNING_KEY: "test-signing-key",
+    DARWIN: new DarwinEntrypoint({} as never, {} as never),
+    JOURNEY: new JourneyEntrypoint({} as never, {} as never),
+    TIS: undefined as unknown as Fetcher,
+  };
+  const fetchGateway = liveGateway.fetch as (
+    req: Request,
+    env: typeof gatewayEnv,
+    ctx: WorkerWaitUntil,
+  ) => Response | Promise<Response>;
+
+  return {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      const url = new URL(req.url);
+      seenPaths.push(`${req.method} ${url.pathname}${url.search}`);
+      return fetchGateway(req, gatewayEnv, mockCtx);
+    },
+  } as unknown as Fetcher;
+}
+
 describe("open-gbr-web BFF Worker boundary", () => {
   const worker = createWebFetchHandler(
     () => new Response("<html><body>SSR</body></html>", { headers: { "content-type": "text/html" } }),
   );
 
-  // admits: boundary-io: verifies /healthz, strict security headers, unbound-gateway explicit seeded degradation, bound-gateway proxying, and RFC 7807 error contract.
-  test("serves /healthz, security headers, BFF gateway proxy, and RFC 7807 problem+json on invalid input", async () => {
-    const healthRes = await worker.fetch(new Request("https://open-gbr.example/healthz"), {}, mockCtx);
+  // admits: integration: wires open-gbr-web BFF directly to live open-gbr-gateway + JourneyEntrypoint + DarwinEntrypoint across all 6 /v1/* routes with zero 404 mismatches and fail-closed refusal propagation.
+  test("proxies all 6 /v1/* routes to live open-gbr-gateway without 404s and propagates fail-closed problem+json refusals", async () => {
+    const seenPaths: string[] = [];
+    const env: WebEnv = { GATEWAY: makeLiveGatewayBinding(seenPaths) };
+
+    const healthRes = await worker.fetch(new Request("https://open-gbr.example/healthz"), env, mockCtx);
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get("x-content-type-options")).toBe("nosniff");
     expect(healthRes.headers.get("x-frame-options")).toBe("DENY");
     expect(healthRes.headers.get("content-security-policy")).toContain("default-src 'self'");
-    const healthBody = (await healthRes.json()) as Record<string, unknown>;
-    expect(healthBody.ok).toBe(true);
-    expect(healthBody.service).toBe("open-gbr-web");
-    expect(healthBody.gatewayBound).toBe(false);
+    const health = (await healthRes.json()) as Record<string, unknown>;
+    expect(health).toMatchObject({ ok: true, service: "open-gbr-web", archetype: "Bff", gatewayBound: true });
 
-    // Unbound GATEWAY -> explicit seeded-reference response with exact Cardiff-Paddington £299 split
-    const seededRes = await worker.fetch(
-      new Request("https://open-gbr.example/api/journeys?corridor=cdf-pad&band=anytime"),
+    // 1. /api/journeys/search -> /v1/journeys/search
+    const searchRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/journeys/search?from=PAD&to=CDF&date=2027-01-12&departAfter=09:00&railcard=YNG"),
+      env,
+      mockCtx,
+    );
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+    const searchBody = (await searchRes.json()) as {
+      readonly journeys: readonly { readonly splitTicket: { readonly splitPence: number; readonly savingsPence: number } }[];
+    };
+    expect(searchBody.journeys.length).toBeGreaterThan(0);
+    expect(searchBody.journeys[0]!.splitTicket.savingsPence).toBeGreaterThan(0);
+
+    // 2. /api/fares -> /v1/fares
+    const faresRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/fares?from=PAD&to=CDF&date=2027-01-12&railcard=YNG"),
+      env,
+      mockCtx,
+    );
+    expect(faresRes.status).toBe(200);
+    expect(faresRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+    const faresBody = (await faresRes.json()) as { readonly fares: readonly unknown[] };
+    expect(faresBody.fares.length).toBeGreaterThan(0);
+
+    // 3. /api/stations -> /v1/stations
+    const stationsRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/stations?q=pad&limit=5"),
+      env,
+      mockCtx,
+    );
+    expect(stationsRes.status).toBe(200);
+    expect(stationsRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+    const stationsBody = (await stationsRes.json()) as {
+      readonly stations: readonly { readonly crs: string }[];
+    };
+    expect(stationsBody.stations.some((s) => s.crs === "PAD")).toBe(true);
+
+    // 4. /api/stations/:crs/departures -> /v1/stations/:crs/departures
+    const depRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/stations/PAD/departures?rows=3"),
+      env,
+      mockCtx,
+    );
+    expect(depRes.status).toBe(200);
+    expect(depRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+    const depBody = (await depRes.json()) as { readonly data: { readonly crs: string; readonly services: readonly unknown[] } };
+    expect(depBody.data.crs).toBe("PAD");
+    expect(depBody.data.services).toHaveLength(3);
+
+    // 5. /api/stations/:crs/delay-repay -> /v1/stations/:crs/delay-repay
+    const repayRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/stations/PAD/delay-repay?fare_pence=4101&scheme=dr30"),
+      env,
+      mockCtx,
+    );
+    expect(repayRes.status).toBe(200);
+    expect(repayRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+    const repayBody = (await repayRes.json()) as {
+      readonly data: { readonly services: readonly { readonly delayRepay: { readonly refundPence: number } | null }[] };
+    };
+    expect(repayBody.data.services.map((s) => s.delayRepay?.refundPence ?? null)).toEqual([
+      0, 0, 2051, 4101, 4101, null, null,
+    ]);
+
+    // 6. POST /api/tickets/issue -> POST /v1/tickets/issue (missing Mandate fails closed 403, never masked)
+    const issueRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 11200 }),
+      }),
+      env,
+      mockCtx,
+    );
+    expect(issueRes.status).toBe(403);
+    expect(issueRes.headers.get("content-type")).toContain("application/problem+json");
+    expect(issueRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+
+    // Compatibility /api/journeys corridor alias also hits /v1/journeys/search (never stale /api/journeys)
+    const compatRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/journeys?corridor=pad-cdf&band=offpeak"),
+      env,
+      mockCtx,
+    );
+    expect(compatRes.status).toBe(200);
+    const compatBody = (await compatRes.json()) as Record<string, unknown>;
+    expect(compatBody.source).toBe("gateway-live");
+    expect(compatBody.gatewayBound).toBe(true);
+
+    // Bound gateway 404 propagates fail-closed rather than degrading silently
+    const notFoundRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/stations/KGX/departures"),
+      env,
+      mockCtx,
+    );
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get("content-type")).toContain("application/problem+json");
+
+    // Prove ZERO calls ever targeted the removed stale `/api/journeys` path on gateway
+    expect(seenPaths.some((p) => p.includes("/api/journeys"))).toBe(false);
+    expect(seenPaths.some((p) => p.startsWith("GET /v1/journeys/search?"))).toBe(true);
+    expect(seenPaths.some((p) => p.startsWith("GET /v1/fares?"))).toBe(true);
+    expect(seenPaths.some((p) => p.startsWith("GET /v1/stations?"))).toBe(true);
+    expect(seenPaths.some((p) => p.startsWith("GET /v1/stations/PAD/departures?"))).toBe(true);
+    expect(seenPaths.some((p) => p.startsWith("GET /v1/stations/PAD/delay-repay?"))).toBe(true);
+    expect(seenPaths.some((p) => p === "POST /v1/tickets/issue")).toBe(true);
+  });
+
+  // admits: boundary-io: verifies unbound-GATEWAY badged @open-gbr/rail-core fallback on read routes, fail-closed 503 on /api/tickets/issue, and RFC 7807 validation errors.
+  test("serves badged rail-core-local-fallback on read routes and fails closed 503 on /api/tickets/issue when GATEWAY is absent", async () => {
+    const searchRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/journeys/search?from=PAD&to=CDF&date=2027-01-12&departAfter=09:00"),
       {},
       mockCtx,
     );
-    expect(seededRes.status).toBe(200);
-    const seeded = (await seededRes.json()) as Record<string, unknown>;
-    expect(seeded.source).toBe("seeded-reference");
-    expect(seeded.throughPence).toBe(29900);
-    expect(seeded.bookingFeePence).toBe(0);
-
-    // Bound GATEWAY -> proxies strictly through defineClient boundary
-    let calledUrl = "";
-    const envWithGateway: WebEnv = {
-      GATEWAY: {
-        fetch: async (input: RequestInfo | URL) => {
-          calledUrl = input instanceof Request ? input.url : String(input);
-          return Response.json({ upstream: "open-gbr-gateway", ok: true });
-        },
-      } as unknown as Fetcher,
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.headers.get("x-open-gbr-source")).toBe("rail-core-local-fallback");
+    const searchBody = (await searchRes.json()) as {
+      readonly source: string;
+      readonly gatewayBound: boolean;
+      readonly journeys: readonly { readonly splitTicket: { readonly splitPence: number; readonly savingsPence: number } }[];
     };
-    const liveRes = await worker.fetch(
-      new Request("https://open-gbr.example/api/journeys?corridor=cdf-pad&band=offpeak"),
-      envWithGateway,
+    expect(searchBody.source).toBe("rail-core-local-fallback");
+    expect(searchBody.gatewayBound).toBe(false);
+    expect(searchBody.journeys[0]!.splitTicket.splitPence).toBe(11200);
+    expect(searchBody.journeys[0]!.splitTicket.savingsPence).toBe(3750);
+
+    const compatRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/journeys?corridor=pad-cdf&band=offpeak"),
+      {},
       mockCtx,
     );
-    expect(liveRes.status).toBe(200);
-    expect(calledUrl).toContain("https://open-gbr-gateway/api/journeys?corridor=cdf-pad&band=offpeak");
-    const liveBody = (await liveRes.json()) as Record<string, unknown>;
-    expect(liveBody.source).toBe("gateway-live");
-    expect(liveBody.gatewayBound).toBe(true);
+    expect(compatRes.status).toBe(200);
+    const compat = (await compatRes.json()) as Record<string, unknown>;
+    expect(compat.source).toBe("rail-core-local-fallback");
+    expect(compat.gatewayBound).toBe(false);
+    expect(compat.anytimeReturnBenchmarkPence).toBe(29900);
+    expect(compat.bookingFeePence).toBe(0);
+
+    const stationsRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/stations?q=cardiff"),
+      {},
+      mockCtx,
+    );
+    expect(stationsRes.status).toBe(200);
+    const stationsBody = (await stationsRes.json()) as {
+      readonly source: string;
+      readonly stations: readonly { readonly crs: string }[];
+    };
+    expect(stationsBody.source).toBe("rail-core-local-fallback");
+    expect(stationsBody.stations.some((s) => s.crs === "CDF")).toBe(true);
+
+    // Float fare_pence rejected fail-closed with RFC 7807 400
+    const floatRepayRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/stations/PAD/delay-repay?fare_pence=41.01"),
+      {},
+      mockCtx,
+    );
+    expect(floatRepayRes.status).toBe(400);
+    expect(floatRepayRes.headers.get("content-type")).toContain("application/problem+json");
+
+    // Unbound POST /api/tickets/issue fails closed 503 (zero fake ticket issuance in BFF)
+    const unboundIssue = await worker.fetch(
+      new Request("https://open-gbr.example/api/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 11200 }),
+      }),
+      {},
+      mockCtx,
+    );
+    expect(unboundIssue.status).toBe(503);
+    expect(unboundIssue.headers.get("content-type")).toContain("application/problem+json");
+    const issueProblem = (await unboundIssue.json()) as Record<string, unknown>;
+    expect(issueProblem.code).toBe("gateway_unbound");
 
     // Invalid corridor -> RFC 7807 problem+json
     const badRes = await worker.fetch(

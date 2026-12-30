@@ -1,14 +1,22 @@
 import { Clock, Radio } from "lucide-react";
-import { formatGbp, type PricedCorridorResult } from "../lib/corridors.ts";
+import {
+  formatGbp,
+  type DepartureBoardRow,
+  type PricedCorridorResult,
+} from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import type { DataSourceMode } from "./JourneySearch.tsx";
 
 export interface DarwinBoardProps {
   readonly locale: Locale;
   readonly priced: PricedCorridorResult;
+  readonly departures?: readonly DepartureBoardRow[] | null;
+  readonly dataSource: DataSourceMode;
 }
 
-export function DarwinBoard({ locale, priced }: DarwinBoardProps) {
-  const { corridor, departuresWithRepay } = priced;
+export function DarwinBoard({ locale, priced, departures, dataSource }: DarwinBoardProps) {
+  const { corridor } = priced;
+  const rows = departures && departures.length > 0 ? departures : priced.departuresWithRepay;
 
   return (
     <aside
@@ -30,7 +38,9 @@ export function DarwinBoard({ locale, priced }: DarwinBoardProps) {
 
       <p className="mt-3 font-mono text-micro text-ink-3">
         {corridor.origin.crs} {"->"} {corridor.destination.crs} · {corridor.operator} ·{" "}
-        {t(locale, "hero.gatewaySeeded")}
+        {dataSource === "gateway-live"
+          ? t(locale, "hero.gatewayLive")
+          : t(locale, "hero.gatewaySeeded")}
       </p>
 
       <div className="mt-4 overflow-x-auto">
@@ -55,13 +65,15 @@ export function DarwinBoard({ locale, priced }: DarwinBoardProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-hairline">
-            {departuresWithRepay.map((dep) => {
+            {rows.map((dep) => {
               const statusText =
                 dep.status === "on-time"
                   ? t(locale, "darwin.onTime")
                   : dep.status === "cancelled"
                     ? t(locale, "darwin.cancelled")
-                    : `${t(locale, "darwin.delayed")} +${dep.delayMinutes}m`;
+                    : dep.delayMinutes !== null
+                      ? `${t(locale, "darwin.delayed")} +${dep.delayMinutes}m`
+                      : t(locale, "darwin.delayed");
 
               const statusColor =
                 dep.status === "on-time"
@@ -78,9 +90,10 @@ export function DarwinBoard({ locale, priced }: DarwinBoardProps) {
                   </td>
                   <td className="py-3 pr-3">
                     <div className="text-ink">
-                      {locale === "cy-GB"
-                        ? corridor.destination.nameCy
-                        : corridor.destination.nameEn}
+                      {dep.destinationName ||
+                        (locale === "cy-GB"
+                          ? corridor.destination.nameCy
+                          : corridor.destination.nameEn)}
                     </div>
                     <div className="text-micro text-ink-3">{dep.callingSummary}</div>
                   </td>
@@ -89,7 +102,11 @@ export function DarwinBoard({ locale, priced }: DarwinBoardProps) {
                     {statusText}
                   </td>
                   <td className="py-3 text-right">
-                    {dep.delayRepay.eligible ? (
+                    {dep.delayRepay === null ? (
+                      <span className="text-micro text-ink-3">
+                        {t(locale, "darwin.claimTbc")}
+                      </span>
+                    ) : dep.delayRepay.eligible ? (
                       <div>
                         <span className="font-semibold text-gold">
                           {formatGbp(dep.delayRepay.refundPence)}

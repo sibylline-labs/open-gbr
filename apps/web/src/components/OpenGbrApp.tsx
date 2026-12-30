@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
 import {
+  DEFAULT_TRAVEL_DATE,
   formatGbp,
-  priceCorridor,
+  mapGatewayDelayRepayPayload,
+  mapGatewayJourneyPayload,
+  priceCorridorFromCore,
+  type DepartureBoardRow,
   type FareBand,
-  type RailcardId,
+  type PricedCorridorResult,
+  type RailcardSelection,
 } from "../lib/corridors.ts";
+import {
+  inspectSpecimenTicket,
+  type WebSpecimenTicketInput,
+  type WebTamperMode,
+} from "../lib/eticket.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import {
   clearOfflineTickets,
@@ -13,16 +23,11 @@ import {
   saveOfflineTicket,
   type CachedOfflineTicket,
 } from "../lib/pwa-wallet.ts";
-import {
-  encodeAndInspectRsps3001,
-  type Rsps3001TicketInput,
-  type TamperMutation,
-} from "../lib/rsps3001-inspector.ts";
 import { AztecInspector } from "./AztecInspector.tsx";
 import { DarwinBoard } from "./DarwinBoard.tsx";
 import { Footer } from "./Footer.tsx";
 import { Header } from "./Header.tsx";
-import { JourneySearch } from "./JourneySearch.tsx";
+import { JourneySearch, type DataSourceMode } from "./JourneySearch.tsx";
 import { OfflineWalletDrawer } from "./OfflineWalletDrawer.tsx";
 import { PragmaGraph } from "./PragmaGraph.tsx";
 import { ReceiptBanner } from "./ReceiptBanner.tsx";
@@ -33,26 +38,48 @@ export interface OpenGbrAppProps {
   readonly initialLocale?: Locale;
 }
 
-export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
-  const [locale, setLocale] = useState<Locale>(initialLocale);
-  const [corridorId, setCorridorId] = useState<string>("cdf-pad");
-  const [band, setBand] = useState<FareBand>("anytime");
-  const [railcard, setRailcard] = useState<RailcardId>("none");
-
-  const priced = priceCorridor(corridorId, band, railcard);
-
-  const [ticketInput, setTicketInput] = useState<Rsps3001TicketInput>(() => ({
-    sequence9: "CDF2PAD01",
+function buildTicketInputFromPriced(priced: PricedCorridorResult): WebSpecimenTicketInput {
+  const firstLeg = priced.legs[0];
+  return {
+    sequence9: `${priced.corridor.origin.crs}${priced.corridor.destination.crs}001`,
     originNlc: priced.corridor.origin.nlc,
     destinationNlc: priced.corridor.destination.nlc,
     originCrs: priced.corridor.origin.crs,
     destinationCrs: priced.corridor.destination.crs,
+    originName: priced.corridor.origin.nameEn,
+    destinationName: priced.corridor.destination.nameEn,
+    ticketTypeCode: firstLeg?.ticketType ?? "SDS",
+    ticketTypeName: firstLeg?.ticketDescription ?? "Anytime Day Single",
     travelClass: "standard",
-    couponType: "outward",
-    farePence: priced.itinerary.totalPence,
-    validDaysSinceEpoch: 10955,
-  }));
-  const [tamper, setTamper] = useState<TamperMutation>({});
+    couponType: priced.band === "advance" ? "single" : "outward",
+    farePence: priced.splitTotalPence,
+    validFromDate: priced.date,
+    departureTime: priced.departureTime,
+    ...(firstLeg?.restrictionCode ? { restrictionCode: firstLeg.restrictionCode } : {}),
+    ...(priced.railcard !== "none" ? { railcardLabel: priced.railcard } : {}),
+  };
+}
+
+export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
+  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [corridorId, setCorridorId] = useState<string>("pad-cdf");
+  const [band, setBand] = useState<FareBand>("offpeak");
+  const [railcard, setRailcard] = useState<RailcardSelection>("none");
+
+  const corePriced = priceCorridorFromCore(corridorId, band, railcard, DEFAULT_TRAVEL_DATE);
+  const [livePriced, setLivePriced] = useState<PricedCorridorResult | null>(null);
+  const [liveDepartures, setLiveDepartures] = useState<readonly DepartureBoardRow[] | null>(null);
+  const [dataSource, setDataSource] = useState<DataSourceMode>("rail-core-local-fallback");
+  const [departuresSource, setDeparturesSource] = useState<DataSourceMode>(
+    "rail-core-local-fallback",
+  );
+
+  const priced = livePriced ?? corePriced;
+
+  const [ticketInput, setTicketInput] = useState<WebSpecimenTicketInput>(() =>
+    buildTicketInputFromPriced(corePriced),
+  );
+  const [tamperMode, setTamperMode] = useState<WebTamperMode>("none");
   const [walletOpen, setWalletOpen] = useState<boolean>(false);
   const [cachedTickets, setCachedTickets] = useState<readonly CachedOfflineTicket[]>([]);
   const [savedRecently, setSavedRecently] = useState<boolean>(false);
@@ -80,20 +107,101 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
     }
   }, [locale]);
 
-  const syncCorridorToAztec = (nextCorridorId: string, nextBand: FareBand, nextRailcard: RailcardId) => {
-    const nextPriced = priceCorridor(nextCorridorId, nextBand, nextRailcard);
-    setTicketInput({
-      sequence9: `${nextPriced.corridor.origin.crs}${nextPriced.corridor.destination.crs}001`,
-      originNlc: nextPriced.corridor.origin.nlc,
-      destinationNlc: nextPriced.corridor.destination.nlc,
-      originCrs: nextPriced.corridor.origin.crs,
-      destinationCrs: nextPriced.corridor.destination.crs,
-      travelClass: "standard",
-      couponType: nextBand === "advance" ? "single" : "outward",
-      farePence: nextPriced.itinerary.totalPence,
-      validDaysSinceEpoch: 10955,
+  // Fetch real BFF `/api/journeys/search` and `/api/stations/:crs/delay-repay` on client mount & filter changes.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const controller = new AbortController();
+    const fallback = priceCorridorFromCore(corridorId, band, railcard, DEFAULT_TRAVEL_DATE);
+    const qs = new URLSearchParams({
+      from: fallback.corridor.origin.crs,
+      to: fallback.corridor.destination.crs,
+      date: fallback.date,
+      departAfter: fallback.corridor.departAfterByBand[band],
     });
-    setTamper({});
+    if (railcard !== "none") {
+      qs.set("railcard", railcard);
+    }
+
+    const loadFromBff = async () => {
+      try {
+        const res = await fetch(`/api/journeys/search?${qs.toString()}`, {
+          headers: { accept: "application/json" },
+          signal: controller.signal,
+        });
+        const sourceHeader = res.headers.get("x-open-gbr-source");
+        if (res.ok) {
+          const payload: unknown = await res.json();
+          const mapped = mapGatewayJourneyPayload(
+            fallback.corridor,
+            band,
+            railcard,
+            fallback.date,
+            payload,
+            fallback,
+          );
+          if (mapped) {
+            setLivePriced(mapped);
+          }
+          setDataSource(
+            sourceHeader === "gateway-live" ? "gateway-live" : "rail-core-local-fallback",
+          );
+
+          const repayQs = new URLSearchParams({
+            to: fallback.corridor.destination.crs,
+            fare_pence: String(mapped?.splitTotalPence ?? fallback.splitTotalPence),
+            ticket: "single",
+            scheme: fallback.corridor.scheme,
+            rows: "6",
+          });
+          const depRes = await fetch(
+            `/api/stations/${encodeURIComponent(fallback.corridor.origin.crs)}/delay-repay?${repayQs.toString()}`,
+            {
+              headers: { accept: "application/json" },
+              signal: controller.signal,
+            },
+          );
+          if (depRes.ok) {
+            const depPayload: unknown = await depRes.json();
+            const mappedDeps = mapGatewayDelayRepayPayload(fallback.corridor.scheme, depPayload);
+            if (mappedDeps) {
+              setLiveDepartures(mappedDeps);
+              setDeparturesSource(
+                depRes.headers.get("x-open-gbr-source") === "gateway-live"
+                  ? "gateway-live"
+                  : "rail-core-local-fallback",
+              );
+            } else {
+              setDeparturesSource("rail-core-local-fallback");
+            }
+          } else {
+            setDeparturesSource("rail-core-local-fallback");
+          }
+        }
+      } catch {
+        // Offline or aborted fetch: keep deterministic @open-gbr/rail-core view cleanly.
+      }
+    };
+
+    void loadFromBff();
+    return () => controller.abort();
+  }, [corridorId, band, railcard]);
+
+  const syncCorridorToAztec = (
+    nextCorridorId: string,
+    nextBand: FareBand,
+    nextRailcard: RailcardSelection,
+  ) => {
+    const nextPriced = priceCorridorFromCore(
+      nextCorridorId,
+      nextBand,
+      nextRailcard,
+      DEFAULT_TRAVEL_DATE,
+    );
+    setLivePriced(null);
+    setLiveDepartures(null);
+    setDeparturesSource("rail-core-local-fallback");
+    setTicketInput(buildTicketInputFromPriced(nextPriced));
+    setTamperMode("none");
     setSavedRecently(false);
   };
 
@@ -107,13 +215,14 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
     syncCorridorToAztec(corridorId, nextBand, railcard);
   };
 
-  const handleRailcardChange = (nextRailcard: RailcardId) => {
+  const handleRailcardChange = (nextRailcard: RailcardSelection) => {
     setRailcard(nextRailcard);
     syncCorridorToAztec(corridorId, band, nextRailcard);
   };
 
   const handleInspectTicket = () => {
-    syncCorridorToAztec(corridorId, band, railcard);
+    setTicketInput(buildTicketInputFromPriced(priced));
+    setTamperMode("none");
     if (typeof document !== "undefined") {
       document.getElementById("aztec-inspector")?.scrollIntoView({ behavior: "smooth" });
     }
@@ -135,8 +244,9 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
   };
 
   const handleSaveCurrentJourneyOffline = () => {
-    const encoded = encodeAndInspectRsps3001(ticketInput, {});
-    handleCacheTicket(encoded.utn, encoded.payloadHex, encoded.watermark);
+    void inspectSpecimenTicket(ticketInput, "none").then((encoded) => {
+      handleCacheTicket(encoded.utn, encoded.barcode, encoded.watermark);
+    });
   };
 
   const handleClearWallet = () => {
@@ -196,6 +306,7 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
                   band={band}
                   railcard={railcard}
                   priced={priced}
+                  dataSource={dataSource}
                   savedRecently={savedRecently}
                   onCorridorChange={handleCorridorChange}
                   onBandChange={handleBandChange}
@@ -206,7 +317,12 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
               </div>
 
               <div className="lg:col-span-5">
-                <DarwinBoard locale={locale} priced={priced} />
+                <DarwinBoard
+                  locale={locale}
+                  priced={priced}
+                  departures={liveDepartures}
+                  dataSource={departuresSource}
+                />
               </div>
             </div>
           </div>
@@ -215,9 +331,9 @@ export function OpenGbrApp({ initialLocale = "en-GB" }: OpenGbrAppProps) {
         <AztecInspector
           locale={locale}
           ticketInput={ticketInput}
-          tamper={tamper}
+          tamperMode={tamperMode}
           onInputChange={setTicketInput}
-          onTamperChange={setTamper}
+          onTamperChange={setTamperMode}
           onCacheTicket={handleCacheTicket}
         />
 

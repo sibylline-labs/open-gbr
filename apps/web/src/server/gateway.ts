@@ -1,25 +1,72 @@
 /**
  * BFF gateway seam and HTTP security guard for `open-gbr-web`.
- * Talks strictly to `open-gbr-gateway` via Cloudflare Service Binding (`GATEWAY`).
- * Zero direct vendor calls, zero owned state, zero secret custody.
+ *
+ * Talks strictly to `open-gbr-gateway` via Cloudflare Service Binding (`GATEWAY`)
+ * over its real `/v1/*` routes:
+ *   - `GET  /v1/journeys/search`
+ *   - `GET  /v1/fares`
+ *   - `GET  /v1/stations`
+ *   - `GET  /v1/stations/:crs/departures`
+ *   - `GET  /v1/stations/:crs/delay-repay`
+ *   - `POST /v1/tickets/issue`
+ *
+ * Fail-closed rules:
+ * - When `env.GATEWAY` is bound, upstream status codes and RFC 7807 `problem+json`
+ *   refusals propagate directly (never silently masked with fake 200 data).
+ * - When `env.GATEWAY` is absent (Vite local dev without service bindings),
+ *   read-only routes degrade to a clearly badged zero-key `@open-gbr/rail-core`
+ *   fallback (`x-open-gbr-source: rail-core-local-fallback`), while `POST /api/tickets/issue`
+ *   fails closed with HTTP 503 (`gateway_unbound`).
+ * - Zero direct vendor calls, zero owned state, zero secret custody.
  */
 
+import * as Effect from "effect/Effect";
 import { defineClient, defineDoor } from "@sibylline-labs/hera/v1/descriptors";
-import { priceCorridor, UK_CORRIDORS, type FareBand, type RailcardId } from "../lib/corridors.ts";
+import {
+  evaluateRailcardDiscount,
+  findFares,
+  formatGbp,
+  normalizeRailcardCode,
+  optimizeJourneySplit,
+  planJourneys,
+  searchStations,
+  toIsoDate,
+  type DelayRepayScheme,
+  type FareQuote,
+  type IsoDate,
+  type Journey,
+  type JourneySplitResult,
+  type Minted,
+  type Pence,
+  type RailcardDiscountResult,
+  type RailDataset,
+} from "@open-gbr/rail-core";
+import {
+  buildLocalFallbackDepartures,
+  DEFAULT_TRAVEL_DATE,
+  formatClockMinutes,
+  getCoreDataset,
+  parseRailcardSelection,
+  priceCorridorFromCore,
+  resolveCorridorPreset,
+  type FareBand,
+} from "../lib/corridors.ts";
 
 export interface WebEnv {
   readonly GATEWAY?: Fetcher;
 }
 
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
-export interface RawJourneyQuery {
-  readonly queryString: string;
+export interface RawGatewayProxyCall {
+  readonly pathAndQuery: string;
+  readonly method: "GET" | "POST";
+  readonly headers?: HeadersInit;
+  readonly body?: ArrayBuffer | null;
 }
 
 /** @pragma:obj srn:obj:journey/query#raw */
-export interface GatewayJourneyResponse {
-  readonly ok: boolean;
-  readonly payload: unknown;
+export interface GatewayProxyReply {
+  readonly response: Response;
 }
 
 export const appDoor = defineDoor({
@@ -33,39 +80,54 @@ export const gatewayClient = defineClient({
   in: ["srn:obj:journey/query#raw"],
 });
 
+const GATEWAY_ORIGIN = "https://open-gbr-gateway";
+const MAX_ISSUE_BODY_BYTES = 65_536;
+const CRS_RE = /^[A-Z]{3}$/;
+const CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const LIMIT_RE = /^([1-9]|1\d|20)$/;
+const FARE_PENCE_RE = /^\d{1,7}$/;
+const VALID_BANDS = new Set<FareBand>(["anytime", "offpeak", "advance"]);
+
+const FORWARDED_POST_HEADERS = [
+  "content-type",
+  "accept",
+  "x-request-id",
+  "authorization",
+  "signature",
+  "signature-input",
+  "content-digest",
+  "x-mandate-proof",
+] as const;
+
 function createBoundGatewayClient(gateway: Fetcher) {
   return defineClient({
     to: "srn:door:open-gbr-gateway/api",
     in: ["srn:obj:journey/query#raw"],
     calls: {
-      async searchJourneys(query: RawJourneyQuery): Promise<GatewayJourneyResponse> {
-        const upstream = await gateway.fetch(
-          new Request(`https://open-gbr-gateway/api/journeys?${query.queryString}`, {
-            method: "GET",
-            headers: { accept: "application/json" },
-          }),
-        );
-        if (!upstream.ok) {
-          return { ok: false, payload: null };
+      async forward(call: RawGatewayProxyCall): Promise<GatewayProxyReply> {
+        const headers = new Headers(call.headers);
+        if (!headers.has("accept")) {
+          headers.set("accept", "application/json");
         }
-        const payload: unknown = await upstream.json();
-        return { ok: true, payload };
+        const init: RequestInit = {
+          method: call.method,
+          headers,
+          ...(call.method === "POST" && call.body ? { body: call.body } : {}),
+        };
+        const response = await gateway.fetch(new Request(`${GATEWAY_ORIGIN}${call.pathAndQuery}`, init));
+        return { response };
       },
     },
   });
 }
 
-const VALID_BANDS = new Set<FareBand>(["anytime", "offpeak", "advance"]);
-const VALID_RAILCARDS = new Set<RailcardId>([
-  "none",
-  "16-25",
-  "26-30",
-  "two-together",
-  "senior",
-  "disabled",
-]);
-
-export function problemJson(status: number, code: string, title: string, detail: string): Response {
+export function problemJson(
+  status: number,
+  code: string,
+  title: string,
+  detail: string,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(
     JSON.stringify({
       type: `urn:hera:error:${code}`,
@@ -78,6 +140,7 @@ export function problemJson(status: number, code: string, title: string, detail:
       status,
       headers: {
         "content-type": "application/problem+json; charset=utf-8",
+        ...extraHeaders,
       },
     },
   );
@@ -102,6 +165,565 @@ export function withSecurityHeaders(response: Response): Response {
   });
 }
 
+function tagGatewayResponse(upstream: Response): Response {
+  const headers = new Headers(upstream.headers);
+  headers.set("x-open-gbr-source", "gateway-live");
+  return new Response(upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers,
+  });
+}
+
+function localFallbackJson(payload: Record<string, unknown>, status = 200): Response {
+  return Response.json(
+    {
+      source: "rail-core-local-fallback",
+      gatewayBound: false,
+      ...payload,
+    },
+    {
+      status,
+      headers: {
+        "x-open-gbr-source": "rail-core-local-fallback",
+      },
+    },
+  );
+}
+
+function parseClockMinutes(text: string): number {
+  const [hours = "0", minutes = "0"] = text.split(":");
+  return Number(hours) * 60 + Number(minutes);
+}
+
+function moment(minutes: number) {
+  return { time: formatClockMinutes(minutes), dayOffset: Math.floor(minutes / 1440) };
+}
+
+function optionalMoment(minutes: number | null) {
+  return minutes === null ? null : moment(minutes);
+}
+
+function fareBody(fare: FareQuote, discount?: RailcardDiscountResult) {
+  const { pence, ...rest } = fare;
+  if (!discount) {
+    return { amountPence: pence, display: formatGbp(pence), ...rest };
+  }
+  return {
+    amountPence: discount.discountedPence,
+    display: formatGbp(discount.discountedPence),
+    originalPence: discount.originalPence,
+    discountPence: discount.discountPence,
+    railcard: {
+      code: discount.railcard,
+      eligible: discount.eligible,
+      reason: discount.reason,
+      minimumFarePence: discount.minimumFarePence,
+      minimumFareApplied: discount.minimumFareApplied,
+      julyAugustExempt: discount.julyAugustExempt,
+    },
+    ...rest,
+  };
+}
+
+function splitTicketBody(dataset: RailDataset, split: JourneySplitResult) {
+  const name = (crs: string) => ({ crs, name: dataset.stations.get(crs)?.name ?? crs });
+  const throughPence: Minted<Pence> | null = split.throughPence;
+  const splitPence: Minted<Pence> | null = split.splitPence;
+  const savingsPence: Minted<Pence> = split.savingsPence;
+  const bookingFeePence: Minted<Pence> = split.bookingFeePence;
+
+  return {
+    throughPence,
+    throughDisplay: throughPence !== null ? formatGbp(throughPence) : null,
+    splitPence,
+    splitDisplay: splitPence !== null ? formatGbp(splitPence) : null,
+    savingsPence,
+    savingsDisplay: formatGbp(savingsPence),
+    bookingFeePence,
+    bookingFeeDisplay: formatGbp(bookingFeePence),
+    isSplit: split.isSplit,
+    splitStations: split.splitStations,
+    railcard: split.railcard,
+    routeing: {
+      permitted: split.routeing.permitted,
+      reason: split.routeing.reason,
+      matchedMaps: split.routeing.matchedMaps,
+      crossLondonTransfer: split.routeing.crossLondonTransfer,
+      malteseCrossRequired: split.routeing.malteseCrossRequired,
+    },
+    legs: split.legs.map((leg) => ({
+      from: name(leg.from),
+      to: name(leg.to),
+      amountPence: leg.farePence,
+      originalPence: leg.originalPence,
+      display: formatGbp(leg.farePence),
+      ticket: leg.ticket,
+      route: leg.route,
+      toc: leg.toc,
+      restriction: {
+        code: leg.restriction.code,
+        valid: leg.restriction.valid,
+        reason: leg.restriction.reason,
+        description: leg.restriction.description,
+      },
+      railcard: leg.railcard
+        ? {
+            code: leg.railcard.railcard,
+            eligible: leg.railcard.eligible,
+            reason: leg.railcard.reason,
+            discountPence: leg.railcard.discountPence,
+            minimumFarePence: leg.railcard.minimumFarePence,
+            minimumFareApplied: leg.railcard.minimumFareApplied,
+            julyAugustExempt: leg.railcard.julyAugustExempt,
+          }
+        : null,
+    })),
+  };
+}
+
+function journeyBody(dataset: RailDataset, journey: Journey, split: JourneySplitResult) {
+  const name = (crs: string) => ({ crs, name: dataset.stations.get(crs)?.name ?? crs });
+  return {
+    departure: moment(journey.departure),
+    arrival: moment(journey.arrival),
+    durationMinutes: journey.arrival - journey.departure,
+    changes: journey.changes,
+    legs: journey.legs.map((leg) => ({
+      trainUid: leg.uid,
+      toc: leg.toc,
+      from: name(leg.from),
+      to: name(leg.to),
+      departure: moment(leg.departure),
+      arrival: moment(leg.arrival),
+      calls: leg.calls.map((call) => ({
+        ...name(call.crs),
+        arrival: optionalMoment(call.arrival),
+        departure: optionalMoment(call.departure),
+        platform: call.platform,
+      })),
+    })),
+    splitTicket: splitTicketBody(dataset, split),
+  };
+}
+
+async function proxyToGateway(
+  gateway: Fetcher,
+  call: RawGatewayProxyCall,
+): Promise<Response> {
+  try {
+    const bound = createBoundGatewayClient(gateway);
+    const { response: upstream } = await bound.calls.forward(call);
+    return tagGatewayResponse(upstream);
+  } catch {
+    return problemJson(
+      502,
+      "upstream_error",
+      "Gateway unavailable",
+      "open-gbr-gateway service binding failed to respond",
+    );
+  }
+}
+
+function handleLocalJourneysSearch(searchParams: URLSearchParams): Response {
+  const fromCrs = (searchParams.get("from") ?? "").toUpperCase();
+  const toCrs = (searchParams.get("to") ?? "").toUpperCase();
+  const dateRaw = searchParams.get("date") ?? "";
+  const departAfterRaw = searchParams.get("departAfter");
+  const limitRaw = searchParams.get("limit");
+  const railcardRaw = searchParams.get("railcard");
+
+  if (!CRS_RE.test(fromCrs) || !CRS_RE.test(toCrs)) {
+    return problemJson(400, "invalid_query", "Invalid CRS station code", "from and to must be 3-letter CRS codes");
+  }
+  const date = toIsoDate(dateRaw);
+  if (!date) {
+    return problemJson(400, "invalid_query", "Invalid travel date", "date must be a valid YYYY-MM-DD calendar date");
+  }
+  if (departAfterRaw !== null && !CLOCK_RE.test(departAfterRaw)) {
+    return problemJson(400, "invalid_query", "Invalid departAfter time", "departAfter must be HH:MM (24-hour)");
+  }
+  if (limitRaw !== null && !LIMIT_RE.test(limitRaw)) {
+    return problemJson(400, "invalid_query", "Invalid limit", "limit must be an integer between 1 and 20");
+  }
+  const railcard = railcardRaw ? normalizeRailcardCode(railcardRaw) : null;
+  if (railcardRaw && !railcard) {
+    return problemJson(400, "invalid_query", "Invalid railcard", "Unsupported UK railcard code");
+  }
+
+  const dataset = getCoreDataset();
+  const fromStation = dataset.stations.get(fromCrs);
+  if (!fromStation) {
+    return problemJson(404, "not_found", "Station not found", `No station with CRS ${fromCrs} in local seed pack`);
+  }
+  const toStation = dataset.stations.get(toCrs);
+  if (!toStation) {
+    return problemJson(404, "not_found", "Station not found", `No station with CRS ${toCrs} in local seed pack`);
+  }
+
+  const departAfterMinutes = parseClockMinutes(departAfterRaw ?? "00:00");
+  const journeys = planJourneys(dataset, {
+    from: fromStation.crs,
+    to: toStation.crs,
+    date,
+    departAfter: departAfterMinutes,
+    limit: Number(limitRaw ?? 5),
+  });
+
+  const evaluatedJourneys = journeys.map((journey) => {
+    const split = Effect.runSync(
+      optimizeJourneySplit({
+        dataset,
+        journey,
+        date,
+        ...(railcard ? { railcard } : {}),
+      }),
+    );
+    return journeyBody(dataset, journey, split);
+  });
+
+  const oneWay = findFares(dataset, fromStation.crs, toStation.crs, date).filter(
+    ({ ticket }) => ticket.kind === "single",
+  );
+  const refDeparture = journeys[0]?.departure ?? departAfterMinutes;
+  const fares = oneWay.map((fare) => {
+    if (!railcard) return fareBody(fare);
+    const discount = Effect.runSync(
+      evaluateRailcardDiscount({
+        railcard,
+        farePence: fare.pence,
+        date,
+        departureMinutes: refDeparture,
+        ticketCode: fare.ticket.code,
+        travelClass: fare.ticket.travelClass,
+        routeCode: fare.route.code,
+        originCrs: fromStation.crs,
+        feedData: dataset.railcardData,
+      }),
+    );
+    return fareBody(fare, discount);
+  });
+
+  return localFallbackJson({
+    from: { crs: fromStation.crs, name: fromStation.name },
+    to: { crs: toStation.crs, name: toStation.name },
+    date,
+    timetable: { validFrom: dataset.validFrom, validTo: dataset.validTo },
+    journeys: evaluatedJourneys,
+    fares,
+  });
+}
+
+function handleLocalFares(searchParams: URLSearchParams): Response {
+  const fromCrs = (searchParams.get("from") ?? "").toUpperCase();
+  const toCrs = (searchParams.get("to") ?? "").toUpperCase();
+  const dateRaw = searchParams.get("date") ?? "";
+  const railcardRaw = searchParams.get("railcard");
+  const departAtRaw = searchParams.get("departAt");
+
+  if (!CRS_RE.test(fromCrs) || !CRS_RE.test(toCrs)) {
+    return problemJson(400, "invalid_query", "Invalid CRS station code", "from and to must be 3-letter CRS codes");
+  }
+  const date = toIsoDate(dateRaw);
+  if (!date) {
+    return problemJson(400, "invalid_query", "Invalid travel date", "date must be a valid YYYY-MM-DD calendar date");
+  }
+  if (departAtRaw !== null && !CLOCK_RE.test(departAtRaw)) {
+    return problemJson(400, "invalid_query", "Invalid departAt time", "departAt must be HH:MM (24-hour)");
+  }
+  const railcard = railcardRaw ? normalizeRailcardCode(railcardRaw) : null;
+  if (railcardRaw && !railcard) {
+    return problemJson(400, "invalid_query", "Invalid railcard", "Unsupported UK railcard code");
+  }
+
+  const dataset = getCoreDataset();
+  const fromStation = dataset.stations.get(fromCrs);
+  const toStation = dataset.stations.get(toCrs);
+  if (!fromStation || !toStation) {
+    return problemJson(404, "not_found", "Station not found", "Unknown CRS station code in local seed pack");
+  }
+
+  const rawFares = findFares(dataset, fromStation.crs, toStation.crs, date);
+  const departureMinutes = departAtRaw ? parseClockMinutes(departAtRaw) : 600;
+  const fares = rawFares.map((fare) => {
+    if (!railcard) return fareBody(fare);
+    const discount = Effect.runSync(
+      evaluateRailcardDiscount({
+        railcard,
+        farePence: fare.pence,
+        date,
+        departureMinutes,
+        ticketCode: fare.ticket.code,
+        travelClass: fare.ticket.travelClass,
+        routeCode: fare.route.code,
+        originCrs: fromStation.crs,
+        feedData: dataset.railcardData,
+      }),
+    );
+    return fareBody(fare, discount);
+  });
+
+  return localFallbackJson({
+    from: { crs: fromStation.crs, name: fromStation.name },
+    to: { crs: toStation.crs, name: toStation.name },
+    date,
+    ...(railcard ? { railcard } : {}),
+    fares,
+  });
+}
+
+function handleLocalStations(searchParams: URLSearchParams): Response {
+  const q = searchParams.get("q") ?? "";
+  const limitRaw = searchParams.get("limit");
+  if (q.length < 2 || q.length > 40) {
+    return problemJson(400, "invalid_query", "Invalid station query", "q must be between 2 and 40 characters");
+  }
+  if (limitRaw !== null && !LIMIT_RE.test(limitRaw)) {
+    return problemJson(400, "invalid_query", "Invalid limit", "limit must be an integer between 1 and 20");
+  }
+  const dataset = getCoreDataset();
+  return localFallbackJson({
+    stations: searchStations(dataset, q, Number(limitRaw ?? 10)),
+  });
+}
+
+function handleLocalStationBoard(
+  crs: string,
+  kind: "departures" | "delay-repay",
+  searchParams: URLSearchParams,
+): Response {
+  if (!CRS_RE.test(crs)) {
+    return problemJson(400, "invalid_params", "Invalid CRS station code", "crs must be a 3-letter uppercase CRS code");
+  }
+  const toParam = searchParams.get("to");
+  if (toParam !== null && !CRS_RE.test(toParam)) {
+    return problemJson(400, "invalid_query", "Invalid destination CRS", "to must be a 3-letter uppercase CRS code");
+  }
+  const rowsParam = searchParams.get("rows");
+  if (rowsParam !== null && !LIMIT_RE.test(rowsParam)) {
+    return problemJson(400, "invalid_query", "Invalid rows parameter", "rows must be an integer between 1 and 20");
+  }
+
+  let singleLegPence = 0 as Pence;
+  let isReturnTicket = false;
+  let scheme: DelayRepayScheme = "dr15";
+
+  if (kind === "delay-repay") {
+    const farePenceRaw = searchParams.get("fare_pence") ?? "";
+    if (!FARE_PENCE_RE.test(farePenceRaw)) {
+      return problemJson(
+        400,
+        "invalid_query",
+        "Invalid fare_pence",
+        "fare_pence must be a non-negative integer in minor units (pence)",
+      );
+    }
+    const ticketRaw = searchParams.get("ticket");
+    if (ticketRaw !== null && ticketRaw !== "single" && ticketRaw !== "return") {
+      return problemJson(400, "invalid_query", "Invalid ticket type", "ticket must be single or return");
+    }
+    const schemeRaw = searchParams.get("scheme");
+    if (schemeRaw !== null && schemeRaw !== "dr15" && schemeRaw !== "dr30") {
+      return problemJson(400, "invalid_query", "Invalid Delay Repay scheme", "scheme must be dr15 or dr30");
+    }
+    singleLegPence = Number(farePenceRaw) as Pence;
+    isReturnTicket = ticketRaw === "return";
+    scheme = schemeRaw ?? "dr15";
+  }
+
+  const dataset = getCoreDataset();
+  const station = dataset.stations.get(crs);
+  if (!station) {
+    return problemJson(404, "not_found", "Station not found", `No station with CRS ${crs} in local seed pack`);
+  }
+
+  const rows = buildLocalFallbackDepartures({
+    originCrs: crs,
+    ...(toParam ? { destinationCrs: toParam } : {}),
+    singleLegPence,
+    isReturnTicket,
+    scheme,
+    rows: Number(rowsParam ?? 10),
+  });
+
+  const services = rows.map((row) => ({
+    serviceId: row.serviceId,
+    operator: row.operator,
+    operatorCode: null,
+    origin: station.name,
+    destination: row.destinationName,
+    alightingCrs: toParam ?? null,
+    platform: row.platform,
+    scheduledDeparture: row.scheduledTime,
+    expectedDeparture: row.expectedTime,
+    cancelled: row.status === "cancelled",
+    delay: row.delayMinutes === null ? null : { minutes: row.delayMinutes, basis: "arrival" as const },
+    reason: null,
+    ...(kind === "delay-repay" ? { delayRepay: row.delayRepay } : {}),
+  }));
+
+  return localFallbackJson({
+    attribution: "Local @open-gbr/rail-core seed fallback (GATEWAY service binding absent)",
+    crs: station.crs,
+    stationName: station.name,
+    services,
+    ...(kind === "delay-repay"
+      ? {
+          ticket: { singleLegPence, isReturnTicket, scheme },
+          notice: "Estimate only. Local @open-gbr/rail-core fallback (GATEWAY binding absent).",
+        }
+      : {}),
+  });
+}
+
+async function handleLegacyCorridorJourneys(url: URL, env: WebEnv): Promise<Response> {
+  const corridorId = url.searchParams.get("corridor") ?? "pad-cdf";
+  const rawBand = (url.searchParams.get("band") ?? "anytime") as FareBand;
+  const rawRailcard = url.searchParams.get("railcard") ?? "none";
+
+  const corridor = resolveCorridorPreset(corridorId);
+  if (!corridor) {
+    return problemJson(
+      400,
+      "invalid_request",
+      "Unknown rail corridor",
+      "corridor must match a supported UK rail corridor identifier",
+    );
+  }
+  if (!VALID_BANDS.has(rawBand)) {
+    return problemJson(
+      400,
+      "invalid_request",
+      "Invalid fare band",
+      "band must be one of anytime, offpeak, or advance",
+    );
+  }
+  const railcard = parseRailcardSelection(rawRailcard);
+  if (railcard === null) {
+    return problemJson(
+      400,
+      "invalid_request",
+      "Invalid Railcard identifier",
+      "railcard must be a supported National Rail Railcard code or none",
+    );
+  }
+
+  const dateRaw = url.searchParams.get("date");
+  const date: IsoDate = (dateRaw ? toIsoDate(dateRaw) : null) ?? DEFAULT_TRAVEL_DATE;
+  if (dateRaw && !toIsoDate(dateRaw)) {
+    return problemJson(400, "invalid_request", "Invalid travel date", "date must be YYYY-MM-DD");
+  }
+
+  if (env.GATEWAY) {
+    const qs = new URLSearchParams({
+      from: corridor.origin.crs,
+      to: corridor.destination.crs,
+      date,
+      departAfter: corridor.departAfterByBand[rawBand],
+    });
+    if (railcard !== "none") {
+      qs.set("railcard", railcard);
+    }
+    const upstream = await proxyToGateway(env.GATEWAY, {
+      method: "GET",
+      pathAndQuery: `/v1/journeys/search?${qs.toString()}`,
+    });
+    if (!upstream.ok) {
+      return upstream;
+    }
+    const data: unknown = await upstream.json();
+    return Response.json(
+      {
+        source: "gateway-live",
+        gatewayBound: true,
+        corridorId: corridor.id,
+        data,
+      },
+      {
+        headers: { "x-open-gbr-source": "gateway-live" },
+      },
+    );
+  }
+
+  const priced = priceCorridorFromCore(corridor.id, rawBand, railcard, date);
+  return localFallbackJson({
+    corridorId: priced.corridor.id,
+    date: priced.date,
+    throughPence: priced.throughPence,
+    splitTotalPence: priced.splitTotalPence,
+    savingsPence: priced.savingsPence,
+    savingsPercent: priced.savingsPercent,
+    bookingFeePence: priced.bookingFeePence,
+    anytimeReturnBenchmarkPence: priced.anytimeReturnBenchmarkPence,
+    legs: priced.legs,
+    departures: priced.departuresWithRepay,
+  });
+}
+
+async function handleTicketIssue(request: Request, env: WebEnv): Promise<Response> {
+  if (request.method !== "POST") {
+    return problemJson(
+      405,
+      "method_not_allowed",
+      "Method not allowed",
+      "POST is required for /api/tickets/issue",
+      { allow: "POST" },
+    );
+  }
+
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > MAX_ISSUE_BODY_BYTES) {
+      return problemJson(
+        413,
+        "payload_too_large",
+        "Request body too large",
+        `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
+      );
+    }
+  }
+
+  if (!env.GATEWAY) {
+    return problemJson(
+      503,
+      "gateway_unbound",
+      "Gateway binding required for ticket issuance",
+      "POST /api/tickets/issue requires the open-gbr-gateway service binding and a verified Mandate",
+    );
+  }
+
+  const rawBody = await request.arrayBuffer();
+  if (rawBody.byteLength > MAX_ISSUE_BODY_BYTES) {
+    return problemJson(
+      413,
+      "payload_too_large",
+      "Request body too large",
+      `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
+    );
+  }
+
+  const forwardHeaders = new Headers();
+  for (const name of FORWARDED_POST_HEADERS) {
+    const value = request.headers.get(name);
+    if (value !== null) {
+      forwardHeaders.set(name, value);
+    }
+  }
+  if (!forwardHeaders.has("content-type")) {
+    forwardHeaders.set("content-type", "application/json");
+  }
+
+  return proxyToGateway(env.GATEWAY, {
+    method: "POST",
+    pathAndQuery: "/v1/tickets/issue",
+    headers: forwardHeaders,
+    body: rawBody,
+  });
+}
+
+const STATION_SUBROUTE_RE = /^\/api\/stations\/([^/]+)\/(departures|delay-repay)$/;
+
 async function handleApiRequest(request: Request, env: WebEnv): Promise<Response> {
   const url = new URL(request.url);
 
@@ -114,67 +736,66 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
     });
   }
 
-  if (url.pathname === "/api/journeys") {
-    const corridorId = url.searchParams.get("corridor") ?? "cdf-pad";
-    const rawBand = (url.searchParams.get("band") ?? "anytime") as FareBand;
-    const rawRailcard = (url.searchParams.get("railcard") ?? "none") as RailcardId;
+  if (url.pathname === "/api/tickets/issue") {
+    return handleTicketIssue(request, env);
+  }
 
-    if (!UK_CORRIDORS.some((c) => c.id === corridorId)) {
-      return problemJson(
-        400,
-        "invalid_request",
-        "Unknown rail corridor",
-        "corridor must match a supported UK rail corridor identifier",
-      );
-    }
-    if (!VALID_BANDS.has(rawBand)) {
-      return problemJson(
-        400,
-        "invalid_request",
-        "Invalid fare band",
-        "band must be one of anytime, offpeak, or advance",
-      );
-    }
-    if (!VALID_RAILCARDS.has(rawRailcard)) {
-      return problemJson(
-        400,
-        "invalid_request",
-        "Invalid Railcard identifier",
-        "railcard must be a supported National Rail Railcard code or none",
-      );
-    }
+  // All remaining BFF endpoints are strictly read-only GET routes.
+  if (request.method !== "GET") {
+    return problemJson(
+      405,
+      "method_not_allowed",
+      "Method not allowed",
+      `GET is required for ${url.pathname}`,
+      { allow: "GET" },
+    );
+  }
 
+  if (url.pathname === "/api/journeys/search") {
     if (env.GATEWAY) {
-      try {
-        const bound = createBoundGatewayClient(env.GATEWAY);
-        const upstream = await bound.calls.searchJourneys({
-          queryString: url.searchParams.toString(),
-        });
-        if (upstream.ok) {
-          return Response.json({
-            source: "gateway-live",
-            gatewayBound: true,
-            data: upstream.payload,
-          });
-        }
-      } catch {
-        // Explicit fail-closed degradation to clearly labelled reference data (never raw error text)
-      }
+      return proxyToGateway(env.GATEWAY, {
+        method: "GET",
+        pathAndQuery: `/v1/journeys/search${url.search}`,
+      });
     }
+    return handleLocalJourneysSearch(url.searchParams);
+  }
 
-    const priced = priceCorridor(corridorId, rawBand, rawRailcard);
-    return Response.json({
-      source: "seeded-reference",
-      gatewayBound: Boolean(env.GATEWAY),
-      corridorId: priced.corridor.id,
-      throughPence: priced.itinerary.throughPence,
-      splitTotalPence: priced.itinerary.totalPence,
-      savingsPence: priced.itinerary.savingsPence,
-      savingsPercent: priced.savingsPercent,
-      bookingFeePence: priced.bookingFeePence,
-      legs: priced.itinerary.legs,
-      departures: priced.departuresWithRepay,
-    });
+  if (url.pathname === "/api/fares") {
+    if (env.GATEWAY) {
+      return proxyToGateway(env.GATEWAY, {
+        method: "GET",
+        pathAndQuery: `/v1/fares${url.search}`,
+      });
+    }
+    return handleLocalFares(url.searchParams);
+  }
+
+  if (url.pathname === "/api/stations") {
+    if (env.GATEWAY) {
+      return proxyToGateway(env.GATEWAY, {
+        method: "GET",
+        pathAndQuery: `/v1/stations${url.search}`,
+      });
+    }
+    return handleLocalStations(url.searchParams);
+  }
+
+  const stationMatch = STATION_SUBROUTE_RE.exec(url.pathname);
+  if (stationMatch) {
+    const crs = decodeURIComponent(stationMatch[1]!);
+    const kind = stationMatch[2]! as "departures" | "delay-repay";
+    if (env.GATEWAY) {
+      return proxyToGateway(env.GATEWAY, {
+        method: "GET",
+        pathAndQuery: `/v1/stations/${encodeURIComponent(crs)}/${kind}${url.search}`,
+      });
+    }
+    return handleLocalStationBoard(crs, kind, url.searchParams);
+  }
+
+  if (url.pathname === "/api/journeys") {
+    return handleLegacyCorridorJourneys(url, env);
   }
 
   return problemJson(404, "not_found", "API route not found", `No BFF endpoint at ${url.pathname}`);
