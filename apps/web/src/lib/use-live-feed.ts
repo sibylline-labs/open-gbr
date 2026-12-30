@@ -6,6 +6,8 @@ import { createLiveFeed, type LiveFeed, type LivePicture } from "./live-feed.ts"
 import { startReplay } from "./live-replay.ts";
 
 const DETAIL_MS = 4_000;
+/** The track changes only when a train takes a way nobody has seen before. */
+const TRACK_MS = 30_000;
 const NOTHING: LivePicture = { snapshot: null, link: "connecting" };
 const subscribeToNothing = () => () => {};
 const nothing = () => NOTHING;
@@ -49,12 +51,21 @@ export function useLiveFeed(scope: LiveScope | null): UsedFeed {
   return { feed, picture };
 }
 
+/**
+ * Asks whichever is running, the service or the replay. The page keeps its last picture while it is hidden and the
+ * replay is stopped, so the last answer to the same question stands with it.
+ */
+const answersFrom = <Answer>({ feed, picture: { snapshot, link } }: UsedFeed, kind: string, name: string | null, read: (feed: LiveFeed, name: string) => Promise<Answer>) => ({
+  queryKey: ["live", kind, name, link === "replay"] as const,
+  enabled: feed !== null && name !== null && snapshot !== null && link !== "connecting",
+  placeholderData: (last: Answer | undefined, asked: { readonly queryKey: readonly unknown[] } | undefined) => (asked?.queryKey[2] === name ? last : undefined),
+  queryFn: () => read(feed!, name!),
+});
+
 /** Everything known about one train, read again every few seconds. `null` once it is no longer running. */
-export const useTrainDetail = ({ feed, picture }: UsedFeed, id: string | null) =>
-  useQuery({
-    queryKey: ["live-train", id, picture.link === "replay"],
-    enabled: feed !== null && id !== null && picture.snapshot !== null,
-    staleTime: 0,
-    refetchInterval: DETAIL_MS,
-    queryFn: () => feed!.readTrain(id!),
-  });
+export const useTrainDetail = (live: UsedFeed, id: string | null) =>
+  useQuery({ ...answersFrom(live, "train", id, (feed, name) => feed.readTrain(name)), staleTime: 0, refetchInterval: DETAIL_MS });
+
+/** The track in a signalling area. `null` while no train has been seen there. */
+export const useArea = (live: UsedFeed, area: string) =>
+  useQuery({ ...answersFrom(live, "area", area, (feed, name) => feed.readArea(name)), staleTime: TRACK_MS, refetchInterval: TRACK_MS });

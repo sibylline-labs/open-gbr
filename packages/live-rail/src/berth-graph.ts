@@ -4,6 +4,7 @@
  * track diagram is copied.
  */
 import * as Schema from "effect/Schema";
+import { areasFromLondon } from "./main-lines.ts";
 
 /** A berth in one area, as `AREA:BERTH`. */
 export type BerthKey = string;
@@ -70,7 +71,13 @@ export const Schematic = Schema.Struct({
   width: Schema.Int,
   height: Schema.Int,
   nodes: Schema.Array(
-    Schema.Struct({ berth: Schema.String, x: Schema.Int, y: Schema.Int, tiploc: Schema.NullOr(Schema.String) }),
+    Schema.Struct({
+      berth: Schema.String,
+      x: Schema.Int,
+      y: Schema.Int,
+      tiploc: Schema.NullOr(Schema.String),
+      platform: Schema.NullOr(Schema.String),
+    }),
   ),
   edges: Schema.Array(
     Schema.Struct({
@@ -80,13 +87,15 @@ export const Schematic = Schema.Struct({
       points: Schema.Array(Point),
     }),
   ),
-  /** Steps to and from berths in other areas. */
+  /** Steps to and from berths in other areas. The way from one berth to one area has a place of its own on the grid. */
   links: Schema.Array(
     Schema.Struct({
       berth: Schema.String,
       area: Schema.String,
       toBerth: Schema.String,
       direction: Schema.Literals(["in", "out"]),
+      x: Schema.Int,
+      y: Schema.Int,
     }),
   ),
 });
@@ -98,6 +107,9 @@ interface Line {
   readonly trains: number;
   readonly bidirectional: boolean;
 }
+
+/** Two stops, the first to be drawn on the left. */
+type Way = Pick<Line, "from" | "to">;
 
 interface Placed {
   readonly column: Map<string, number>;
@@ -147,10 +159,10 @@ function components(berths: readonly string[], lines: readonly Line[]): string[]
   return [...groups.values()].toSorted((a, b) => b.length - a.length || byText(a[0]!, b[0]!));
 }
 
-/** Layers the berths left to right. A line that would close a circle is laid out as if reversed. */
-function columnsOf(berths: readonly string[], lines: readonly Line[]): Map<string, number> {
-  const ahead = groupBy(lines, (line) => line.from);
-  const entered = new Set(lines.map((line) => line.to));
+/** Layers the berths left to right along the ways given. One that would close a circle is laid out as if reversed. */
+function columnsOf(berths: readonly string[], ways: readonly Way[]): Map<string, number> {
+  const ahead = groupBy(ways, (way) => way.from);
+  const entered = new Set(ways.map((way) => way.to));
   const done: string[] = [];
   const state = new Map<string, "open" | "done">();
   const forward: (readonly [string, string])[] = [];
@@ -199,8 +211,9 @@ function columnsOf(berths: readonly string[], lines: readonly Line[]): Map<strin
  * nearest free one. A line spanning several columns reserves a lane in each, so it never runs
  * through a berth.
  */
-function place(berths: readonly string[], lines: readonly Line[]): Placed {
-  const column = columnsOf(berths, lines);
+function place(berths: readonly string[], lines: readonly Line[], outward: ReadonlyMap<string, number>): Placed {
+  const isInward = ({ from, to }: Line): boolean => (outward.get(from) ?? 0) > (outward.get(to) ?? 0);
+  const column = columnsOf(berths, lines.map((line) => (isInward(line) ? { from: line.to, to: line.from } : line)));
   const arrivals = new Map<string, { readonly from: string; readonly trains: number }[]>();
   const arrive = (to: string, from: string, trains: number): void => {
     const known = arrivals.get(to);
@@ -253,35 +266,87 @@ function heading(pairs: readonly (readonly [own: number, placed: number])[]): 1 
   return agreement < 0 ? -1 : 1;
 }
 
+type Link = Omit<Schematic["links"][number], "x" | "y"> & { readonly trains: number };
+
+/** The way out of a berth into another area, or the way in. It is placed as a berth is, so nothing else can be drawn there. */
+const exitOf = ({ berth, area }: Pick<Link, "berth" | "area">): string => `${berth}|${area}`;
+
+/** Which side of the drawing an exit is on: -1 towards London, 1 away from it, 0 when no main line says. */
+function sideOf(area: string, neighbour: string): number {
+  const [here, there] = [areasFromLondon(area), areasFromLondon(neighbour)];
+  return here === null || there === null ? 0 : Math.sign(there - here);
+}
+
+/** How many steps each stop is from the nearest of `starts`, going along the lines either way. */
+function stepsFrom(starts: readonly string[], lines: readonly Line[]): ReadonlyMap<string, number> {
+  const beside = groupBy(lines.flatMap(({ from, to }) => [[from, to], [to, from]] as const), ([stop]) => stop);
+  const steps = new Map(starts.map((stop) => [stop, 0]));
+  for (const stop of steps.keys()) {
+    for (const [, next] of beside.get(stop) ?? []) if (!steps.has(next)) steps.set(next, steps.get(stop)! + 1);
+  }
+  return steps;
+}
+
+/**
+ * How far out from London each stop is, for comparing one with the next. It goes by the way round the track and not by the
+ * way trains run, because the lines to and from London are often joined, and at a terminus they are one. Empty when the
+ * stops have no exit that a main line knows.
+ */
+function outwardOf(area: string, exits: readonly { readonly exit: string; readonly neighbour: string }[], lines: readonly Line[]): ReadonlyMap<string, number> {
+  const on = (side: number): string[] => exits.flatMap(({ exit, neighbour }) => (sideOf(area, neighbour) === side ? [exit] : []));
+  const [fromLondon, fromFar] = [stepsFrom(on(-1), lines), stepsFrom(on(1), lines)];
+  return new Map([...new Set([...fromLondon.keys(), ...fromFar.keys()])].map((stop) => [stop, (fromLondon.get(stop) ?? 0) - (fromFar.get(stop) ?? 0)]));
+}
+
 /**
  * Draws one area. The drawing depends only on the steps learned, never on their order. Separate
- * lines that call at the same stations are turned to run the same way and lined up on them.
+ * lines that call at the same stations are turned to run the same way and lined up on them. On a
+ * main line, London is on the left, and lines that mostly run away from it come first.
  */
 export function layoutArea(
   graph: BerthGraph,
   area: string,
-  tiplocOf: (berth: string) => string | null,
+  placeOf: (berth: string) => { readonly tiploc: string; readonly platform: string | null } | null,
 ): Schematic {
   const lines = linesWithin(graph, area);
-  const berths = [...new Set(lines.flatMap(({ from, to }) => [from, to]))].toSorted(byText);
+  const links = linksOf(graph, area);
+  const exits = [...groupBy(links, exitOf)].map(([exit, ways]) => {
+    const isWayOut = ways.some(({ direction }) => direction === "out");
+    const [from, to] = isWayOut ? [ways[0]!.berth, exit] : [exit, ways[0]!.berth];
+    return { exit, neighbour: ways[0]!.area, line: { from, to, trains: ways.reduce((sum, { trains }) => sum + trains, 0), bidirectional: false } };
+  });
+  const isExit = new Set(exits.map(({ exit }) => exit));
+  const drawn = [...lines, ...exits.map(({ line }) => line)];
+  const stops = [...new Set(drawn.flatMap(({ from, to }) => [from, to]))].toSorted(byText);
+  const tiplocOf = (stop: string): string | null => (isExit.has(stop) ? null : (placeOf(stop)?.tiploc ?? null));
+
   const position = new Map<string, readonly [x: number, y: number]>();
   const stationColumns = new Map<string, number>();
   const bendsOf = new Map<Line, readonly string[]>();
   let floor = 0;
 
-  for (const group of components(berths, lines)) {
+  const groups = components(stops, drawn).map((group) => {
     const members = new Set(group);
-    const own = lines.filter((line) => members.has(line.from));
-    const placed = place(group, own);
+    let away = 0;
+    for (const link of links) {
+      if (members.has(link.berth)) away += sideOf(area, link.area) * (link.direction === "out" ? link.trains : -link.trains);
+    }
+    return { group, members, away: Math.sign(away) };
+  });
+  for (const { group, members } of groups.toSorted((a, b) => b.away - a.away)) {
+    const own = drawn.filter((line) => members.has(line.from));
+    const outward = outwardOf(area, exits.filter(({ exit }) => members.has(exit)), own);
+    const placed = place(group, own, outward);
     for (const [line, via] of placed.bends) bendsOf.set(line, via.map((bend) => `${floor}/${bend}`));
 
-    const shared = group.flatMap((berth) => {
-      const known = stationColumns.get(tiplocOf(berth) ?? "");
-      return known === undefined ? [] : [[placed.column.get(berth)!, known] as const];
+    const shared = group.flatMap((stop) => {
+      const known = stationColumns.get(tiplocOf(stop) ?? "");
+      return known === undefined ? [] : [[placed.column.get(stop)!, known] as const];
     });
-    const turn = heading(shared);
+    const turn = outward.size > 0 ? 1 : heading(shared);
     const shifts = shared.map(([column, known]) => known - turn * column).toSorted((a, b) => a - b);
-    const shift = shifts[shifts.length >> 1] ?? 0;
+    // With no station to line up on, it starts at the left like the rest.
+    const shift = shifts[shifts.length >> 1] ?? -Math.min(...[...placed.column.values()].map((column) => turn * column));
     const top = Math.min(...placed.lane.values());
     const start = floor;
     for (const [stop, lane] of placed.lane) {
@@ -290,9 +355,9 @@ export function layoutArea(
       position.set(members.has(stop) ? stop : `${start}/${stop}`, [x, y]);
       floor = Math.max(floor, y + 1);
     }
-    for (const berth of group) {
-      const tiploc = tiplocOf(berth);
-      if (tiploc && !stationColumns.has(tiploc)) stationColumns.set(tiploc, position.get(berth)![0]);
+    for (const stop of group) {
+      const tiploc = tiplocOf(stop);
+      if (tiploc && !stationColumns.has(tiploc)) stationColumns.set(tiploc, position.get(stop)![0]);
     }
   }
 
@@ -309,31 +374,41 @@ export function layoutArea(
     version: graph.versions.get(area) ?? 0,
     width,
     height: floor,
-    nodes: berths.map((berth) => {
-      const [x, y] = point(berth);
-      return { berth, x, y, tiploc: tiplocOf(berth) };
-    }),
+    nodes: stops
+      .filter((stop) => !isExit.has(stop))
+      .map((berth) => {
+        const [x, y] = point(berth);
+        const at = placeOf(berth);
+        return { berth, x, y, tiploc: at?.tiploc ?? null, platform: at?.platform ?? null };
+      }),
     edges: lines.map((line) => ({
       from: line.from,
       to: line.to,
       bidirectional: line.bidirectional,
       points: [line.from, ...(bendsOf.get(line) ?? []), line.to].map(point),
     })),
-    links: linksOf(graph, area),
+    links: links.map((link) => {
+      const [x, y] = point(exitOf(link));
+      return { berth: link.berth, area: link.area, toBerth: link.toBerth, direction: link.direction, x, y };
+    }),
   };
 }
 
-function linksOf(graph: BerthGraph, area: string): Schematic["links"] {
-  const links: Schematic["links"][number][] = [];
+function linksOf(graph: BerthGraph, area: string): Link[] {
+  const links: Link[] = [];
   for (const berth of [...(graph.berths.get(area) ?? [])].toSorted(byText)) {
     const key = berthKey(area, berth);
     const neighbours = [
-      ...[...(graph.out.get(key)?.keys() ?? [])].map((other) => ({ other, direction: "out" as const })),
-      ...[...(graph.in.get(key) ?? [])].map((other) => ({ other, direction: "in" as const })),
+      ...[...(graph.out.get(key) ?? [])].map(([other, trains]) => ({ other, trains, direction: "out" as const })),
+      ...[...(graph.in.get(key) ?? [])].map((other) => ({
+        other,
+        trains: graph.out.get(other)?.get(key) ?? 0,
+        direction: "in" as const,
+      })),
     ];
-    for (const { other, direction } of neighbours.toSorted((a, b) => byText(a.other, b.other))) {
+    for (const { other, trains, direction } of neighbours.toSorted((a, b) => byText(a.other, b.other))) {
       const far = splitBerthKey(other);
-      if (far.area !== area) links.push({ berth, area: far.area, toBerth: far.berth, direction });
+      if (far.area !== area) links.push({ berth, area: far.area, toBerth: far.berth, direction, trains });
     }
   }
   return links;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyDelta, createLiveRail, createReplay, scopeDelta, type LiveScope, type LiveSnapshot } from "../src/index.ts";
+import { areasFromLondon, applyDelta, createLiveRail, createReplay, scopeDelta, type LiveScope, type LiveSnapshot } from "../src/index.ts";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -94,7 +94,7 @@ describe("GB corridor replay", () => {
   });
 
   // admits: integration: real corridors have loops, junctions and two directions, unlike the unit cases.
-  test("every learned area draws without two berths in one place", () => {
+  test("every learned area draws from London outwards, with nothing in the place of anything else", () => {
     const replay = createReplay({ startAt: WINTER });
     const rail = createLiveRail({ mode: "simulated", reference: replay.reference });
     for (const frame of replay.advanceTo(WINTER)) rail.ingest(frame);
@@ -102,10 +102,41 @@ describe("GB corridor replay", () => {
     expect(areas.length).toBeGreaterThan(25);
     for (const area of areas) {
       const { nodes, edges, links, width, height } = rail.schematic(area);
-      expect(new Set(nodes.map(({ x, y }) => `${x},${y}`)).size).toBe(nodes.length);
+      const exits = [...new Map(links.map((link) => [`${link.berth} ${link.area}`, link])).values()];
+      const placed = [...nodes, ...exits];
+      expect(new Set(placed.map(({ x, y }) => `${x},${y}`)).size).toBe(placed.length);
       expect(edges.length).toBeGreaterThan(0);
       expect(links.length).toBeGreaterThan(0);
-      expect(nodes.every(({ x, y }) => x >= 0 && x < width && y >= 0 && y < height)).toBe(true);
+      expect(placed.every(({ x, y }) => x >= 0 && x < width && y >= 0 && y < height)).toBe(true);
+
+      const here = areasFromLondon(area)!;
+      const [nearer, further] = [exits.filter((exit) => areasFromLondon(exit.area)! < here), exits.filter((exit) => areasFromLondon(exit.area)! > here)];
+      expect(nearer.length + further.length).toBe(exits.length);
+      for (const { berth, x } of nearer) expect(x).toBeLessThan(nodes.find((node) => node.berth === berth)!.x);
+      for (const { berth, x } of further) expect(x).toBeGreaterThan(nodes.find((node) => node.berth === berth)!.x);
     }
+  });
+
+  // admits: integration: a route bit shares its bitmap with the signals, so a slip in either shows up as a route set for nobody.
+  test("a route is only ever set for the train about to take it, past a signal that has cleared", () => {
+    const replay = createReplay({ startAt: WINTER });
+    const rail = createLiveRail({ mode: "simulated", reference: replay.reference });
+    const areas = ["D1", "D3", "R2"];
+    let set = 0;
+    for (let now = WINTER; now < WINTER + 20 * MIN; now += 1_000) {
+      for (const frame of replay.advanceTo(now)) rail.ingest(frame);
+      for (const area of areas) {
+        const { berths, routes, signals } = rail.snapshot(now, { kind: "area", area });
+        const since = new Map(berths.map((berth) => [berth.berth, berth.since]));
+        for (const { from, to } of routes.filter(({ isSet }) => isSet)) {
+          set++;
+          // Just after the train has gone through, the route is still on its way to being released.
+          if (since.has(to) && now - since.get(to)! <= 10_000) continue;
+          expect(since.has(from)).toBe(true);
+          expect(signals.find(({ berth }) => berth === from)?.state ?? "clear").toBe("clear");
+        }
+      }
+    }
+    expect(set).toBeGreaterThan(1_000);
   });
 });

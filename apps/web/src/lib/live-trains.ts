@@ -51,6 +51,9 @@ export function trainsNamed(trains: readonly LiveTrain[], ref: string): readonly
   return exact ? [exact] : trains.filter(({ headcode }) => headcode === ref.toUpperCase());
 }
 
+/** Whether a link gives only a headcode. The feed looks a train up by id alone. */
+export const isHeadcode = (ref: string): boolean => /^\d[A-Z]\d\d$/i.test(ref);
+
 export type LiveCall = LiveTrainDetail["calls"][number];
 
 /** Stops a passenger on board can still get off at. A report from a later place puts a stop behind the train, even if none came from the stop itself. */

@@ -5,6 +5,7 @@ export * from "./feeds/darwin.ts";
 export * from "./time.ts";
 export * from "./reference.ts";
 export * from "./feed-health.ts";
+export * from "./main-lines.ts";
 export * from "./berth-graph.ts";
 export * from "./state.ts";
 export * from "./reducer.ts";

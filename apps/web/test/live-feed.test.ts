@@ -112,7 +112,7 @@ describe("the live feed client", () => {
     const { feed, until } = follow(server.origin, (scope, onSnapshot) => {
       scopes.push(scope);
       queueMicrotask(() => onSnapshot(replayed));
-      return { setScope: (next) => void scopes.push(next), readTrain: async () => null, stop: () => void (isStopped = true) };
+      return { setScope: (next) => void scopes.push(next), readTrain: async () => null, readArea: async () => null, stop: () => void (isStopped = true) };
     });
     const { snapshot, link } = await until((picture) => picture.snapshot !== null);
     expect({ link, mode: snapshot!.feed.mode }).toEqual({ link: "replay", mode: "simulated" });
@@ -167,7 +167,7 @@ describe("the live feed client", () => {
     const server = serve(() => (isUp ? Response.json(service.snapshot()) : refusal()), "refuse");
     const { feed, until } = follow(server.origin, (_, onSnapshot) => {
       queueMicrotask(() => onSnapshot(ahead));
-      return { setScope() {}, readTrain: async () => null, stop() {} };
+      return { setScope() {}, readTrain: async () => null, readArea: async () => null, stop() {} };
     });
     await until(({ link }) => link === "replay");
     const age = () => feed.now() - service.now();

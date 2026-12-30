@@ -82,7 +82,7 @@ describe("headcode to train", () => {
     step("D6", "Q003", "0201", "1A23", T0 + 2 * MIN);
     expect(rail.train(RID)?.berths).toEqual([{ area: "D6", berth: "0201" }]);
     expect(rail.trainsByHeadcode("1A23")).toEqual([RID]);
-    expect(rail.schematic("D3").links).toEqual([{ berth: "0003", area: "D6", toBerth: "Q003", direction: "out" }]);
+    expect(rail.schematic("D3").links).toEqual([{ berth: "0003", area: "D6", toBerth: "Q003", direction: "out", x: 2, y: 0 }]);
   });
 
   // admits: integration: with no schedule yet, describers are the only evidence of the train.

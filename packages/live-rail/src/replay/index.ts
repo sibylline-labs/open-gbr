@@ -55,12 +55,13 @@ export function createReplay({ startAt }: ReplayOptions): Replay {
   const begin = Math.floor((startAt - WARM_UP_MS) / SECOND_MS) * SECOND_MS;
   const due = new Map<number, ReplayEvent[]>();
   const freeAt = new Map<string, number>();
-  /** Every signal starts clear. */
+  /** Every signal starts clear, and no route is set. */
   const bytes = new Map<string, Uint8Array>();
-  for (const [key, { address }] of network.signalBits) {
-    const area = key.slice(0, 2);
-    const size = Math.max(bytes.get(area)?.length ?? 0, ((address >> 2) + 1) * 4);
-    bytes.set(area, new Uint8Array(size).fill(0xff));
+  for (const area of network.areas) {
+    const used = network.reference.signalsIn(area);
+    const image = new Uint8Array((Math.max(...used.map(({ address }) => address >> 2)) + 1) * 4);
+    for (const { kind, address, bit } of used) if (kind === "aspect") image[address]! |= 1 << bit;
+    bytes.set(area, image);
   }
   const nextRun = new Map<Route, number>(
     network.routes.map((route) => {
@@ -120,10 +121,11 @@ export function createReplay({ startAt }: ReplayOptions): Replay {
       else if (event.kind === "trust") trust.push(event.message);
       else if (event.kind === "darwin") updates.push(event.update);
       else {
-        const area = event.berth.slice(0, 2);
-        const { address, bit } = network.signalBits.get(event.berth)!;
+        const [key, isOn] = event.kind === "signal" ? [event.berth, event.isClear] : [event.route, event.isSet];
+        const area = key.slice(0, 2);
+        const { address, bit } = (event.kind === "signal" ? network.signalBits : network.routeBits).get(key)!;
         const image = bytes.get(area)!;
-        image[address] = event.isClear ? image[address]! | (1 << bit) : image[address]! & ~(1 << bit);
+        image[address] = isOn ? image[address]! | (1 << bit) : image[address]! & ~(1 << bit);
         switched.set(`${area}:${address}`, { area, address });
       }
     }

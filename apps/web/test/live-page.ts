@@ -1,0 +1,77 @@
+/** Opens the live page on a live service whose clock and faults the test controls. */
+import { scopeDelta, type LiveScope } from "@open-gbr/live-rail";
+import type { Browser, BrowserContext, BrowserContextOptions, Page, WebSocketRoute } from "playwright-core";
+import { DICTIONARIES } from "../src/lib/i18n.ts";
+import { dismissBackfill, listen, watched } from "./browser.ts";
+import type { LiveService } from "./live-service.ts";
+
+export const EN = DICTIONARIES["en-GB"];
+export const T0 = Date.UTC(2026, 11, 30, 12);
+export const DESKTOP = { width: 1280, height: 840 } as const;
+export const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true } as const;
+
+function scopeOf(url: string): LiveScope {
+  const area = new URL(url).searchParams.get("area");
+  return area === null ? { kind: "gb" } : { kind: "area", area };
+}
+
+const lastOf = (url: string): string => decodeURIComponent(new URL(url).pathname.split("/").at(-1)!);
+
+/** Puts `service` behind the page's `/api/live/*`. The result moves its clock on and streams what changed. */
+export async function connect(page: Page, service: LiveService): Promise<(ms: number, isFrozen?: boolean) => void> {
+  const sockets = new Map<WebSocketRoute, LiveScope>();
+  await page.route("**/api/live/snapshot*", (route) => route.fulfill({ json: service.snapshot(scopeOf(route.request().url())) }));
+  await page.route("**/api/live/trains/*", (route) => {
+    const train = service.train(lastOf(route.request().url()));
+    return route.fulfill(train ? { json: train } : { status: 404, json: { code: "not_found", detail: "Not running" } });
+  });
+  await page.route("**/api/live/areas/*", (route) => {
+    const schematic = service.schematic(lastOf(route.request().url()));
+    const { at, feed } = service.snapshot();
+    return route.fulfill(
+      schematic.nodes.length > 0 ? { json: { at, feed, schematic } } : { status: 404, json: { code: "not_found", detail: "No train seen" } },
+    );
+  });
+  await page.routeWebSocket("**/api/live/stream*", (socket) => {
+    const scope = scopeOf(socket.url());
+    sockets.set(socket, scope);
+    socket.onClose(() => void sockets.delete(socket));
+    socket.send(JSON.stringify(service.snapshot(scope)));
+  });
+  return (ms, isFrozen) => {
+    const delta = service.advance(ms, isFrozen);
+    for (const [socket, scope] of sockets) socket.send(JSON.stringify(scopeDelta(delta, scope)));
+  };
+}
+
+export const main = (page: Page) => page.getByRole("main");
+export const badge = (page: Page) => page.getByRole("tabpanel").locator("[data-feed]");
+export const panel = (page: Page) => page.getByRole("dialog");
+export const map = (page: Page) => page.getByRole("region", { name: EN["map.label"] });
+export const mapReport = (page: Page) => page.locator("[data-map-report]");
+
+export interface OpenLive {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  /** What the browser has complained of. */
+  readonly noise: string[];
+  readonly step: (ms: number, isFrozen?: boolean) => void;
+}
+
+/** `at` is where the site runs, and `device` a desktop unless it says otherwise. */
+export async function openLivePage(
+  browser: Browser,
+  at: string,
+  path: string,
+  service: LiveService,
+  device: BrowserContextOptions = { viewport: DESKTOP },
+): Promise<OpenLive> {
+  const context = await browser.newContext({ reducedMotion: "reduce", ...device });
+  await dismissBackfill(context);
+  const page = await watched(context);
+  const noise = listen(page);
+  const step = await connect(page, service);
+  await page.goto(`${at}${path}`);
+  await page.evaluate(() => document.fonts.ready);
+  return { context, page, noise, step };
+}

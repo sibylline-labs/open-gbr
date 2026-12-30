@@ -207,20 +207,24 @@ export interface LiveTrainPanelProps {
   readonly live: UsedFeed;
   /** What the address calls the train, or `null` for none. */
   readonly name: string | null;
-  /** The trains it may mean. */
+  /** The trains in the picture that it may mean. */
   readonly named: readonly LiveTrain[];
+  /** What to ask the feed for, or `null` until that is known. */
+  readonly id: string | null;
   readonly isFollowed: boolean;
   readonly onFollow: (isFollowed: boolean) => void;
   readonly onChoose: (train: LiveTrain) => void;
+  readonly isOnMap: boolean;
+  readonly onMap: (train: LiveTrain) => void;
   readonly onSignals: (area: string, train: LiveTrain) => void;
   readonly onClose: () => void;
 }
 
-/** One train, in a panel beside the map. The map stays in use, so a passenger can watch the train they are reading about. */
-export function LiveTrainPanel({ locale, live, name, named, isFollowed, onFollow, onChoose, onSignals, onClose }: LiveTrainPanelProps) {
+/** One train, in a panel beside the map or the berth diagram. Either stays in use, so a passenger can watch the train they are reading about. */
+export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFollow, onChoose, isOnMap, onMap, onSignals, onClose }: LiveTrainPanelProps) {
   const isWide = useIsWide();
   const only = named.length === 1 ? named[0]! : null;
-  const { data, error, isPending } = useTrainDetail(live, named.length > 1 ? null : (only?.id ?? name));
+  const { data, error, isPending } = useTrainDetail(live, id);
   // The picture is newer than the detail, which is read less often.
   const train = data ? { ...data, ...only } : null;
   const summary = train ?? only;
@@ -289,7 +293,12 @@ export function LiveTrainPanel({ locale, live, name, named, isFollowed, onFollow
                 <Button size="sm" variant={isFollowed ? "primary" : "secondary"} aria-pressed={isFollowed} onClick={() => onFollow(!isFollowed)}>
                   {t(locale, "train.follow")}
                 </Button>
-                {area !== undefined && (
+                {!isOnMap && (
+                  <Button size="sm" onClick={() => onMap(summary)}>
+                    {t(locale, "train.onMap")}
+                  </Button>
+                )}
+                {isOnMap && area !== undefined && (
                   <Button size="sm" onClick={() => onSignals(area, summary)}>
                     {t(locale, "train.signals")}
                   </Button>

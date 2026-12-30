@@ -5,7 +5,7 @@
  */
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { applyDelta, LiveEnvelope, LiveSnapshot, LiveTrainDetail, type LiveScope } from "@open-gbr/live-rail";
+import { applyDelta, LiveEnvelope, LiveSnapshot, LiveTrainDetail, Schematic, type LiveScope } from "@open-gbr/live-rail";
 import { ApiError, callApi } from "./api.ts";
 
 const BASE = "/api/live";
@@ -34,6 +34,7 @@ export interface LivePicture {
 export interface LiveReplay {
   readonly setScope: (scope: LiveScope) => void;
   readonly readTrain: (id: string) => Promise<LiveTrainDetail | null>;
+  readonly readArea: (area: string) => Promise<Schematic | null>;
   readonly stop: () => void;
 }
 
@@ -53,11 +54,14 @@ export interface LiveFeed {
   /** The time by the feed's clock, which runs on between messages. A device's own clock may be wrong. */
   readonly now: () => number;
   readonly readTrain: (id: string) => Promise<LiveTrainDetail | null>;
+  /** The track in a signalling area, or `null` when no train has been seen there yet. */
+  readonly readArea: (area: string) => Promise<Schematic | null>;
 }
 
 const readSnapshot = Schema.decodeUnknownResult(LiveSnapshot);
 const readEnvelope = Schema.decodeUnknownResult(LiveEnvelope);
 const readDetail = Schema.decodeUnknownResult(LiveTrainDetail);
+const readAreaReply = Schema.decodeUnknownResult(Schema.Struct({ schematic: Schematic }));
 
 function decoded<A>(result: Result.Result<A, unknown>): A {
   if (Result.isFailure(result)) throw new TypeError("The live service sent something this page cannot read");
@@ -124,6 +128,16 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
   const ask = async (path: string, signal?: AbortSignal): Promise<unknown> => {
     const limit = AbortSignal.timeout(ANSWER_MS);
     return (await callApi<unknown>(`${origin}${BASE}/${path}`, { signal: signal ? AbortSignal.any([signal, limit]) : limit })).data;
+  };
+
+  /** `null` when the service has nothing by that name. */
+  const askFor = async <A>(path: string, read: (reply: unknown) => Result.Result<A, unknown>): Promise<A | null> => {
+    try {
+      return decoded(read(await ask(path)));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
   };
 
   /** Follows the stream until it ends. False if it never brought anything. */
@@ -233,14 +247,8 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
       return () => listeners.delete(listener);
     },
     now: () => (heard ? heard.at + Math.max(performance.now() - heard.steady, Date.now() - heard.device) : Date.now()),
-    readTrain: async (id) => {
-      if (replay) return replay.readTrain(id);
-      try {
-        return decoded(readDetail(await ask(`trains/${encodeURIComponent(id)}`)));
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return null;
-        throw error;
-      }
-    },
+    readTrain: async (id) => (replay ? replay.readTrain(id) : askFor(`trains/${encodeURIComponent(id)}`, readDetail)),
+    readArea: async (area) =>
+      replay ? replay.readArea(area) : ((await askFor(`areas/${encodeURIComponent(area)}`, readAreaReply))?.schematic ?? null),
   };
 }

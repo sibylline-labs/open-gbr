@@ -3,7 +3,7 @@
  * signal, or catch up with the train in front, and every feed reports the same movements.
  */
 import { ukClock, ukDate, ukOffsetMs } from "../time.ts";
-import type { ReplayNetwork, Route, Slot } from "./network.ts";
+import { berthsOf, type ReplayNetwork, type Route, type Slot } from "./network.ts";
 
 const SECOND_MS = 1_000;
 const MINUTE_MS = 60_000;
@@ -12,16 +12,23 @@ export const ACTIVATION_LEAD_MS = 60 * MINUTE_MS;
 const PLATFORM_LEAD_MS = 10 * MINUTE_MS;
 const DWELL_MS = MINUTE_MS;
 const HOLD_MS = 12 * MINUTE_MS;
+/** A held train moves off this long after its signal clears. */
+const HELD_CLEAR_MS = 5 * SECOND_MS;
 /** A berth is free this long after the train ahead has left it. */
 const CLEARANCE_MS = 30 * SECOND_MS;
+/** A signal clears this long after the train beyond it has moved on, and the route behind a train is released as fast. */
+const RELEASE_MS = 10 * SECOND_MS;
+/** A signaller sets the way ahead this long before a train is due to leave. */
+const ROUTE_LEAD_MS = 30 * SECOND_MS;
 const TURNROUND_MS = 6 * MINUTE_MS;
 const POSSESSION_CYCLE_MS = 180 * MINUTE_MS;
 const POSSESSION_MS = 60 * MINUTE_MS;
 
 export type ReplayEvent =
   | { readonly kind: "td"; readonly message: object }
-  /** A signal changes. The cursor turns it into the byte that holds its bit. */
+  /** A signal or a route changes. The cursor turns it into the byte that holds its bit. */
   | { readonly kind: "signal"; readonly berth: string; readonly isClear: boolean }
+  | { readonly kind: "route"; readonly route: string; readonly isSet: boolean }
   | { readonly kind: "trust"; readonly message: object }
   | { readonly kind: "darwin"; readonly update: object };
 
@@ -59,12 +66,14 @@ interface Movement {
   readonly berths: readonly string[];
   readonly enter: readonly number[];
   readonly leave: readonly number[];
+  /** When the way into each berth is set. */
+  readonly routed: readonly number[];
   readonly heldAt: number;
 }
 
 /** Which of the parallel berths a run uses. Loops are only used well clear of a possession. */
 function chooseBerth(slot: Slot, number: number, bookedAt: number): string {
-  const options = [slot.berth, ...slot.alternatives];
+  const options = berthsOf(slot);
   if (slot.stop === 0) return options[number % options.length]!;
   const minute = (bookedAt % POSSESSION_CYCLE_MS) / MINUTE_MS;
   return minute > 70 && minute < 130 ? options[number % options.length]! : slot.berth;
@@ -92,10 +101,17 @@ function moveTrain(route: Route, number: number, departs: number, freeAt: Map<st
   const key = (i: number): string => `${slots[i]!.area}:${berths[i]}`;
   const enter = [toSecond(Math.max(enterBooked[0]!, freeAt.get(key(0)) ?? 0))];
   const leave = [toSecond(Math.max(departs + lateStart, enter[0]! + DWELL_MS))];
+  const routed = [enter[0]!];
   for (let i = 1; i <= last; i++) {
     const held = i - 1 === heldAt ? HOLD_MS : 0;
     const ready = leave[i - 1]! + slots[i]!.minutes * MINUTE_MS + held;
-    enter[i] = toSecond(Math.max(ready, freeAt.get(key(i)) ?? 0));
+    const free = freeAt.get(key(i)) ?? 0;
+    enter[i] = toSecond(Math.max(ready, free));
+    // Never before the train in front has moved on and the signal has cleared behind it.
+    routed[i] =
+      held > 0
+        ? enter[i]! - HELD_CLEAR_MS
+        : Math.max(enter[i - 1]!, leave[i - 1]! - ROUTE_LEAD_MS, free - CLEARANCE_MS + RELEASE_MS);
     leave[i] = stands(slots[i]!, i) ? toSecond(Math.max(enter[i]! + DWELL_MS, leaveBooked[i]!)) : enter[i]!;
     freeAt.set(key(i - 1), enter[i]! + CLEARANCE_MS);
   }
@@ -103,12 +119,12 @@ function moveTrain(route: Route, number: number, departs: number, freeAt: Map<st
   freeAt.set(key(last), leave[last] + CLEARANCE_MS);
   return {
     booked: { enter: enterBooked, leave: leaveBooked },
-    actual: { slots, berths, enter, leave, heldAt },
+    actual: { slots, berths, enter, leave, routed, heldAt },
     startsLate: lateStart > 0,
   };
 }
 
-function emitBerths({ slots, berths, enter, leave, heldAt }: Movement, description: string, emit: Emit): void {
+function emitBerths({ slots, berths, enter, leave, routed, heldAt }: Movement, description: string, emit: Emit): void {
   const last = slots.length - 1;
   const td = (at: number, type: string, area: string, fields: object): void =>
     emit(at, {
@@ -128,13 +144,18 @@ function emitBerths({ slots, berths, enter, leave, heldAt }: Movement, descripti
       td(at, "CA", area, { from: before.fringe!.berth, to: berth });
     }
     if (fringe) td(at + 2 * SECOND_MS, "CC", fringe.area, { to: fringe.berth });
+    if (before?.area === area) {
+      const route = `${area}:${berths[i - 1]}>${berth}`;
+      emit(routed[i]!, { kind: "route", route, isSet: true });
+      emit(at + RELEASE_MS, { kind: "route", route, isSet: false });
+    }
     if (i > 0) {
       signal(at, i - 1, false);
-      signal((i < last ? enter[i + 1]! : leave[last]!) + 10 * SECOND_MS, i - 1, true);
+      signal((i < last ? enter[i + 1]! : leave[last]!) + RELEASE_MS, i - 1, true);
     }
     if (i === heldAt) {
       signal(at + CLEARANCE_MS, i, false);
-      signal(enter[i + 1]! - 5 * SECOND_MS, i, true);
+      signal(enter[i + 1]! - HELD_CLEAR_MS, i, true);
     }
   });
   td(leave[last]!, "CB", slots[last]!.area, { from: berths[last] });
@@ -186,7 +207,7 @@ export function emitRun(
       passes: isCall ? null : halfMinute(booked.enter[i]!),
       actualArrival: actual.enter[i]!,
       actualDeparture: actual.leave[i]!,
-      platform: String([slot.berth, ...slot.alternatives].indexOf(actual.berths[i]!) + 1),
+      platform: network.platformOf.get(`${slot.area}:${actual.berths[i]}`)!,
     });
   });
 

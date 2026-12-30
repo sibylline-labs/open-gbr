@@ -7,6 +7,7 @@ import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
 function cachedChromiumShell(): string | undefined {
@@ -73,6 +74,13 @@ export function listen(page: Page): string[] {
   return noise;
 }
 
+/** Opens the site as someone who has already read its notice about missing data. */
+export async function dismissBackfill(context: BrowserContext): Promise<void> {
+  await context.addInitScript((key) => {
+    localStorage.setItem(key, "1");
+  }, BACKFILL_DISMISSED_KEY);
+}
+
 /** The largest radius any skin gives. */
 const CORNERS = { maxRadius: 8 } as const;
 const journeys = new WeakMap<BrowserContext, Watched[]>();
@@ -93,13 +101,13 @@ export async function leave(context: BrowserContext): Promise<void> {
 /**
  * Waits for a skin change to finish painting. Reduced motion shortens transitions to 0.01ms but does not
  * remove them, and an inherited colour starts a new one at each level of nesting. Transitions inside a
- * closed disclosure finish but stay listed.
+ * closed disclosure finish but stay listed. An animation tied to a scroll position never finishes.
  */
 export async function settled(page: Page): Promise<void> {
   await page.evaluate(async () => {
     for (let quiet = 0; quiet < 3; ) {
       await new Promise((painted) => requestAnimationFrame(painted));
-      const moving = document.getAnimations().some((animation) => animation.playState !== "finished");
+      const moving = document.getAnimations().some(({ playState, timeline }) => playState !== "finished" && timeline === document.timeline);
       quiet = moving ? 0 : quiet + 1;
     }
   });
