@@ -8,4 +8,5 @@ minimumReleaseAgeExcludes = [
   "@sibylline-labs/pragma",
   "@sibylline-labs/mandate",
   "@sibylline-labs/mandate-payments",
+  "@sibylline-labs/ui",
 ]

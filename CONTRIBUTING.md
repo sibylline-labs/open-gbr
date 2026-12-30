@@ -101,6 +101,7 @@ bun run build:cf && bun test test/ui-layout.test.ts       # layout, keyboard & W
 * Controls are rectangles. The `no-pill-controls` ast-grep rule fails CI on `rounded-full` and similar.
 * Each page is a file in `src/routes/` over a component in `src/components/`. Link between them with TanStack Router's `<Link>`, so the wallet, language and skin survive the move. A search lives in the address (`src/lib/journey-search.ts`), and a price never does.
 * The browser suite runs all 8 pages in both languages, at three widths and in every skin, against all five built Workers. Run `bun run build:workers` first when you change another Worker.
+* Every journey in it opens its page with `watched(context)` and ends with `leave(context)`, so the page is checked after each tap and key press. A new journey does the same. See [the page checks](https://github.com/sibylline-labs/ui#page-checks).
 * The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
