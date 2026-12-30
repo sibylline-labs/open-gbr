@@ -59,7 +59,7 @@ export interface WebEnv {
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export interface RawGatewayProxyCall {
   readonly pathAndQuery: string;
-  readonly method: "GET" | "POST";
+  readonly method: "GET" | "POST" | "DELETE";
   readonly headers?: HeadersInit;
   readonly body?: ArrayBuffer | null;
 }
@@ -97,6 +97,12 @@ const FORWARDED_POST_HEADERS = [
   "signature-input",
   "content-digest",
   "x-mandate-proof",
+] as const;
+
+const FORWARDED_MCP_HEADERS = [
+  ...FORWARDED_POST_HEADERS,
+  "mcp-session-id",
+  "mcp-protocol-version",
 ] as const;
 
 function createBoundGatewayClient(gateway: Fetcher) {
@@ -168,7 +174,11 @@ export function withSecurityHeaders(response: Response): Response {
 function tagGatewayResponse(upstream: Response): Response {
   const headers = new Headers(upstream.headers);
   headers.set("x-open-gbr-source", "gateway-live");
-  return new Response(upstream.body, {
+  const body =
+    upstream.status === 204 || upstream.status === 205 || upstream.status === 304
+      ? null
+      : upstream.body;
+  return new Response(body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers,
@@ -722,6 +732,70 @@ async function handleTicketIssue(request: Request, env: WebEnv): Promise<Respons
   });
 }
 
+async function handleMcpProxy(request: Request, env: WebEnv): Promise<Response> {
+  if (request.method !== "POST" && request.method !== "DELETE") {
+    return problemJson(
+      405,
+      "method_not_allowed",
+      "Method not allowed",
+      "POST or DELETE is required for /mcp",
+      { allow: "POST, DELETE" },
+    );
+  }
+
+  if (!env.GATEWAY) {
+    return problemJson(
+      503,
+      "gateway_unbound",
+      "Gateway binding required for MCP",
+      "/mcp requires the open-gbr-gateway service binding",
+    );
+  }
+
+  let rawBody: ArrayBuffer | null = null;
+  if (request.method === "POST") {
+    const contentLength = request.headers.get("content-length");
+    if (contentLength !== null) {
+      const declared = Number(contentLength);
+      if (Number.isFinite(declared) && declared > MAX_ISSUE_BODY_BYTES) {
+        return problemJson(
+          413,
+          "payload_too_large",
+          "Request body too large",
+          `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
+        );
+      }
+    }
+    rawBody = await request.arrayBuffer();
+    if (rawBody.byteLength > MAX_ISSUE_BODY_BYTES) {
+      return problemJson(
+        413,
+        "payload_too_large",
+        "Request body too large",
+        `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
+      );
+    }
+  }
+
+  const forwardHeaders = new Headers();
+  for (const name of FORWARDED_MCP_HEADERS) {
+    const value = request.headers.get(name);
+    if (value !== null) {
+      forwardHeaders.set(name, value);
+    }
+  }
+  if (request.method === "POST" && !forwardHeaders.has("content-type")) {
+    forwardHeaders.set("content-type", "application/json");
+  }
+
+  return proxyToGateway(env.GATEWAY, {
+    method: request.method,
+    pathAndQuery: "/mcp",
+    headers: forwardHeaders,
+    body: rawBody,
+  });
+}
+
 const STATION_SUBROUTE_RE = /^\/api\/stations\/([^/]+)\/(departures|delay-repay)$/;
 
 async function handleApiRequest(request: Request, env: WebEnv): Promise<Response> {
@@ -734,6 +808,10 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
       archetype: "Bff",
       gatewayBound: Boolean(env.GATEWAY),
     });
+  }
+
+  if (url.pathname === "/mcp") {
+    return handleMcpProxy(request, env);
   }
 
   if (url.pathname === "/api/tickets/issue") {
@@ -820,7 +898,7 @@ export function createWebFetchHandler(
     async fetch(request, env) {
       const url = new URL(request.url);
       const response =
-        url.pathname === "/healthz" || url.pathname.startsWith("/api/")
+        url.pathname === "/healthz" || url.pathname === "/mcp" || url.pathname.startsWith("/api/")
           ? await handleApiRequest(request, env)
           : await ssrFetch(request);
       return withSecurityHeaders(response);

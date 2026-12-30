@@ -53,7 +53,7 @@ curl "http://localhost:8788/v1/journeys/search?from=KGX&to=DHM&date=2027-01-12&l
 
 ## Streamable HTTP MCP Server (`/mcp` — 5 Tools + Mandate)
 
-Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`). All five tools enforce Effect `Schema` validation and exact integer pence:
+Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. All five tools enforce Effect `Schema` validation and exact integer pence:
 
 | MCP Tool | Inputs | Behaviour |
 |---|---|---|
