@@ -86,6 +86,13 @@
         "vite": "8.3.5",
       },
     },
+    "packages/live-rail": {
+      "name": "@open-gbr/live-rail",
+      "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/rail-core": "workspace:*",
+      },
+    },
     "packages/rail-core": {
       "name": "@open-gbr/rail-core",
       "version": "0.1.0",
@@ -251,6 +258,8 @@
     "@open-gbr/gateway": ["@open-gbr/gateway@workspace:apps/gateway"],
 
     "@open-gbr/journey": ["@open-gbr/journey@workspace:apps/journey"],
+
+    "@open-gbr/live-rail": ["@open-gbr/live-rail@workspace:packages/live-rail"],
 
     "@open-gbr/rail-core": ["@open-gbr/rail-core@workspace:packages/rail-core"],
 

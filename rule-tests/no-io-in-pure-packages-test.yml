@@ -1,0 +1,24 @@
+id: no-io-in-pure-packages
+valid:
+  - "const at = new Date(epochMs);"
+  - "const day = Date.UTC(2027, 0, 1);"
+  - "const worker = { fetch() { return 1; } };"
+  - "const startedAt = performance.now();"
+  - 'const label = "node:fs";'
+  - 'console.log("node:fs");'
+  - 'import * as Schema from "effect/Schema";'
+  - 'import { toIsoDate } from "@open-gbr/rail-core";'
+invalid:
+  - 'import { readFileSync } from "node:fs";'
+  - 'import * as fs from "node:fs";'
+  - 'import "node:process";'
+  - 'import type { Buffer } from "node:buffer";'
+  - 'export { join } from "node:path";'
+  - 'export * from "node:path";'
+  - 'const fs = await import("node:fs");'
+  - 'import { env } from "cloudflare:workers";'
+  - 'import { test } from "bun:test";'
+  - "const now = Date.now();"
+  - "const now = new Date();"
+  - "const roll = Math.random();"
+  - 'const reply = await fetch("https://example.org");'

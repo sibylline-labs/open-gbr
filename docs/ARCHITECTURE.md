@@ -19,6 +19,7 @@ open-gbr/
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
 └── packages/
     ├── rail-core/              # Pure zero-I/O UK rail domain, split-ticket solver, RSPS3001/RSPS3030 codecs
+    ├── live-rail/              # Pure zero-I/O TD/TRUST/Darwin Push Port codecs, live GB rail state & berth diagrams
     ├── rail-twins/             # Browser-safe fault-injected RARS2, RCS, ToD, RSP signer & LENNON twins + DST
     └── threat-sim/             # Zero-Node 7-vector adversarial threat simulator (runs in Bun CI & apps/web)
 ```
@@ -85,6 +86,7 @@ flowchart LR
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
   end
   subgraph svcs["svc"]
+    srn_svc_live_rail["live-rail"]:::svc
     srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
     srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
     srn_svc_open_gbr_journey["open-gbr-journey"]:::svc

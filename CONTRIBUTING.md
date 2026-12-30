@@ -127,7 +127,7 @@ Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packa
 ## 3. Non-Negotiable Engineering Invariants
 
 1. **Integer pence only (`Minted<Pence>`):** Never represent money, fares, Railcard discounts, split-ticket savings, or Delay Repay payouts as floating-point GBP. Enforced by `rules/no-float-currency-literal.yml` (`ast-grep`) and `@sibylline-labs/pragma/finance`.
-2. **Pure zero-I/O rail core & browser-safe proof packages:** `packages/rail-core/`, `packages/rail-twins/src/`, and `packages/threat-sim/src/` must never import `node:*`, `fetch`, `Date.now`, or `Math.random` directly — keep fare, routeing, split-ticket, barcode, and DST logic deterministic across Cloudflare Workers, Bun CI, and the browser DST Seed Lab.
+2. **Pure zero-I/O rail core & browser-safe proof packages:** `packages/rail-core/`, `packages/live-rail/`, `packages/rail-twins/src/`, and `packages/threat-sim/src/` must never import `node:*`, `cloudflare:*` or `bun:*`, or call `fetch`, `Date.now`, `new Date()`, or `Math.random` — keep fare, routeing, split-ticket, barcode, live-train, and DST logic deterministic across Cloudflare Workers, Bun CI, and the browser DST Seed Lab. Enforced by `rules/no-io-in-pure-packages.yml` (`ast-grep`).
 3. **Strict Pragma 2.0 boundary separation:** Public search (`apps/gateway`, `apps/web`) never holds vendor settlement keys or owned ledger state; TIS money doors (`apps/tis`) require explicit Mandate verification and reconcile keys before calling external rails.
 4. **Watermarked test eTickets only:** Any `RSPS3001` Type 06 Aztec output produced without an accredited RDG key must carry `IssuingSystemID = "ZZ"` and the `TEST / UNACCREDITED ISSUER` watermark, and must reject live TOC issuer IDs fail-closed.
 5. **Supply-chain hardening:** Never weaken `.npmrc` or `bunfig.toml` (`minimumReleaseAge`, `ignore-scripts=true`).
@@ -152,7 +152,7 @@ Looking for a focused, self-contained first PR? Pick one of these starter tasks 
 ### Broader Domain Lanes
 
 * **Fares & Routeing (`packages/rail-core`, `apps/journey`):** `RSPS5045` flat-file parsers, 2-char restriction codes, Railcard minimum fares, Routeing Guide map-chain evaluator, NRCoT Condition 19 split-ticketing edge cases.
-* **Live Trains & Delay Repay (`apps/darwin-ingest`):** Rail Data Marketplace Darwin `LDBWS` / `RSPS5053` PubSub ingestion, TOC-specific Delay Repay thresholds (15/30/60/120 min), cancellation & missed-connection attribution.
+* **Live Trains & Delay Repay (`apps/darwin-ingest`, `packages/live-rail`):** Network Rail train describer and TRUST feeds, signalling bit tables for more areas, learned berth diagrams, Rail Data Marketplace Darwin `LDBWS` / `RSPS5053` PubSub ingestion, TOC-specific Delay Repay thresholds (15/30/60/120 min), cancellation & missed-connection attribution.
 * **Barcode & Wallet Fulfilment (`packages/rail-core`, `apps/tis`):** FOIA `RSPS3001` v03-00 Type 06 bitfield golden vectors, ISO/IEC 24778 Aztec SVG/PNG renderer, `RSPS3030` PDF 1.4 & Apple Wallet `.pkpass` generator.
 * **Rail Twins, DST & Threat Sim (`packages/rail-twins`, `packages/threat-sim`):** Fault-injected `Rars2Twin`, `RcsTwin`, `TodTwin`, and `LennonTwin` schedules with 1,000-seed `@sibylline-labs/hera/testing/dst` invariants and negative-mutant kill proofs.
 * **Passenger UX, Accessibility & Welsh (`apps/web`):** WCAG 2.2 AA compliance, `cy-GB` Welsh translations, offline PWA ticket wallet, interactive Aztec inspector, and browser DST Seed Lab.
