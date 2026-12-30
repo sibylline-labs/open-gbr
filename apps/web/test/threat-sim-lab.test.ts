@@ -52,13 +52,14 @@ describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced 
     }
   });
 
-  // admits: integration: verifies auto-synced Pragma 2.0 snapshot matches live 5-service repo topology including gateway->darwin-ingest and flags every boundary mutation.
-  test("verifies synced OPEN_GBR_VIRTUAL_REPO parses all 5 services with real edges and flags all 4 boundary mutations", () => {
+  // admits: integration: verifies auto-synced Pragma 2.0 snapshot matches the repo's own service topology and flags every boundary mutation.
+  test("verifies synced OPEN_GBR_VIRTUAL_REPO parses every service with real edges and flags all 4 boundary mutations", () => {
     const clean = evaluatePragmaEstate("clean");
     expect(clean.nodes.map((n) => n.id).toSorted()).toEqual([
       "open-gbr-darwin-ingest",
       "open-gbr-gateway",
       "open-gbr-journey",
+      "open-gbr-live-ingest",
       "open-gbr-tis",
       "open-gbr-web",
     ]);
@@ -67,6 +68,7 @@ describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced 
     expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-darwin-ingest")).toBe(true);
     expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-journey")).toBe(true);
     expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-tis")).toBe(true);
+    expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-live-ingest")).toBe(true);
 
     const bffBypass = evaluatePragmaEstate("bff-to-tis");
     expect(bffBypass.verification.errors.some((e) => e.slug === "arch-call-denied")).toBe(true);

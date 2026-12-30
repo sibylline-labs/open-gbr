@@ -108,11 +108,12 @@ export interface LivePragmaEvaluation {
 }
 
 const NODE_POSITIONS: Readonly<Record<string, { readonly x: number; readonly y: number }>> = {
-  "open-gbr-web": { x: 24, y: 148 },
-  "open-gbr-gateway": { x: 280, y: 148 },
+  "open-gbr-web": { x: 24, y: 120 },
+  "open-gbr-gateway": { x: 280, y: 120 },
   "open-gbr-journey": { x: 546, y: 24 },
-  "open-gbr-tis": { x: 546, y: 148 },
-  "open-gbr-darwin-ingest": { x: 546, y: 272 },
+  "open-gbr-tis": { x: 546, y: 120 },
+  "open-gbr-darwin-ingest": { x: 546, y: 216 },
+  "open-gbr-live-ingest": { x: 546, y: 312 },
 };
 
 function targetServiceFromSrn(srn: string): string | null {

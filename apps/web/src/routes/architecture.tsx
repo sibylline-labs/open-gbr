@@ -8,7 +8,7 @@ export const Route = createFileRoute("/architecture")({
       path: "/architecture",
       title: "Architecture | Open GBR",
       description:
-        "How Open GBR fits together: five Cloudflare Workers, the checks on every boundary and the real-world walls it does not cross.",
+        "How Open GBR fits together: six Cloudflare Workers, the checks on every boundary and the real-world walls it does not cross.",
     }),
   component: Architecture,
 });

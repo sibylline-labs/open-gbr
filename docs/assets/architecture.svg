@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 670" width="1220" height="670" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">Open GBR Architecture Diagram</title>
-  <desc id="arch-desc">Five Cloudflare Workers under the MIT license separated by a dashed RDG Accreditation Boundary from three external UK rail ports: RARS2 seat quotas, RSP barrier signing keys, and LENNON clearing, backed locally by deterministic Rail Twins.</desc>
+  <desc id="arch-desc">Six Cloudflare Workers under the MIT license separated by a dashed RDG Accreditation Boundary from three external UK rail ports: RARS2 seat quotas, RSP barrier signing keys, and LENNON clearing, backed locally by deterministic Rail Twins.</desc>
 
   <defs>
     <style>
@@ -50,6 +50,9 @@
     <clipPath id="clip-tis">
       <rect x="628" y="346" width="232" height="220" rx="12" />
     </clipPath>
+    <clipPath id="clip-live">
+      <rect x="56" y="424" width="174" height="142" rx="12" />
+    </clipPath>
   </defs>
 
   <!-- Outer warm paper rounded card (renders crisply on both GitHub Light & Dark Mode) -->
@@ -63,7 +66,7 @@
   <rect x="38" y="34" width="1144" height="78" rx="12" fill="#0d2e2b" />
   <circle cx="66" cy="57" r="4" fill="#8bc540" />
   <text x="78" y="61" class="mono" font-size="11" font-weight="600" letter-spacing="1.4" fill="#a6da6e">OPEN GBR · REFERENCE ARCHITECTURE</text>
-  <text x="62" y="92" class="serif" font-size="27" font-weight="500" fill="#f5f2ee">Five Edge Workers, One Accreditation Boundary</text>
+  <text x="62" y="92" class="serif" font-size="27" font-weight="500" fill="#f5f2ee">Six Edge Workers, One Accreditation Boundary</text>
 
   <!-- Header Right Pill (generous padding so monospace text never touches edge) -->
   <rect x="896" y="55" width="262" height="36" rx="18" fill="#17453f" stroke="#8bc540" stroke-opacity="0.55" stroke-width="1" />
@@ -114,7 +117,12 @@
   <text x="572" y="489" text-anchor="middle" class="sans" font-size="10" font-weight="700" fill="#1a6b3c">Delay Repay</text>
   <text x="572" y="502" text-anchor="middle" class="sans" font-size="10" font-weight="500" fill="#4a4a4a">queue</text>
 
-  <!-- 6. Ticketing & Settlement Core -> 3 External Ports (across Accreditation Gate) -->
+  <!-- 6. Live Train Engine <-> Gateway (live map stream) -->
+  <path d="M 234 495 L 258 495 L 258 336 L 282 336" fill="none" stroke="#2c2c2c" stroke-width="2" marker-start="url(#arrow-ink)" marker-end="url(#arrow-ink)" />
+  <rect x="237" y="383" width="42" height="22" rx="11" fill="#fdfcfb" stroke="#c9c1b5" stroke-width="1" />
+  <text x="258" y="398" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2c2c2c">live</text>
+
+  <!-- 7. Ticketing & Settlement Core -> 3 External Ports (across Accreditation Gate) -->
   <line x1="860" y1="382" x2="932" y2="382" stroke="#b92d1b" stroke-width="2" marker-end="url(#arrow-gate)" />
   <line x1="860" y1="458" x2="932" y2="458" stroke="#b92d1b" stroke-width="2" marker-end="url(#arrow-gate)" />
   <line x1="860" y1="534" x2="932" y2="534" stroke="#b92d1b" stroke-width="2" marker-end="url(#arrow-gate)" />
@@ -190,6 +198,19 @@
   <rect x="646" y="513" width="196" height="22" rx="11" fill="#17453f" stroke="#8bc540" stroke-opacity="0.45" stroke-width="1" />
   <text x="744" y="528" text-anchor="middle" class="mono" font-size="9.8" font-weight="600" fill="#a6da6e">ZZ watermark · zero float</text>
   <text x="744" y="552" text-anchor="middle" class="sans" font-size="10.5" fill="#f5f2ee" fill-opacity="0.68">Rejects live TOC IDs locally</text>
+
+  <!-- SERVICE 6: Live Train Engine -->
+  <g filter="url(#card-shadow)">
+    <rect x="56" y="424" width="174" height="142" rx="12" fill="#fdfcfb" />
+    <rect x="56" y="424" width="174" height="6" fill="#4a4a4a" clip-path="url(#clip-live)" />
+    <rect x="56" y="424" width="174" height="142" rx="12" fill="none" stroke="#c9c1b5" stroke-width="1.5" />
+  </g>
+  <text x="74" y="451" class="mono" font-size="11" font-weight="600" fill="#4a4a4a">apps/live-ingest</text>
+  <text x="74" y="476" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Live Train</text>
+  <text x="74" y="497" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Engine</text>
+  <text x="74" y="519" class="sans" font-size="12" fill="#4a4a4a">Train positions, sent</text>
+  <text x="74" y="535" class="sans" font-size="12" fill="#4a4a4a">once a second.</text>
+  <text x="74" y="555" class="mono" font-size="9.8" font-weight="600" fill="#1a6b3c">Nothing stored</text>
 
   <!-- Right Zone Info Card: Deterministic Rail Twins -->
   <rect x="936" y="176" width="234" height="128" rx="12" fill="#fdfcfb" stroke="#b92d1b" stroke-opacity="0.42" stroke-width="1.2" stroke-dasharray="4 3" />
