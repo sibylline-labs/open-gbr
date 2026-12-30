@@ -1,0 +1,17 @@
+id: no-persistence-in-live-ingest
+valid:
+  - "exports.durableObject({ storage: \"sqlite\", container: engine });"
+  - "container.start({ image, instance: \"basic\" });"
+  - "rail.ingest(frame);"
+  - "socket.send(body);"
+  - "env: { LIVE_INGEST_ENABLED: bindings.text(\"true\") }"
+invalid:
+  - "this.ctx.storage.sql.exec(\"insert into frames values (?)\", frame);"
+  - "await state.storage.put(key, frame);"
+  - "const { storage } = this.ctx;"
+  - "const { storage: held } = this.ctx;"
+  - "this.ctx?.storage.setAlarm(at);"
+  - "const env = { FRAMES: bindings.queue({ name: \"rail-frames\" }) };"
+  - "const env = { FRAMES: bindings.kv({ name: \"frames\" }) };"
+  - "export const frames = queueClient({ to: \"srn:res:cloudflare/queue/frames\" });"
+  - "await env.FRAMES.sendBatch(frames);"

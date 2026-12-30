@@ -234,13 +234,3 @@ export default defineService("open-gbr-web", {
 });
 `,
 };
-
-const RETIRED_CONFIG_RE =
-  /(?:^|\/)(?:wrangler\.(?:toml|json|jsonc)|eris\.ya?ml|pragma(?:\.boundaries)?\.ya?ml)$/i;
-
-/** Detects retired YAML/Wrangler manifests in a virtual workspace. */
-export function detectRetiredConfigPaths(workspace: VirtualRepo): readonly string[] {
-  return Object.keys(workspace)
-    .filter((path) => RETIRED_CONFIG_RE.test(path))
-    .toSorted();
-}

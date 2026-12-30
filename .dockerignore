@@ -1,0 +1,12 @@
+# The live engine image is the only one built from this directory. It needs the lockfile and three workspaces.
+**
+!package.json
+!bun.lock
+!bunfig.toml
+!.npmrc
+!apps/*/package.json
+!packages/*/package.json
+!apps/live-ingest/engine/**
+!apps/live-ingest/src/contract.ts
+!packages/live-rail/src/**
+!packages/rail-core/src/**

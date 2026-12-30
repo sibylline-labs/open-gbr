@@ -1,0 +1,14 @@
+{
+  "name": "@open-gbr/live-ingest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contract": "./src/contract.ts"
+  },
+  "dependencies": {
+    "@open-gbr/live-rail": "workspace:*",
+    "@platformatic/kafka": "2.24.0",
+    "@stomp/stompjs": "7.5.0"
+  }
+}

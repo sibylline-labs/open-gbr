@@ -266,7 +266,7 @@ const EN_GB = {
   "pragma.mutBffTis": "Bff -> FinancialWorker Bypass",
   "pragma.mutOpenMoney": "Mark TIS Money Door Open",
   "pragma.mutCustody": "Leak Card PAN to Telemetry",
-  "pragma.mutRetired": "Drop Retired wrangler.toml",
+  "pragma.mutGatewayVendor": "Call External Vendor from Gateway",
   "pragma.inspectTitle": "Live inspectV2() Slice",
   "pragma.findingsTitle": "Live verifyVirtualRepo() Findings",
   "pragma.noFindings":
@@ -674,7 +674,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "pragma.mutBffTis": "Osgoi Bff -> FinancialWorker",
   "pragma.mutOpenMoney": "Marcio Drws Arian TIS yn Agored",
   "pragma.mutCustody": "Gollwng PAN Cerdyn i Delefetreg",
-  "pragma.mutRetired": "Gollwng wrangler.toml wedi\u2019i Ymddeol",
+  "pragma.mutGatewayVendor": "Galw Gwerthwr Allanol o\u2019r Porth",
   "pragma.inspectTitle": "Sleisen inspectV2() Fyw",
   "pragma.findingsTitle": "Canfyddiadau verifyVirtualRepo() Byw",
   "pragma.noFindings":

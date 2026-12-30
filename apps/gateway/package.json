@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@open-gbr/darwin-ingest": "workspace:*",
+    "@open-gbr/live-ingest": "workspace:*",
     "@open-gbr/rail-core": "workspace:*"
   }
 }

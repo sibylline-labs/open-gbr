@@ -78,7 +78,7 @@ export type BoundaryMutationId =
   | "bff-to-tis"
   | "open-money-door"
   | "custody-leak"
-  | "retired-config";
+  | "gateway-vendor";
 
 export const OPEN_GBR_VIRTUAL_REPO: VirtualRepo = {
 ${repoLines}
@@ -110,10 +110,13 @@ export function mutateVirtualRepo(mutation: BoundaryMutationId): VirtualRepo {
         "apps/tis/src/custody-leak.ts":
           "export function logPayment(pan: string, cvv: string) { LogfireSpan.record({ pan, cvv }); }\\n",
       };
-    case "retired-config":
+    case "gateway-vendor":
       return {
         ...OPEN_GBR_VIRTUAL_REPO,
-        "apps/web/eris.yaml": "service: open-gbr-web\\n",
+        "apps/gateway/pragma.ts": OPEN_GBR_VIRTUAL_REPO["apps/gateway/pragma.ts"]!.replace(
+          "archetype: EdgeGateway,",
+          'archetype: EdgeGateway,\\n  vendors: ["national-rail/service/darwin"],',
+        ),
       };
   }
 }
@@ -147,11 +150,12 @@ export interface LivePragmaEvaluation {
 }
 
 const NODE_POSITIONS: Readonly<Record<string, { readonly x: number; readonly y: number }>> = {
-  "open-gbr-web": { x: 24, y: 148 },
-  "open-gbr-gateway": { x: 280, y: 148 },
+  "open-gbr-web": { x: 24, y: 120 },
+  "open-gbr-gateway": { x: 280, y: 120 },
   "open-gbr-journey": { x: 546, y: 24 },
-  "open-gbr-tis": { x: 546, y: 148 },
-  "open-gbr-darwin-ingest": { x: 546, y: 272 },
+  "open-gbr-tis": { x: 546, y: 120 },
+  "open-gbr-darwin-ingest": { x: 546, y: 216 },
+  "open-gbr-live-ingest": { x: 546, y: 312 },
 };
 
 function targetServiceFromSrn(srn: string): string | null {
