@@ -111,8 +111,7 @@ export function createLiveRail(options: LiveRailOptions): LiveRail {
       return train ? viewTrainDetail(state, train) : null;
     },
     trainsByHeadcode: (headcode) => [...(state.byHeadcode.get(headcode) ?? [])].toSorted(),
-    schematic: (area) =>
-      layoutArea(state.graph, area, (berth) => state.reference.anchorOf(area, berth)?.tiploc ?? null),
+    schematic: (area) => layoutArea(state.graph, area, (berth) => state.reference.anchorOf(area, berth)),
     stationMessages: (crs) => [...state.stationMessages.values()].filter(({ stations }) => stations.includes(crs)),
   };
 }

@@ -1,68 +1,13 @@
 /**
- * The three main lines the replay runs on. Stations, describer area codes and running times follow
- * the real railway. Berth numbers, signal numbers, bit positions and STANOX codes are made up here.
+ * The berths and signals the replay lays along the three main lines. Stations, describer area codes and
+ * running times follow the real railway. Berth, signal and platform numbers, bit positions and STANOX
+ * codes are made up here.
  */
+import { MAIN_LINES, type MainLineStop } from "../main-lines.ts";
 import { buildReference, type RailReference, type SignalBit } from "../reference.ts";
 
 const BERTH_MINUTES = 1.5;
 const ORIGIN_PLATFORMS = 3;
-
-interface Stop {
-  readonly tiploc: string;
-  readonly crs: string;
-  readonly name: string;
-  readonly area: string;
-  /** Booked minutes from the stop before. */
-  readonly minutes: number;
-  readonly isCall: boolean;
-}
-
-type StopRow = readonly [tiploc: string, crs: string, name: string, area: string, minutes: number, isCall: boolean];
-
-const GWML: readonly StopRow[] = [
-  ["PADTON", "PAD", "PADDINGTON", "D3", 0, true],
-  ["SLOUGH", "SLO", "SLOUGH", "D6", 14, false],
-  ["RDNGSTN", "RDG", "READING", "D1", 11, true],
-  ["DIDCOTP", "DID", "DIDCOT PARKWAY", "D5", 13, false],
-  ["SDON", "SWI", "SWINDON", "D7", 17, true],
-  ["BRSTPWY", "BPW", "BRISTOL PARKWAY", "D9", 25, true],
-  ["NWPTRTG", "NWP", "NEWPORT", "C1", 21, true],
-  ["CRDFCEN", "CDF", "CARDIFF CENTRAL", "C2", 13, true],
-];
-const ECML: readonly StopRow[] = [
-  ["KNGX", "KGX", "KINGS CROSS", "Y9", 0, true],
-  ["STEVNGE", "SVG", "STEVENAGE", "Y8", 20, false],
-  ["PBRO", "PBO", "PETERBOROUGH", "Y8", 26, true],
-  ["GTHM", "GRA", "GRANTHAM", "DR", 19, false],
-  ["NEWANG", "NNG", "NEWARK NORTH GATE", "DR", 9, true],
-  ["DONC", "DON", "DONCASTER", "DR", 23, true],
-  ["YORK", "YRK", "YORK", "Y1", 22, true],
-  ["DLTN", "DAR", "DARLINGTON", "T2", 27, true],
-  ["DRHM", "DHM", "DURHAM", "T2", 16, false],
-  ["NWCSTLE", "NCL", "NEWCASTLE", "T1", 13, true],
-  ["MRPTHRP", "MPT", "MORPETH", "MO", 14, false],
-  ["ALNMOTH", "ALM", "ALNMOUTH", "AL", 13, false],
-  ["BRWCKUT", "BWK", "BERWICK-UPON-TWEED", "TW", 20, true],
-  ["EDINBUR", "EDB", "EDINBURGH", "EA", 42, true],
-];
-const EUSTON_TO_RUGBY: readonly StopRow[] = [
-  ["EUSTON", "EUS", "EUSTON", "WY", 0, true],
-  ["WATFDJ", "WFJ", "WATFORD JUNCTION", "WJ", 14, false],
-  ["MKNSCEN", "MKC", "MILTON KEYNES CENTRAL", "R1", 17, true],
-  ["RUGBY", "RUG", "RUGBY", "R2", 19, true],
-];
-const RUGBY_TO_MANCHESTER: readonly StopRow[] = [
-  ["STAFFRD", "STA", "STAFFORD", "R3", 27, false],
-  ["STOKEOT", "SOT", "STOKE-ON-TRENT", "SK", 16, true],
-  ["MACLSFD", "MAC", "MACCLESFIELD", "M6", 16, true],
-  ["STKP", "SPT", "STOCKPORT", "MS", 12, true],
-  ["MNCRPIC", "MAN", "MANCHESTER PICCADILLY", "MP", 10, true],
-];
-const RUGBY_TO_BIRMINGHAM: readonly StopRow[] = [
-  ["COVNTRY", "COV", "COVENTRY", "CY", 11, true],
-  ["BHAMINT", "BHI", "BIRMINGHAM INTERNATIONAL", "CY", 10, true],
-  ["BHAMNWS", "BHM", "BIRMINGHAM NEW STREET", "NS", 12, true],
-];
 
 /** One berth on a path. */
 export interface Slot {
@@ -77,6 +22,9 @@ export interface Slot {
   readonly fringe: { readonly area: string; readonly berth: string } | null;
 }
 
+/** Every berth a train may take at this point of its path. */
+export const berthsOf = ({ berth, alternatives }: Slot): readonly string[] => [berth, ...alternatives];
+
 export interface Route {
   readonly index: number;
   readonly corridor: "GWML" | "ECML" | "WCML";
@@ -87,7 +35,7 @@ export interface Route {
   readonly headwayMinutes: number;
   readonly offsetMinutes: number;
   readonly coaches: readonly string[];
-  readonly stops: readonly Stop[];
+  readonly stops: readonly MainLineStop[];
   readonly slots: readonly Slot[];
 }
 
@@ -98,11 +46,20 @@ export interface Possession {
   readonly marker: string;
 }
 
+export interface BitPlace {
+  readonly address: number;
+  readonly bit: number;
+}
+
 export interface ReplayNetwork {
   readonly routes: readonly Route[];
   readonly possessions: readonly Possession[];
   readonly areas: readonly string[];
-  readonly signalBits: ReadonlyMap<string, { readonly address: number; readonly bit: number }>;
+  /** Where each signal and route is in its area's bitmap: signals as `AREA:berth`, routes as `AREA:from>to`. */
+  readonly signalBits: ReadonlyMap<string, BitPlace>;
+  readonly routeBits: ReadonlyMap<string, BitPlace>;
+  /** Platform numbers by `AREA:berth`. */
+  readonly platformOf: ReadonlyMap<string, string>;
   readonly stanoxOf: ReadonlyMap<string, string>;
   readonly reference: RailReference;
 }
@@ -120,19 +77,9 @@ export const CANCEL_REASONS: Readonly<Record<string, string>> = {
   "1": "This train has been cancelled because of a fault on this train",
 };
 
-const toStop = ([tiploc, crs, name, area, minutes, isCall]: StopRow): Stop => ({
-  tiploc,
-  crs,
-  name,
-  area,
-  minutes,
-  isCall,
-});
-
-const down = (rows: readonly StopRow[]): Stop[] => rows.map(toStop);
 const letters = (count: number): string[] => [..."ABCDEFGHJKL"].slice(0, count);
 
-function reversed(stops: readonly Stop[]): Stop[] {
+function reversed(stops: readonly MainLineStop[]): MainLineStop[] {
   return stops.toReversed().map((stop, i, all) => ({ ...stop, minutes: i === 0 ? 0 : stops[all.length - i]!.minutes }));
 }
 
@@ -154,7 +101,7 @@ function buildNetwork(): ReplayNetwork {
     return String(number).padStart(4, "0");
   };
 
-  const layStop = (stop: Stop, index: number, direction: Route["direction"], minutes: number): Slot => {
+  const layStop = (stop: MainLineStop, index: number, direction: Route["direction"], minutes: number): Slot => {
     const spare = index === 0 ? ORIGIN_PLATFORMS - 1 : LOOPS[stop.tiploc] ? 1 : 0;
     return {
       area: stop.area,
@@ -166,7 +113,7 @@ function buildNetwork(): ReplayNetwork {
     };
   };
 
-  const lay = (stops: readonly Stop[], direction: Route["direction"], shared: readonly Slot[] = []): Slot[] => {
+  const lay = (stops: readonly MainLineStop[], direction: Route["direction"], shared: readonly Slot[] = []): Slot[] => {
     const slots: Slot[] = [...shared];
     const from = shared.at(-1)?.stop ?? -1;
     stops.forEach((stop, i) => {
@@ -196,7 +143,7 @@ function buildNetwork(): ReplayNetwork {
     [corridor, direction, operator, headcode]: readonly [Route["corridor"], Route["direction"], string, string],
     [headwayMinutes, offsetMinutes]: readonly [number, number],
     coaches: number,
-    stops: readonly Stop[],
+    stops: readonly MainLineStop[],
     shared?: readonly Slot[],
   ): Route => ({
     index,
@@ -211,15 +158,14 @@ function buildNetwork(): ReplayNetwork {
     slots: lay(stops, direction, shared),
   });
 
-  const manchester = down([...EUSTON_TO_RUGBY, ...RUGBY_TO_MANCHESTER]);
-  const birmingham = down([...EUSTON_TO_RUGBY, ...RUGBY_TO_BIRMINGHAM]);
+  const [{ branches: [cardiff] }, { branches: [edinburgh] }, { branches: [manchester, birmingham] }] = MAIN_LINES;
   const toManchester = route(5, ["WCML", "down", "VT", "1H"], [20, 0], 11, manchester);
   const trunk = toManchester.slots.slice(0, toManchester.slots.findIndex(({ stop }) => stop === 3) + 1);
   const routes: Route[] = [
-    route(1, ["GWML", "down", "GW", "1B"], [10, 0], 10, down(GWML)),
-    route(2, ["GWML", "up", "GW", "1L"], [10, 5], 10, reversed(down(GWML))),
-    route(3, ["ECML", "down", "GR", "1S"], [20, 0], 9, down(ECML)),
-    route(4, ["ECML", "up", "GR", "1E"], [20, 10], 9, reversed(down(ECML))),
+    route(1, ["GWML", "down", "GW", "1B"], [10, 0], 10, cardiff),
+    route(2, ["GWML", "up", "GW", "1L"], [10, 5], 10, reversed(cardiff)),
+    route(3, ["ECML", "down", "GR", "1S"], [20, 0], 9, edinburgh),
+    route(4, ["ECML", "up", "GR", "1E"], [20, 10], 9, reversed(edinburgh)),
     toManchester,
     route(6, ["WCML", "up", "VT", "1A"], [20, 5], 11, reversed(manchester)),
     route(7, ["WCML", "down", "VT", "1G"], [20, 10], 11, birmingham, trunk),
@@ -232,8 +178,16 @@ function describeNetwork(routes: readonly Route[]): Omit<ReplayNetwork, "routes"
   const stops = new Map(routes.flatMap((route) => route.stops.map((stop) => [stop.tiploc, stop] as const)));
   const stanoxOf = new Map([...stops.keys()].map((tiploc, i) => [tiploc, String(90_001 + i)]));
   const possessions = new Map<string, Possession>();
-  const signalBits = new Map<string, { readonly address: number; readonly bit: number }>();
+  const signalBits = new Map<string, BitPlace>();
+  const routeBits = new Map<string, BitPlace>();
+  const platformOf = new Map<string, string>();
+  const platforms = new Map<string, number>();
   const bitsUsed = new Map<string, number>();
+  const nextBit = (area: string): BitPlace => {
+    const used = bitsUsed.get(area) ?? 0;
+    bitsUsed.set(area, used + 1);
+    return { address: used >> 3, bit: used & 7 };
+  };
   const signals: SignalBit[] = [];
   const smart: object[] = [];
 
@@ -243,21 +197,39 @@ function describeNetwork(routes: readonly Route[]): Omit<ReplayNetwork, "routes"
       const stop = slot.stop === null ? null : calls[slot.stop]!;
       const marker = stop && slot.stop !== 0 ? LOOPS[stop.tiploc] : undefined;
       if (marker) possessions.set(`${area}:${slot.alternatives[0]}`, { area, berth: slot.alternatives[0]!, marker });
-      [slot.berth, ...slot.alternatives].forEach((berth, platform) => {
+      for (const berth of berthsOf(slot)) {
         const key = `${area}:${berth}`;
-        if (signalBits.has(key)) return;
-        const used = bitsUsed.get(area) ?? 0;
-        bitsUsed.set(area, used + 1);
-        const place = { address: used >> 3, bit: used & 7 };
+        if (signalBits.has(key)) continue;
+        const place = nextBit(area);
         signalBits.set(key, place);
         signals.push({ kind: "aspect", area, ...place, signal: `${area}${Number(berth)}`, berth });
-        if (!stop) return;
-        const near = { TD: area, STANOX: stanoxOf.get(stop.tiploc), PLATFORM: String(platform + 1), STEPTYPE: "B" };
+        if (!stop) continue;
+        const platform = (platforms.get(stop.tiploc) ?? 0) + 1;
+        platforms.set(stop.tiploc, platform);
+        platformOf.set(key, String(platform));
+        const near = { TD: area, STANOX: stanoxOf.get(stop.tiploc), PLATFORM: String(platform), STEPTYPE: "B" };
         const [before, after] = [slots[i - 1], slots[i + 1]];
         if (before) smart.push({ ...near, FROMBERTH: before.berth, TOBERTH: berth, EVENT: direction === "down" ? "C" : "A" });
         else smart.push({ ...near, FROMBERTH: berth, TOBERTH: after!.berth, EVENT: direction === "down" ? "D" : "B" });
-      });
+      }
     });
+  }
+  // After every signal, so that adding a route never moves a signal's bit.
+  for (const { slots } of routes) {
+    for (const [i, slot] of slots.entries()) {
+      const { area } = slot;
+      const before = slots[i - 1];
+      if (before?.area !== area) continue;
+      for (const from of berthsOf(before)) {
+        for (const to of berthsOf(slot)) {
+          const key = `${area}:${from}>${to}`;
+          if (routeBits.has(key)) continue;
+          const place = nextBit(area);
+          routeBits.set(key, place);
+          signals.push({ kind: "route", area, ...place, from, to });
+        }
+      }
+    }
   }
 
   const corpus = [...stops.values()].map(({ tiploc, crs, name }) => ({
@@ -270,6 +242,8 @@ function describeNetwork(routes: readonly Route[]): Omit<ReplayNetwork, "routes"
     possessions: [...possessions.values()],
     areas: [...bitsUsed.keys()].toSorted(),
     signalBits,
+    routeBits,
+    platformOf,
     stanoxOf,
     reference: buildReference({
       corpus: { TIPLOCDATA: corpus },

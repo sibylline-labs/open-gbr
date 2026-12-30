@@ -4,6 +4,7 @@
  * track diagram is copied.
  */
 import * as Schema from "effect/Schema";
+import { areasFromLondon } from "./main-lines.ts";
 
 /** A berth in one area, as `AREA:BERTH`. */
 export type BerthKey = string;
@@ -70,7 +71,13 @@ export const Schematic = Schema.Struct({
   width: Schema.Int,
   height: Schema.Int,
   nodes: Schema.Array(
-    Schema.Struct({ berth: Schema.String, x: Schema.Int, y: Schema.Int, tiploc: Schema.NullOr(Schema.String) }),
+    Schema.Struct({
+      berth: Schema.String,
+      x: Schema.Int,
+      y: Schema.Int,
+      tiploc: Schema.NullOr(Schema.String),
+      platform: Schema.NullOr(Schema.String),
+    }),
   ),
   edges: Schema.Array(
     Schema.Struct({
@@ -80,13 +87,15 @@ export const Schematic = Schema.Struct({
       points: Schema.Array(Point),
     }),
   ),
-  /** Steps to and from berths in other areas. */
+  /** Steps to and from berths in other areas. The way from one berth to one area has a place of its own on the grid. */
   links: Schema.Array(
     Schema.Struct({
       berth: Schema.String,
       area: Schema.String,
       toBerth: Schema.String,
       direction: Schema.Literals(["in", "out"]),
+      x: Schema.Int,
+      y: Schema.Int,
     }),
   ),
 });
@@ -253,35 +262,65 @@ function heading(pairs: readonly (readonly [own: number, placed: number])[]): 1 
   return agreement < 0 ? -1 : 1;
 }
 
+type Link = Omit<Schematic["links"][number], "x" | "y"> & { readonly trains: number };
+
+/** The way out of a berth into another area, or the way in. It is placed as a berth is, so nothing else can be drawn there. */
+const exitOf = ({ berth, area }: Pick<Link, "berth" | "area">): string => `${berth}|${area}`;
+
+/** Which way a set of joined-up berths runs: 1 away from London, -1 towards it, 0 when no main line says. */
+function awayFromLondon(area: string, links: readonly Link[]): number {
+  const here = areasFromLondon(area);
+  let trains = 0;
+  for (const link of links) {
+    const there = areasFromLondon(link.area);
+    if (here !== null && there !== null) trains += Math.sign(there - here) * (link.direction === "out" ? 1 : -1) * link.trains;
+  }
+  return Math.sign(trains);
+}
+
 /**
  * Draws one area. The drawing depends only on the steps learned, never on their order. Separate
- * lines that call at the same stations are turned to run the same way and lined up on them.
+ * lines that call at the same stations are turned to run the same way and lined up on them. On a
+ * main line, London is on the left and the lines running away from it come first.
  */
 export function layoutArea(
   graph: BerthGraph,
   area: string,
-  tiplocOf: (berth: string) => string | null,
+  placeOf: (berth: string) => { readonly tiploc: string; readonly platform: string | null } | null,
 ): Schematic {
   const lines = linesWithin(graph, area);
-  const berths = [...new Set(lines.flatMap(({ from, to }) => [from, to]))].toSorted(byText);
+  const links = linksOf(graph, area);
+  const exits = [...groupBy(links, exitOf)].map(([exit, ways]) => {
+    const isWayOut = ways.some(({ direction }) => direction === "out");
+    const [from, to] = isWayOut ? [ways[0]!.berth, exit] : [exit, ways[0]!.berth];
+    return { exit, line: { from, to, trains: ways.reduce((sum, { trains }) => sum + trains, 0), bidirectional: false } };
+  });
+  const isExit = new Set(exits.map(({ exit }) => exit));
+  const drawn = [...lines, ...exits.map(({ line }) => line)];
+  const stops = [...new Set(drawn.flatMap(({ from, to }) => [from, to]))].toSorted(byText);
+  const tiplocOf = (stop: string): string | null => (isExit.has(stop) ? null : (placeOf(stop)?.tiploc ?? null));
+
   const position = new Map<string, readonly [x: number, y: number]>();
   const stationColumns = new Map<string, number>();
   const bendsOf = new Map<Line, readonly string[]>();
   let floor = 0;
 
-  for (const group of components(berths, lines)) {
+  const groups = components(stops, drawn).map((group) => {
     const members = new Set(group);
-    const own = lines.filter((line) => members.has(line.from));
-    const placed = place(group, own);
+    return { group, members, away: awayFromLondon(area, links.filter(({ berth }) => members.has(berth))) };
+  });
+  for (const { group, members, away } of groups.toSorted((a, b) => b.away - a.away)) {
+    const placed = place(group, drawn.filter((line) => members.has(line.from)));
     for (const [line, via] of placed.bends) bendsOf.set(line, via.map((bend) => `${floor}/${bend}`));
 
-    const shared = group.flatMap((berth) => {
-      const known = stationColumns.get(tiplocOf(berth) ?? "");
-      return known === undefined ? [] : [[placed.column.get(berth)!, known] as const];
+    const shared = group.flatMap((stop) => {
+      const known = stationColumns.get(tiplocOf(stop) ?? "");
+      return known === undefined ? [] : [[placed.column.get(stop)!, known] as const];
     });
-    const turn = heading(shared);
+    const turn = away || heading(shared);
     const shifts = shared.map(([column, known]) => known - turn * column).toSorted((a, b) => a - b);
-    const shift = shifts[shifts.length >> 1] ?? 0;
+    // With no station to line up on, it starts at the left like the rest.
+    const shift = shifts[shifts.length >> 1] ?? -Math.min(...[...placed.column.values()].map((column) => turn * column));
     const top = Math.min(...placed.lane.values());
     const start = floor;
     for (const [stop, lane] of placed.lane) {
@@ -290,9 +329,9 @@ export function layoutArea(
       position.set(members.has(stop) ? stop : `${start}/${stop}`, [x, y]);
       floor = Math.max(floor, y + 1);
     }
-    for (const berth of group) {
-      const tiploc = tiplocOf(berth);
-      if (tiploc && !stationColumns.has(tiploc)) stationColumns.set(tiploc, position.get(berth)![0]);
+    for (const stop of group) {
+      const tiploc = tiplocOf(stop);
+      if (tiploc && !stationColumns.has(tiploc)) stationColumns.set(tiploc, position.get(stop)![0]);
     }
   }
 
@@ -309,31 +348,41 @@ export function layoutArea(
     version: graph.versions.get(area) ?? 0,
     width,
     height: floor,
-    nodes: berths.map((berth) => {
-      const [x, y] = point(berth);
-      return { berth, x, y, tiploc: tiplocOf(berth) };
-    }),
+    nodes: stops
+      .filter((stop) => !isExit.has(stop))
+      .map((berth) => {
+        const [x, y] = point(berth);
+        const at = placeOf(berth);
+        return { berth, x, y, tiploc: at?.tiploc ?? null, platform: at?.platform ?? null };
+      }),
     edges: lines.map((line) => ({
       from: line.from,
       to: line.to,
       bidirectional: line.bidirectional,
       points: [line.from, ...(bendsOf.get(line) ?? []), line.to].map(point),
     })),
-    links: linksOf(graph, area),
+    links: links.map((link) => {
+      const [x, y] = point(exitOf(link));
+      return { berth: link.berth, area: link.area, toBerth: link.toBerth, direction: link.direction, x, y };
+    }),
   };
 }
 
-function linksOf(graph: BerthGraph, area: string): Schematic["links"] {
-  const links: Schematic["links"][number][] = [];
+function linksOf(graph: BerthGraph, area: string): Link[] {
+  const links: Link[] = [];
   for (const berth of [...(graph.berths.get(area) ?? [])].toSorted(byText)) {
     const key = berthKey(area, berth);
     const neighbours = [
-      ...[...(graph.out.get(key)?.keys() ?? [])].map((other) => ({ other, direction: "out" as const })),
-      ...[...(graph.in.get(key) ?? [])].map((other) => ({ other, direction: "in" as const })),
+      ...[...(graph.out.get(key) ?? [])].map(([other, trains]) => ({ other, trains, direction: "out" as const })),
+      ...[...(graph.in.get(key) ?? [])].map((other) => ({
+        other,
+        trains: graph.out.get(other)?.get(key) ?? 0,
+        direction: "in" as const,
+      })),
     ];
-    for (const { other, direction } of neighbours.toSorted((a, b) => byText(a.other, b.other))) {
+    for (const { other, trains, direction } of neighbours.toSorted((a, b) => byText(a.other, b.other))) {
       const far = splitBerthKey(other);
-      if (far.area !== area) links.push({ berth, area: far.area, toBerth: far.berth, direction });
+      if (far.area !== area) links.push({ berth, area: far.area, toBerth: far.berth, direction, trains });
     }
   }
   return links;
