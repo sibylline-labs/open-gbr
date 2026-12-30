@@ -49,6 +49,7 @@ export function Proofs() {
             fareDisplay: formatGbp(ticket.farePence),
             watermark,
             payloadHex: barcode,
+            specimen: { ticketName: ticket.ticketTypeName, ...(ticket.itineraryLegs ? { legs: ticket.itineraryLegs } : {}) },
             savedAtIso: new Date().toISOString(),
           })
         }

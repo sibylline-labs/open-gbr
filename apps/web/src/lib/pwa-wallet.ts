@@ -3,7 +3,7 @@
  * Safe during SSR (guards all browser globals) with zero Node dependencies.
  */
 
-import type { CouponType, Pence, RailcardCode } from "@open-gbr/rail-core";
+import type { CouponType, Pence, RailcardCode, Rsps3030ItineraryLeg } from "@open-gbr/rail-core";
 import type { SeatPreferences } from "./booking.ts";
 import type { SignerKind } from "./mandate-signer.ts";
 
@@ -19,6 +19,9 @@ export interface StoredTrip {
   readonly ticketName: string;
   readonly travelClass: "standard" | "first";
   readonly couponType: CouponType;
+  readonly restrictionCode?: string;
+  /** The trains, in order. Absent on a ticket saved before the wallet kept them. */
+  readonly legs?: readonly Rsps3030ItineraryLeg[];
   readonly adults: number;
   readonly children: number;
   readonly railcard?: RailcardCode;
@@ -38,6 +41,8 @@ export interface WalletTicket {
   readonly savedAtIso: string;
   /** Absent on a specimen saved from the barcode inspector, which no ticketing system issued. */
   readonly trip?: StoredTrip;
+  /** What the barcode of a specimen does not say about it. */
+  readonly specimen?: Pick<StoredTrip, "ticketName" | "legs">;
 }
 
 const STORAGE_KEY = "open-gbr:offline-tickets:v1";

@@ -78,8 +78,10 @@ Implemented as pure zero-Node ES2023 + WebCrypto modules in `packages/rail-core/
   * Backed by `RspTestSigner` (`IssuingSystemID = "ZZ"`).
   * Any live TOC issuer ID fails closed at both sign and verify time.
 * **`RSPS3030` v05-02 Fulfilment:**
+  * `buildRsps3030DisplayModel()` picks format `D01`, `D10` or `D11` and supplies every field and colour to all renderers
   * One sealed 233-char barcode rendered identically across:
     * ISO/IEC 24778 full Aztec SVG
+    * The web ticket at `/tickets` and `/proofs`
     * Pure zero-dependency PDF 1.4 (Appendix B non-live pink/magenta styling + `SPECIMEN` banner)
     * Apple Wallet `.pkpass` ZIP archive (`PKBarcodeFormatAztec` + WebCrypto SHA-1 `manifest.json`)
   * Every test artefact carries `TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL`.

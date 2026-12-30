@@ -29,7 +29,7 @@ export interface TicketOption {
   readonly partyTotalDisplay: string;
 }
 
-export function ticketBand({ code, description }: FareQuote["ticket"]): TicketBand {
+export function ticketBand({ code, description }: Pick<FareQuote["ticket"], "code" | "description">): TicketBand {
   if (/ADVANCE/i.test(description) || code === "ADV" || code === "FAP") return "advance";
   return /OFF-?\s?PEAK/i.test(description) ? "offPeak" : "anytime";
 }

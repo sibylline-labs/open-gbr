@@ -79,6 +79,7 @@ export interface FareChoice {
   readonly savingPence: Pence;
   readonly ticketCode: string;
   readonly description: string;
+  readonly restrictionCode?: string;
 }
 
 /** Cheapest first. An open return is sold as a return ticket; every other trip is made of singles. */
@@ -96,6 +97,7 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
       savingPence: 0 as Pence,
       ticketCode: option.ticketCode,
       description: option.description,
+      ...(option.restrictionCode ? { restrictionCode: option.restrictionCode } : {}),
     });
   }
   const { splitTicket, groupPricing } = train;

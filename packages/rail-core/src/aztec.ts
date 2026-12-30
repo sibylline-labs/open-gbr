@@ -483,7 +483,7 @@ export const encodeAztecMatrix = heraFn("Aztec.encodeMatrix")(function* (
     grid[center - offset]![center - 7] = modeBits40[30 + i] === 1;
   }
 
-  // 5. Spiral data layers (outermost to innermost, 2-module-wide strips, 4 sides clockwise)
+  // 5. Spiral data layers (outermost to innermost, 2-module-wide strips, down the left side and on anticlockwise)
   let rowOffset = 0;
   for (let i = 0; i < chosenLayers; i++) {
     const rowSize = (chosenLayers - i) * 4 + 12;
@@ -491,21 +491,21 @@ export const encodeAztecMatrix = heraFn("Aztec.encodeMatrix")(function* (
     for (let j = 0; j < rowSize; j++) {
       const colOffset = j * 2;
       for (let k = 0; k < 2; k++) {
-        // Top side
+        // Left side, downwards
         if (messageBits[rowOffset + colOffset + k] === 1) {
-          grid[map[low + k]!]![map[low + j]!] = true;
+          grid[map[low + j]!]![map[low + k]!] = true;
         }
-        // Right side
+        // Bottom side, rightwards
         if (messageBits[rowOffset + rowSize * 2 + colOffset + k] === 1) {
-          grid[map[low + j]!]![map[baseMatrixSize - 1 - low - k]!] = true;
+          grid[map[baseMatrixSize - 1 - low - k]!]![map[low + j]!] = true;
         }
-        // Bottom side
+        // Right side, upwards
         if (messageBits[rowOffset + rowSize * 4 + colOffset + k] === 1) {
-          grid[map[baseMatrixSize - 1 - low - k]!]![map[baseMatrixSize - 1 - low - j]!] = true;
+          grid[map[baseMatrixSize - 1 - low - j]!]![map[baseMatrixSize - 1 - low - k]!] = true;
         }
-        // Left side
+        // Top side, leftwards
         if (messageBits[rowOffset + rowSize * 6 + colOffset + k] === 1) {
-          grid[map[baseMatrixSize - 1 - low - j]!]![map[low + k]!] = true;
+          grid[map[low + k]!]![map[baseMatrixSize - 1 - low - j]!] = true;
         }
       }
     }
@@ -571,13 +571,13 @@ export function verifyAztecSymbolIntegrity(symbol: AztecSymbol): AztecVerificati
     for (let j = 0; j < rowSize; j++) {
       const colOffset = j * 2;
       for (let k = 0; k < 2; k++) {
-        rawMessageBits[rowOffset + colOffset + k] = matrix[map[low + k]!]?.[map[low + j]!] ? 1 : 0;
+        rawMessageBits[rowOffset + colOffset + k] = matrix[map[low + j]!]?.[map[low + k]!] ? 1 : 0;
         rawMessageBits[rowOffset + rowSize * 2 + colOffset + k] =
-          matrix[map[low + j]!]?.[map[baseMatrixSize - 1 - low - k]!] ? 1 : 0;
+          matrix[map[baseMatrixSize - 1 - low - k]!]?.[map[low + j]!] ? 1 : 0;
         rawMessageBits[rowOffset + rowSize * 4 + colOffset + k] =
-          matrix[map[baseMatrixSize - 1 - low - k]!]?.[map[baseMatrixSize - 1 - low - j]!] ? 1 : 0;
+          matrix[map[baseMatrixSize - 1 - low - j]!]?.[map[baseMatrixSize - 1 - low - k]!] ? 1 : 0;
         rawMessageBits[rowOffset + rowSize * 6 + colOffset + k] =
-          matrix[map[baseMatrixSize - 1 - low - j]!]?.[map[low + k]!] ? 1 : 0;
+          matrix[map[low + k]!]?.[map[baseMatrixSize - 1 - low - j]!] ? 1 : 0;
       }
     }
     rowOffset += rowSize * 8;
@@ -616,6 +616,30 @@ export function verifyAztecSymbolIntegrity(symbol: AztecSymbol): AztecVerificati
 // ---------------------------------------------------------------------------
 // Watermarked RSPS3001 Aztec SVG Renderer
 // ---------------------------------------------------------------------------
+
+/** Each unbroken run of dark modules in a row, from its first column to the one after its last. */
+export function aztecRuns(symbol: AztecSymbol): readonly { readonly row: number; readonly from: number; readonly to: number }[] {
+  const runs: { row: number; from: number; to: number }[] = [];
+  symbol.matrix.forEach((cells, row) => {
+    for (let at = 0; at < cells.length; at++) {
+      if (!cells[at]) continue;
+      const from = at;
+      while (cells[at]) at++;
+      runs.push({ row, from, to: at });
+    }
+  });
+  return runs;
+}
+
+/** The symbol alone on its background, for a page that draws its own ticket around it. */
+export function renderAztecSymbolSvg(symbol: AztecSymbol, ink: string, background: string): string {
+  const path = aztecRuns(symbol).map(({ row, from, to }) => `M${from} ${row}h${to - from}v1h-${to - from}z`).join("");
+  const side = symbol.size + 4;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${side} ${side}" width="${side * 4}" height="${side * 4}" shape-rendering="crispEdges">` +
+    `<rect x="-2" y="-2" width="${side}" height="${side}" fill="${background}"/><path d="${path}" fill="${ink}"/></svg>`
+  );
+}
 
 export interface RenderAztecSvgInput {
   /** 233+ char RSPS3001 Type 06 barcode string. */
@@ -698,7 +722,7 @@ export const renderRsps3001AztecSvg = heraFn("Aztec.renderRsps3001Svg")(function
 
   const bgFill = isAccredited ? "#FFF8F2" : "#FFC0CB"; // RSPS3030 Appendix B
   const moduleFill = isAccredited ? "#000000" : "#FC3AE5"; // RSPS3030 Appendix B footnote 6
-  const borderStroke = isAccredited ? "#000000" : "#8C8C8C";
+  const borderStroke = "#8C8C8C";
   const watermark = isAccredited ? null : TEST_UNACCREDITED_WATERMARK_BANNER;
 
   const lines: string[] = [
