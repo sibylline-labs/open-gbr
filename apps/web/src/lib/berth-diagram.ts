@@ -9,6 +9,9 @@ const SIDE = 36;
 export const BOX = { width: 68, height: 28 } as const;
 /** From the middle of a berth to the signal at the end of it, along the track and away from it. */
 const SIGNAL = { along: BOX.width / 2 + 9, away: 13 } as const;
+/** The width of a letter in a station's name, on average, and the least room between two names. */
+const LETTER = 7.4;
+const GAP = 10;
 /** Where a line starts to slant towards another lane: just past the signal. */
 const SLANT = SIGNAL.along + 8;
 
@@ -58,11 +61,11 @@ export interface Diagram {
   readonly berths: ReadonlyMap<string, Berth>;
   /** All of the track as one line, so that where two meet neither shows through the other. */
   readonly track: string;
-  /** The way from a berth to the signal at the end of the next, under `from>to`. */
+  /** The way from a berth to the signal at the end of the next, under `from>to`, for either way along the line. */
   readonly routes: ReadonlyMap<string, string>;
   readonly exits: readonly Exit[];
-  /** Each station once, over the first of its berths. */
-  readonly stations: readonly (Spot & { readonly tiploc: string; readonly hasPlatform: boolean })[];
+  /** Each station once, over the first of its berths. `letters` is how much of its name there is room for. */
+  readonly stations: readonly (Spot & { readonly tiploc: string; readonly hasPlatform: boolean; readonly letters: number })[];
 }
 
 export const signalSpot = ({ x, y, way }: Berth): Spot => ({ x: x + way * SIGNAL.along, y: y - way * SIGNAL.away });
@@ -88,10 +91,15 @@ export function drawDiagram(schematic: Schematic): Diagram {
       return { berth, tiploc, platform, ...spotAt([x, y]), way: (ways.get(berth) ?? 1) < 0 ? -1 : 1 };
     })
     .toSorted((a, b) => a.y - b.y || a.x - b.x);
-  const stations = new Map<string, Diagram["stations"][number]>();
+  const stations = new Map<string, Omit<Diagram["stations"][number], "letters">>();
   for (const { tiploc, platform, x, y } of berths) {
     if (tiploc !== null && !stations.has(tiploc)) stations.set(tiploc, { tiploc, x, y, hasPlatform: platform !== null });
   }
+  /** Names stand in the middle over their berths, so two in a row share out what is between them. */
+  const lettersAt = ({ tiploc, x, y }: Spot & { readonly tiploc: string }): number => {
+    const beside = [...stations.values()].filter((other) => other.y === y && other.tiploc !== tiploc).map((other) => Math.abs(other.x - x));
+    return Math.floor((Math.min(...beside) - GAP) / LETTER);
+  };
   const track = edges.map(({ points }) => linePath(points));
   const exits = new Map<string, Exit>();
   for (const { berth, area, x, y } of links) {
@@ -104,8 +112,12 @@ export function drawDiagram(schematic: Schematic): Diagram {
     ...sizeOf(schematic),
     berths: new Map(berths.map((berth) => [berth.berth, berth])),
     track: track.join(""),
-    routes: new Map(edges.map(({ from, to, points }) => [`${from}>${to}`, linePath(points, SIGNAL.along)])),
+    routes: new Map([
+      // A route may be set against the way that trains usually run. Where both ways have a line of their own, that one stands.
+      ...edges.map(({ from, to, points }) => [`${to}>${from}`, linePath(points.toReversed(), SIGNAL.along)] as const),
+      ...edges.map(({ from, to, points }) => [`${from}>${to}`, linePath(points, SIGNAL.along)] as const),
+    ]),
     exits: [...exits.values()].toSorted((a, b) => a.y - b.y || a.x - b.x),
-    stations: [...stations.values()],
+    stations: [...stations.values()].map((station) => ({ ...station, letters: lettersAt(station) })),
   };
 }

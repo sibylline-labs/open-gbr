@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
 import { bandOf } from "../lib/live-trains.ts";
-import { placeName } from "../lib/signal-areas.ts";
+import { areaName, placeName } from "../lib/signal-areas.ts";
 import { useArea, type UsedFeed } from "../lib/use-live-feed.ts";
 import { BerthDiagram, SignalMark, type SignalState } from "./BerthDiagram.tsx";
 import { ScrollRegion } from "./ScrollRegion.tsx";
@@ -120,7 +120,7 @@ export interface LiveSignalsProps {
   readonly locale: Locale;
   readonly area: string | undefined;
   readonly live: UsedFeed;
-  /** The id of the chosen train. */
+  /** The train whose panel is open: its id, or its name while nobody knows which train that is. */
   readonly chosen: string | null;
   readonly isFollowed: boolean;
   readonly onTrain: (train: LiveTrain) => void;
@@ -128,7 +128,9 @@ export interface LiveSignalsProps {
 }
 
 function Area({ locale, area, live, chosen, isFollowed, onTrain, onUnfollow }: LiveSignalsProps & { readonly area: string }) {
-  const { snapshot, link } = live.picture;
+  const { snapshot: held, link } = live.picture;
+  // One of anywhere else has no berths of this area, and that does not mean that they are empty.
+  const snapshot = held?.scope.kind === "area" && held.scope.area === area ? held : null;
   const { data: schematic = null, error, isPending } = useArea(live, area);
   const [hasNumbers, setHasNumbers] = useState(false);
   const known = new Set(schematic?.nodes.map(({ berth }) => berth));
@@ -136,7 +138,7 @@ function Area({ locale, area, live, chosen, isFollowed, onTrain, onUnfollow }: L
 
   let status: ReactNode = <Status live tone="busy">{t(locale, "signals.loading")}</Status>;
   if (error) status = <Status live tone="bad">{t(locale, "signals.failed")}</Status>;
-  else if (snapshot === null && link !== "connecting") status = <Status live tone="bad">{t(locale, "feed.unavailable")}</Status>;
+  else if (held === null && link !== "connecting") status = <Status live tone="bad">{t(locale, "feed.unavailable")}</Status>;
   else if (!isPending) status = <Status live tone="quiet">{t(locale, "signals.noDiagram")}</Status>;
 
   return (
@@ -158,9 +160,11 @@ function Area({ locale, area, live, chosen, isFollowed, onTrain, onUnfollow }: L
           <Link to="/live" search={{ view: "signals" }} resetScroll={false} className={buttonVariants({ size: "sm" })}>
             {t(locale, "signals.all")}
           </Link>
-          <Link to="/live" search={{ view: "map", area }} resetScroll={false} className={buttonVariants({ size: "sm" })}>
-            {t(locale, "signals.onMap")}
-          </Link>
+          {areaName(area, locale) !== null && (
+            <Link to="/live" search={{ view: "map", area }} resetScroll={false} className={buttonVariants({ size: "sm" })}>
+              {t(locale, "signals.onMap")}
+            </Link>
+          )}
           <Button size="sm" aria-pressed={hasNumbers} variant={hasNumbers ? "primary" : "secondary"} onClick={() => setHasNumbers(!hasNumbers)}>
             {t(locale, "signals.numbers")}
           </Button>

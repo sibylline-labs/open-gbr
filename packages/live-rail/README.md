@@ -59,7 +59,7 @@ Headcodes such as `1A23` repeat around the country. A headcode in a berth is mat
 
 `rail.schematic(area)` draws an area from the steps trains have been seen to make. It is a function of those steps alone: the order they arrived in does not matter, no two berths share a place, and no line runs through a berth. Each way out to another area has a place of its own too. No published track diagram is used.
 
-`MAIN_LINES` lists the Great Western, East Coast and West Coast main lines, stop by stop from London, with the describer area of each stop. In an area on one of them, London is always on the left and the lines leading away from it come first.
+`MAIN_LINES` lists the Great Western, East Coast and West Coast main lines, stop by stop from London, with the describer area of each stop. In an area on one of them, London is on the left, also where the lines to and from it are joined, and lines that mostly lead away from it come first.
 
 TD says only whether a signal is at danger. It does not tell yellow from green, so the states are `danger` and `clear`. Which bit belongs to which signal differs by area and must be supplied as `signals`.
 

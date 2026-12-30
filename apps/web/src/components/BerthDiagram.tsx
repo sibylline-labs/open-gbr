@@ -7,7 +7,7 @@ import { BOX, drawDiagram, signalSpot, type Berth, type Diagram, type Exit, type
 import { listenForGestures, type Point } from "../lib/gestures.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { bandOf, delayText, type Band } from "../lib/live-trains.ts";
-import { coverOf } from "../lib/panel-cover.ts";
+import { coverOf, whenStill } from "../lib/panel-cover.ts";
 import { areaName, placeName } from "../lib/signal-areas.ts";
 import { TRAIN_MARKS } from "../lib/train-marks.ts";
 import { LiveFrame } from "./LiveFrame.tsx";
@@ -67,9 +67,10 @@ const Track = memo(function Track({ locale, diagram, hasNumbers }: { readonly lo
         </g>
       ))}
       <g className={cn("fill-ink font-sans text-[13px] font-semibold", halo)} strokeWidth={4} textAnchor="middle">
-        {diagram.stations.map(({ tiploc, hasPlatform, x, y }) => (
-          <text key={tiploc} x={x} y={y - (hasPlatform ? 40 : 22)}>{placeName(tiploc, locale)}</text>
-        ))}
+        {diagram.stations.map(({ tiploc, hasPlatform, x, y, letters }) => {
+          const name = placeName(tiploc, locale);
+          return <text key={tiploc} x={x} y={y - (hasPlatform ? 40 : 22)}>{name.length > letters ? `${name.slice(0, letters - 1).trimEnd()}…` : name}</text>;
+        })}
       </g>
     </>
   );
@@ -165,7 +166,7 @@ export interface BerthDiagramProps {
   readonly schematic: Schematic | null;
   readonly status: ReactNode;
   readonly snapshot: LiveSnapshot | null;
-  /** The id of the train whose panel is open. */
+  /** The train whose panel is open: its id, or its name while nobody knows which train that is. */
   readonly chosen: string | null;
   readonly isFollowed: boolean;
   readonly hasNumbers: boolean;
@@ -190,6 +191,7 @@ export function BerthDiagram({ locale, area, schematic, status, snapshot, chosen
   });
   const seat = chosen === null ? undefined : trains.get(chosen)?.berths.find((berth) => berth.area === area)?.berth;
   const isDrawn = diagram !== null;
+  const isOccupied = snapshot !== null;
 
   /**
    * Keeps what is under `at`, or else the middle of the region, where it is. What is measured here has `transition-none`:
@@ -254,24 +256,26 @@ export function BerthDiagram({ locale, area, schematic, status, snapshot, chosen
     if (!isDrawn || opened !== area) return undefined;
     const spot = seat === undefined ? undefined : diagram.berths.get(seat);
     const [isNewArea, isNewTrain] = [shown.current.area !== area, shown.current.chosen !== chosen];
-    shown.current = { area, chosen };
+    // The track can be drawn before anyone knows where the train is.
+    shown.current = { area, chosen: isOccupied ? chosen : null };
     if (isNewArea) centreOn(spot ?? diagram.stations[0], "instant");
-    // A panel that is only now opening has its size by the next frame.
-    const frame = requestAnimationFrame(() => {
+    let isDue = isNewArea || isNewTrain || isFollowed;
+    const life = new AbortController();
+    // A panel that is only now opening has yet to get its size, and on a phone it moves the frame up as well.
+    whenStill(() => {
       const behavior = isStill() ? "instant" : "smooth";
-      const isDue = isNewArea || isNewTrain || isFollowed;
       centreOn(isDue ? spot : undefined, behavior);
-      // On a phone the whole frame moves up. On a low window the train may still be under its lower edge.
-      if ((isNewArea || isNewTrain) && isWide()) region.current!.querySelector("[data-berth][aria-current=true]")?.scrollIntoView({ block: "nearest", behavior });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [area, opened, isDrawn, chosen, isFollowed && seat]);
+      // On a low window the train may still be under its lower edge.
+      if (isDue && (isNewArea || isNewTrain) && isWide()) region.current!.querySelector("[data-berth][aria-current=true]")?.scrollIntoView({ block: "nearest", behavior });
+      isDue = false;
+    }, life.signal);
+    return () => life.abort();
+  }, [area, opened, isDrawn, isOccupied, chosen, isFollowed && seat]);
 
   const press = ({ key, ctrlKey, metaKey, altKey }: KeyboardEvent): void => {
     if (ctrlKey || metaKey || altKey) return;
-    if (key.startsWith("Arrow")) onGrab();
-    else if (!isDrawn) return;
-    else if (key === "+" || key === "=") zoomTo(zoom * ZOOM_STEP);
+    if (!isDrawn) return;
+    if (key === "+" || key === "=") zoomTo(zoom * ZOOM_STEP);
     else if (key === "-") zoomTo(zoom / ZOOM_STEP);
     else if (key === "0") zoomTo(fitZoom());
   };

@@ -120,4 +120,28 @@ describe("berth graph learned from TD steps", () => {
     expect(Math.max(...exits("D6"))).toBeLessThan(Math.min(...exits("D5")));
     expect(at(drawing, "0001").y).toBeLessThan(at(drawing, "0002").y);
   });
+
+  // admits: algorithmic: lines to and from London are joined at most real places, where one direction for all of them would put it on both sides.
+  test("London stays on the left where the lines to and from it are joined, and at a terminus", () => {
+    const joined = learn([...MAIN, ...UP, ["0003", "0004"]], "D1");
+    for (const [from, to] of [["D6:0099", "D1:0001"], ["D1:0011", "D5:0001"], ["D5:0002", "D1:0012"], ["D1:0002", "D6:0098"]] as const) learnStep(joined, from, to);
+    // Paddington: in past 0102 and out past 0103, with either platform between.
+    const terminus = learn([...chain("0102", "0104", "P1", "0101", "0103"), ...chain("0104", "P2", "0101")]);
+    for (const [from, to] of [["D6:0098", "D3:0102"], ["D3:0103", "D6:0099"]] as const) learnStep(terminus, from, to);
+
+    for (const [graph, area] of [[joined, "D1"], [terminus, "D3"]] as const) {
+      const { nodes, links } = layoutArea(graph, area, () => null);
+      for (const link of links) {
+        const berth = nodes.find((node) => node.berth === link.berth)!;
+        // Slough is on London's side of Reading, and on the far side of Paddington.
+        expect(Math.sign(link.x - berth.x)).toBe(area === "D1" && link.area === "D6" ? -1 : 1);
+      }
+      expect(new Set([...nodes, ...links].map(({ x, y }) => `${x},${y}`)).size).toBe(nodes.length + links.length);
+    }
+    const down = layoutArea(joined, "D1", () => null);
+    expect(at(down, "0001").x).toBeLessThan(at(down, "0011").x);
+    expect(at(down, "0002").x).toBeLessThan(at(down, "0012").x);
+    const platforms = layoutArea(terminus, "D3", () => null);
+    expect(Math.max(at(platforms, "P1").x, at(platforms, "P2").x)).toBeLessThan(Math.min(at(platforms, "0101").x, at(platforms, "0104").x));
+  });
 });

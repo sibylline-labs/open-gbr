@@ -8,7 +8,7 @@ export interface Point {
 export interface GestureHandlers {
   /** Zooms by a factor and keeps what is under `at` where it is. */
   readonly onZoom: (factor: number, at: Point) => void;
-  /** The visitor moved the picture. */
+  /** The visitor moved the picture. Scrolling the page over it is not that. */
   readonly onGrab: () => void;
   readonly signal: AbortSignal;
 }
@@ -16,6 +16,8 @@ export interface GestureHandlers {
 /** A wheel turns by about 100 and a pinch on a trackpad by a few at a time. */
 const WHEEL_RATE = 0.01;
 const MOST_PER_WHEEL = 0.25;
+/** A region that scrolls this soon after a wheel, touch or key was moved by it. */
+const HAND_MS = 150;
 
 const between = (touches: TouchList): Point & { readonly apart: number } => {
   const [a, b] = [touches[0]!, touches[1]!];
@@ -29,11 +31,17 @@ const between = (touches: TouchList): Point & { readonly apart: number } => {
 /** Listens to the element itself, because React's own wheel and touch handlers may not stop the browser's zoom. */
 export function listenForGestures(region: HTMLElement, { onZoom, onGrab, signal }: GestureHandlers): void {
   const firm = { signal, passive: false } as const;
+  let touchedAt = -Infinity;
+  const touch = (): void => void (touchedAt = performance.now());
+  // Only the browser knows whether a wheel, a swipe or a key moves the region or the page behind it.
+  region.addEventListener("scroll", () => performance.now() - touchedAt < HAND_MS && onGrab(), { signal, passive: true });
+  region.addEventListener("keydown", touch, { signal });
+
   region.addEventListener(
     "wheel",
     (event) => {
       // A pinch on a trackpad arrives as a wheel with Ctrl held. A plain wheel scrolls.
-      if (!event.ctrlKey && !event.metaKey) return onGrab();
+      if (!event.ctrlKey && !event.metaKey) return touch();
       event.preventDefault();
       onZoom(Math.exp(Math.max(-MOST_PER_WHEEL, Math.min(MOST_PER_WHEEL, -event.deltaY * WHEEL_RATE))), event);
     },
@@ -45,7 +53,7 @@ export function listenForGestures(region: HTMLElement, { onZoom, onGrab, signal 
   region.addEventListener(
     "touchmove",
     (event) => {
-      if (event.touches.length !== 2 || apart === 0) return onGrab();
+      if (event.touches.length !== 2 || apart === 0) return touch();
       event.preventDefault();
       const now = between(event.touches);
       onZoom(now.apart / apart, now);
@@ -56,15 +64,18 @@ export function listenForGestures(region: HTMLElement, { onZoom, onGrab, signal 
 
   region.addEventListener(
     "pointerdown",
-    ({ pointerType, button, pointerId, target }) => {
+    ({ pointerType, button, pointerId, target, clientX, clientY }) => {
       if (pointerType !== "mouse" || button !== 0 || (target as Element).closest("a, button")) return;
+      const { left, top } = region.getBoundingClientRect();
+      // The scrollbars are part of the region, and they drag the other way.
+      if (clientX - left >= region.clientWidth || clientY - top >= region.clientHeight) return onGrab();
       region.setPointerCapture(pointerId);
       const drag = new AbortController();
       const held = { signal: AbortSignal.any([signal, drag.signal]) };
       region.addEventListener(
         "pointermove",
         ({ movementX, movementY }) => {
-          onGrab();
+          touch();
           region.scrollBy({ left: -movementX, top: -movementY, behavior: "instant" });
         },
         held,
