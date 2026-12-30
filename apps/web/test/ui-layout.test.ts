@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
+import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { SKIN_LABELS, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { NAV_ROUTES } from "../src/lib/nav.ts";
 import { createWebFetchHandler } from "../src/server/gateway.ts";
@@ -60,12 +61,19 @@ async function buyTicket(page: Page, search: string, button: string = EN["checko
   await main(page).getByRole("article").first().waitFor();
 }
 
+async function dismissBackfill(context: BrowserContext): Promise<void> {
+  await context.addInitScript((key) => {
+    localStorage.setItem(key, "1");
+  }, BACKFILL_DISMISSED_KEY);
+}
+
 async function openPage(
   path: string,
   viewport: { readonly width: number; readonly height: number },
   locale: "en-GB" | "cy-GB" = "en-GB",
 ): Promise<{ page: Page; context: BrowserContext }> {
   const context = await browser!.newContext({ viewport, reducedMotion: "reduce", storageState: wallet });
+  await dismissBackfill(context);
   await context.addInitScript((saved) => {
     localStorage.setItem("open-gbr:locale:v1", saved);
   }, locale);
@@ -85,6 +93,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
   beforeAll(async () => {
     topology = await startWebTopology();
     const context = await browser!.newContext();
+    await dismissBackfill(context);
     await buyTicket(await context.newPage(), `${SEARCH}&type=open_return`);
     wallet = await context.storageState();
     await context.close();
@@ -133,6 +142,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       `${path} keeps its banner whole when a phone keyboard opens`,
       async () => {
         const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce", storageState: wallet });
+        await dismissBackfill(context);
         const page = await watched(context);
         const noise = listen(page);
         await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
@@ -164,6 +174,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       `the station picker on ${path} opens in one tap, clears the keyboard and moves nothing`,
       async () => {
         const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce" });
+        await dismissBackfill(context);
         const page = await watched(context);
         const noise = listen(page);
         await page.goto(`${topology.url}${path}`, { waitUntil: "networkidle" });
@@ -233,6 +244,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const seed = createWebFetchHandler(() => new Response(null, { status: 404 }));
       const read = async (path: string, locale: "en-GB" | "cy-GB", choose: Partial<Record<"fare" | "ticket" | "scheme", string>> = {}) => {
         const context = await browser!.newContext({ viewport: VIEWPORTS[2], reducedMotion: "reduce" });
+        await dismissBackfill(context);
         await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
         const page = await watched(context);
         await page.route("**/api/stations/**", async (route) => {
@@ -272,6 +284,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "on a phone Swap touches neither station field and adds no row between them",
     async () => {
       const context = await browser!.newContext(PHONE);
+      await dismissBackfill(context);
       const page = await watched(context);
       await page.goto(topology.url, { waitUntil: "networkidle" });
       await page.evaluate(() => document.fonts.ready);
@@ -300,6 +313,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "a passenger searches, buys, downloads and claims without a page load or a console error",
     async () => {
       const context = await browser!.newContext({ ...PHONE, acceptDownloads: true });
+      await dismissBackfill(context);
       const page = await watched(context);
       const noise = listen(page);
       let documents = 0;
@@ -372,6 +386,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "the wallet opens in full with no signal",
     async () => {
       const context = await browser!.newContext();
+      await dismissBackfill(context);
       const page = await watched(context);
       await buyTicket(page, `${SEARCH}&type=single`);
       const stored = () =>
@@ -396,6 +411,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     "one passkey approval issues both halves of a return",
     async () => {
       const context = await browser!.newContext();
+      await dismissBackfill(context);
       const page = await watched(context);
       const cdp = await context.newCDPSession(page);
       await cdp.send("WebAuthn.enable");
@@ -541,6 +557,40 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
 
       await page.goto(`${topology.url}/?skin=fluid`);
       expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe("gbr");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: SSR hydration, localStorage persistence, Escape/backdrop dismissal and contrast across skins exist only in a browser.
+  test(
+    "the backfill notice modal appears once on a fresh visit, passes accessibility checks and stays dismissed",
+    async () => {
+      const context = await browser!.newContext({ viewport: VIEWPORTS[2], reducedMotion: "reduce" });
+      const page = await watched(context);
+      const noise = listen(page);
+      await page.goto(topology.url, { waitUntil: "networkidle" });
+      await page.evaluate(() => document.fonts.ready);
+
+      const dialog = page.getByRole("dialog", { name: EN["backfill.title"] });
+      await dialog.waitFor({ state: "visible" });
+      expect(await dialog.getByRole("heading", { level: 2 }).innerText()).toBe(EN["backfill.title"]);
+      expect(await dialog.getAttribute("aria-modal")).toBe("true");
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+
+      await dialog.getByRole("button", { name: EN["backfill.dismiss"], exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+      expect(await page.evaluate((key) => localStorage.getItem(key), BACKFILL_DISMISSED_KEY)).toBe("1");
+
+      await page.reload({ waitUntil: "networkidle" });
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.getByRole("dialog", { name: EN["backfill.title"] }).count()).toBe(0);
+
+      await page.goto(`${topology.url}/live`, { waitUntil: "networkidle" });
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.getByRole("dialog", { name: EN["backfill.title"] }).count()).toBe(0);
+
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

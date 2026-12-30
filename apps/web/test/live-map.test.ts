@@ -4,6 +4,7 @@ import { scopeDelta, type LiveScope } from "@open-gbr/live-rail";
 import type { BrowserContext, Page, WebSocketRoute } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
+import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { CLEAN, defects, defectsBySkin, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 import { createLiveService, type LiveService } from "./live-service.ts";
 
@@ -47,8 +48,15 @@ const panel = (page: Page) => page.getByRole("dialog");
 const map = (page: Page) => page.getByRole("region", { name: EN["map.label"] });
 const mapReport = (page: Page) => page.locator("[data-map-report]");
 
+async function dismissBackfill(context: BrowserContext): Promise<void> {
+  await context.addInitScript((key) => {
+    localStorage.setItem(key, "1");
+  }, BACKFILL_DISMISSED_KEY);
+}
+
 async function openLive(path: string, service: LiveService, device: Parameters<NonNullable<typeof browser>["newContext"]>[0] = { viewport: DESKTOP }) {
   const context: BrowserContext = await browser!.newContext({ ...device, reducedMotion: "reduce" });
+  await dismissBackfill(context);
   const page = await watched(context);
   const noise = listen(page);
   const step = await connect(page, service);
@@ -115,6 +123,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await badge(served.page).getByText(EN["feed.simulated"], { exact: true }).waitFor();
 
       const context = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(context);
       const page = await watched(context);
       await page.goto(`${topology.url}/live`);
       await badge(page).getByText(EN["feed.simulated"], { exact: true }).waitFor();
@@ -256,6 +265,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
     async () => {
       const service = createLiveService(T0, "live");
       const context = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(context);
       const origins = new Set<string>();
       context.on("request", (request) => void origins.add(new URL(request.url()).origin));
       const page = await watched(context);
@@ -267,6 +277,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await leave(context);
 
       const plain = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(plain);
       await plain.addInitScript(() => {
         const { getContext } = HTMLCanvasElement.prototype;
         HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {

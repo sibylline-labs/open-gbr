@@ -13,6 +13,11 @@ const EN_GB = {
   "a11y.menu": "Menu",
   "a11y.closeMenu": "Close menu",
   "a11y.skinToggle": "Choose appearance",
+  "backfill.title": "We're still backfilling the data guys. It takes a minute",
+  "backfill.body":
+    "Live National Rail timetables, fares, and Darwin departures are being backfilled right now. Routes and fares shown outside published corridors are modelled placeholders in the meantime.",
+  "backfill.dismiss": "Got it",
+  "backfill.close": "Close notice",
   "demo.label": "Demonstrator notice",
   "demo.lead": "DEMONSTRATOR \u2014",
   "demo.message": "These are real RSPS3001 TEST tickets (not valid at station barriers)\u2026 for now.",
@@ -424,6 +429,11 @@ const CY_GB: Record<TranslationKey, string> = {
   "a11y.menu": "Dewislen",
   "a11y.closeMenu": "Cau\u2019r ddewislen",
   "a11y.skinToggle": "Dewis gwedd",
+  "backfill.title": "Rydym yn dal i lenwi\u2019r data. Mae\u2019n cymryd munud",
+  "backfill.body":
+    "Mae amserlenni byw National Rail, prisiau, ac ymadawiadau Darwin yn cael eu llenwi ar hyn o bryd. Mae llwybrau a phrisiau a ddangosir y tu allan i goridorau cyhoeddedig yn lleoedd cadw wedi\u2019u modelu yn y cyfamser.",
+  "backfill.dismiss": "Deall",
+  "backfill.close": "Cau\u2019r hysbysiad",
   "demo.label": "Hysbysiad arddangosydd",
   "demo.lead": "ARDDANGOSYDD \u2014",
   "demo.message": "Tocynnau PRAWF RSPS3001 go iawn yw\u2019r rhain (ddim yn ddilys wrth rwystrau gorsafoedd)\u2026 am y tro.",
