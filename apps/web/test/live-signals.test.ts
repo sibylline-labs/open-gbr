@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { defects, launchBrowser, leave, settled, startWebTopology, watched } from "./browser.ts";
+import { defects, dismissBackfill, launchBrowser, leave, settled, startWebTopology, watched } from "./browser.ts";
 import { badge, DESKTOP, EN, main, map, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
 import { createLiveService, type LiveService } from "./live-service.ts";
 
@@ -232,6 +232,7 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
     "the replay's diagram keeps its zoom while the page is hidden",
     async () => {
       const context = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(context);
       const page = await watched(context);
       await page.goto(`${topology.url}/live?view=signals&area=D1`);
       const region = diagram(page, "D1");

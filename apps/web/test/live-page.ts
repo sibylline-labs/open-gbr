@@ -2,7 +2,7 @@
 import { scopeDelta, type LiveScope } from "@open-gbr/live-rail";
 import type { Browser, BrowserContext, BrowserContextOptions, Page, WebSocketRoute } from "playwright-core";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { listen, watched } from "./browser.ts";
+import { dismissBackfill, listen, watched } from "./browser.ts";
 import type { LiveService } from "./live-service.ts";
 
 export const EN = DICTIONARIES["en-GB"];
@@ -67,6 +67,7 @@ export async function openLivePage(
   device: BrowserContextOptions = { viewport: DESKTOP },
 ): Promise<OpenLive> {
   const context = await browser.newContext({ reducedMotion: "reduce", ...device });
+  await dismissBackfill(context);
   const page = await watched(context);
   const noise = listen(page);
   const step = await connect(page, service);

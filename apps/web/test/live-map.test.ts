@@ -1,7 +1,7 @@
 /** The live page in a real browser, against a live service whose clock and faults the test controls. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { CLEAN, defects, defectsBySkin, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
+import { CLEAN, defects, defectsBySkin, dismissBackfill, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
 import { badge, connect, DESKTOP, EN, main, map, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
 import { createLiveService, type LiveService } from "./live-service.ts";
 
@@ -70,6 +70,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await badge(served.page).getByText(EN["feed.simulated"], { exact: true }).waitFor();
 
       const context = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(context);
       const page = await watched(context);
       await page.goto(`${topology.url}/live`);
       await badge(page).getByText(EN["feed.simulated"], { exact: true }).waitFor();
@@ -211,6 +212,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
     async () => {
       const service = createLiveService(T0, "live");
       const context = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(context);
       const origins = new Set<string>();
       context.on("request", (request) => void origins.add(new URL(request.url()).origin));
       const page = await watched(context);
@@ -222,6 +224,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await leave(context);
 
       const plain = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(plain);
       await plain.addInitScript(() => {
         const { getContext } = HTMLCanvasElement.prototype;
         HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {

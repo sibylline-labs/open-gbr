@@ -7,6 +7,7 @@ import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
 function cachedChromiumShell(): string | undefined {
@@ -71,6 +72,13 @@ export function listen(page: Page): string[] {
   });
   page.on("pageerror", (error) => noise.push(String(error)));
   return noise;
+}
+
+/** Opens the site as someone who has already read its notice about missing data. */
+export async function dismissBackfill(context: BrowserContext): Promise<void> {
+  await context.addInitScript((key) => {
+    localStorage.setItem(key, "1");
+  }, BACKFILL_DISMISSED_KEY);
 }
 
 /** The largest radius any skin gives. */
