@@ -73,13 +73,16 @@ export const DESIGN_SYSTEM_CONTRAST_PAIRS: readonly TokenContrastPair[] = [
   { id: "ink-3 on paper", fg: { r: 10, g: 10, b: 10, a: 0.6 }, bgHex: "#f5f2ee", minRatio: 4.5 },
   { id: "forest accent on paper", fg: parseHex("#1a6b3c"), bgHex: "#f5f2ee", minRatio: 4.5 },
   { id: "danger on paper", fg: parseHex("#b92d1b"), bgHex: "#f5f2ee", minRatio: 4.5 },
-  { id: "warn on paper", fg: parseHex("#8a5a00"), bgHex: "#f5f2ee", minRatio: 4.5 },
+  { id: "warn on paper", fg: parseHex("#7a4f00"), bgHex: "#f5f2ee", minRatio: 4.5 },
   { id: "ink on lime primary CTA", fg: parseHex("#0a0a0a"), bgHex: "#8bc540", minRatio: 4.5 },
   { id: "lime on ink hover CTA", fg: parseHex("#8bc540"), bgHex: "#0a0a0a", minRatio: 4.5 },
   // Bone register (#ede6d9)
   { id: "ink on bone", fg: parseHex("#0a0a0a"), bgHex: "#ede6d9", minRatio: 4.5 },
   { id: "ink-3 on bone", fg: { r: 10, g: 10, b: 10, a: 0.6 }, bgHex: "#ede6d9", minRatio: 4.5 },
   { id: "forest on bone", fg: parseHex("#1a6b3c"), bgHex: "#ede6d9", minRatio: 4.5 },
+  { id: "warn on bone sunken", fg: parseHex("#7a4f00"), bgHex: "#e6dece", minRatio: 4.5 },
+  // Demonstrator banner (#b92d1b)
+  { id: "sheet ink on crimson", fg: parseHex("#fdfcfb"), bgHex: "#b92d1b", minRatio: 4.5 },
   // Sheet (#fdfcfb)
   { id: "ink on sheet", fg: parseHex("#0a0a0a"), bgHex: "#fdfcfb", minRatio: 4.5 },
   { id: "forest on sheet", fg: parseHex("#1a6b3c"), bgHex: "#fdfcfb", minRatio: 4.5 },

@@ -5,7 +5,7 @@
  * from `open-gbr-tickets-v1` when passengers lose signal in tunnels or underground stations.
  */
 
-const SHELL_CACHE = "open-gbr-shell-v1";
+const SHELL_CACHE = "open-gbr-shell-v2";
 const TICKET_CACHE = "open-gbr-tickets-v1";
 const OFFLINE_URL = "/offline.html";
 

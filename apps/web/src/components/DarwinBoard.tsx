@@ -6,6 +6,8 @@ import {
 } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { DataSourceMode } from "./JourneySearch.tsx";
+import { Badge } from "./ui/Badge.tsx";
+import { Card } from "./ui/Card.tsx";
 
 export interface DarwinBoardProps {
   readonly locale: Locale;
@@ -19,21 +21,17 @@ export function DarwinBoard({ locale, priced, departures, dataSource }: DarwinBo
   const rows = departures && departures.length > 0 ? departures : priced.departuresWithRepay;
 
   return (
-    <aside
-      aria-label={t(locale, "darwin.heading")}
-      className="reg-night specimen-reticles rounded-xl border border-hairline-strong p-6"
-    >
+    <Card as="aside" tone="night" reticles aria-label={t(locale, "darwin.heading")}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-4">
         <div>
           <p className="eyebrow eyebrow-dot">{t(locale, "darwin.eyebrow")}</p>
-          <h2 className="mt-1.5 font-display text-h3 font-medium text-ink">
+          <h2 className="mt-1.5 font-display text-h3 text-ink">
             {t(locale, "darwin.heading")}
           </h2>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-panel px-3 py-1 font-mono text-micro text-gold">
-          <Radio aria-hidden="true" className="h-3.5 w-3.5" />
-          <span>{corridor.scheme.toUpperCase()}</span>
-        </span>
+        <Badge tone="accent" icon={<Radio aria-hidden="true" className="h-3.5 w-3.5" />}>
+          {corridor.scheme.toUpperCase()}
+        </Badge>
       </div>
 
       <p className="mt-3 font-mono text-micro text-ink-3">
@@ -43,8 +41,8 @@ export function DarwinBoard({ locale, priced, departures, dataSource }: DarwinBo
           : t(locale, "hero.gatewaySeeded")}
       </p>
 
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full border-collapse text-left font-mono text-code tabular-nums">
+      <div className="mt-4">
+        <table className="w-full border-collapse text-left font-mono text-micro tabular-nums sm:text-code">
           <thead>
             <tr className="border-b border-hairline-strong text-micro text-ink-3">
               <th scope="col" className="py-2 pr-3 font-medium">
@@ -64,8 +62,7 @@ export function DarwinBoard({ locale, priced, departures, dataSource }: DarwinBo
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-hairline">
-            {rows.map((dep) => {
+          {rows.map((dep) => {
               const statusText =
                 dep.status === "on-time"
                   ? t(locale, "darwin.onTime")
@@ -83,48 +80,43 @@ export function DarwinBoard({ locale, priced, departures, dataSource }: DarwinBo
                     : "text-warn";
 
               return (
-                <tr key={dep.serviceId} className="align-top">
-                  <td className="py-3 pr-3 font-semibold text-ink">
-                    <div>{dep.scheduledTime}</div>
-                    <div className="text-micro text-ink-3">{dep.serviceId}</div>
-                  </td>
-                  <td className="py-3 pr-3">
-                    <div className="text-ink">
+                <tbody key={dep.serviceId} className="border-b border-hairline last:border-b-0">
+                  <tr className="align-baseline">
+                    <td className="pt-3 pr-3 font-semibold text-ink">{dep.scheduledTime}</td>
+                    <td className="pt-3 pr-3 font-sans font-medium text-ink">
                       {dep.destinationName ||
                         (locale === "cy-GB"
                           ? corridor.destination.nameCy
                           : corridor.destination.nameEn)}
-                    </div>
-                    <div className="text-micro text-ink-3">{dep.callingSummary}</div>
-                  </td>
-                  <td className="py-3 pr-3 text-ink-2">{dep.platform}</td>
-                  <td className={`py-3 pr-3 font-medium ${statusColor}`}>
-                    {statusText}
-                  </td>
-                  <td className="py-3 text-right">
-                    {dep.delayRepay === null ? (
-                      <span className="text-micro text-ink-3">
-                        {t(locale, "darwin.claimTbc")}
-                      </span>
-                    ) : dep.delayRepay.eligible ? (
-                      <div>
+                    </td>
+                    <td className="pt-3 pr-3 text-ink-2">{dep.platform}</td>
+                    <td className={`pt-3 pr-3 font-medium ${statusColor}`}>{statusText}</td>
+                    <td className="pt-3 text-right">
+                      {dep.delayRepay === null ? (
+                        <span className="text-ink-3">{t(locale, "darwin.claimTbc")}</span>
+                      ) : dep.delayRepay.eligible ? (
                         <span className="font-semibold text-gold">
                           {formatGbp(dep.delayRepay.refundPence)}
                         </span>
-                        <div className="text-micro text-ink-3">
-                          {dep.delayRepay.percentage}% ({dep.delayRepay.bandMinutes}m)
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="text-micro text-ink-3">
-                        {t(locale, "darwin.notEligible")}
-                      </span>
-                    )}
-                  </td>
-                </tr>
+                      ) : (
+                        <span className="text-ink-3">{t(locale, "darwin.notEligible")}</span>
+                      )}
+                    </td>
+                  </tr>
+                  <tr className="text-micro text-ink-3">
+                    <td className="pt-1 pr-3 pb-3">{dep.serviceId}</td>
+                    <td colSpan={3} className="pt-1 pr-3 pb-3">
+                      {dep.callingSummary}
+                    </td>
+                    <td className="pt-1 pb-3 text-right whitespace-nowrap">
+                      {dep.delayRepay?.eligible
+                        ? `${dep.delayRepay.percentage}% (${dep.delayRepay.bandMinutes}m)`
+                        : null}
+                    </td>
+                  </tr>
+                </tbody>
               );
             })}
-          </tbody>
         </table>
       </div>
 
@@ -135,6 +127,6 @@ export function DarwinBoard({ locale, priced, departures, dataSource }: DarwinBo
           15/30/60/120m integer-pence passenger-favouring rounding
         </span>
       </div>
-    </aside>
+    </Card>
   );
 }

@@ -1,3 +1,4 @@
+@import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
 @import "@fontsource-variable/playfair-display";
 @import "@fontsource-variable/playfair-display/wght-italic.css";
@@ -5,9 +6,14 @@
 @import "@fontsource-variable/jetbrains-mono";
 
 /*
- * Open GBR design system: warm paper ground, deep ink typography, lime primary CTA,
- * forest text/focus accent on paper, and deep teal / night registers for focal bands
- * and rail departure/proof surfaces. Register classes swap tokens without dark: variants.
+ * Open GBR design tokens, in three steps:
+ *
+ *   1. A skin (`<html data-skin>`) sets raw values: colours, fonts, radii, focus and rules.
+ *   2. A register (`.reg-*`) picks which of them apply to a stretch of page, such as the masthead
+ *      or a departure board.
+ *   3. `@theme` turns the register's values into utilities (`bg-panel`, `text-ink-2`, `rounded-sm`).
+ *
+ * Components use only the utilities of step 3, so a skin is one block of values below.
  */
 
 @font-face {
@@ -43,68 +49,376 @@
   line-gap-override: 0%;
 }
 
+/* Skin: Sibylline. Warm paper, deep ink, lime actions, forest accents. */
+:root {
+  --light-ground: #f5f2ee;
+  --light-sunken: #f0ede8;
+  --light-panel: #fdfcfb;
+  --light-ink: #0a0a0a;
+  --light-accent: #1a6b3c;
+  --light-accent-hover: #124a2a;
+  --light-ok: #1a6b3c;
+  --light-warn: #7a4f00;
+  --light-danger: #b92d1b;
+  --light-segment: #0d2e2b;
+  --light-segment-ink: #f5f2ee;
+  --bone-ground: #ede6d9;
+  --bone-sunken: #e6dece;
+
+  --masthead-ground: var(--light-ground);
+  --masthead-sunken: var(--light-sunken);
+  --masthead-ink: var(--light-ink);
+  --masthead-accent: var(--light-accent);
+  --masthead-segment: var(--light-segment);
+  --masthead-segment-ink: var(--light-segment-ink);
+  --masthead-rule: 1px solid rgb(10 10 10 / 0.2);
+
+  --band-ground: #0d2e2b;
+  --band-sunken: #0a2623;
+  --band-panel: #123b36;
+  --night-ground: #0e1116;
+  --night-sunken: #0a0c10;
+  --night-panel: #151a21;
+  --dark-ink: #f5f2ee;
+  --dark-accent: #8bc540;
+  --dark-accent-hover: #a6da6e;
+  --dark-ok: #a6da6e;
+  --dark-warn: #f0c36b;
+  --dark-danger: #ff8a66;
+  --dark-segment: #8bc540;
+  --dark-segment-ink: #0a0a0a;
+  --dark-ink-2: 84%;
+  --dark-ink-3: 68%;
+  --dark-scheme: dark;
+
+  --action: #8bc540;
+  --action-ink: #0a0a0a;
+  --action-hover: #0a0a0a;
+  --action-hover-ink: #8bc540;
+  --action-shadow: 0 0 #0000;
+  --action-2: transparent;
+  --action-2-shadow: 0 0 #0000;
+  --control-border: 1px;
+  --control-line: 20%;
+  --dot: #8bc540;
+  --grid: 5.5%;
+
+  --brand-ground: #0d2e2b;
+  --brand-rails: #f5f2ee;
+  --brand-arrows: #8bc540;
+
+  --corner-xs: 2px;
+  --corner-sm: 4px;
+  --corner-md: 6px;
+  --corner-lg: 8px;
+
+  --focus-width: 2px;
+  --focus-offset: 3px;
+  --focus-color: var(--color-gold);
+  --focus-inset: 0 0 #0000;
+
+  --face-body: "DM Sans Variable", "DM Sans", "DM Sans Fallback", ui-sans-serif, system-ui, sans-serif;
+  --face-display: "Playfair Display Variable", "Playfair Display", "Playfair Display Fallback", ui-serif, Georgia, serif;
+  --face-eyebrow: "JetBrains Mono Variable", "JetBrains Mono Fallback", ui-monospace, monospace;
+  --heading-weight: 500;
+  --heading-tracking: -0.02em;
+  --display-max: 4.75rem;
+  --eyebrow-case: uppercase;
+  --eyebrow-tracking: 0.1em;
+  --phase-display: none;
+}
+
+/* Skin: GBR. Station-sign geometry: flame red, rail blue, cream, and amber board figures. */
+:root[data-skin="gbr"] {
+  --light-ground: #f8f7f4;
+  --light-sunken: #efede7;
+  --light-panel: #ffffff;
+  --light-ink: #161d26;
+  --light-accent: #003a70;
+  --light-accent-hover: #161d26;
+  --light-ok: #1a6b3c;
+  --light-warn: #7a4f00;
+  --light-danger: #b3160f;
+  --light-segment: #003a70;
+  --light-segment-ink: #ffffff;
+  --bone-ground: #e9edf2;
+  --bone-sunken: #dde4ec;
+
+  --masthead-ground: #003a70;
+  --masthead-sunken: #002d57;
+  --masthead-ink: #ffffff;
+  --masthead-accent: #ffffff;
+  --masthead-segment: #ffffff;
+  --masthead-segment-ink: #003a70;
+  --masthead-rule: 4px solid #e2231a;
+
+  --band-ground: #003a70;
+  --band-sunken: #002d57;
+  --band-panel: #0a467f;
+  --night-ground: #161d26;
+  --night-sunken: #10161d;
+  --night-panel: #1f2833;
+  --dark-ink: #ffffff;
+  --dark-accent: #ffcf40;
+  --dark-accent-hover: #ffe08a;
+  --dark-ok: #a5e6b8;
+  --dark-warn: #ffcf40;
+  --dark-danger: #ffb4ab;
+  --dark-segment: #ffffff;
+  --dark-segment-ink: #003a70;
+
+  --action: #e2231a;
+  --action-ink: #ffffff;
+  --action-hover: #161d26;
+  --action-hover-ink: #ffffff;
+  --control-line: 34%;
+  --dot: #e2231a;
+  --grid: 0%;
+
+  --brand-ground: #e2231a;
+  --brand-rails: #ffffff;
+  --brand-arrows: #ffffff;
+
+  --corner-sm: 2px;
+  --corner-md: 2px;
+  --corner-lg: 2px;
+
+  --face-display: var(--face-body);
+  --face-eyebrow: var(--face-body);
+  --heading-weight: 700;
+  --heading-tracking: -0.03em;
+  --display-max: 4.25rem;
+  --eyebrow-case: none;
+  --eyebrow-tracking: 0;
+}
+
+/* Skin: GOV.UK. White ground, black ink, square corners; every register stays light. */
+:root[data-skin="govuk"] {
+  --light-ground: #ffffff;
+  --light-sunken: #f3f2f1;
+  --light-panel: #ffffff;
+  --light-ink: #0b0c0c;
+  --light-accent: #1d70b8;
+  --light-accent-hover: #003078;
+  --light-ok: #00703c;
+  --light-warn: #594d00;
+  --light-danger: #942514;
+  --light-segment: #1d70b8;
+  --light-segment-ink: #ffffff;
+  --bone-ground: #f3f2f1;
+  --bone-sunken: #ffffff;
+
+  --masthead-ground: #0b0c0c;
+  --masthead-sunken: #0b0c0c;
+  --masthead-ink: #ffffff;
+  --masthead-accent: #ffffff;
+  --masthead-segment: #ffffff;
+  --masthead-segment-ink: #0b0c0c;
+  --masthead-rule: 10px solid #1d70b8;
+
+  --band-ground: #ffffff;
+  --band-sunken: #f3f2f1;
+  --band-panel: #ffffff;
+  --night-ground: #f3f2f1;
+  --night-sunken: #ffffff;
+  --night-panel: #ffffff;
+  --dark-ink: #0b0c0c;
+  --dark-accent: #1d70b8;
+  --dark-accent-hover: #003078;
+  --dark-ok: #00703c;
+  --dark-warn: #594d00;
+  --dark-danger: #942514;
+  --dark-segment: #1d70b8;
+  --dark-segment-ink: #ffffff;
+  --dark-ink-2: 72%;
+  --dark-ink-3: 68%;
+  --dark-scheme: light;
+
+  --action: #00703c;
+  --action-ink: #ffffff;
+  --action-hover: #005a30;
+  --action-hover-ink: #ffffff;
+  --action-shadow: 0 2px 0 #002d18;
+  --action-2: #f3f2f1;
+  --action-2-shadow: 0 2px 0 #929191;
+  --control-border: 2px;
+  --control-line: 100%;
+  --dot: #1d70b8;
+  --grid: 0%;
+
+  --brand-ground: #1d70b8;
+  --brand-rails: #ffffff;
+  --brand-arrows: #ffffff;
+
+  --corner-xs: 0px;
+  --corner-sm: 0px;
+  --corner-md: 0px;
+  --corner-lg: 0px;
+
+  --focus-width: 3px;
+  --focus-offset: 0px;
+  --focus-color: #ffdd00;
+  --focus-inset: inset 0 0 0 2px #0b0c0c;
+
+  --face-body: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  --face-display: var(--face-body);
+  --face-eyebrow: var(--face-body);
+  --heading-weight: 700;
+  --heading-tracking: 0;
+  --display-max: 3.5rem;
+  --eyebrow-case: none;
+  --eyebrow-tracking: 0;
+  --phase-display: inline-block;
+}
+
+/*
+ * Registers. The derived tokens are declared again on each one because a custom property resolves
+ * where it is declared: declared only on the root, they would keep the root's values.
+ */
+:root,
+.reg-paper,
+.reg-bone,
+.reg-band,
+.reg-night,
+.reg-masthead {
+  --reg-ground: var(--light-ground);
+  --reg-sunken: var(--light-sunken);
+  --reg-panel: var(--light-panel);
+  --reg-ink: var(--light-ink);
+  --reg-ink-2: 72%;
+  --reg-ink-3: 64%;
+  --reg-hairline: 12%;
+  --reg-hairline-strong: 22%;
+  --reg-scheme: light;
+  --reg-control-line: var(--control-line);
+  --reg-action-2: var(--action-2);
+  --reg-action-2-shadow: var(--action-2-shadow);
+
+  --color-ground: var(--reg-ground);
+  --color-sunken: var(--reg-sunken);
+  --color-panel: var(--reg-panel);
+  --color-ink: var(--reg-ink);
+  --color-ink-2: color-mix(in srgb, var(--reg-ink) var(--reg-ink-2), transparent);
+  --color-ink-3: color-mix(in srgb, var(--reg-ink) var(--reg-ink-3), transparent);
+  --color-hairline: color-mix(in srgb, var(--reg-ink) var(--reg-hairline), transparent);
+  --color-hairline-strong: color-mix(in srgb, var(--reg-ink) var(--reg-hairline-strong), transparent);
+  --color-control-line: color-mix(in srgb, var(--reg-ink) var(--reg-control-line), transparent);
+  --color-control: var(--reg-ground);
+  --color-btn-2: var(--reg-action-2);
+  --color-btn-line: color-mix(in srgb, var(--reg-ink) 34%, transparent);
+  --color-gold: var(--light-accent);
+  --color-gold-hover: var(--light-accent-hover);
+  --color-ok: var(--light-ok);
+  --color-warn: var(--light-warn);
+  --color-danger: var(--light-danger);
+  --color-segment: var(--light-segment);
+  --color-segment-ink: var(--light-segment-ink);
+}
+
+.reg-bone {
+  --reg-ground: var(--bone-ground);
+  --reg-sunken: var(--bone-sunken);
+}
+
+.reg-band,
+.reg-night {
+  --reg-ink: var(--dark-ink);
+  --reg-ink-2: var(--dark-ink-2);
+  --reg-ink-3: var(--dark-ink-3);
+  --reg-hairline: 16%;
+  --reg-hairline-strong: 30%;
+  --reg-scheme: var(--dark-scheme);
+  --color-gold: var(--dark-accent);
+  --color-gold-hover: var(--dark-accent-hover);
+  --color-ok: var(--dark-ok);
+  --color-warn: var(--dark-warn);
+  --color-danger: var(--dark-danger);
+  --color-segment: var(--dark-segment);
+  --color-segment-ink: var(--dark-segment-ink);
+}
+
+.reg-band {
+  --reg-ground: var(--band-ground);
+  --reg-sunken: var(--band-sunken);
+  --reg-panel: var(--band-panel);
+}
+
+.reg-night {
+  --reg-ground: var(--night-ground);
+  --reg-sunken: var(--night-sunken);
+  --reg-panel: var(--night-panel);
+}
+
+.reg-masthead {
+  --reg-ground: var(--masthead-ground);
+  --reg-sunken: var(--masthead-sunken);
+  --reg-ink: var(--masthead-ink);
+  --reg-ink-2: 84%;
+  --reg-hairline: 16%;
+  --reg-control-line: 40%;
+  --reg-action-2: transparent;
+  --reg-action-2-shadow: 0 0 #0000;
+  --color-btn-2: var(--reg-action-2);
+  --color-gold: var(--masthead-accent);
+  --color-segment: var(--masthead-segment);
+  --color-segment-ink: var(--masthead-segment-ink);
+  --color-ok: var(--masthead-accent);
+  --color-warn: var(--masthead-accent);
+}
+
 @theme {
-  /* Foundation palette */
-  --color-paper: #f5f2ee;
-  --color-paper-2: #f0ede8;
-  --color-bone: #ede6d9;
-  --color-sheet: #fdfcfb;
-  --color-lime: #8bc540;
-  --color-lime-bright: #a6da6e;
-  --color-forest: #1a6b3c;
-  --color-forest-deep: #124a2a;
-  --color-teal: #0d2e2b;
-  --color-teal-2: #123b36;
-  --color-night: #0e1116;
-  --color-coral: #ff7b54;
+  --color-*: initial;
+  --color-ground: var(--reg-ground);
+  --color-sunken: var(--reg-sunken);
+  --color-panel: var(--reg-panel);
+  --color-ink: var(--reg-ink);
+  --color-ink-2: var(--reg-ink);
+  --color-ink-3: var(--reg-ink);
+  --color-hairline: var(--reg-ink);
+  --color-hairline-strong: var(--reg-ink);
+  --color-gold: var(--light-accent);
+  --color-gold-hover: var(--light-accent-hover);
+  --color-ok: var(--light-ok);
+  --color-warn: var(--light-warn);
+  --color-danger: var(--light-danger);
+  --color-segment: var(--light-segment);
+  --color-segment-ink: var(--light-segment-ink);
+  --color-control: var(--reg-ground);
+  --color-control-line: var(--reg-ink);
 
-  /* Semantic tokens (paper register default) */
-  --color-ground: var(--color-paper);
-  --color-sunken: var(--color-paper-2);
-  --color-panel: var(--color-sheet);
-  --color-raised: var(--color-sheet);
-  --color-settled: var(--color-paper-2);
+  --color-btn: var(--action);
+  --color-btn-ink: var(--action-ink);
+  --color-btn-hover: var(--action-hover);
+  --color-btn-ink-hover: var(--action-hover-ink);
+  --color-btn-2: var(--action-2);
+  --color-btn-line: var(--reg-ink);
+  --color-dot: var(--dot);
 
-  --color-ink: #0a0a0a;
-  --color-ink-2: rgb(10 10 10 / 0.72);
-  --color-ink-3: rgb(10 10 10 / 0.6);
-  --color-rule: rgb(10 10 10 / 0.3);
-  --color-hairline: rgb(10 10 10 / 0.1);
-  --color-hairline-strong: rgb(10 10 10 / 0.2);
+  /* The demonstrator notice looks the same in every skin. */
+  --color-crimson: #b92d1b;
+  --color-on-crimson: #fdfcfb;
+  --color-scrim: rgb(14 17 22 / 0.6);
 
-  --color-gold: var(--color-forest);
-  --color-gold-hover: var(--color-forest-deep);
-  --color-gold-active: var(--color-forest-deep);
+  /* The default radius scale is cleared, so these four are the only corners available. */
+  --radius-*: initial;
+  --radius-xs: var(--corner-xs);
+  --radius-sm: var(--corner-sm);
+  --radius-md: var(--corner-md);
+  --radius-lg: var(--corner-lg);
 
-  --color-btn: var(--color-lime);
-  --color-btn-hover: #0a0a0a;
-  --color-btn-active: #0a0a0a;
-  --color-btn-ink: #0a0a0a;
-  --color-btn-ink-hover: var(--color-lime);
-  --color-btn-border: transparent;
-  --color-btn-line: rgb(10 10 10 / 0.25);
-
-  --color-danger: #b92d1b;
-  --color-ok: var(--color-forest);
-  --color-warn: #8a5a00;
-
-  /* Typography */
-  --font-display: "Playfair Display Variable", "Playfair Display", "Playfair Display Fallback", ui-serif, Georgia, Cambria, serif;
-  --font-sans: "DM Sans Variable", "DM Sans", "DM Sans Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+  --font-display: var(--face-display);
+  --font-sans: var(--face-body);
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono Fallback", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --text-display: clamp(2.5rem, 1.4rem + 4.2vw, 4.75rem);
+  --text-display: clamp(2.5rem, 1.4rem + 4.2vw, var(--display-max));
   --text-display--line-height: 1.04;
-  --text-display--letter-spacing: -0.03em;
-  --text-display--font-weight: 500;
+  --text-display--letter-spacing: var(--heading-tracking);
   --text-h2: clamp(1.875rem, 1.35rem + 2vw, 3rem);
   --text-h2--line-height: 1.08;
-  --text-h2--letter-spacing: -0.02em;
-  --text-h2--font-weight: 500;
+  --text-h2--letter-spacing: var(--heading-tracking);
   --text-h3: clamp(1.375rem, 1.2rem + 0.65vw, 1.75rem);
   --text-h3--line-height: 1.2;
   --text-h3--letter-spacing: -0.012em;
-  --text-h3--font-weight: 500;
   --text-lead: clamp(1.1rem, 1.04rem + 0.3vw, 1.25rem);
   --text-lead--line-height: 1.55;
   --text-lead--letter-spacing: -0.004em;
@@ -117,24 +431,22 @@
   --text-micro: 0.75rem;
   --text-micro--line-height: 1.4;
 
-  --container-site: 80rem;
   --container-wide: 82.5rem;
-  --container-doc: 54rem;
   --container-copy: 33rem;
 
   --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
-  --shadow-soft: 0 1px 1px rgb(10 10 10 / 0.05), 0 2px 6px -2px rgb(10 10 10 / 0.06);
-  --shadow-panel: 0 0 0 1px rgb(10 10 10 / 0.06), 0 1px 1px rgb(10 10 10 / 0.05), 0 18px 28px -16px rgb(13 46 43 / 0.2);
-  --tracking-cap: 0.1em;
+  --shadow-panel: 0 12px 28px -12px rgb(10 10 10 / 0.35);
+  --shadow-btn: var(--action-shadow);
+  --shadow-btn-2: var(--reg-action-2-shadow);
 }
 
 @utility eyebrow {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-family: var(--face-eyebrow);
+  font-size: 0.75rem;
   line-height: 1.4;
   font-weight: 500;
-  letter-spacing: var(--tracking-cap);
-  text-transform: uppercase;
+  letter-spacing: var(--eyebrow-tracking);
+  text-transform: var(--eyebrow-case);
   color: var(--color-ink-3);
 }
 
@@ -147,27 +459,8 @@
     width: 0.375rem;
     height: 0.375rem;
     flex-shrink: 0;
-    border-radius: 9999px;
-    background-color: var(--color-lime);
-  }
-}
-
-@utility lit {
-  position: relative;
-  &::before {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border: 1px solid var(--color-rule);
-    border-radius: inherit;
-    pointer-events: none;
-    mask-image: radial-gradient(
-      280px 220px at 12% 0%,
-      #000 0%,
-      rgb(0 0 0 / 0.55) 32%,
-      rgb(0 0 0 / 0.18) 52%,
-      transparent 72%
-    );
+    border-radius: 50%;
+    background-color: var(--color-dot);
   }
 }
 
@@ -181,8 +474,8 @@
   position: absolute;
   width: 5px;
   height: 5px;
-  border-radius: 9999px;
-  background-color: var(--color-lime);
+  border-radius: 50%;
+  background-color: var(--color-dot);
   pointer-events: none;
 }
 .specimen-reticles::before {
@@ -194,190 +487,117 @@
   bottom: 10px;
 }
 
-/* Paper backdrop with 46px drafting grid and subtle paper tooth */
-.paper-bed {
-  background-color: var(--color-paper);
-}
-.paper-grid {
+/* 46px drafting grid, drawn in the register's ink. */
+.drafting-grid {
+  --line: color-mix(in srgb, var(--color-ink) var(--grid), transparent);
   background-image:
-    linear-gradient(to right, rgb(10 10 10 / 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(10 10 10 / 0.055) 1px, transparent 1px);
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
   background-size: 46px 46px;
+}
+.drafting-grid-fade {
   mask-image: linear-gradient(to bottom, #000 0, #000 32rem, transparent 60rem);
 }
-.teal-grid {
-  background-image:
-    linear-gradient(to right, rgb(245 242 238 / 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(245 242 238 / 0.055) 1px, transparent 1px);
-  background-size: 46px 46px;
+
+.masthead-rule {
+  border-bottom: var(--masthead-rule);
 }
 
-/* Register scopes */
-.reg-paper,
-.reg-bone {
-  --color-ground: var(--color-paper);
-  --color-sunken: var(--color-paper-2);
-  --color-panel: var(--color-sheet);
-  --color-raised: var(--color-sheet);
-  --color-settled: var(--color-paper-2);
-  --color-ink: #0a0a0a;
-  --color-ink-2: rgb(10 10 10 / 0.72);
-  --color-ink-3: rgb(10 10 10 / 0.6);
-  --color-rule: rgb(10 10 10 / 0.3);
-  --color-hairline: rgb(10 10 10 / 0.1);
-  --color-hairline-strong: rgb(10 10 10 / 0.2);
-  --color-gold: var(--color-forest);
-  --color-gold-hover: var(--color-forest-deep);
-  --color-btn-hover: #0a0a0a;
-  --color-btn-ink-hover: var(--color-lime);
-  --color-btn-line: rgb(10 10 10 / 0.25);
-  --color-danger: #b92d1b;
-  --color-ok: var(--color-forest);
-  --color-warn: #8a5a00;
-  color-scheme: light;
+.phase-tag {
+  display: var(--phase-display);
+  margin-right: 0.5rem;
+  padding: 0.0625rem 0.5rem;
+  background-color: #ffffff;
+  color: #0b0c0c;
+  font-size: 0.875em;
+  letter-spacing: 1px;
+  text-transform: uppercase;
 }
 
-.reg-bone {
-  --color-ground: var(--color-bone);
-  --color-sunken: #e6dece;
-  --color-settled: #e6dece;
+/* Select and combobox lists, sized from the anchor the SDK measures. */
+.ui-popup {
+  min-width: var(--anchor-width);
+  max-height: min(20rem, var(--available-height, 20rem));
 }
 
-.reg-teal,
-.reg-night {
-  --color-ink: #f5f2ee;
-  --color-ink-2: rgb(245 242 238 / 0.84);
-  --color-ink-3: rgb(245 242 238 / 0.68);
-  --color-rule: rgb(245 242 238 / 0.34);
-  --color-hairline: rgb(245 242 238 / 0.14);
-  --color-hairline-strong: rgb(245 242 238 / 0.28);
-  --color-gold: var(--color-lime);
-  --color-gold-hover: var(--color-lime-bright);
-  --color-btn-hover: var(--color-paper);
-  --color-btn-ink-hover: #0a0a0a;
-  --color-btn-line: rgb(245 242 238 / 0.32);
-  --color-danger: #ff8a66;
-  --color-ok: var(--color-lime-bright);
-  --color-warn: #f0c36b;
-  color-scheme: dark;
+/* Element defaults sit in the base layer so component utilities can override them. */
+@layer base {
+  html {
+    /* Keeps anchors and focused controls clear of the sticky banner and nav. */
+    scroll-padding-top: 11rem;
+  }
+
+  .site,
+  .reg-paper,
+  .reg-bone,
+  .reg-band,
+  .reg-night,
+  .reg-masthead {
+    background-color: var(--color-ground);
+    color: var(--color-ink);
+    caret-color: var(--color-gold);
+    accent-color: var(--color-gold);
+    color-scheme: var(--reg-scheme);
+  }
+
+  .site {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .site h1,
+  .site h2,
+  .site h3 {
+    font-family: var(--font-display);
+    font-weight: var(--heading-weight);
+    font-variant-numeric: lining-nums;
+    text-wrap: balance;
+  }
+
+  .site p {
+    text-wrap: pretty;
+  }
+
+  .site :focus-visible {
+    outline: var(--focus-width) solid var(--focus-color);
+    outline-offset: var(--focus-offset);
+  }
+
+  .site ::selection {
+    background-color: color-mix(in srgb, var(--color-gold) 30%, transparent);
+  }
 }
 
-.reg-teal {
-  --color-ground: var(--color-teal);
-  --color-sunken: #0a2623;
-  --color-panel: var(--color-teal-2);
-  --color-raised: #17453f;
-  --color-settled: #0f3430;
-}
-
-.reg-night {
-  --color-ground: var(--color-night);
-  --color-sunken: #0a0c10;
-  --color-panel: #151a21;
-  --color-raised: #1b212a;
-  --color-settled: #11151b;
-}
-
-.site,
-.reg-paper,
-.reg-bone,
-.reg-teal,
-.reg-night {
-  background-color: var(--color-ground);
-  color: var(--color-ink);
-  caret-color: var(--color-gold);
-  accent-color: var(--color-gold);
-}
-
-.site {
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-}
-
-.site h1,
-.site h2,
-.site h3 {
-  font-family: var(--font-display);
-  font-weight: 500;
-  text-wrap: balance;
-}
-
-.site p {
-  text-wrap: pretty;
-}
-
-.site :focus-visible,
-.reg-paper :focus-visible,
-.reg-bone :focus-visible,
-.reg-teal :focus-visible,
-.reg-night :focus-visible {
-  outline: 2px solid var(--color-gold);
-  outline-offset: 3px;
-}
-
-.site ::selection {
-  background-color: rgb(139 197 64 / 0.45);
-  color: #0a0a0a;
-}
-
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  min-height: 2.75rem;
-  padding: 0.625rem 1.25rem;
-  border-radius: 9999px;
-  background-color: var(--color-btn);
-  color: var(--color-btn-ink);
-  font-family: var(--font-sans);
-  font-size: 0.875rem;
-  font-weight: 600;
-  transition: background-color 150ms var(--ease-snap), color 150ms var(--ease-snap);
-}
-.btn-primary:hover {
-  background-color: var(--color-btn-hover);
-  color: var(--color-btn-ink-hover);
-}
-
-.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  min-height: 2.75rem;
-  padding: 0.625rem 1.125rem;
-  border-radius: 9999px;
-  border: 1px solid var(--color-btn-line);
-  background-color: transparent;
-  color: var(--color-ink);
-  font-family: var(--font-sans);
-  font-size: 0.875rem;
-  font-weight: 600;
-  transition: background-color 150ms var(--ease-snap), border-color 150ms var(--ease-snap);
-}
-.btn-secondary:hover {
-  background-color: rgb(10 10 10 / 0.05);
-}
-.reg-teal .btn-secondary:hover,
-.reg-night .btn-secondary:hover {
-  background-color: rgb(245 242 238 / 0.08);
+/* Unlayered, so a skin's focus inset replaces a button's own shadow. */
+.site :focus-visible {
+  box-shadow: var(--focus-inset);
 }
 
 .skip-link {
   position: absolute;
-  left: -9999px;
+  left: 1rem;
   top: 0.75rem;
   z-index: 60;
   padding: 0.625rem 1rem;
-  border-radius: 9999px;
-  background-color: var(--color-lime);
-  color: #0a0a0a;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-btn);
+  color: var(--color-btn-ink);
   font-weight: 600;
   font-size: 0.875rem;
+  transform: translateY(-200%);
 }
 .skip-link:focus {
-  left: 1rem;
+  transform: none;
+}
+
+/* On short viewports (landscape phones, high zoom) the sticky stack would cover the page. */
+@media (max-height: 30rem) {
+  html {
+    scroll-padding-top: 0;
+  }
+  .site-masthead {
+    position: static;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
