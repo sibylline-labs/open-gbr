@@ -79,14 +79,24 @@ interface Theme {
   readonly mono: string;
 }
 
+/**
+ * A font list without the stand-in faces that hold the page still while the brand faces load. Each borrows a font from
+ * the device, and where that font is missing the browser refuses to load anything else on the list.
+ */
+const installed = (families: string): string =>
+  families
+    .split(",")
+    .filter((family) => !/ Fallback["']?\s*$/.test(family))
+    .join(",");
+
 /** The design tokens as they stand where the map is. */
 function readTheme(element: HTMLElement): Theme {
   const style = getComputedStyle(element);
   const read = (name: string): string => style.getPropertyValue(name).trim();
   return {
     colour: Object.fromEntries(COLOURS.map((name) => [name, read(`--color-${name}`)])) as Theme["colour"],
-    sans: read("--font-sans"),
-    mono: read("--font-mono"),
+    sans: installed(read("--font-sans")),
+    mono: installed(read("--font-mono")),
   };
 }
 
