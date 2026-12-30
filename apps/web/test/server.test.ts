@@ -1,6 +1,8 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { createWebFetchHandler, type WebEnv, type WorkerWaitUntil } from "../src/server/gateway.ts";
+import type { GatewayEnv } from "../../gateway/src/index.ts";
+import type { TisBinding } from "../../tis/src/contract.ts";
 
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
@@ -13,15 +15,15 @@ const mockCtx: WorkerWaitUntil = {
 };
 
 function makeLiveGatewayBinding(seenPaths: string[]): Fetcher {
-  const gatewayEnv = {
+  const gatewayEnv: GatewayEnv = {
     SESSION_SIGNING_KEY: "test-signing-key",
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
     JOURNEY: new JourneyEntrypoint({} as never, {} as never),
-    TIS: undefined as unknown as Fetcher,
+    TIS: undefined as unknown as TisBinding,
   };
   const fetchGateway = liveGateway.fetch as (
     req: Request,
-    env: typeof gatewayEnv,
+    env: GatewayEnv,
     ctx: WorkerWaitUntil,
   ) => Response | Promise<Response>;
 
