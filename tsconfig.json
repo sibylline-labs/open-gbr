@@ -19,6 +19,7 @@
   "include": [
     "pragma.ts",
     "scripts/**/*.ts",
+    "tests/**/*.ts",
     "apps/**/*.ts",
     "apps/**/*.tsx",
     "packages/**/*.ts",

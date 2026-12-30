@@ -58,13 +58,15 @@ Open GBR's software is complete enough to run on your laptop right now. Moving f
 
 ## Run It Locally (30 Seconds)
 
-Requires [Bun](https://bun.sh) (`>= 1.4`) and [`ast-grep`](https://ast-grep.github.io) (for `bun run ci`). No Cloudflare account or API keys needed.
+Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), and [`ast-grep`](https://ast-grep.github.io) (for `bun run ci`). No Cloudflare account or API keys needed.
 
 ```bash
 bun install --frozen-lockfile
 bun run --cwd apps/web dev    # open the passenger app, split finder & proof labs
+bun run build:workers         # build all 5 Workers via cf build (zero wrangler)
+bun run test:e2e              # boot all 5 Workers + SQLite DO + Queue in real workerd
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
-bun run ci                    # full gate: public-scrub, types, lint, pragma, tests & threat-sim
+bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
 ```
 
 Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_API_KEY` guide** in **[`docs/API.md`](docs/API.md#plug-in-live-national-rail-data-in-2-minutes-rdm_darwin_api_key)**.
