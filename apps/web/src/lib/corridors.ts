@@ -1,32 +1,43 @@
 /**
- * Authentic UK national rail corridor fixtures, integer-pence Railcard discounting,
- * live Condition 19 split-ticketing via `@open-gbr/rail-core`, Darwin departure
- * models with automatic Delay Repay calculation, and DFTO 069/25 Six Real Walls data.
+ * Thin browser- & Worker-safe UI adapter over `@open-gbr/rail-core`.
  *
- * Pure zero-Node module — runs identically on Cloudflare Workers and in the browser.
+ * All timetables, fares, 2-char restriction codes, National Routeing Guide maps,
+ * NRCoT Condition 19 split-ticketing, Railcard discounts (including £12/£13
+ * morning floors and the 16-25 July/August exemption), and Delay Repay math
+ * execute directly inside `@open-gbr/rail-core` (`buildRailDataset(seedFeeds())`).
+ * Zero duplicated fare tables or hand-rolled discount arithmetic live here.
  */
 
+import * as Effect from "effect/Effect";
 import {
+  buildRailDataset,
   calculateDelayRepay,
-  findCheapestSplit,
+  evaluateRailcardDiscount,
+  findFares,
   formatGbp,
+  normalizeRailcardCode,
+  optimizeJourneySplit,
+  planJourneys,
+  seedFeeds,
+  toIsoDate,
+  tripsOn,
+  ZERO_PENCE,
   type DelayRepayResult,
   type DelayRepayScheme,
-  type FareQuoteEdge,
+  type IsoDate,
+  type Journey,
+  type JourneySplitResult,
+  type Minted,
   type Pence,
-  type SplitItinerary,
+  type RailcardCode,
+  type RailcardDiscountResult,
+  type RailDataset,
 } from "@open-gbr/rail-core";
 import type { Locale } from "./i18n.ts";
 
 export type FareBand = "anytime" | "offpeak" | "advance";
 
-export type RailcardId =
-  | "none"
-  | "16-25"
-  | "26-30"
-  | "two-together"
-  | "senior"
-  | "disabled";
+export type RailcardSelection = "none" | RailcardCode;
 
 export interface StationMeta {
   readonly crs: string;
@@ -35,294 +46,156 @@ export interface StationMeta {
   readonly nameCy: string;
 }
 
-export interface DarwinDeparture {
-  readonly serviceId: string;
-  readonly scheduledTime: string;
-  readonly expectedTime: string;
-  readonly platform: string;
-  readonly operator: string;
-  readonly scheme: DelayRepayScheme;
-  readonly status: "on-time" | "delayed" | "cancelled";
-  readonly delayMinutes: number;
-  readonly callingSummary: string;
-}
-
-export interface RailCorridor {
+export interface CorridorPreset {
   readonly id: string;
   readonly origin: StationMeta;
   readonly destination: StationMeta;
   readonly operator: string;
   readonly scheme: DelayRepayScheme;
-  readonly callingPoints: readonly string[];
-  readonly stationNames: Readonly<Record<string, { readonly en: string; readonly cy: string }>>;
-  readonly quotesByBand: Readonly<Record<FareBand, readonly FareQuoteEdge[]>>;
-  readonly typicalDurationMinutes: number;
-  readonly departures: readonly DarwinDeparture[];
+  /** Real `HH:MM` departure windows matching trains in `@open-gbr/rail-core`'s seed timetable. */
+  readonly departAfterByBand: Readonly<Record<FareBand, string>>;
+}
+
+export interface SplitLegView {
+  readonly from: string;
+  readonly to: string;
+  readonly farePence: Pence;
+  readonly originalPence: Pence;
+  readonly ticketType: string;
+  readonly ticketDescription: string;
+  readonly restrictionCode: string | null;
+  readonly railcardMinFareApplied: boolean;
+}
+
+export interface DepartureBoardRow {
+  readonly serviceId: string;
+  readonly scheduledTime: string;
+  readonly expectedTime: string;
+  readonly platform: string;
+  readonly operator: string;
+  readonly destinationName: string;
+  readonly scheme: DelayRepayScheme;
+  readonly status: "on-time" | "delayed" | "cancelled";
+  readonly delayMinutes: number | null;
+  readonly callingSummary: string;
+  readonly delayRepay: DelayRepayResult | null;
 }
 
 export interface PricedCorridorResult {
-  readonly corridor: RailCorridor;
+  readonly corridor: CorridorPreset;
   readonly band: FareBand;
-  readonly railcard: RailcardId;
-  readonly itinerary: SplitItinerary;
+  readonly railcard: RailcardSelection;
+  readonly date: IsoDate;
+  readonly departureTime: string;
+  readonly arrivalTime: string;
+  readonly durationMinutes: number;
+  readonly changes: number;
+  readonly callingPoints: readonly string[];
+  readonly throughPence: Pence;
+  readonly splitTotalPence: Pence;
+  readonly savingsPence: Pence;
   readonly savingsPercent: number;
-  readonly bookingFeePence: Pence;
+  readonly bookingFeePence: Minted<Pence>;
+  /** Real `SOR` Anytime Return benchmark fare from `@open-gbr/rail-core` when present on this flow. */
+  readonly anytimeReturnBenchmarkPence: Pence | null;
+  readonly splitStations: readonly string[];
+  readonly legs: readonly SplitLegView[];
   readonly minFareApplied: boolean;
-  readonly departuresWithRepay: readonly (DarwinDeparture & {
-    readonly delayRepay: DelayRepayResult;
-  })[];
+  readonly julyAugustExempt: boolean;
+  readonly routeingReason: string;
+  readonly matchedMaps: readonly string[];
+  readonly departuresWithRepay: readonly DepartureBoardRow[];
 }
+
+/** Weekday inside `@open-gbr/rail-core`'s published seed timetable period (2026-12-13..2027-05-15). */
+export const DEFAULT_TRAVEL_DATE: IsoDate = toIsoDate("2027-01-12")!;
+
+/** Bilingual station display names for stations in `@open-gbr/rail-core`'s seed corridors. */
+export const STATION_NAMES_BILINGUAL: Readonly<
+  Record<string, { readonly en: string; readonly cy: string }>
+> = {
+  PAD: { en: "London Paddington", cy: "Llundain Paddington" },
+  RDG: { en: "Reading", cy: "Reading" },
+  DID: { en: "Didcot Parkway", cy: "Didcot Parkway" },
+  SWI: { en: "Swindon", cy: "Swindon" },
+  CPM: { en: "Chippenham", cy: "Chippenham" },
+  BTH: { en: "Bath Spa", cy: "Bath Spa" },
+  BPW: { en: "Bristol Parkway", cy: "Bristol Parkway" },
+  BRI: { en: "Bristol Temple Meads", cy: "Bryste Temple Meads" },
+  FIT: { en: "Filton Abbey Wood", cy: "Filton Abbey Wood" },
+  NWP: { en: "Newport (South Wales)", cy: "Casnewydd" },
+  CDF: { en: "Cardiff Central", cy: "Caerdydd Canolog" },
+  KGX: { en: "London King\u2019s Cross", cy: "Llundain King\u2019s Cross" },
+  PBO: { en: "Peterborough", cy: "Peterborough" },
+  NNG: { en: "Newark North Gate", cy: "Newark North Gate" },
+  DON: { en: "Doncaster", cy: "Doncaster" },
+  YRK: { en: "York", cy: "Efrog" },
+  DAR: { en: "Darlington", cy: "Darlington" },
+  DHM: { en: "Durham", cy: "Durham" },
+  NCL: { en: "Newcastle", cy: "Newcastle" },
+  ALM: { en: "Alnmouth", cy: "Alnmouth" },
+  BWK: { en: "Berwick-upon-Tweed", cy: "Berwick-upon-Tweed" },
+  EDB: { en: "Edinburgh Waverley", cy: "Caeredin Waverley" },
+  EUS: { en: "London Euston", cy: "Llundain Euston" },
+  MKC: { en: "Milton Keynes Central", cy: "Milton Keynes Canolog" },
+  RUG: { en: "Rugby", cy: "Rugby" },
+  NUN: { en: "Nuneaton", cy: "Nuneaton" },
+  STA: { en: "Stafford", cy: "Stafford" },
+  SOT: { en: "Stoke-on-Trent", cy: "Stoke-on-Trent" },
+  CRE: { en: "Crewe", cy: "Crewe" },
+  MAC: { en: "Macclesfield", cy: "Macclesfield" },
+  WML: { en: "Wilmslow", cy: "Wilmslow" },
+  SPT: { en: "Stockport", cy: "Stockport" },
+  MAN: { en: "Manchester Piccadilly", cy: "Manceinion Piccadilly" },
+};
 
 export const RAILCARDS: readonly {
-  readonly id: RailcardId;
+  readonly id: RailcardSelection;
   readonly labelEn: string;
   readonly labelCy: string;
-  readonly hasMorningMinimum: boolean;
 }[] = [
-  { id: "none", labelEn: "No Railcard", labelCy: "Dim Cerdyn Rheilffordd", hasMorningMinimum: false },
-  { id: "16-25", labelEn: "16-25 Railcard (1/3 off)", labelCy: "Cerdyn 16-25 (1/3 i ffwrdd)", hasMorningMinimum: true },
-  { id: "26-30", labelEn: "26-30 Railcard (1/3 off)", labelCy: "Cerdyn 26-30 (1/3 i ffwrdd)", hasMorningMinimum: true },
-  { id: "two-together", labelEn: "Two Together (1/3 off)", labelCy: "Dau Gyda\u2019i Gilydd (1/3 i ffwrdd)", hasMorningMinimum: false },
-  { id: "senior", labelEn: "Senior Railcard (1/3 off)", labelCy: "Cerdyn H\u0177n (1/3 i ffwrdd)", hasMorningMinimum: false },
-  { id: "disabled", labelEn: "Disabled Persons (1/3 off)", labelCy: "Pobl Anabl (1/3 i ffwrdd)", hasMorningMinimum: false },
-];
-
-const p = (n: number): Pence => n as Pence;
-
-/**
- * Applies a 1/3 Railcard discount in exact integer pence (rounded down to the nearest
- * 5p in the passenger's favour where UK rail fares standardise on 5p increments, never using floats).
- */
-export function applyRailcardPence(
-  farePence: Pence,
-  railcard: RailcardId,
-  band: FareBand,
-): { readonly discountedPence: Pence; readonly minFareApplied: boolean } {
-  if (railcard === "none") {
-    return { discountedPence: farePence, minFareApplied: false };
-  }
-  const discounted = Math.floor((farePence * 2) / 3);
-  const roundedDown5p = discounted - (discounted % 5);
-  const hasMinFare =
-    band === "anytime" && (railcard === "16-25" || railcard === "26-30") && roundedDown5p < 1200;
-  if (hasMinFare) {
-    const floorApplied = Math.min(farePence, 1200);
-    return { discountedPence: floorApplied as Pence, minFareApplied: floorApplied > roundedDown5p };
-  }
-  return { discountedPence: roundedDown5p as Pence, minFareApplied: false };
-}
-
-export const UK_CORRIDORS: readonly RailCorridor[] = [
+  { id: "none", labelEn: "No Railcard", labelCy: "Dim Cerdyn Rheilffordd" },
   {
-    id: "cdf-pad",
-    origin: { crs: "CDF", nlc: "3899", nameEn: "Cardiff Central", nameCy: "Caerdydd Canolog" },
-    destination: { crs: "PAD", nlc: "3087", nameEn: "London Paddington", nameCy: "Llundain Paddington" },
-    operator: "Great Western Railway",
-    scheme: "dr15",
-    callingPoints: ["CDF", "NWP", "BPW", "SWI", "DID", "RDG", "PAD"],
-    stationNames: {
-      CDF: { en: "Cardiff Central", cy: "Caerdydd Canolog" },
-      NWP: { en: "Newport (South Wales)", cy: "Casnewydd" },
-      BPW: { en: "Bristol Parkway", cy: "Bristol Parkway" },
-      SWI: { en: "Swindon", cy: "Swindon" },
-      DID: { en: "Didcot Parkway", cy: "Didcot Parkway" },
-      RDG: { en: "Reading", cy: "Reading" },
-      PAD: { en: "London Paddington", cy: "Llundain Paddington" },
-    },
-    typicalDurationMinutes: 108,
-    quotesByBand: {
-      anytime: [
-        { from: "CDF", to: "PAD", farePence: p(29900), ticketType: "FOR" },
-        { from: "CDF", to: "BPW", farePence: p(2480), ticketType: "SDR" },
-        { from: "BPW", to: "SWI", farePence: p(3420), ticketType: "SDR" },
-        { from: "SWI", to: "DID", farePence: p(2140), ticketType: "SDR" },
-        { from: "DID", to: "PAD", farePence: p(7680), ticketType: "SOR" },
-        { from: "CDF", to: "SWI", farePence: p(5260), ticketType: "SOR" },
-        { from: "SWI", to: "PAD", farePence: p(11940), ticketType: "SOR" },
-        { from: "CDF", to: "RDG", farePence: p(11800), ticketType: "SOR" },
-        { from: "RDG", to: "PAD", farePence: p(5640), ticketType: "SDR" },
-      ],
-      offpeak: [
-        { from: "CDF", to: "PAD", farePence: p(13450), ticketType: "SVR" },
-        { from: "CDF", to: "SWI", farePence: p(3820), ticketType: "SVR" },
-        { from: "SWI", to: "DID", farePence: p(1540), ticketType: "CDR" },
-        { from: "DID", to: "PAD", farePence: p(4290), ticketType: "CDR" },
-        { from: "SWI", to: "PAD", farePence: p(6340), ticketType: "SVR" },
-      ],
-      advance: [
-        { from: "CDF", to: "PAD", farePence: p(9400), ticketType: "ADV" },
-        { from: "CDF", to: "BPW", farePence: p(1140), ticketType: "ADV" },
-        { from: "BPW", to: "RDG", farePence: p(2860), ticketType: "ADV" },
-        { from: "RDG", to: "PAD", farePence: p(2280), ticketType: "CDR" },
-      ],
-    },
-    departures: [
-      {
-        serviceId: "1L18",
-        scheduledTime: "07:25",
-        expectedTime: "07:25",
-        platform: "2",
-        operator: "Great Western Railway",
-        scheme: "dr15",
-        status: "on-time",
-        delayMinutes: 0,
-        callingSummary: "NWP · BPW · SWI · DID · RDG · PAD",
-      },
-      {
-        serviceId: "1L22",
-        scheduledTime: "07:55",
-        expectedTime: "08:14",
-        platform: "1",
-        operator: "Great Western Railway",
-        scheme: "dr15",
-        status: "delayed",
-        delayMinutes: 19,
-        callingSummary: "NWP · BPW · SWI · RDG · PAD",
-      },
-      {
-        serviceId: "1L26",
-        scheduledTime: "08:25",
-        expectedTime: "09:02",
-        platform: "2",
-        operator: "Great Western Railway",
-        scheme: "dr15",
-        status: "delayed",
-        delayMinutes: 37,
-        callingSummary: "NWP · BPW · SWI · DID · RDG · PAD",
-      },
-      {
-        serviceId: "1L30",
-        scheduledTime: "08:55",
-        expectedTime: "Canc",
-        platform: "—",
-        operator: "Great Western Railway",
-        scheme: "dr15",
-        status: "cancelled",
-        delayMinutes: 60,
-        callingSummary: "Replaced by 09:25 GWR IET",
-      },
-    ],
+    id: "YNG",
+    labelEn: "16-25 Railcard — YNG (1/3 off)",
+    labelCy: "Cerdyn 16-25 — YNG (1/3 i ffwrdd)",
   },
   {
+    id: "TSU",
+    labelEn: "26-30 Railcard — TSU (1/3 off)",
+    labelCy: "Cerdyn 26-30 — TSU (1/3 i ffwrdd)",
+  },
+  {
+    id: "2TR",
+    labelEn: "Two Together — 2TR (1/3 off)",
+    labelCy: "Dau Gyda\u2019i Gilydd — 2TR (1/3 i ffwrdd)",
+  },
+  {
+    id: "NEW",
+    labelEn: "Network Railcard — NEW (1/3 off)",
+    labelCy: "Cerdyn Rhwydwaith — NEW (1/3 i ffwrdd)",
+  },
+  {
+    id: "SRN",
+    labelEn: "Senior Railcard — SRN (1/3 off)",
+    labelCy: "Cerdyn H\u0177n — SRN (1/3 i ffwrdd)",
+  },
+  {
+    id: "FAM",
+    labelEn: "Family & Friends — FAM (1/3 off)",
+    labelCy: "Teulu a Ffrindiau — FAM (1/3 i ffwrdd)",
+  },
+];
+
+/** Five real corridors backed 100% by `@open-gbr/rail-core`'s RSPS5045/5046/5047 seed dataset. */
+export const CORRIDOR_PRESETS: readonly CorridorPreset[] = [
+  {
     id: "pad-cdf",
-    origin: { crs: "PAD", nlc: "3087", nameEn: "London Paddington", nameCy: "Llundain Paddington" },
+    origin: { crs: "PAD", nlc: "1072", nameEn: "London Paddington", nameCy: "Llundain Paddington" },
     destination: { crs: "CDF", nlc: "3899", nameEn: "Cardiff Central", nameCy: "Caerdydd Canolog" },
     operator: "Great Western Railway",
     scheme: "dr15",
-    callingPoints: ["PAD", "RDG", "DID", "SWI", "BPW", "NWP", "CDF"],
-    stationNames: {
-      PAD: { en: "London Paddington", cy: "Llundain Paddington" },
-      RDG: { en: "Reading", cy: "Reading" },
-      DID: { en: "Didcot Parkway", cy: "Didcot Parkway" },
-      SWI: { en: "Swindon", cy: "Swindon" },
-      BPW: { en: "Bristol Parkway", cy: "Bristol Parkway" },
-      NWP: { en: "Newport (South Wales)", cy: "Casnewydd" },
-      CDF: { en: "Cardiff Central", cy: "Caerdydd Canolog" },
-    },
-    typicalDurationMinutes: 109,
-    quotesByBand: {
-      anytime: [
-        { from: "PAD", to: "CDF", farePence: p(29900), ticketType: "FOR" },
-        { from: "PAD", to: "DID", farePence: p(7680), ticketType: "SOR" },
-        { from: "DID", to: "SWI", farePence: p(2140), ticketType: "SDR" },
-        { from: "SWI", to: "BPW", farePence: p(3420), ticketType: "SDR" },
-        { from: "BPW", to: "CDF", farePence: p(2480), ticketType: "SDR" },
-      ],
-      offpeak: [
-        { from: "PAD", to: "CDF", farePence: p(13450), ticketType: "SVR" },
-        { from: "PAD", to: "SWI", farePence: p(6340), ticketType: "SVR" },
-        { from: "SWI", to: "CDF", farePence: p(3820), ticketType: "SVR" },
-      ],
-      advance: [
-        { from: "PAD", to: "CDF", farePence: p(8900), ticketType: "ADV" },
-        { from: "PAD", to: "RDG", farePence: p(2280), ticketType: "CDR" },
-        { from: "RDG", to: "CDF", farePence: p(3920), ticketType: "ADV" },
-      ],
-    },
-    departures: [
-      {
-        serviceId: "1B14",
-        scheduledTime: "08:48",
-        expectedTime: "08:48",
-        platform: "3",
-        operator: "Great Western Railway",
-        scheme: "dr15",
-        status: "on-time",
-        delayMinutes: 0,
-        callingSummary: "RDG · DID · SWI · BPW · NWP · CDF",
-      },
-      {
-        serviceId: "1B18",
-        scheduledTime: "09:18",
-        expectedTime: "09:36",
-        platform: "4",
-        operator: "Great Western Railway",
-        scheme: "dr15",
-        status: "delayed",
-        delayMinutes: 18,
-        callingSummary: "RDG · SWI · BPW · NWP · CDF",
-      },
-    ],
-  },
-  {
-    id: "kgx-edb",
-    origin: { crs: "KGX", nlc: "6121", nameEn: "London King\u2019s Cross", nameCy: "Llundain King\u2019s Cross" },
-    destination: { crs: "EDB", nlc: "9328", nameEn: "Edinburgh Waverley", nameCy: "Caeredin Waverley" },
-    operator: "LNER",
-    scheme: "dr30",
-    callingPoints: ["KGX", "PBO", "YRK", "DAR", "NCL", "EDB"],
-    stationNames: {
-      KGX: { en: "London King\u2019s Cross", cy: "Llundain King\u2019s Cross" },
-      PBO: { en: "Peterborough", cy: "Peterborough" },
-      YRK: { en: "York", cy: "Efrog" },
-      DAR: { en: "Darlington", cy: "Darlington" },
-      NCL: { en: "Newcastle", cy: "Newcastle" },
-      EDB: { en: "Edinburgh Waverley", cy: "Caeredin Waverley" },
-    },
-    typicalDurationMinutes: 262,
-    quotesByBand: {
-      anytime: [
-        { from: "KGX", to: "EDB", farePence: p(38800), ticketType: "SOR" },
-        { from: "KGX", to: "YRK", farePence: p(16400), ticketType: "SOR" },
-        { from: "YRK", to: "NCL", farePence: p(4890), ticketType: "SOR" },
-        { from: "NCL", to: "EDB", farePence: p(5960), ticketType: "SOR" },
-      ],
-      offpeak: [
-        { from: "KGX", to: "EDB", farePence: p(19450), ticketType: "SVR" },
-        { from: "KGX", to: "PBO", farePence: p(5420), ticketType: "SVR" },
-        { from: "PBO", to: "NCL", farePence: p(6980), ticketType: "SVR" },
-        { from: "NCL", to: "EDB", farePence: p(4210), ticketType: "SVR" },
-      ],
-      advance: [
-        { from: "KGX", to: "EDB", farePence: p(11800), ticketType: "ADV" },
-        { from: "KGX", to: "YRK", farePence: p(4950), ticketType: "ADV" },
-        { from: "YRK", to: "EDB", farePence: p(3840), ticketType: "ADV" },
-      ],
-    },
-    departures: [
-      {
-        serviceId: "1S08",
-        scheduledTime: "08:00",
-        expectedTime: "08:00",
-        platform: "1",
-        operator: "LNER",
-        scheme: "dr30",
-        status: "on-time",
-        delayMinutes: 0,
-        callingSummary: "YRK · DAR · NCL · EDB",
-      },
-      {
-        serviceId: "1S10",
-        scheduledTime: "09:00",
-        expectedTime: "09:42",
-        platform: "2",
-        operator: "LNER",
-        scheme: "dr30",
-        status: "delayed",
-        delayMinutes: 42,
-        callingSummary: "PBO · YRK · NCL · EDB",
-      },
-    ],
+    departAfterByBand: { anytime: "08:00", offpeak: "09:15", advance: "10:00" },
   },
   {
     id: "eus-man",
@@ -330,176 +203,515 @@ export const UK_CORRIDORS: readonly RailCorridor[] = [
     destination: { crs: "MAN", nlc: "2968", nameEn: "Manchester Piccadilly", nameCy: "Manceinion Piccadilly" },
     operator: "Avanti West Coast",
     scheme: "dr15",
-    callingPoints: ["EUS", "MKC", "SOT", "MAC", "SPT", "MAN"],
-    stationNames: {
-      EUS: { en: "London Euston", cy: "Llundain Euston" },
-      MKC: { en: "Milton Keynes Central", cy: "Milton Keynes Canolog" },
-      SOT: { en: "Stoke-on-Trent", cy: "Stoke-on-Trent" },
-      MAC: { en: "Macclesfield", cy: "Macclesfield" },
-      SPT: { en: "Stockport", cy: "Stockport" },
-      MAN: { en: "Manchester Piccadilly", cy: "Manceinion Piccadilly" },
-    },
-    typicalDurationMinutes: 127,
-    quotesByBand: {
-      anytime: [
-        { from: "EUS", to: "MAN", farePence: p(36940), ticketType: "SOR" },
-        { from: "EUS", to: "MKC", farePence: p(5240), ticketType: "SDR" },
-        { from: "MKC", to: "SOT", farePence: p(8920), ticketType: "SOR" },
-        { from: "SOT", to: "MAN", farePence: p(2860), ticketType: "SDR" },
-      ],
-      offpeak: [
-        { from: "EUS", to: "MAN", farePence: p(11380), ticketType: "SVR" },
-        { from: "EUS", to: "SOT", farePence: p(6940), ticketType: "SVR" },
-        { from: "SOT", to: "MAN", farePence: p(1980), ticketType: "CDR" },
-      ],
-      advance: [
-        { from: "EUS", to: "MAN", farePence: p(7650), ticketType: "ADV" },
-        { from: "EUS", to: "MKC", farePence: p(2140), ticketType: "ADV" },
-        { from: "MKC", to: "MAN", farePence: p(3620), ticketType: "ADV" },
-      ],
-    },
-    departures: [
-      {
-        serviceId: "1H12",
-        scheduledTime: "08:20",
-        expectedTime: "08:20",
-        platform: "6",
-        operator: "Avanti West Coast",
-        scheme: "dr15",
-        status: "on-time",
-        delayMinutes: 0,
-        callingSummary: "MKC · SOT · MAC · SPT · MAN",
-      },
-      {
-        serviceId: "1H16",
-        scheduledTime: "08:40",
-        expectedTime: "09:04",
-        platform: "7",
-        operator: "Avanti West Coast",
-        scheme: "dr15",
-        status: "delayed",
-        delayMinutes: 24,
-        callingSummary: "SOT · MAC · SPT · MAN",
-      },
-    ],
+    departAfterByBand: { anytime: "08:30", offpeak: "08:50", advance: "09:30" },
   },
   {
-    id: "bhm-bri",
-    origin: { crs: "BHM", nlc: "1127", nameEn: "Birmingham New Street", nameCy: "Birmingham New Street" },
-    destination: { crs: "BRI", nlc: "3231", nameEn: "Bristol Temple Meads", nameCy: "Bryste Temple Meads" },
-    operator: "CrossCountry",
+    id: "kgx-edb",
+    origin: {
+      crs: "KGX",
+      nlc: "6121",
+      nameEn: "London King\u2019s Cross",
+      nameCy: "Llundain King\u2019s Cross",
+    },
+    destination: {
+      crs: "EDB",
+      nlc: "9328",
+      nameEn: "Edinburgh Waverley",
+      nameCy: "Caeredin Waverley",
+    },
+    operator: "LNER",
     scheme: "dr30",
-    callingPoints: ["BHM", "CNM", "BPW", "BRI"],
-    stationNames: {
-      BHM: { en: "Birmingham New Street", cy: "Birmingham New Street" },
-      CNM: { en: "Cheltenham Spa", cy: "Cheltenham Spa" },
-      BPW: { en: "Bristol Parkway", cy: "Bristol Parkway" },
-      BRI: { en: "Bristol Temple Meads", cy: "Bryste Temple Meads" },
+    departAfterByBand: { anytime: "08:00", offpeak: "08:25", advance: "09:00" },
+  },
+  {
+    id: "kgx-dhm",
+    origin: {
+      crs: "KGX",
+      nlc: "6121",
+      nameEn: "London King\u2019s Cross",
+      nameCy: "Llundain King\u2019s Cross",
     },
-    typicalDurationMinutes: 86,
-    quotesByBand: {
-      anytime: [
-        { from: "BHM", to: "BRI", farePence: p(11480), ticketType: "SOR" },
-        { from: "BHM", to: "CNM", farePence: p(3620), ticketType: "SDR" },
-        { from: "CNM", to: "BRI", farePence: p(2940), ticketType: "SDR" },
-      ],
-      offpeak: [
-        { from: "BHM", to: "BRI", farePence: p(6940), ticketType: "SVR" },
-        { from: "BHM", to: "CNM", farePence: p(2580), ticketType: "CDR" },
-        { from: "CNM", to: "BRI", farePence: p(2210), ticketType: "CDR" },
-      ],
-      advance: [
-        { from: "BHM", to: "BRI", farePence: p(4200), ticketType: "ADV" },
-        { from: "BHM", to: "CNM", farePence: p(1420), ticketType: "ADV" },
-        { from: "CNM", to: "BRI", farePence: p(1380), ticketType: "ADV" },
-      ],
+    destination: { crs: "DHM", nlc: "7745", nameEn: "Durham", nameCy: "Durham" },
+    operator: "LNER + CrossCountry",
+    scheme: "dr30",
+    departAfterByBand: { anytime: "08:00", offpeak: "08:00", advance: "08:00" },
+  },
+  {
+    id: "pad-bri",
+    origin: { crs: "PAD", nlc: "1072", nameEn: "London Paddington", nameCy: "Llundain Paddington" },
+    destination: {
+      crs: "BRI",
+      nlc: "3231",
+      nameEn: "Bristol Temple Meads",
+      nameCy: "Bryste Temple Meads",
     },
-    departures: [
-      {
-        serviceId: "1V48",
-        scheduledTime: "09:12",
-        expectedTime: "09:12",
-        platform: "9B",
-        operator: "CrossCountry",
-        scheme: "dr30",
-        status: "on-time",
-        delayMinutes: 0,
-        callingSummary: "CNM · BPW · BRI",
-      },
-      {
-        serviceId: "1V52",
-        scheduledTime: "09:42",
-        expectedTime: "10:15",
-        platform: "8A",
-        operator: "CrossCountry",
-        scheme: "dr30",
-        status: "delayed",
-        delayMinutes: 33,
-        callingSummary: "CNM · BPW · BRI",
-      },
-    ],
+    operator: "Great Western Railway",
+    scheme: "dr15",
+    departAfterByBand: { anytime: "08:30", offpeak: "09:30", advance: "09:30" },
   },
 ];
 
-export function priceCorridor(
-  corridorId: string,
-  band: FareBand,
-  railcard: RailcardId,
-): PricedCorridorResult {
-  const corridor = UK_CORRIDORS.find((c) => c.id === corridorId) ?? UK_CORRIDORS[0]!;
-  const rawQuotes = corridor.quotesByBand[band];
+let cachedDataset: RailDataset | null = null;
 
-  let anyMinFare = false;
-  const discountedQuotes: FareQuoteEdge[] = rawQuotes.map((edge) => {
-    const res = applyRailcardPence(edge.farePence, railcard, band);
-    if (res.minFareApplied) anyMinFare = true;
-    return { ...edge, farePence: res.discountedPence };
+/** Lazily builds and caches `@open-gbr/rail-core`'s real seed dataset (zero I/O). */
+export function getCoreDataset(): RailDataset {
+  if (cachedDataset === null) {
+    cachedDataset = Effect.runSync(buildRailDataset(seedFeeds()));
+  }
+  return cachedDataset;
+}
+
+/** Resolves a corridor preset ID (also mapping legacy `cdf-pad` alias to `pad-cdf`). */
+export function resolveCorridorPreset(corridorId: string): CorridorPreset | null {
+  const normalized = corridorId === "cdf-pad" ? "pad-cdf" : corridorId;
+  return CORRIDOR_PRESETS.find((c) => c.id === normalized) ?? null;
+}
+
+/** Normalizes UI or query railcard input to `"none"` or a canonical `@open-gbr/rail-core` `RailcardCode`. */
+export function parseRailcardSelection(raw: string | null | undefined): RailcardSelection | null {
+  if (!raw || raw === "none") return "none";
+  return normalizeRailcardCode(raw);
+}
+
+/** Formats minutes past midnight as `HH:MM`. */
+export function formatClockMinutes(minutes: number): string {
+  const mod = ((Math.trunc(minutes) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(mod / 60)).padStart(2, "0");
+  const mm = String(mod % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function parseClockMinutes(hhmm: string): number {
+  const [hh = "0", mm = "0"] = hhmm.split(":");
+  return Number(hh) * 60 + Number(mm);
+}
+
+export function stationLabel(crs: string, locale: Locale): string {
+  const entry = STATION_NAMES_BILINGUAL[crs];
+  if (entry) {
+    return locale === "cy-GB" ? entry.cy : entry.en;
+  }
+  const coreStation = getCoreDataset().stations.get(crs);
+  return coreStation ? coreStation.name : crs;
+}
+
+/** Delegates Railcard discounting directly to `@open-gbr/rail-core`'s `evaluateRailcardDiscount`. */
+export function evaluateCoreRailcardDiscount(input: {
+  readonly railcard: RailcardCode;
+  readonly farePence: Pence;
+  readonly date?: IsoDate;
+  readonly departureMinutes?: number;
+  readonly ticketCode?: string;
+}): RailcardDiscountResult {
+  const dataset = getCoreDataset();
+  return Effect.runSync(
+    evaluateRailcardDiscount({
+      railcard: input.railcard,
+      farePence: input.farePence,
+      date: input.date ?? DEFAULT_TRAVEL_DATE,
+      departureMinutes: input.departureMinutes ?? 510,
+      ...(input.ticketCode ? { ticketCode: input.ticketCode } : {}),
+      feedData: dataset.railcardData,
+    }),
+  );
+}
+
+const FALLBACK_DELAY_SAMPLES: readonly (
+  | { readonly status: "on-time"; readonly delayMinutes: 0 }
+  | { readonly status: "delayed"; readonly delayMinutes: number }
+  | { readonly status: "cancelled"; readonly delayMinutes: null }
+)[] = [
+  { status: "on-time", delayMinutes: 0 },
+  { status: "delayed", delayMinutes: 19 },
+  { status: "delayed", delayMinutes: 37 },
+  { status: "cancelled", delayMinutes: null },
+];
+
+/**
+ * Builds clearly-badged local fallback departures from `@open-gbr/rail-core`'s seed timetable
+ * (`tripsOn`) and `calculateDelayRepay` — used ONLY when `env.GATEWAY` is unbound.
+ */
+export function buildLocalFallbackDepartures(input: {
+  readonly originCrs: string;
+  readonly destinationCrs?: string;
+  readonly singleLegPence: Pence;
+  readonly isReturnTicket: boolean;
+  readonly scheme: DelayRepayScheme;
+  readonly operatorFallback?: string;
+  readonly rows?: number;
+  readonly date?: IsoDate;
+}): readonly DepartureBoardRow[] {
+  const dataset = getCoreDataset();
+  const date = input.date ?? DEFAULT_TRAVEL_DATE;
+  const maxRows = Math.max(1, Math.min(20, input.rows ?? 10));
+
+  const matchingTrips = tripsOn(dataset, date).filter((trip) => {
+    const boardIdx = trip.calls.findIndex((c) => c.crs === input.originCrs && c.canBoard);
+    if (boardIdx === -1) return false;
+    if (!input.destinationCrs) return true;
+    return trip.calls.some((c, idx) => idx > boardIdx && c.crs === input.destinationCrs && c.canAlight);
   });
 
-  const itinerary = findCheapestSplit(corridor.callingPoints, discountedQuotes);
-  if (!itinerary) {
-    throw new Error(`No itinerary resolved for corridor ${corridor.id}`);
+  const rows: DepartureBoardRow[] = [];
+  for (let i = 0; i < Math.min(matchingTrips.length, maxRows); i++) {
+    const trip = matchingTrips[i]!;
+    const boardIdx = trip.calls.findIndex((c) => c.crs === input.originCrs && c.canBoard);
+    const boardCall = trip.calls[boardIdx]!;
+    const depMins = boardCall.departure ?? boardCall.arrival ?? 480;
+    const subsequent = trip.calls.slice(boardIdx + 1);
+    const destCall = subsequent.at(-1);
+    const sample = FALLBACK_DELAY_SAMPLES[i % FALLBACK_DELAY_SAMPLES.length]!;
+    const delayRepay =
+      sample.delayMinutes === null
+        ? null
+        : calculateDelayRepay({
+            delayMinutes: sample.delayMinutes,
+            singleLegPence: input.singleLegPence,
+            isReturnTicket: input.isReturnTicket,
+            scheme: input.scheme,
+          });
+    const expectedTime =
+      sample.status === "cancelled"
+        ? "Cancelled"
+        : sample.delayMinutes === 0
+          ? formatClockMinutes(depMins)
+          : formatClockMinutes(depMins + sample.delayMinutes);
+
+    rows.push({
+      serviceId: trip.uid,
+      scheduledTime: formatClockMinutes(depMins),
+      expectedTime,
+      platform: boardCall.platform ?? String((i % 6) + 1),
+      operator: input.operatorFallback ?? trip.toc ?? "National Rail",
+      destinationName: destCall ? stationLabel(destCall.crs, "en-GB") : input.originCrs,
+      scheme: input.scheme,
+      status: sample.status,
+      delayMinutes: sample.delayMinutes,
+      callingSummary: subsequent.map((c) => c.crs).join(" · "),
+      delayRepay,
+    });
   }
 
-  const through = itinerary.throughPence ?? itinerary.totalPence;
-  const savingsPercent =
-    through > 0 ? Math.floor((itinerary.savingsPence * 100) / through) : 0;
+  return rows;
+}
 
-  const isReturn = band !== "advance";
-  const singleLegPence = (
-    isReturn ? Math.floor((itinerary.totalPence + 1) / 2) : itinerary.totalPence
-  ) as Pence;
+function flattenCallingCrs(journey: Journey): readonly string[] {
+  const seen: string[] = [];
+  for (const leg of journey.legs) {
+    for (const call of leg.calls) {
+      if (seen.at(-1) !== call.crs) {
+        seen.push(call.crs);
+      }
+    }
+  }
+  return seen;
+}
 
-  const departuresWithRepay = corridor.departures.map((dep) => ({
-    ...dep,
-    delayRepay: calculateDelayRepay({
-      delayMinutes: dep.delayMinutes,
-      singleLegPence,
-      isReturnTicket: isReturn,
-      scheme: dep.scheme,
-    }),
+function buildPricedFromJourney(
+  corridor: CorridorPreset,
+  band: FareBand,
+  railcard: RailcardSelection,
+  date: IsoDate,
+  journey: Journey,
+  split: JourneySplitResult,
+  anytimeReturnBenchmarkPence: Pence | null,
+): PricedCorridorResult {
+  const throughPence = (split.throughPence ?? split.splitPence ?? ZERO_PENCE) as Pence;
+  const splitTotalPence = (split.splitPence ?? throughPence) as Pence;
+  const savingsPence = split.savingsPence as Pence;
+  const savingsPercent = throughPence > 0 ? Math.floor((savingsPence * 100) / throughPence) : 0;
+
+  const legs: SplitLegView[] = split.legs.map((leg) => ({
+    from: leg.from,
+    to: leg.to,
+    farePence: leg.farePence,
+    originalPence: leg.originalPence,
+    ticketType: leg.ticket.code,
+    ticketDescription: leg.ticket.description,
+    restrictionCode: leg.restriction.code,
+    railcardMinFareApplied: Boolean(leg.railcard?.minimumFareApplied),
   }));
+
+  const minFareApplied = split.legs.some((leg) => leg.railcard?.minimumFareApplied === true);
+  const julyAugustExempt = split.legs.some((leg) => leg.railcard?.julyAugustExempt === true);
+
+  const departuresWithRepay = buildLocalFallbackDepartures({
+    originCrs: corridor.origin.crs,
+    destinationCrs: corridor.destination.crs,
+    singleLegPence: splitTotalPence,
+    isReturnTicket: false,
+    scheme: corridor.scheme,
+    operatorFallback: corridor.operator,
+    date,
+  });
 
   return {
     corridor,
     band,
     railcard,
-    itinerary,
+    date,
+    departureTime: formatClockMinutes(journey.departure),
+    arrivalTime: formatClockMinutes(journey.arrival),
+    durationMinutes: journey.arrival - journey.departure,
+    changes: journey.changes,
+    callingPoints: flattenCallingCrs(journey),
+    throughPence,
+    splitTotalPence,
+    savingsPence,
     savingsPercent,
-    bookingFeePence: p(0),
-    minFareApplied: anyMinFare,
+    bookingFeePence: split.bookingFeePence,
+    anytimeReturnBenchmarkPence,
+    splitStations: split.splitStations,
+    legs,
+    minFareApplied,
+    julyAugustExempt,
+    routeingReason: split.routeing.reason,
+    matchedMaps: split.routeing.matchedMaps ?? [],
     departuresWithRepay,
   };
 }
 
-export function stationLabel(
-  corridor: RailCorridor,
-  crs: string,
-  locale: Locale,
-): string {
-  const entry = corridor.stationNames[crs];
-  if (!entry) return crs;
-  return locale === "cy-GB" ? entry.cy : entry.en;
+/**
+ * Evaluates a corridor using `@open-gbr/rail-core`'s real timetable planner (`planJourneys`),
+ * NRCoT Condition 19 split-ticket + restriction + routeing optimizer (`optimizeJourneySplit`),
+ * and Railcard engine (`evaluateRailcardDiscount`).
+ */
+export function priceCorridorFromCore(
+  corridorId: string,
+  band: FareBand,
+  railcard: RailcardSelection,
+  date: IsoDate = DEFAULT_TRAVEL_DATE,
+): PricedCorridorResult {
+  const corridor = resolveCorridorPreset(corridorId) ?? CORRIDOR_PRESETS[0]!;
+  const dataset = getCoreDataset();
+  const departAfter = parseClockMinutes(corridor.departAfterByBand[band]);
+  const journeys = planJourneys(dataset, {
+    from: corridor.origin.crs,
+    to: corridor.destination.crs,
+    date,
+    departAfter,
+    limit: 5,
+  });
+  const chosenJourney =
+    journeys[0] ??
+    planJourneys(dataset, {
+      from: corridor.origin.crs,
+      to: corridor.destination.crs,
+      date,
+      departAfter: 0,
+      limit: 1,
+    })[0];
+
+  if (!chosenJourney) {
+    throw new Error(`No journey found in @open-gbr/rail-core seed pack for ${corridor.id}`);
+  }
+
+  const split = Effect.runSync(
+    optimizeJourneySplit({
+      dataset,
+      journey: chosenJourney,
+      date,
+      ...(railcard !== "none" ? { railcard } : {}),
+    }),
+  );
+
+  const returnFares = findFares(dataset, corridor.origin.crs, corridor.destination.crs, date);
+  const anytimeReturn = returnFares.find((f) => f.ticket.code === "SOR");
+  const anytimeReturnBenchmarkPence = anytimeReturn ? anytimeReturn.pence : null;
+
+  return buildPricedFromJourney(
+    corridor,
+    band,
+    railcard,
+    date,
+    chosenJourney,
+    split,
+    anytimeReturnBenchmarkPence,
+  );
+}
+
+/** Maps a live `/api/journeys/search` gateway payload onto `PricedCorridorResult` for the UI. */
+export function mapGatewayJourneyPayload(
+  corridor: CorridorPreset,
+  band: FareBand,
+  railcard: RailcardSelection,
+  date: IsoDate,
+  rawPayload: unknown,
+  fallback: PricedCorridorResult,
+): PricedCorridorResult | null {
+  if (typeof rawPayload !== "object" || rawPayload === null) return null;
+  const root = rawPayload as Record<string, unknown>;
+  const data =
+    typeof root.data === "object" && root.data !== null
+      ? (root.data as Record<string, unknown>)
+      : root;
+  const journeys = Array.isArray(data.journeys) ? data.journeys : [];
+  const first = journeys[0] as Record<string, unknown> | undefined;
+  if (!first || typeof first !== "object") return null;
+
+  const splitTicket = first.splitTicket as Record<string, unknown> | undefined;
+  if (!splitTicket || typeof splitTicket !== "object") return null;
+
+  const throughPence =
+    typeof splitTicket.throughPence === "number"
+      ? (splitTicket.throughPence as Pence)
+      : typeof splitTicket.splitPence === "number"
+        ? (splitTicket.splitPence as Pence)
+        : fallback.throughPence;
+  const splitTotalPence =
+    typeof splitTicket.splitPence === "number"
+      ? (splitTicket.splitPence as Pence)
+      : throughPence;
+  const savingsPence =
+    typeof splitTicket.savingsPence === "number"
+      ? (splitTicket.savingsPence as Pence)
+      : (Math.max(0, throughPence - splitTotalPence) as Pence);
+  const savingsPercent = throughPence > 0 ? Math.floor((savingsPence * 100) / throughPence) : 0;
+
+  const rawLegs = Array.isArray(splitTicket.legs) ? splitTicket.legs : [];
+  const legs: SplitLegView[] = rawLegs.map((item) => {
+    const leg = item as Record<string, unknown>;
+    const fromObj = (leg.from ?? {}) as Record<string, unknown>;
+    const toObj = (leg.to ?? {}) as Record<string, unknown>;
+    const ticketObj = (leg.ticket ?? {}) as Record<string, unknown>;
+    const restrictionObj = (leg.restriction ?? {}) as Record<string, unknown>;
+    const rcObj = (leg.railcard ?? null) as Record<string, unknown> | null;
+    return {
+      from: typeof fromObj.crs === "string" ? fromObj.crs : corridor.origin.crs,
+      to: typeof toObj.crs === "string" ? toObj.crs : corridor.destination.crs,
+      farePence: (typeof leg.amountPence === "number" ? leg.amountPence : 0) as Pence,
+      originalPence: (typeof leg.originalPence === "number" ? leg.originalPence : 0) as Pence,
+      ticketType: typeof ticketObj.code === "string" ? ticketObj.code : "STD",
+      ticketDescription:
+        typeof ticketObj.description === "string" ? ticketObj.description : "Standard",
+      restrictionCode:
+        typeof restrictionObj.code === "string" ? restrictionObj.code : null,
+      railcardMinFareApplied: rcObj?.minimumFareApplied === true,
+    };
+  });
+
+  const journeyLegs = Array.isArray(first.legs) ? first.legs : [];
+  const callingPoints: string[] = [];
+  for (const jl of journeyLegs) {
+    const calls = Array.isArray((jl as Record<string, unknown>).calls)
+      ? ((jl as Record<string, unknown>).calls as readonly Record<string, unknown>[])
+      : [];
+    for (const c of calls) {
+      if (typeof c.crs === "string" && callingPoints.at(-1) !== c.crs) {
+        callingPoints.push(c.crs);
+      }
+    }
+  }
+
+  const depObj = (first.departure ?? {}) as Record<string, unknown>;
+  const arrObj = (first.arrival ?? {}) as Record<string, unknown>;
+  const routeingObj = (splitTicket.routeing ?? {}) as Record<string, unknown>;
+  const splitStations = Array.isArray(splitTicket.splitStations)
+    ? splitTicket.splitStations.filter((s): s is string => typeof s === "string")
+    : fallback.splitStations;
+
+  return {
+    ...fallback,
+    corridor,
+    band,
+    railcard,
+    date,
+    departureTime: typeof depObj.time === "string" ? depObj.time : fallback.departureTime,
+    arrivalTime: typeof arrObj.time === "string" ? arrObj.time : fallback.arrivalTime,
+    durationMinutes:
+      typeof first.durationMinutes === "number" ? first.durationMinutes : fallback.durationMinutes,
+    changes: typeof first.changes === "number" ? first.changes : fallback.changes,
+    callingPoints: callingPoints.length >= 2 ? callingPoints : fallback.callingPoints,
+    throughPence,
+    splitTotalPence,
+    savingsPence,
+    savingsPercent,
+    bookingFeePence: ZERO_PENCE,
+    splitStations,
+    legs: legs.length > 0 ? legs : fallback.legs,
+    minFareApplied: legs.some((l) => l.railcardMinFareApplied),
+    routeingReason:
+      typeof routeingObj.reason === "string" ? routeingObj.reason : fallback.routeingReason,
+    matchedMaps: Array.isArray(routeingObj.matchedMaps)
+      ? routeingObj.matchedMaps.filter((m): m is string => typeof m === "string")
+      : fallback.matchedMaps,
+  };
+}
+
+/** Maps a live `/api/stations/:crs/delay-repay` gateway payload onto `DepartureBoardRow[]`. */
+export function mapGatewayDelayRepayPayload(
+  scheme: DelayRepayScheme,
+  rawPayload: unknown,
+): readonly DepartureBoardRow[] | null {
+  if (typeof rawPayload !== "object" || rawPayload === null) return null;
+  const root = rawPayload as Record<string, unknown>;
+  const data =
+    typeof root.data === "object" && root.data !== null
+      ? (root.data as Record<string, unknown>)
+      : root;
+  const services = Array.isArray(data.services) ? data.services : null;
+  if (!services || services.length === 0) return null;
+
+  return services.map((item) => {
+    const svc = item as Record<string, unknown>;
+    const delayObj =
+      typeof svc.delay === "object" && svc.delay !== null
+        ? (svc.delay as Record<string, unknown>)
+        : null;
+    const delayMinutes = typeof delayObj?.minutes === "number" ? delayObj.minutes : null;
+    const cancelled = svc.cancelled === true;
+    const status: "on-time" | "delayed" | "cancelled" = cancelled
+      ? "cancelled"
+      : delayMinutes !== null && delayMinutes > 0
+        ? "delayed"
+        : "on-time";
+    const repayRaw =
+      typeof svc.delayRepay === "object" && svc.delayRepay !== null
+        ? (svc.delayRepay as Record<string, unknown>)
+        : null;
+    const delayRepay: DelayRepayResult | null = repayRaw
+      ? {
+          eligible: repayRaw.eligible === true,
+          bandMinutes: (typeof repayRaw.bandMinutes === "number" ? repayRaw.bandMinutes : 0) as
+            | 0
+            | 15
+            | 30
+            | 60
+            | 120,
+          percentage: (typeof repayRaw.percentage === "number" ? repayRaw.percentage : 0) as
+            | 0
+            | 25
+            | 50
+            | 100,
+          refundPence: (typeof repayRaw.refundPence === "number" ? repayRaw.refundPence : 0) as Pence,
+        }
+      : null;
+
+    return {
+      serviceId: typeof svc.serviceId === "string" ? svc.serviceId : "SVC",
+      scheduledTime:
+        typeof svc.scheduledDeparture === "string" ? svc.scheduledDeparture : "--:--",
+      expectedTime:
+        typeof svc.expectedDeparture === "string"
+          ? svc.expectedDeparture
+          : cancelled
+            ? "Cancelled"
+            : "On time",
+      platform: typeof svc.platform === "string" && svc.platform.length > 0 ? svc.platform : "—",
+      operator: typeof svc.operator === "string" ? svc.operator : "National Rail",
+      destinationName: typeof svc.destination === "string" ? svc.destination : "Destination",
+      scheme,
+      status,
+      delayMinutes,
+      callingSummary:
+        typeof svc.reason === "string" && svc.reason.length > 0
+          ? svc.reason
+          : typeof svc.alightingCrs === "string"
+            ? `Measured at ${svc.alightingCrs}`
+            : "Darwin LDBWS",
+      delayRepay,
+    };
+  });
 }
 
 export interface RealWall {

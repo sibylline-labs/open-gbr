@@ -1,18 +1,67 @@
 import { Bug, CheckCircle2, Play, ShieldAlert, ShieldCheck, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { DstReport } from "@sibylline-labs/hera/dst";
 import {
-  runAllThreatVectors,
-  runBrowserDstLab,
-  runThreatVector,
-  type DstLabConfig,
-  type DstLabRunResult,
-  type DstLabSuiteId,
-  type ThreatSuiteScorecard,
-} from "../lib/threat-sim-lab.ts";
+  DELAY_REPAY_NEGATIVE_MUTANTS,
+  LENNON_NEGATIVE_MUTANTS,
+  RARS2_NEGATIVE_MUTANTS,
+  runDelayRepayDst,
+  runLennonValueConservationDst,
+  runRars2QuotaDst,
+  type DelayRepayMutantMode,
+  type LennonMutantMode,
+  type Rars2MutantMode,
+} from "@open-gbr/rail-twins";
+import {
+  evaluateScorecardGate,
+  runScenario1BarcodeTamper,
+  runScenario2Rars2Oversell,
+  runScenario3DelayRepayDrain,
+  runScenario4MandateEscape,
+  runScenario5FloatSalami,
+  runScenario6PragmaErosion,
+  runScenario7ScorecardIntegrity,
+  runThreatSimSuite,
+  THREAT_SCENARIO_IDS,
+  type ThreatScenarioId,
+  type ThreatScenarioResult,
+  type ThreatSimReport,
+} from "@open-gbr/threat-sim";
 import { t, type Locale } from "../lib/i18n.ts";
+import { OPEN_GBR_VIRTUAL_REPO } from "../lib/pragma-snapshot.ts";
 
 export interface ThreatSimLabProps {
   readonly locale: Locale;
+}
+
+export type DstLabSuiteId = "rars2-quota" | "delay-repay" | "lennon-conservation";
+
+interface DstLabConfig {
+  readonly suiteId: DstLabSuiteId;
+  readonly startSeed: number;
+  readonly seedCount: number;
+  readonly capacity: number;
+  readonly injectMutant: boolean;
+}
+
+interface DstLabRunResult {
+  readonly suiteName: string;
+  readonly status: "pass" | "fail";
+  readonly seedsRun: number;
+  readonly durationMs: number;
+  readonly injectMutant: boolean;
+  readonly mutantLabel: string | null;
+  readonly counterexample: {
+    readonly seed: number;
+    readonly invariantViolated: string;
+    readonly detail: string;
+    readonly minimalSteps: readonly {
+      readonly step: number;
+      readonly actor: string;
+      readonly op: string;
+      readonly fault?: string;
+    }[];
+  } | null;
 }
 
 const DEFAULT_DST_CONFIG: DstLabConfig = {
@@ -23,60 +72,171 @@ const DEFAULT_DST_CONFIG: DstLabConfig = {
   injectMutant: false,
 };
 
-function stripWallClockTiming(sc: ThreatSuiteScorecard): ThreatSuiteScorecard {
+const INTERACTIVE_BROWSER_DST_SEEDS = 100;
+
+function toLabResult<M extends { readonly op: string }>(
+  report: DstReport<M>,
+  injectMutant: boolean,
+  mutantLabel: string | null,
+): DstLabRunResult {
+  const ce = report.shrunkCounterexample;
   return {
-    ...sc,
-    totalDurationMs: 0,
-    vectors: sc.vectors.map((v) => ({ ...v, durationMs: 0 })),
+    suiteName: report.suite,
+    status: report.status,
+    seedsRun: report.seedsRun,
+    durationMs: Math.max(1, Math.round(report.durationMs)),
+    injectMutant,
+    mutantLabel,
+    counterexample: ce
+      ? {
+          seed: ce.seed,
+          invariantViolated: ce.invariantViolated,
+          detail: ce.detail,
+          minimalSteps: ce.minimalSteps,
+        }
+      : null,
   };
+}
+
+/** Runs the canonical `@open-gbr/rail-twins` DST suites directly in the browser (zero duplication). */
+export function runCanonicalDstLab(config: DstLabConfig): DstLabRunResult {
+  const startSeed = Math.max(1, Math.min(999_999, Math.trunc(config.startSeed)));
+  const count = Math.max(1, Math.min(500, Math.trunc(config.seedCount)));
+  const capacity = Math.max(2, Math.min(40, Math.trunc(config.capacity)));
+
+  if (config.suiteId === "rars2-quota") {
+    const mutant: Rars2MutantMode = config.injectMutant ? RARS2_NEGATIVE_MUTANTS[0] : "none";
+    return toLabResult(
+      runRars2QuotaDst({ capacity, startSeed, count, mutant }),
+      config.injectMutant,
+      config.injectMutant ? mutant : null,
+    );
+  }
+  if (config.suiteId === "delay-repay") {
+    const mutant: DelayRepayMutantMode = config.injectMutant
+      ? DELAY_REPAY_NEGATIVE_MUTANTS[1]
+      : "none";
+    return toLabResult(
+      runDelayRepayDst({ startSeed, count, mutant }),
+      config.injectMutant,
+      config.injectMutant ? mutant : null,
+    );
+  }
+  const mutant: LennonMutantMode = config.injectMutant ? LENNON_NEGATIVE_MUTANTS[0] : "none";
+  return toLabResult(
+    runLennonValueConservationDst({ startSeed, count, mutant }),
+    config.injectMutant,
+    config.injectMutant ? mutant : null,
+  );
 }
 
 function stripDstTiming(res: DstLabRunResult): DstLabRunResult {
   return { ...res, durationMs: 0 };
 }
 
+async function runSingleThreatScenario(
+  id: ThreatScenarioId,
+  priorScenarios: readonly ThreatScenarioResult[],
+  dstSeeds: number,
+): Promise<ThreatScenarioResult> {
+  switch (id) {
+    case "S1-rsps3001-barcode-tamper":
+      return runScenario1BarcodeTamper();
+    case "S2-rars2-seat-oversell":
+      return runScenario2Rars2Oversell(dstSeeds);
+    case "S3-delay-repay-double-drain":
+      return runScenario3DelayRepayDrain(dstSeeds);
+    case "S4-mandate-spend-cap-escape":
+      return runScenario4MandateEscape(OPEN_GBR_VIRTUAL_REPO);
+    case "S5-float-salami-penny-drift":
+      return runScenario5FloatSalami();
+    case "S6-pragma-boundary-erosion":
+      return runScenario6PragmaErosion(OPEN_GBR_VIRTUAL_REPO);
+    case "S7-scorecard-integrity-gate":
+      return runScenario7ScorecardIntegrity(priorScenarios.slice(0, 6));
+  }
+}
+
 export function ThreatSimLab({ locale }: ThreatSimLabProps) {
   const [activeTab, setActiveTab] = useState<"attacks" | "dst">("attacks");
   const [hydrated, setHydrated] = useState<boolean>(false);
-  const [scorecard, setScorecard] = useState<ThreatSuiteScorecard>(() =>
-    stripWallClockTiming(runAllThreatVectors()),
-  );
+  const [running, setRunning] = useState<boolean>(false);
+  const [report, setReport] = useState<ThreatSimReport | null>(null);
   const [dstConfig, setDstConfig] = useState<DstLabConfig>(DEFAULT_DST_CONFIG);
   const [dstResult, setDstResult] = useState<DstLabRunResult>(() =>
-    stripDstTiming(runBrowserDstLab(DEFAULT_DST_CONFIG)),
+    stripDstTiming(runCanonicalDstLab(DEFAULT_DST_CONFIG)),
   );
+
+  const executeFullSuite = async (dstSeeds = INTERACTIVE_BROWSER_DST_SEEDS) => {
+    setRunning(true);
+    try {
+      const next = await runThreatSimSuite({
+        dstSeeds,
+        workspace: OPEN_GBR_VIRTUAL_REPO,
+        runtimeMode: "browser-pure",
+      });
+      setReport(next);
+    } finally {
+      setRunning(false);
+    }
+  };
 
   useEffect(() => {
     setHydrated(true);
-    setScorecard(runAllThreatVectors());
-    setDstResult(runBrowserDstLab(DEFAULT_DST_CONFIG));
+    setDstResult(runCanonicalDstLab(DEFAULT_DST_CONFIG));
+    let active = true;
+    void runThreatSimSuite({
+      dstSeeds: INTERACTIVE_BROWSER_DST_SEEDS,
+      workspace: OPEN_GBR_VIRTUAL_REPO,
+      runtimeMode: "browser-pure",
+    }).then((next) => {
+      if (active) setReport(next);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleRunAll = () => {
-    setScorecard(runAllThreatVectors());
-  };
-
-  const handleRunSingle = (num: number) => {
-    const updated = runThreatVector(num);
-    setScorecard((prev) => {
-      const vectors = prev.vectors.map((v) => (v.number === num ? updated : v));
-      const attacksBlocked = vectors.filter((v) => v.attackBlocked).length;
-      const mutantsKilled = vectors.filter((v) => v.mutantKilled).length;
-      return {
-        vectors,
-        attacksBlocked,
-        mutantsKilled,
-        totalVectors: vectors.length,
-        totalDurationMs: vectors.reduce((acc, v) => acc + v.durationMs, 0),
-        allPassed: attacksBlocked === vectors.length && mutantsKilled === vectors.length,
-      };
-    });
+  const handleRunSingle = async (id: ThreatScenarioId) => {
+    if (!report) {
+      await executeFullSuite();
+      return;
+    }
+    setRunning(true);
+    try {
+      const updated = await runSingleThreatScenario(
+        id,
+        report.scenarios,
+        report.summary.dstSeedsPerSuite,
+      );
+      const scenarios = report.scenarios.map((s) => (s.id === id ? updated : s));
+      const gate = evaluateScorecardGate(scenarios, THREAT_SCENARIO_IDS.length);
+      const totalDstSeedsRun = scenarios.reduce((acc, s) => acc + s.dstSeedsRun, 0);
+      setReport({
+        ...report,
+        scenarios,
+        summary: {
+          ...report.summary,
+          attacksBlocked: gate.attacksBlocked,
+          mutantsKilled: gate.mutantsKilled,
+          totalDstSeedsRun,
+          passed: gate.passed,
+        },
+        totalDurationMs: scenarios.reduce((acc, s) => acc + s.durationMs, 0),
+      });
+    } finally {
+      setRunning(false);
+    }
   };
 
   const handleRunDst = (nextConfig: DstLabConfig) => {
     setDstConfig(nextConfig);
-    setDstResult(runBrowserDstLab(nextConfig));
+    setDstResult(runCanonicalDstLab(nextConfig));
   };
+
+  const totalScenarios = report?.summary.totalScenarios ?? THREAT_SCENARIO_IDS.length;
+  const attacksBlocked = report?.summary.attacksBlocked ?? 0;
+  const mutantsKilled = report?.summary.mutantsKilled ?? 0;
 
   return (
     <section
@@ -150,7 +310,7 @@ export function ThreatSimLab({ locale }: ThreatSimLabProps) {
                     {t(locale, "sim.scoreAttacks")}
                   </dt>
                   <dd className="mt-1 font-display text-h3 tabular-nums text-ok">
-                    {scorecard.attacksBlocked}/{scorecard.totalVectors}
+                    {report ? `${attacksBlocked}/${totalScenarios}` : `0/${totalScenarios}`}
                   </dd>
                 </div>
                 <div>
@@ -158,7 +318,7 @@ export function ThreatSimLab({ locale }: ThreatSimLabProps) {
                     {t(locale, "sim.scoreMutants")}
                   </dt>
                   <dd className="mt-1 font-display text-h3 tabular-nums text-ok">
-                    {scorecard.mutantsKilled}/{scorecard.totalVectors}
+                    {report ? `${mutantsKilled}/${totalScenarios}` : `0/${totalScenarios}`}
                   </dd>
                 </div>
                 <div>
@@ -166,82 +326,94 @@ export function ThreatSimLab({ locale }: ThreatSimLabProps) {
                     {t(locale, "sim.scoreRuntime")}
                   </dt>
                   <dd className="mt-1 font-mono text-h3 tabular-nums text-ink">
-                    {hydrated ? `${scorecard.totalDurationMs}ms` : "client"}
+                    {hydrated && report ? `${report.totalDurationMs}ms` : "@open-gbr/threat-sim"}
                   </dd>
                 </div>
               </dl>
 
               <button
                 type="button"
-                onClick={handleRunAll}
+                disabled={running}
+                onClick={() => void executeFullSuite()}
                 className="btn-primary"
               >
                 <Play aria-hidden="true" className="h-4 w-4" />
-                <span>{t(locale, "sim.runAll")}</span>
+                <span>{running ? t(locale, "sim.running") : t(locale, "sim.runAll")}</span>
               </button>
             </div>
 
             <div className="mt-5 grid grid-cols-1 gap-4" aria-live="polite">
-              {scorecard.vectors.map((vec) => (
-                <article
-                  key={vec.id}
-                  className="rounded-xl border border-hairline-strong bg-panel p-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-micro text-ink-3">
-                        <span>V{vec.number}</span>
-                        <span>·</span>
-                        <span>{vec.category}</span>
-                        <span>·</span>
-                        <span className="tabular-nums">
-                          {hydrated ? `${vec.durationMs}ms` : "verified"}
-                        </span>
+              {report ? (
+                report.scenarios.map((scenario, idx) => (
+                  <article
+                    key={scenario.id}
+                    className="rounded-xl border border-hairline-strong bg-panel p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-micro text-ink-3">
+                          <span>S{idx + 1}</span>
+                          <span>·</span>
+                          <span>{scenario.layer}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">
+                            {hydrated ? `${scenario.durationMs}ms` : "verified"}
+                          </span>
+                        </div>
+                        <h3 className="mt-1 font-display text-lead font-medium text-ink">
+                          {scenario.title}
+                        </h3>
                       </div>
-                      <h3 className="mt-1 font-display text-lead font-medium text-ink">
-                        {vec.title}
-                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-sunken px-3 py-1 font-mono text-micro text-ok">
+                          <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
+                          <span>
+                            {scenario.attackBlocked
+                              ? t(locale, "sim.statusBlocked")
+                              : t(locale, "sim.statusFailed")}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-sunken px-3 py-1 font-mono text-micro text-gold">
+                          <Bug aria-hidden="true" className="h-3.5 w-3.5" />
+                          <span>
+                            {scenario.mutantKilled
+                              ? t(locale, "sim.statusKilled")
+                              : t(locale, "sim.statusFailed")}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={running}
+                          onClick={() => void handleRunSingle(scenario.id)}
+                          className="btn-secondary min-h-9 px-3 py-1 text-micro"
+                        >
+                          {t(locale, "sim.btnRunOne")}
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-sunken px-3 py-1 font-mono text-micro text-ok">
-                        <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>
-                          {vec.attackBlocked
-                            ? t(locale, "sim.statusBlocked")
-                            : t(locale, "sim.statusFailed")}
+                    <div className="mt-3 grid grid-cols-1 gap-3 border-t border-hairline pt-3 text-ui lg:grid-cols-2">
+                      <div className="rounded-lg bg-sunken p-3 font-mono text-micro text-ink-2">
+                        <span className="font-semibold text-ok">DEFENCE: </span>
+                        {scenario.vectors.map((v) => `${v.name}: ${v.evidence}`).join(" · ")}
+                      </div>
+                      <div className="rounded-lg bg-sunken p-3 font-mono text-micro text-ink-2">
+                        <span className="font-semibold text-gold">
+                          MUTANT ({scenario.mutant.mutantName}):{" "}
                         </span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-sunken px-3 py-1 font-mono text-micro text-gold">
-                        <Bug aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>
-                          {vec.mutantKilled
-                            ? t(locale, "sim.statusKilled")
-                            : t(locale, "sim.statusFailed")}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRunSingle(vec.number)}
-                        className="btn-secondary min-h-9 px-3 py-1 text-micro"
-                      >
-                        {t(locale, "sim.btnRunOne")}
-                      </button>
+                        {scenario.mutant.evidence}
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-1 gap-3 border-t border-hairline pt-3 text-ui lg:grid-cols-2">
-                    <div className="rounded-lg bg-sunken p-3 font-mono text-micro text-ink-2">
-                      <span className="font-semibold text-ok">DEFENCE: </span>
-                      {vec.attackEvidence}
-                    </div>
-                    <div className="rounded-lg bg-sunken p-3 font-mono text-micro text-ink-2">
-                      <span className="font-semibold text-gold">MUTANT KILL: </span>
-                      {vec.mutantEvidence}
-                    </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                ))
+              ) : (
+                <div className="rounded-xl border border-hairline-strong bg-panel p-6 font-mono text-micro text-ink-2">
+                  Executing real `@open-gbr/threat-sim` suite ({THREAT_SCENARIO_IDS.length} scenarios
+                  via WebCrypto, `@sibylline-labs/mandate`, `@sibylline-labs/hera/dst`, and
+                  `@sibylline-labs/pragma/browser`)...
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -256,8 +428,8 @@ export function ThreatSimLab({ locale }: ThreatSimLabProps) {
                 HeraDst.run() Parameters
               </h3>
               <p className="mt-1 text-ui text-ink-2">
-                Deterministic fault injection: crashes, duplicate deliveries, reordered retries, and
-                timeout-after-mutation.
+                Canonical `@open-gbr/rail-twins` fault injection: crashes, duplicate deliveries,
+                reordered retries, and timeout-after-mutation.
               </p>
 
               <div className="mt-5 space-y-4">

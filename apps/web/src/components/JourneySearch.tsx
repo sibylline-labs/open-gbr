@@ -1,25 +1,28 @@
-import { ArrowRight, BookmarkCheck, BookmarkPlus, QrCode, TrainFront } from "lucide-react";
+import { ArrowRight, BookmarkCheck, BookmarkPlus, QrCode, Radio, TrainFront } from "lucide-react";
 import {
+  CORRIDOR_PRESETS,
   formatGbp,
   RAILCARDS,
   stationLabel,
-  UK_CORRIDORS,
   type FareBand,
   type PricedCorridorResult,
-  type RailcardId,
+  type RailcardSelection,
 } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+
+export type DataSourceMode = "gateway-live" | "rail-core-local-fallback";
 
 export interface JourneySearchProps {
   readonly locale: Locale;
   readonly corridorId: string;
   readonly band: FareBand;
-  readonly railcard: RailcardId;
+  readonly railcard: RailcardSelection;
   readonly priced: PricedCorridorResult;
+  readonly dataSource: DataSourceMode;
   readonly savedRecently: boolean;
   readonly onCorridorChange: (id: string) => void;
   readonly onBandChange: (band: FareBand) => void;
-  readonly onRailcardChange: (railcard: RailcardId) => void;
+  readonly onRailcardChange: (railcard: RailcardSelection) => void;
   readonly onInspectTicket: () => void;
   readonly onSaveOffline: () => void;
 }
@@ -30,6 +33,7 @@ export function JourneySearch({
   band,
   railcard,
   priced,
+  dataSource,
   savedRecently,
   onCorridorChange,
   onBandChange,
@@ -37,8 +41,25 @@ export function JourneySearch({
   onInspectTicket,
   onSaveOffline,
 }: JourneySearchProps) {
-  const { corridor, itinerary, savingsPercent, bookingFeePence, minFareApplied } = priced;
-  const throughPence = itinerary.throughPence ?? itinerary.totalPence;
+  const {
+    corridor,
+    throughPence,
+    splitTotalPence,
+    savingsPence,
+    savingsPercent,
+    bookingFeePence,
+    anytimeReturnBenchmarkPence,
+    legs,
+    callingPoints,
+    splitStations,
+    departureTime,
+    arrivalTime,
+    durationMinutes,
+    minFareApplied,
+    matchedMaps,
+  } = priced;
+
+  const splitStationSet = new Set(splitStations);
 
   return (
     <div className="lit rounded-xl border border-hairline-strong bg-panel p-6 shadow-panel">
@@ -49,9 +70,22 @@ export function JourneySearch({
             {t(locale, "search.heading")}
           </h2>
         </div>
-        <span className="font-mono text-micro tabular-nums text-ink-3">
-          {corridor.operator} · {corridor.typicalDurationMinutes}m
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-sunken px-2.5 py-0.5 font-mono text-micro text-ink-2">
+            <Radio
+              aria-hidden="true"
+              className={`h-3 w-3 ${dataSource === "gateway-live" ? "text-ok" : "text-warn"}`}
+            />
+            <span>
+              {dataSource === "gateway-live"
+                ? t(locale, "hero.gatewayLive")
+                : t(locale, "hero.gatewaySeeded")}
+            </span>
+          </span>
+          <span className="font-mono text-micro tabular-nums text-ink-3">
+            {corridor.operator} · {departureTime}–{arrivalTime} ({durationMinutes}m)
+          </span>
+        </div>
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -69,7 +103,7 @@ export function JourneySearch({
             onChange={(e) => onCorridorChange(e.target.value)}
             className="mt-1.5 h-11 w-full rounded-lg border border-hairline-strong bg-ground px-3 text-ui text-ink"
           >
-            {UK_CORRIDORS.map((c) => (
+            {CORRIDOR_PRESETS.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.origin.crs} ({locale === "cy-GB" ? c.origin.nameCy : c.origin.nameEn})
                 {" -> "}
@@ -90,7 +124,7 @@ export function JourneySearch({
             id="railcard-select"
             aria-label={t(locale, "a11y.railcardSelect")}
             value={railcard}
-            onChange={(e) => onRailcardChange(e.target.value as RailcardId)}
+            onChange={(e) => onRailcardChange(e.target.value as RailcardSelection)}
             className="mt-1.5 h-11 w-full rounded-lg border border-hairline-strong bg-ground px-3 text-ui text-ink"
           >
             {RAILCARDS.map((r) => (
@@ -150,9 +184,18 @@ export function JourneySearch({
           <span className="block text-micro text-ink-3">
             {t(locale, "search.throughFare")}
           </span>
-          <span className="mt-1 block font-mono text-h3 tabular-nums text-ink-2 line-through">
+          <span
+            className={`mt-1 block font-mono text-h3 tabular-nums text-ink-2 ${
+              savingsPence > 0 ? "line-through" : ""
+            }`}
+          >
             {formatGbp(throughPence)}
           </span>
+          {anytimeReturnBenchmarkPence !== null ? (
+            <span className="mt-0.5 block font-mono text-micro tabular-nums text-ink-3">
+              {t(locale, "search.anytimeReturnRef")}: {formatGbp(anytimeReturnBenchmarkPence)}
+            </span>
+          ) : null}
         </div>
 
         <div>
@@ -160,16 +203,21 @@ export function JourneySearch({
             {t(locale, "search.splitFare")}
           </span>
           <span className="mt-1 block font-display text-h2 font-medium tabular-nums text-ink">
-            {formatGbp(itinerary.totalPence)}
+            {formatGbp(splitTotalPence)}
           </span>
+          {matchedMaps.length > 0 ? (
+            <span className="mt-0.5 block font-mono text-micro text-ink-3">
+              NRG Map: {matchedMaps.join(", ")}
+            </span>
+          ) : null}
         </div>
 
-        <div className="rounded-lg bg-panel p-3 border border-hairline">
+        <div className="rounded-lg border border-hairline bg-panel p-3">
           <span className="block text-micro text-ink-3">
             {t(locale, "search.youSave")}
           </span>
           <span className="mt-0.5 block font-mono text-lead font-semibold tabular-nums text-gold">
-            {formatGbp(itinerary.savingsPence)} ({savingsPercent}%)
+            {formatGbp(savingsPence)} ({savingsPercent}%)
           </span>
           <span className="block font-mono text-micro text-ink-3">
             {t(locale, "search.bookingFee")}: {formatGbp(bookingFeePence)}
@@ -182,12 +230,10 @@ export function JourneySearch({
           {t(locale, "search.callingPoints")}
         </p>
         <ol className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-micro">
-          {corridor.callingPoints.map((crs, idx) => {
-            const isSplitBoundary = itinerary.legs.some(
-              (leg, legIdx) => legIdx > 0 && leg.from === crs,
-            );
+          {callingPoints.map((crs, idx) => {
+            const isSplitBoundary = splitStationSet.has(crs);
             return (
-              <li key={crs} className="inline-flex items-center gap-1.5">
+              <li key={`${crs}-${idx}`} className="inline-flex items-center gap-1.5">
                 <span
                   className={`rounded-md px-2 py-0.5 ${
                     isSplitBoundary
@@ -197,7 +243,7 @@ export function JourneySearch({
                 >
                   {crs}
                 </span>
-                {idx < corridor.callingPoints.length - 1 ? (
+                {idx < callingPoints.length - 1 ? (
                   <ArrowRight aria-hidden="true" className="h-3 w-3 text-ink-3" />
                 ) : null}
               </li>
@@ -211,7 +257,7 @@ export function JourneySearch({
           {t(locale, "search.legBreakdown")}
         </h3>
         <ul className="mt-2 divide-y divide-hairline rounded-lg border border-hairline bg-ground">
-          {itinerary.legs.map((leg, idx) => (
+          {legs.map((leg, idx) => (
             <li
               key={`${leg.from}-${leg.to}-${idx}`}
               className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-ui"
@@ -221,16 +267,17 @@ export function JourneySearch({
                   #{idx + 1}
                 </span>
                 <span className="font-medium text-ink">
-                  {stationLabel(corridor, leg.from, locale)} ({leg.from})
+                  {stationLabel(leg.from, locale)} ({leg.from})
                 </span>
                 <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-ink-3" />
                 <span className="font-medium text-ink">
-                  {stationLabel(corridor, leg.to, locale)} ({leg.to})
+                  {stationLabel(leg.to, locale)} ({leg.to})
                 </span>
               </div>
-              <div className="flex items-center gap-2.5 font-mono tabular-nums">
+              <div className="flex items-center gap-2 font-mono tabular-nums">
                 <span className="rounded-full border border-hairline-strong px-2 py-0.5 text-micro text-ink-2">
                   {leg.ticketType}
+                  {leg.restrictionCode ? ` · ${leg.restrictionCode}` : ""}
                 </span>
                 <span className="font-semibold text-ink">
                   {formatGbp(leg.farePence)}

@@ -8,8 +8,8 @@ Pure UK rail domain code: no I/O, no clock, no randomness, money only as integer
 
 | Feed | Files read | Specification |
 |---|---|---|
-| Timetable | `.MCA` (CIF schedules), `.MSN` (station names) | RSPS5046 P-04-02 |
-| Fares | `.FFL` `.LOC` `.FSC` `.TTY` `.RTE` `.RST` `.RLC` `.RCM` `.DIS` | RSPS5045 P-02-04 |
+| Timetable | `.MCA` (CIF schedules & `AA` join/divide associations), `.MSN` (station names), `.ALF` (additional fixed links) | RSPS5046 P-04-02 |
+| Fares | `.FFL` `.NFO` (non-derivable fare overrides) `.LOC` `.FSC` `.TTY` `.RTE` `.RST` `.RLC` `.RCM` `.DIS` | RSPS5045 P-02-04 |
 | Routeing Guide | `.RGS` `.RGL` `.RGR` `.RGF` | RSPS5047 P-02-04 |
 
 The specifications are on the [RSP public documentation page](https://www.rspaccreditation.org/publicDocumentation.php). The files come from the Rail Data Marketplace.
@@ -34,10 +34,44 @@ Pure zero-Node ES2023 + WebCrypto implementations verified against the FOIA-publ
 - **ISO/IEC 24778 Full Aztec & SVG (`aztec.ts`):** Full-range Aztec 2D barcode encoder (`encodeAztecMatrix`, 7-layer 45×45 / 8-layer 49×49 with >=23% Reed-Solomon GF(256) error correction + GF(16) mode message), pixel-level syndrome verifier (`verifyAztecSymbolIntegrity`), and watermarked vector SVG renderer (`renderRsps3001AztecSvg`).
 - **`RSPS3030` PDF 1.4 & Apple Wallet `.pkpass` (`rsps3030.ts`):** Pure zero-dependency PDF 1.4 vector generator (`renderRsps3030Pdf`) with RSPS3030 §6 Header/Itinerary/Ticket Details blocks, Appendix B non-live pink/magenta styling, `SPECIMEN` header overlay clear of the barcode, and `TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL` watermark; plus Apple Wallet `.pkpass` ZIP archive builder & verifier (`buildRsps3030Pkpass`, `inspectRsps3030Pkpass`) with `PKBarcodeFormatAztec`, deterministic PNG assets, and WebCrypto SHA-1 `manifest.json`.
 
-Not modelled yet:
+## Partitioned RDM Snapshots & Worker-Safe Loader
 
-- Train associations (portions that join or divide) and fixed links such as the Tube between London terminals.
-- Non-derivable fare overrides (`.NFO`).
+Full national `RSPS5045`/`RSPS5046` refreshes (~100 MB `.FFL` + ~50 MB `.NFO` + ~150 MB `.MCA`) do not fit monolithically inside a single 128 MiB Cloudflare Worker isolate. `packages/rail-core/src/snapshot.ts` builds and lazily queries deterministic JSON shards using pure zero-Node Effect v4 (`@sibylline-labs/hera/core`):
+
+- **Builder (`buildPartitionedSnapshot`, `writeSnapshotToStore`):** Parses feeds through the exact same `RSPS5045`/`RSPS5046`/`RSPS5047` parsers, strips non-public CIF passing timing points, prunes non-composite `.NFO` duplicates (`COMPOSITE_INDICATOR = N`), indexes reversible `.FFL` flows into both origin and destination buckets, and writes `core.json`, `tt/<YYYY-MM>-d<0..6>.json` (+ `tt/open-d<0..6>.json`), and `fares/b-<000..NNN>.json` before atomically publishing `manifest.json` last.
+- **Worker-safe lazy loader (`createSnapshotLoader`):** Zero I/O on construction, validates `manifest.json` with `effect/Schema`, verifies per-shard FNV-1a 64-bit checksums fail-closed (`SnapshotLoadError`, HTTP `503`), and maintains a bounded LRU shard cache (`maxCacheBytes = 24 MiB` default). Station search loads only `core.json`; `/v1/fares` loads only the 1–4 origin fare shards for `from`; `/v1/journeys/search` loads only `date`/`date - 1` timetable shards plus fare shards for planned calling stations.
+- **Storage adapters (`r2SnapshotStore`, `kvSnapshotStore`, `memorySnapshotStore`):** Structural zero-Node adapters compatible with Cloudflare `R2Bucket` and `KVNamespace`. In `apps/journey`, binding `RDM_SNAPSHOT_R2` or `RDM_SNAPSHOT_KV` (with optional `RDM_SNAPSHOT_PREFIX`) activates live partitioned snapshots while keeping the zero-key seed pack as the default when unbound; a bound store with a missing or corrupt manifest fails closed (`503 application/problem+json`).
+
+Example `apps/journey/cloudflare.config.ts` binding (using GA `cf` CLI, never `wrangler`):
+
+```ts
+import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "open-gbr-journey",
+    compatibilityDate: "2026-07-01",
+    entrypoint: "src/index.ts",
+    env: {
+      RDM_SNAPSHOT_R2: bindings.r2({ name: "open-gbr-rdm-snapshots", jurisdiction: "us" }),
+    },
+  },
+});
+```
+
+### Observed Snapshot Benchmark (`packages/rail-core/test/snapshot.test.ts`)
+
+Measured on `Bun 1.5.0 (darwin/arm64)` over a synthetic 4.45 MB multi-corridor refresh (273 stations, 1,672 schedules × 12 passing points + 5 public stops, 12,025 `.FFL` flows, 36,101 fares, 6,000 raw `.NFO` rows → 3,000 composite kept, 128 origin fare shards):
+
+| Metric | Observed | Cloudflare Worker Ceiling |
+|---|---|---|
+| `core.json` size | 52.0 KB | 25 MiB (KV) / 128 MiB isolate |
+| Max timetable shard (`tt/*.json`) | 270.2 KB | 25 MiB (KV) |
+| Max fare shard (`fares/b-*.json`) | 40.0 KB | 25 MiB (KV) |
+| Shards loaded for 2-station journey + fares query | 2 timetable + 2 fare (of 164 total) | — |
+| Cold query (`loadJourneyDataset` + `findFares` + `planJourneys`) | 56.3 ms | — |
+| Warm cached query (`loadJourneyDataset` + `findFares` + `planJourneys`) | 8.7 ms | < 50 ms CPU target |
+| Isolate LRU cache bytes after query | 648.7 KB | 128 MiB isolate memory |
 
 ## Seed pack
 

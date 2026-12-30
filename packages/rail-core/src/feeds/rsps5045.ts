@@ -30,6 +30,11 @@ export interface Flow extends Dated {
   readonly reversible: boolean;
   readonly toc: string;
   readonly flowId: string;
+  /**
+   * RSPS5045 §4.1.2 `CROSS_LONDON_IND`: `0` not via London, `1` via London incl. Underground (`+`),
+   * `2` via London excl. Underground, `3` via Thameslink.
+   */
+  readonly crossLondonIndicator?: "0" | "1" | "2" | "3";
 }
 
 export interface FlowFare {
@@ -46,7 +51,11 @@ export const parseFlows = heraFn("RailCore.parseFlows")(function* (text: string,
   yield* parseFeed(file, text, (line) => {
     requireFullRefresh(line);
     switch (line.slice(2, 2)) {
-      case "F":
+      case "F": {
+        const crossLondonRaw = line.slice(40, 40);
+        const crossLondonIndicator = /^[0123]$/.test(crossLondonRaw)
+          ? (crossLondonRaw as "0" | "1" | "2" | "3")
+          : "0";
         flows.push({
           origin: line.match("origin code", 3, 6, CODE4),
           destination: line.match("destination code", 7, 10, CODE4),
@@ -57,8 +66,10 @@ export const parseFlows = heraFn("RailCore.parseFlows")(function* (text: string,
           from: line.date("start date", 29),
           toc: line.text(37, 39),
           flowId: line.match("flow id", 43, 49, /^\d{7}$/),
+          crossLondonIndicator,
         });
         return;
+      }
       case "T":
         fares.push({
           flowId: line.match("flow id", 3, 9, /^\d{7}$/),
@@ -73,6 +84,73 @@ export const parseFlows = heraFn("RailCore.parseFlows")(function* (text: string,
   });
   return { flows, fares };
 });
+
+/** RSPS5045 §4.3.2 / §4.4.3 sentinel for "no fare available for this passenger/railcard". */
+export const NFO_UNAVAILABLE_FARE = "99999999";
+
+export interface NonDerivableFareOverride extends Dated {
+  readonly origin: string;
+  readonly destination: string;
+  readonly routeCode: string;
+  /** 3-char railcard code, or `null` when the override applies without a railcard. */
+  readonly railcardCode: string | null;
+  readonly ticketCode: string;
+  /** `'O'` for override (`.NFO`), `'N'` for legacy `.NDF`. */
+  readonly recordType: "N" | "O";
+  readonly quoteDate: IsoDate | null;
+  readonly suppressed: boolean;
+  /** Integer pence, or `null` when the feed specifies `99999999`. */
+  readonly adultPence: Pence | null;
+  /** Integer pence, or `null` when the feed specifies `99999999`. */
+  readonly childPence: Pence | null;
+  readonly restrictionCode: string | null;
+  /**
+   * RSPS5045 §4.4.3 `COMPOSITE_INDICATOR`: only `true` (`Y`) records should be used when
+   * calculating fares; `false` (`N`) records duplicate `.FFL`.
+   */
+  readonly composite: boolean;
+  readonly crossLondon: boolean;
+  readonly privateSettlement: boolean;
+}
+
+function optionalNfoPence(line: FeedLine, field: string, from: number, to: number): Pence | null {
+  const digits = line.slice(from, to);
+  if (digits === NFO_UNAVAILABLE_FARE) return null;
+  return line.pence(field, from, to);
+}
+
+/**
+ * `.NFO` (Non-Derivable Fare Overrides, RSPS5045 §4.4.3; also accepts legacy `.NDF` `'N'` rows).
+ * Full refreshes only (`R`).
+ */
+export const parseNonDerivableFareOverrides = heraFn("RailCore.parseNonDerivableFareOverrides")(
+  function* (text: string, file = "NFO") {
+    const overrides: NonDerivableFareOverride[] = [];
+    yield* parseFeed(file, text, (line) => {
+      requireFullRefresh(line);
+      const quoteRaw = line.text(38, 45);
+      overrides.push({
+        origin: line.match("origin code", 2, 5, CODE4),
+        destination: line.match("destination code", 6, 9, CODE4),
+        routeCode: line.match("route code", 10, 14, /^\d{5}$/),
+        railcardCode: line.text(15, 17) || null,
+        ticketCode: line.match("ticket code", 18, 20, /^[A-Z0-9]{3}$/),
+        recordType: line.match("ND record type", 21, 21, /^[ON]$/) as "N" | "O",
+        to: line.date("end date", 22),
+        from: line.date("start date", 30),
+        quoteDate: quoteRaw ? line.date("quote date", 38) : null,
+        suppressed: line.match("suppress marker", 46, 46, /^[YN ]$/) === "Y",
+        adultPence: optionalNfoPence(line, "adult fare", 47, 54),
+        childPence: optionalNfoPence(line, "child fare", 55, 62),
+        restrictionCode: line.text(63, 64) || null,
+        composite: line.match("composite indicator", 65, 65, /^[YN]$/) === "Y",
+        crossLondon: line.match("cross London indicator", 66, 66, /^[YN ]$/) === "Y",
+        privateSettlement: line.match("private settlement indicator", 67, 67, /^[YN ]$/) === "Y",
+      });
+    });
+    return overrides;
+  },
+);
 
 export interface ClusterMember extends Dated {
   readonly clusterId: string;

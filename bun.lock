@@ -53,6 +53,7 @@
         "@fontsource-variable/playfair-display": "5.3.1",
         "@open-gbr/rail-core": "workspace:*",
         "@open-gbr/rail-twins": "workspace:*",
+        "@open-gbr/threat-sim": "workspace:*",
         "@sibylline-labs/hera": "0.4.1",
         "@sibylline-labs/pragma": "2.0.0-alpha5",
         "@tanstack/react-router": "1.170.41",
