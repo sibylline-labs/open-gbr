@@ -571,6 +571,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             destinationCrs,
             farePence: reserved.totalPence,
             validDate: quote.validDate,
+            ...(quote.travelClass === undefined ? {} : { travelClass: quote.travelClass }),
+            ...(quote.ticketCode === undefined ? {} : { ticketCode: quote.ticketCode }),
           })
           .pipe(Effect.tapError(releaseHoldIfNeeded));
 
@@ -746,6 +748,16 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         const isReturn = ticket.is_return === 1;
         if (request.legIndex === 1 && !isReturn) {
           return yield* new TisValidationError({ reason: "single ticket has no return leg" });
+        }
+        const [legOrigin, legDestination] =
+          request.legIndex === 0
+            ? [ticket.origin_crs, ticket.destination_crs]
+            : [ticket.destination_crs, ticket.origin_crs];
+        if (
+          request.mandate.allowedOriginCrs !== legOrigin ||
+          request.mandate.allowedDestinationCrs !== legDestination
+        ) {
+          return yield* new TisMandateError({ reason: "claim route is not the ticket's route for that leg" });
         }
 
         const singleLegBase = isReturn ? Math.floor((ticket.total_pence + 1) / 2) : ticket.total_pence;

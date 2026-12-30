@@ -488,6 +488,9 @@ export interface RspSignInput {
   readonly destinationCrs: string;
   readonly farePence: number;
   readonly validDate: string;
+  readonly travelClass?: "standard" | "first";
+  /** 3-character fares feed ticket code, such as `SOS`. */
+  readonly ticketCode?: string;
 }
 
 export interface RspSignedBarcode {

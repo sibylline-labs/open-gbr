@@ -212,6 +212,19 @@ function isSuperOffPeakValid(
   return (tod >= SUPER_OFFPEAK_MORNING_END && tod < EVENING_PEAK_START) || tod >= EVENING_PEAK_END;
 }
 
+/** Whether the modelled network's own restriction codes allow a departure. An unknown code is refused. */
+export function isNationalRestrictionValid(
+  code: string | null,
+  date: IsoDate,
+  departureMinutes: number,
+  bankHolidays: ReadonlySet<IsoDate>,
+): boolean {
+  if (code === null) return true;
+  if (code === "JD") return isWeekdayOffPeakValid(date, departureMinutes, bankHolidays);
+  if (code === "YU") return isSuperOffPeakValid(date, departureMinutes, bankHolidays);
+  return false;
+}
+
 function isLseStation(station: GbStation): boolean {
   return station.region === "L" || station.region === "SE" || station.region === "EA";
 }

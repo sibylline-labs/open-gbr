@@ -2,10 +2,12 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Hera, HeraCache, HeraConfig, HeraError } from "@sibylline-labs/hera";
+import { getGbStation } from "@open-gbr/rail-core";
 import { toDepartureBoard } from "./board.ts";
 import { BoardQuery } from "./contract.ts";
 import { FIXTURE_CRS, fixtureBoard } from "./fixture.ts";
 import { fetchLdbwsBoard } from "./ldbws.ts";
+import { sampleBoard } from "./sample.ts";
 
 /** Public traffic for one board costs at most one Darwin call per isolate in this window. */
 const BOARD_TTL_MS = 30_000;
@@ -16,12 +18,13 @@ export interface DarwinSourceEnv {
 }
 
 const readOfflineBoard = Hera.fn("Darwin.readFixture")(function* (query: BoardQuery) {
-  if (query.crs !== FIXTURE_CRS) {
-    return yield* HeraError.notFound(
-      `Offline fixture data covers ${FIXTURE_CRS} only; set RDM_DARWIN_API_KEY for other stations`,
-    );
+  if (query.crs === FIXTURE_CRS) {
+    const board = fixtureBoard(query);
+    if (board.trainServices?.length) return toDepartureBoard(board, "fixture", query.to);
   }
-  return toDepartureBoard(fixtureBoard(query), "fixture", query.to);
+  const station = getGbStation(query.crs);
+  if (station === undefined) return yield* HeraError.notFound("No Great Britain station has that CRS code");
+  return toDepartureBoard(yield* sampleBoard(station, query), "fixture", query.to);
 });
 
 const readSecret = Hera.fn("Darwin.readApiKey")(function* () {

@@ -69,14 +69,24 @@ describe("live Darwin client", () => {
 });
 
 describe("offline mode", () => {
-  // admits: integration: fixture data must be marked as such, and must not stand in for stations it does not cover.
-  test("serves the marked Paddington fixture only when no key is set", async () => {
+  // admits: integration: every offline board must be marked as a fixture, list only trains that call where asked, and refuse a code no station has.
+  test("serves a marked sample board for any station when no key is set", async () => {
     const entrypoint = boundEntrypoint({});
     expect(await entrypoint.board({ crs: "PAD" as never, to: "CDF" as never, rows: 10 })).toMatchObject({
       ok: true,
       value: { source: "fixture", services: [{ delay: { minutes: 17, basis: "arrival" } }, { delay: null }] },
     });
-    expect(await entrypoint.board({ crs: "KGX" as never, rows: 10 })).toMatchObject({ ok: false, status: 404 });
+    for (const [crs, to] of [["MAN", "LDS"], ["PNZ", "PLY"], ["THS", undefined]] as const) {
+      const reply = await entrypoint.board({ crs: crs as never, ...(to ? { to: to as never } : {}), rows: 5 });
+      if (!reply.ok) throw new Error(`${crs}: ${reply.code}`);
+      expect(reply.value).toMatchObject({ source: "fixture", crs });
+      // The model stops overnight, so a run near midnight can have no trains left to list.
+      for (const service of reply.value.services) {
+        expect(service.scheduledDeparture).toMatch(/^\d\d:\d\d$/);
+        if (to) expect(service.alightingCrs).toBe(to);
+      }
+    }
+    expect(await entrypoint.board({ crs: "QQQ" as never, rows: 10 })).toMatchObject({ ok: false, status: 404 });
   });
 });
 
@@ -108,7 +118,7 @@ describe("rail-events queue", () => {
     const result = await Hera.rpcMethod({
       name: "poll",
       service: "test",
-      handler: () => publishDelays(["KGX", "PAD"], makeBoardSource({}), queue, makeLogger(() => {})),
+      handler: () => publishDelays(["QQQ", "PAD"], makeBoardSource({}), queue, makeLogger(() => {})),
     })();
     expect(result).toMatchObject({ ok: true, value: { published: 4, failed: 1 } });
   });
