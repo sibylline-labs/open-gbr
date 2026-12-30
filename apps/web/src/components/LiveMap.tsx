@@ -1,5 +1,6 @@
 import type { LiveTrain } from "@open-gbr/live-rail";
 import { useMemo, useState } from "react";
+import { drawnAt } from "../lib/feed-status.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
 import type { LivePicture } from "../lib/live-feed.ts";
@@ -28,7 +29,7 @@ export interface LiveMapProps {
 export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, onTrain, onStation, onUnfollow }: LiveMapProps) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [held, setHeld] = useState<{ readonly picture: LivePicture; readonly at: number } | null>(null);
-  const now = () => held?.at ?? feed?.now() ?? Date.now();
+  const now = () => held?.at ?? drawnAt(picture.snapshot?.feed ?? null, feed?.now() ?? Date.now());
   const trains = (held?.picture ?? picture).snapshot?.trains ?? NONE;
   const matching = useMemo(
     // The chosen train stays on the map whatever the filter says.

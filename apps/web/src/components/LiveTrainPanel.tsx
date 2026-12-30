@@ -100,7 +100,7 @@ function Calls({ locale, train }: { readonly locale: Locale; readonly train: Liv
                   )}
                 </th>
                 <td className="px-3 py-2 font-mono text-ink-2">{typeof booked === "number" ? clock(booked) : ""}</td>
-                <td className="py-2 text-right text-ink-2">{now(call)}</td>
+                <td className="py-2 text-right whitespace-nowrap text-ink-2">{now(call)}</td>
               </tr>
             );
           })}

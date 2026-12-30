@@ -23,3 +23,9 @@ export function feedStatus(feed: FeedHealth | null, now: number): FeedStatus {
   if (silence === null || silence > DISCONNECT_LIMIT_MS) return { ...base, state: "unavailable" };
   return { ...base, state: feed.health === "fresh" && silence <= SILENCE_LIMIT_MS ? "fresh" : "stale" };
 }
+
+/** The moment to draw trains at. Once the feed cannot be trusted they stay where it last put them, and are not moved on by guesswork. */
+export function drawnAt(feed: FeedHealth | null, now: number): number {
+  const { state } = feedStatus(feed, now);
+  return state === "stale" || state === "unavailable" ? (feed?.lastFreshAt ?? now) : now;
+}

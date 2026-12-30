@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { FeedHealth, LiveTrain } from "@open-gbr/live-rail";
 import { getGbStation } from "@open-gbr/rail-core";
 import type { Pence } from "@open-gbr/rail-core";
-import { feedStatus } from "../src/lib/feed-status.ts";
+import { drawnAt, feedStatus } from "../src/lib/feed-status.ts";
 import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
 import { refundsFor, trainsNamed } from "../src/lib/live-trains.ts";
 import { createRailMap, metresBetween, placeTrain } from "../src/lib/rail-map.ts";
@@ -105,6 +105,8 @@ describe("what may be said about the feed", () => {
     expect(feedStatus({ ...off, reason: "connecting" }, T0).state).toBe("connecting");
     expect(feedStatus({ ...fresh, mode: "simulated" }, T0)).toEqual({ isSimulated: true, state: "fresh", age: 0 });
     expect(feedStatus({ ...stale, mode: "simulated" }, T0)).toEqual({ isSimulated: true, state: "stale", age: 0 });
+    // Trains stop where they were last known to be.
+    expect([3_000, 60_000, 600_000].map((ms) => drawnAt(fresh, T0 + ms) - T0)).toEqual([3_000, 0, 0]);
   });
 });
 

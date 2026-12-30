@@ -73,6 +73,11 @@
   }
 }
 
+/* The live map fills its frame, which would cut off a focus ring drawn around the outside. */
+.maplibregl-canvas:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width, 2px) - 2px);
+}
+
 .skip-link {
   position: absolute;
   left: 1rem;

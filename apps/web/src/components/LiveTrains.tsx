@@ -87,7 +87,8 @@ export function LiveTrains({ locale, trains, matching, filter, onFilter, chosen,
           />
         </Field>
       </div>
-      <p role="status" className="text-ui text-ink-2">
+      {/* Read aloud while a filter is on. The count of every train changes too often to be. */}
+      <p {...(matching.length < trains.length ? { role: "status" } : {})} className="text-ui text-ink-2">
         {matching.length === 0
           ? t(locale, "trains.none")
           : t(locale, "trains.shown", { shown: shown.length, total: matching.length })}
