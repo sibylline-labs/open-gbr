@@ -10,6 +10,10 @@ const NOTHING: LivePicture = { snapshot: null, link: "connecting" };
 const subscribeToNothing = () => () => {};
 const nothing = () => NOTHING;
 
+let opened: LiveFeed | null = null;
+/** One feed for as long as the page is open. It has to remember that the service has answered, or an outage would bring in the replay. */
+const openFeed = (): LiveFeed => (opened ??= createLiveFeed({ startReplay, origin: location.origin }));
+
 export interface UsedFeed {
   /** `null` until the page runs in a browser, and while nothing on it needs the feed. */
   readonly feed: LiveFeed | null;
@@ -23,18 +27,18 @@ export function useLiveFeed(scope: LiveScope | null): UsedFeed {
 
   useEffect(() => {
     if (!isNeeded) return undefined;
-    const opened = createLiveFeed({ startReplay, origin: location.origin });
-    const follow = () => (document.hidden ? opened.stop() : opened.start());
+    const used = openFeed();
+    const follow = () => (document.hidden ? used.stop() : used.start());
     document.addEventListener("visibilitychange", follow);
-    setFeed(opened);
+    setFeed(used);
     return () => {
       document.removeEventListener("visibilitychange", follow);
-      opened.stop();
+      used.stop();
       setFeed(null);
     };
   }, [isNeeded]);
 
-  // After the feed is made and before it starts, so its first request is for the right scope.
+  // Before the feed starts, so its first request is for the right scope.
   useEffect(() => {
     if (!feed || scope === null) return;
     feed.setScope(scope);

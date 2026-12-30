@@ -18,6 +18,10 @@ const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 30_000;
 /** How often the replay looks for the live service. */
 const REPLAY_RETRY_MS = 60_000;
+/** A request with no answer by now has failed. */
+const ANSWER_MS = 10_000;
+/** How long an old picture may stand as "connecting" before it counts as cut off. */
+const PATIENCE_MS = 3_000;
 
 /** How the picture is being kept up to date. */
 export type LiveLink = "connecting" | "stream" | "poll" | "replay" | "lost";
@@ -92,24 +96,35 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
   let running: AbortController | null = null;
   let replay: LiveReplay | null = null;
   let hasService = false;
-  /** Feed time less page time. The largest seen is the one that spent least time on the way. */
-  let clockOffset: number | null = null;
+  /**
+   * The feed's time at the last message, beside the page's two clocks. The steady one never jumps, but
+   * in some browsers it stops while the device sleeps. The device's own counts sleep, but can be reset.
+   */
+  let heard: { readonly at: number; readonly steady: number; readonly device: number } | null = null;
 
   const show = (next: LivePicture): void => {
     picture = next;
     for (const listener of listeners) listener();
   };
   const receive = (snapshot: LiveSnapshot, link: LiveLink): void => {
-    clockOffset = Math.max(clockOffset ?? -Infinity, snapshot.at - performance.now());
+    const steady = performance.now();
+    // A message can be late but never early, so one that seems to be from the past does not turn the clock back.
+    const at = heard ? Math.max(snapshot.at, heard.at + steady - heard.steady) : snapshot.at;
+    heard = { at, steady, device: Date.now() };
     show({ snapshot, link });
   };
   const endReplay = (): void => {
-    replay?.stop();
+    if (!replay) return;
+    replay.stop();
     replay = null;
+    // The replay went by the device's clock, which says nothing about the service's.
+    heard = null;
   };
 
-  const fetchSnapshot = async (signal: AbortSignal): Promise<LiveSnapshot> =>
-    decoded(readSnapshot((await callApi<unknown>(`${origin}${BASE}/snapshot${queryOf(scope)}`, { signal })).data));
+  const ask = async (path: string, signal?: AbortSignal): Promise<unknown> => {
+    const limit = AbortSignal.timeout(ANSWER_MS);
+    return (await callApi<unknown>(`${origin}${BASE}/${path}`, { signal: signal ? AbortSignal.any([signal, limit]) : limit })).data;
+  };
 
   /** Follows the stream until it ends. False if it never brought anything. */
   const followStream = (signal: AbortSignal): Promise<boolean> =>
@@ -161,7 +176,7 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
     let pollsLeft = 0;
     while (!signal.aborted) {
       try {
-        const snapshot = await fetchSnapshot(signal);
+        const snapshot = decoded(readSnapshot(await ask(`snapshot${queryOf(scope)}`, signal)));
         if (signal.aborted) return;
         hasService = true;
         retry = FIRST_RETRY_MS;
@@ -187,9 +202,12 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
   const start = (): void => {
     if (running) return;
     running = new AbortController();
-    clockOffset = null;
+    const { signal } = running;
     show({ ...picture, link: "connecting" });
-    void run(running.signal);
+    void run(signal);
+    void wait(PATIENCE_MS, signal).then(() => {
+      if (!signal.aborted && hasService && picture.link === "connecting") show({ ...picture, link: "lost" });
+    });
   };
   const stop = (): void => {
     running?.abort();
@@ -214,11 +232,11 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    now: () => (clockOffset === null ? Date.now() : performance.now() + clockOffset),
+    now: () => (heard ? heard.at + Math.max(performance.now() - heard.steady, Date.now() - heard.device) : Date.now()),
     readTrain: async (id) => {
       if (replay) return replay.readTrain(id);
       try {
-        return decoded(readDetail((await callApi<unknown>(`${origin}${BASE}/trains/${encodeURIComponent(id)}`)).data));
+        return decoded(readDetail(await ask(`trains/${encodeURIComponent(id)}`)));
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null;
         throw error;

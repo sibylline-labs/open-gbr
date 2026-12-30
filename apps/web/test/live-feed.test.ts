@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { LiveScope, LiveSnapshot } from "@open-gbr/live-rail";
 import type { ServerWebSocket } from "bun";
 import { createLiveFeed, type LiveFeed, type LivePicture } from "../src/lib/live-feed.ts";
@@ -8,6 +8,7 @@ const T0 = Date.UTC(2026, 11, 30, 12);
 const closers: (() => void)[] = [];
 afterEach(() => {
   for (const close of closers.splice(0)) close();
+  setSystemTime();
 });
 
 interface Server {
@@ -18,7 +19,7 @@ interface Server {
 }
 
 /** Answers as the web Worker does. `snapshot` and `stream` say what each request gets. */
-function serve(snapshot: () => Response, stream: "accept" | "refuse"): Server {
+function serve(snapshot: () => Response | Promise<Response>, stream: "accept" | "refuse"): Server {
   const asked: string[] = [];
   const sockets = new Set<ServerWebSocket<undefined>>();
   const server = Bun.serve({
@@ -126,11 +127,65 @@ describe("the live feed client", () => {
     const service = createLiveService(T0, "live");
     let isUp = true;
     const server = serve(() => (isUp ? Response.json(service.snapshot()) : refusal()), "accept");
-    const { until } = follow(server.origin);
+    const { feed, until } = follow(server.origin);
     while (server.sockets.size === 0) await Bun.sleep(5);
     isUp = false;
     for (const socket of server.sockets) socket.close();
     const { snapshot } = await until(({ link }) => link === "lost");
     expect(snapshot!.trains).toEqual((service.snapshot() satisfies LiveSnapshot).trains);
+
+    // Nor when the page leaves the feed and comes back to it, or asks for a place it has not seen.
+    feed.stop();
+    feed.start();
+    expect((await until(({ link }) => link === "lost")).snapshot).toBe(snapshot);
+    feed.setScope({ kind: "area", area: "Y8" });
+    expect(await until(({ link }) => link === "lost")).toEqual({ snapshot: null, link: "lost" });
+  }, 10_000);
+
+  // admits: boundary-io: a service that takes the request and never answers looks, to a browser, like one that is only slow.
+  test("does not go on connecting when a service it knows stops answering", async () => {
+    const service = createLiveService(T0, "live");
+    const held = Promise.withResolvers<Response>();
+    let isHung = false;
+    const server = serve(() => (isHung ? held.promise : Response.json(service.snapshot())), "accept");
+    const { feed, until } = follow(server.origin);
+    const { snapshot } = await until((picture) => picture.snapshot !== null);
+    isHung = true;
+    feed.stop();
+    feed.start();
+    expect(feed.getPicture().link).toBe("connecting");
+    expect(await until(({ link }) => link === "lost")).toEqual({ snapshot, link: "lost" });
+    held.resolve(refusal());
+  }, 10_000);
+
+  // admits: boundary-io: the page has two clocks and the service a third, and data must never look newer than it is, nor good data old.
+  test("ages the picture by the service's clock, whatever the device's says", async () => {
+    // The service is two hours ahead of this device.
+    const service = createLiveService(Math.ceil(Date.now() / 1_000) * 1_000 + 2 * 3_600_000, "live");
+    const ahead = createLiveService(service.now() + 3_600_000, "simulated").snapshot();
+    let isUp = false;
+    const server = serve(() => (isUp ? Response.json(service.snapshot()) : refusal()), "refuse");
+    const { feed, until } = follow(server.origin, (_, onSnapshot) => {
+      queueMicrotask(() => onSnapshot(ahead));
+      return { setScope() {}, readTrain: async () => null, stop() {} };
+    });
+    await until(({ link }) => link === "replay");
+    const age = () => feed.now() - service.now();
+    expect(age()).toBeGreaterThanOrEqual(3_600_000);
+
+    // The replay's clock goes with the replay.
+    isUp = true;
+    feed.stop();
+    feed.start();
+    await until(({ link }) => link === "poll");
+    expect(age()).toBeWithin(0, 5_000);
+
+    // Out of sight, or asleep, for ten minutes, and the service has gone.
+    isUp = false;
+    feed.stop();
+    setSystemTime(Date.now() + 600_000);
+    feed.start();
+    await until(({ link }) => link === "lost");
+    expect(age()).toBeWithin(600_000, 605_000);
   }, 10_000);
 });
