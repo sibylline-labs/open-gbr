@@ -15,13 +15,13 @@ import { TrainMark } from "./TrainMark.tsx";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/sibylline-cn";
 
+/** A long area may have to go further out than this to be seen whole. */
 const LEAST_ZOOM = 0.3;
 const MOST_ZOOM = 2;
 /** A whole area is shown at once only while its headcodes can still be read. */
 const READABLE_ZOOM = 0.8;
 const ZOOM_STEP = 1.3;
 
-const within = (zoom: number): number => Math.min(MOST_ZOOM, Math.max(LEAST_ZOOM, zoom));
 const isWide = (): boolean => matchMedia("(min-width: 64rem)").matches;
 const isStill = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -47,11 +47,14 @@ export const SignalMark = ({ state }: { readonly state: SignalState }) => {
   );
 };
 
+/** Keeps a line that passes behind a name from running through its letters. */
+const halo = "stroke-sunken [paint-order:stroke] [stroke-linejoin:round]";
+
 /** What does not change from one second to the next. */
 const Track = memo(function Track({ locale, diagram, hasNumbers }: { readonly locale: Locale; readonly diagram: Diagram; readonly hasNumbers: boolean }) {
   return (
     <>
-      <path d={diagram.track} className="fill-none stroke-control-line" strokeWidth={3} strokeLinejoin="round" />
+      <path d={diagram.track} className="fill-none stroke-ink-3" strokeWidth={3} strokeLinejoin="round" />
       {[...diagram.berths.values()].map(({ berth, platform, x, y }) => (
         <g key={berth} transform={`translate(${x} ${y})`} className="font-mono" textAnchor="middle">
           {platform !== null && (
@@ -60,10 +63,10 @@ const Track = memo(function Track({ locale, diagram, hasNumbers }: { readonly lo
               <text y={-23} className="fill-ink text-[11px]">{platform}</text>
             </>
           )}
-          {hasNumbers && <text y={28} className="fill-ink-2 text-[11px]">{berth}</text>}
+          {hasNumbers && <text y={28} className={cn("fill-ink-2 text-[11px]", halo)} strokeWidth={4}>{berth}</text>}
         </g>
       ))}
-      <g className="fill-ink font-sans text-[13px] font-semibold" textAnchor="middle">
+      <g className={cn("fill-ink font-sans text-[13px] font-semibold", halo)} strokeWidth={4} textAnchor="middle">
         {diagram.stations.map(({ tiploc, hasPlatform, x, y }) => (
           <text key={tiploc} x={x} y={y - (hasPlatform ? 40 : 22)}>{placeName(tiploc, locale)}</text>
         ))}
@@ -77,10 +80,10 @@ function Signal({ berth, signal, hasNumbers }: { readonly berth: Berth; readonly
   const state: SignalState = signal?.state ?? "unknown";
   return (
     <g data-signal-at={berth.berth} data-state={state} transform={`translate(${x} ${y})`}>
-      <path d={`M0 0V${berth.y - y}`} className="stroke-control-line" strokeWidth={1.5} />
+      <path d={`M0 0V${berth.y - y}`} className="stroke-ink-3" strokeWidth={1.5} />
       <SignalMark state={state} />
       {hasNumbers && signal && (
-        <text x={berth.way * -4} y={berth.way > 0 ? -11 : 19} textAnchor={berth.way > 0 ? "start" : "end"} className="fill-ink-2 font-mono text-[11px]">
+        <text x={berth.way * -4} y={berth.way > 0 ? -11 : 19} textAnchor={berth.way > 0 ? "start" : "end"} className={cn("fill-ink-2 font-mono text-[11px]", halo)} strokeWidth={4}>
           {signal.signal}
         </text>
       )}
@@ -197,14 +200,14 @@ export function BerthDiagram({ locale, area, schematic, status, snapshot, chosen
     const { clientX, clientY } = at ?? { clientX: view.left + view.width / 2, clientY: view.top + view.height / 2 };
     const before = sheet.current!.getBoundingClientRect();
     const [x, y] = [(clientX - before.left) / zoom, (clientY - before.top) / zoom];
-    const to = within(next);
+    const to = Math.min(MOST_ZOOM, Math.max(Math.min(LEAST_ZOOM, fitZoom()), next));
     flushSync(() => setView({ zoom: to, opened }));
     const after = sheet.current!.getBoundingClientRect();
     region.current!.scrollBy({ left: after.left + x * to - clientX, top: after.top + y * to - clientY, behavior: "instant" });
   };
   const fitZoom = (): number => {
     const { clientWidth, clientHeight } = region.current!;
-    return within(Math.min(1, clientWidth / diagram!.width, clientHeight / diagram!.height));
+    return Math.min(1, clientWidth / diagram!.width, clientHeight / diagram!.height);
   };
 
   const latest = useRef({ zoom, zoomTo, onGrab });

@@ -3,8 +3,9 @@ import type { Schematic } from "@open-gbr/live-rail";
 
 const COLUMN = 112;
 const LANE = 80;
-/** Room over the first lane for the name of a station. */
+/** Room over the first lane for the name of a station, and beside the first column for a long one. */
 const HEAD = 20;
+const SIDE = 36;
 export const BOX = { width: 68, height: 28 } as const;
 /** From the middle of a berth to the signal at the end of it, along the track and away from it. */
 const SIGNAL = { along: BOX.width / 2 + 9, away: 13 } as const;
@@ -17,9 +18,9 @@ export interface Spot {
   readonly y: number;
 }
 
-const spotAt = ([x, y]: Grid): Spot => ({ x: (x + 0.5) * COLUMN, y: HEAD + (y + 0.5) * LANE });
+const spotAt = ([x, y]: Grid): Spot => ({ x: SIDE + (x + 0.5) * COLUMN, y: HEAD + (y + 0.5) * LANE });
 const sizeOf = ({ width, height }: Schematic): { readonly width: number; readonly height: number } => ({
-  width: width * COLUMN,
+  width: 2 * SIDE + width * COLUMN,
   height: HEAD + height * LANE,
 });
 

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { defects, launchBrowser, leave, settled, startWebTopology } from "./browser.ts";
-import { DESKTOP, EN, main, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
+import { DESKTOP, EN, main, map, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
 import { createLiveService, type LiveService } from "./live-service.ts";
 
 const TIMEOUT_MS = 60_000;
@@ -116,6 +116,28 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: a name drawn by the map library can only be found and pressed in a browser.
+  test(
+    "a signalling area opens from its name on the map, and goes back to its place there",
+    async () => {
+      const { context, page, noise } = await openLive("/live?view=map&area=D1", createLiveService(T0, "live"));
+      await mapReport(page).getByText("Nearest station: Reading.").waitFor();
+      const { width, height } = (await map(page).boundingBox())!;
+      // Reading is in the middle, with its own name beside it and the area's a line below.
+      await map(page).click({ position: { x: width / 2 + 35, y: height / 2 + 20 } });
+      await diagram(page, "D1").locator("[data-berth]").first().waitFor();
+      expect(new URL(page.url()).search).toBe("?view=signals&area=D1");
+
+      await main(page).getByRole("link", { name: EN["signals.onMap"] }).click();
+      await mapReport(page).getByText("Nearest station: Reading.").waitFor();
+      await mapReport(page).getByRole("link", { name: "See the signals here (area D1)" }).press("Enter");
+      await diagram(page, "D1").locator("[data-berth]").first().waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 
   // admits: integration: the address, the feed's scope and the drawing change hands at a boundary that only a running page crosses.
   test(

@@ -220,7 +220,7 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
         id: "area-names",
         source: "areas",
         minzoom: AREA_LABEL_ZOOM,
-        layout: { ...label.layout, "text-offset": [0.7, 1.15], "text-size": 12 },
+        layout: { ...label.layout, "text-offset": [0.8, 1.7], "text-size": 12, "text-padding": 0 },
         paint: { ...label.paint, "text-color": colour.ink },
       },
       { ...label, id: "stop-names", minzoom: 10.5, filter: ["!", ["get", "isHub"]] },
