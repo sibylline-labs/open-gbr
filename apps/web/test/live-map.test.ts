@@ -123,6 +123,11 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
         expect(await each.getByText(/Live ·/).count()).toBe(0);
         expect(await each.getByText(EN["feed.simulatedNote"]).count()).toBe(1);
       }
+
+      // Not even when it has gone stale.
+      served.step(60_000, true);
+      await main(served.page).getByText(EN["feed.replayStopped"]).waitFor();
+      expect(await served.page.getByText(EN["feed.stale"]).count()).toBe(0);
       await leave(served.context);
       await leave(context);
     },

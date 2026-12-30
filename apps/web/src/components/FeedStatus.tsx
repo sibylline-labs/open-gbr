@@ -23,11 +23,13 @@ function badgeOf({ isSimulated, state, age }: Status, locale: Locale): { readonl
     : { tone: "danger", text: t(locale, "feed.unavailable") };
 }
 
-function warningOf(state: Status["state"], lastGood: number | null, locale: Locale): string | null {
+function warningOf({ isSimulated, state }: Status, lastGood: number | null, locale: Locale): { readonly title: string; readonly text: string } | null {
   if (state !== "stale" && state !== "unavailable") return null;
-  if (lastGood === null) return t(locale, "feed.offNote");
+  const title = t(locale, state === "stale" ? "feed.stale" : "feed.unavailable");
+  if (lastGood === null) return { title, text: t(locale, "feed.offNote") };
   const { time } = londonNow(new Date(lastGood));
-  return t(locale, state === "stale" ? "feed.staleNote" : "feed.unavailableNote", { time });
+  if (isSimulated) return { title: t(locale, "feed.replayStopped"), text: t(locale, "feed.replayNote", { time }) };
+  return { title, text: t(locale, state === "stale" ? "feed.staleNote" : "feed.unavailableNote", { time }) };
 }
 
 function useStatus({ feed, picture }: UsedFeed): Status {
@@ -53,14 +55,13 @@ export function FeedBadge({ locale, live }: FeedStatusProps) {
 
 /** Why it cannot be trusted. Nothing while it can. */
 export function FeedWarning({ locale, live }: FeedStatusProps) {
-  const { state } = useStatus(live);
-  const warning = warningOf(state, live.picture.snapshot?.feed.lastFreshAt ?? null, locale);
+  const warning = warningOf(useStatus(live), live.picture.snapshot?.feed.lastFreshAt ?? null, locale);
   if (warning === null) return null;
   return (
     <p className="flex items-start gap-3 rounded-sm border-2 border-warn bg-panel p-4 text-row text-ink">
       <TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warn" />
       <span>
-        <strong className="font-semibold">{t(locale, state === "stale" ? "feed.stale" : "feed.unavailable")}.</strong> {warning}
+        <strong className="font-semibold">{warning.title}.</strong> {warning.text}
       </span>
     </p>
   );
