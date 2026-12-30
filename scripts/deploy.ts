@@ -83,7 +83,11 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
     appDir: "apps/gateway",
     workerName: "open-gbr-gateway",
-    secrets: [{ name: "SESSION_SIGNING_KEY" }],
+    secrets: [
+      { name: "SESSION_SIGNING_KEY" },
+      { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
+      { name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", optional: true },
+    ],
   },
   {
     appDir: "apps/web",

@@ -158,7 +158,7 @@ Looking for a focused, self-contained first PR? Pick one of these starter tasks 
 
 * **Fares & Routeing (`packages/rail-core`, `apps/journey`):** `RSPS5045` flat-file parsers, 2-char restriction codes, Railcard minimum fares, Routeing Guide map-chain evaluator, NRCoT Condition 19 split-ticketing edge cases.
 * **Live Trains & Delay Repay (`apps/darwin-ingest`, `packages/live-rail`):** Network Rail train describer and TRUST feeds, signalling bit tables for more areas, learned berth diagrams, Rail Data Marketplace Darwin `LDBWS` / `RSPS5053` PubSub ingestion, TOC-specific Delay Repay thresholds (15/30/60/120 min), cancellation & missed-connection attribution.
-* **Barcode & Wallet Fulfilment (`packages/rail-core`, `apps/tis`):** FOIA `RSPS3001` v03-00 Type 06 bitfield golden vectors, ISO/IEC 24778 Aztec SVG/PNG renderer, `RSPS3030` PDF 1.4 & Apple Wallet `.pkpass` generator.
+* **Barcode & Wallet Fulfilment (`packages/rail-core`, `apps/tis`):** FOIA `RSPS3001` v03-00 Type 06 bitfield golden vectors, ISO/IEC 24778 Aztec SVG/PNG renderer, `RSPS3030` PDF 1.4, Apple Wallet `.pkpass` & Google Wallet pass generator.
 * **Rail Twins, DST & Threat Sim (`packages/rail-twins`, `packages/threat-sim`):** Fault-injected `Rars2Twin`, `RcsTwin`, `TodTwin`, and `LennonTwin` schedules with 1,000-seed `@sibylline-labs/hera/testing/dst` invariants and negative-mutant kill proofs.
 * **Passenger UX, Accessibility & Welsh (`apps/web`):** WCAG 2.2 AA compliance, `cy-GB` Welsh translations, offline PWA ticket wallet, interactive Aztec inspector, and browser DST Seed Lab.
 * **Agent-Native Retail (`apps/gateway`):** Streamable HTTP `/mcp` tools + `@sibylline-labs/mandate` passkey checkout and automatic Delay Repay workflows.

@@ -1,6 +1,7 @@
 /**
  * Pure zero-Node FOIA `RSPS3030` (v05-02) eTickets: the display model every ticket is drawn from,
- * the PDF 1.4 vector renderer, and the Apple Wallet `.pkpass` ZIP bundle generator & verifier.
+ * the PDF 1.4 vector renderer, the Apple Wallet `.pkpass` ZIP bundle generator & verifier, and the
+ * Google Wallet pass builder & save-link signer.
  *
  * Every unaccredited test artifact carries RSPS3030 Appendix B non-live pink/magenta styling
  * (`#FFC0CB` / `#FC3AE5`), PDF `SPECIMEN` header overlay clear of the barcode (RSPS3030 §2.2),
@@ -33,6 +34,9 @@ export interface Rsps3030ItineraryLeg {
   readonly tocName: string;
   readonly fromName: string;
   readonly toName: string;
+  readonly fromCrs?: string;
+  readonly toCrs?: string;
+  readonly arrivalTime?: string;
   readonly coach?: string;
   readonly seat?: string;
 }
@@ -188,6 +192,12 @@ export interface Rsps3030ItineraryEntry {
   readonly toName: string;
   /** Field E0014. */
   readonly seat: string;
+  /** Fields E0046 and E0047. */
+  readonly fromCrs?: string;
+  readonly toCrs?: string;
+  /** Fields E0048 and E0049, in local time. A time earlier than the one before it is on the next day. */
+  readonly departureDateTime?: string;
+  readonly arrivalDateTime?: string;
 }
 
 /** Field E0022: the retailer's name, with contact details online and by phone. */
@@ -300,9 +310,54 @@ export function formatRsps3030JourneySummary(couponType: CouponType, originCrs: 
   return `${JOURNEY_DIRECTION[couponType]}${originCrs.toUpperCase()} \u2013 ${destinationCrs.toUpperCase()}`;
 }
 
-/** The class is part of the ticket type text (`Anytime Day Single 1ST`), never a field of its own. */
+/**
+ * Field 00211. The fares feed names tickets in capitals, and the specification prints them in title
+ * case with the class as part of the name (`Advance Single 1ST`). A bare ticket code stays a code.
+ */
 function ticketTypeText(name: string, travelClass: Rsps3001TravelClass): string {
-  return travelClass === "first" && !/\b(1ST|FIRST)\b/i.test(name) ? `${name} 1ST` : name;
+  const isFeedName = name === name.toUpperCase() && !/^[A-Z0-9]{3}$/.test(name);
+  const text = isFeedName
+    ? name.replace(/[A-Z0-9']+/g, (word) => (/\d/.test(word) ? word : `${word.charAt(0)}${word.slice(1).toLowerCase()}`))
+    : name;
+  return travelClass === "first" && !/\b(1ST|FIRST)\b/i.test(text) ? `${text} 1ST` : text;
+}
+
+/** The ISO date some days after another, or null for text that is not a date. */
+function addDays(isoDate: string, days: number): string | null {
+  const start = Date.parse(`${isoDate}T00:00:00Z`);
+  return Number.isNaN(start) ? null : new Date(start + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Reads the clock times of a journey in order, and gives each its date. */
+function journeyClock(startDate: string): (time: string | undefined) => string | undefined {
+  let day = 0;
+  let previous = "";
+  return (time) => {
+    if (!time || !/^\d{2}:\d{2}$/.test(time)) return undefined;
+    if (time < previous) day += 1;
+    previous = time;
+    const date = addDays(startDate, day);
+    return date ? `${date}T${time}:00` : undefined;
+  };
+}
+
+function itineraryEntries(legs: readonly Rsps3030ItineraryLeg[], startDate: string): readonly Rsps3030ItineraryEntry[] {
+  const dated = journeyClock(startDate);
+  return legs.map((leg) => {
+    const departureDateTime = dated(leg.departureTime);
+    const arrivalDateTime = dated(leg.arrivalTime);
+    return {
+      departureTime: leg.departureTime,
+      tocName: leg.tocName,
+      fromName: leg.fromName,
+      toName: leg.toName,
+      seat: leg.coach || leg.seat ? `Coach ${leg.coach ?? "*"} Seat ${leg.seat ?? "***"}` : "No specific seat",
+      ...(leg.fromCrs ? { fromCrs: leg.fromCrs.toUpperCase() } : {}),
+      ...(leg.toCrs ? { toCrs: leg.toCrs.toUpperCase() } : {}),
+      ...(departureDateTime ? { departureDateTime } : {}),
+      ...(arrivalDateTime ? { arrivalDateTime } : {}),
+    };
+  });
 }
 
 const ITINERARY_KIND: Readonly<Record<Rsps3030ReservationKind, string>> = {
@@ -312,8 +367,8 @@ const ITINERARY_KIND: Readonly<Record<Rsps3030ReservationKind, string>> = {
 };
 
 /**
- * Turns a ticket into the blocks, fields and colours of RSPS3030 v05-02. The web ticket, the PDF
- * and the Apple Wallet pass are all drawn from this, so they cannot disagree.
+ * Turns a ticket into the blocks, fields and colours of RSPS3030 v05-02. The web ticket, the PDF and
+ * the Apple and Google Wallet passes are all drawn from this, so they cannot disagree.
  */
 export function buildRsps3030DisplayModel(input: Rsps3030RenderInput): Rsps3030DisplayModel {
   const isAccredited = input.isAccredited ?? false;
@@ -322,7 +377,16 @@ export function buildRsps3030DisplayModel(input: Rsps3030RenderInput): Rsps3030D
   // An Advance ticket always has a reserved train, even when the caller only knows when it leaves.
   const legs: readonly Rsps3030ItineraryLeg[] =
     isAdvance && given.length === 0
-      ? [{ departureTime: input.departureTime ?? "", tocName: "", fromName: input.originName, toName: input.destinationName }]
+      ? [
+          {
+            departureTime: input.departureTime ?? "",
+            tocName: "",
+            fromName: input.originName,
+            toName: input.destinationName,
+            fromCrs: input.originCrs,
+            toCrs: input.destinationCrs,
+          },
+        ]
       : given;
   const format: Rsps3030Format = !isAdvance ? "D01" : legs.length > 1 ? "D11" : "D10";
   const seated = legs.some((leg) => leg.coach || leg.seat);
@@ -338,7 +402,7 @@ export function buildRsps3030DisplayModel(input: Rsps3030RenderInput): Rsps3030D
       { label: "COACH", value: first?.coach ?? "*" },
       { label: "SEAT", value: first?.seat ?? "***" },
     ],
-    D11: [depart, { label: "RESERVATIONS", value: "See itinerary" }],
+    D11: [depart, { label: "RESERVATIONS", value: "See Itinerary" }],
   };
 
   const retailer = input.retailer ?? OPEN_GBR_TEST_RETAILER;
@@ -367,13 +431,7 @@ export function buildRsps3030DisplayModel(input: Rsps3030RenderInput): Rsps3030D
         ? null
         : {
             heading: `Itinerary - ${ITINERARY_KIND[reservations]} ${formatRsps3030LongDate(input.validFromDate).replace(/ \d{4}$/, "")}:`,
-            legs: legs.map((leg) => ({
-              departureTime: leg.departureTime,
-              tocName: leg.tocName,
-              fromName: leg.fromName,
-              toName: leg.toName,
-              seat: leg.coach || leg.seat ? `Coach ${leg.coach ?? "*"} Seat ${leg.seat ?? "***"}` : "No specific seat",
-            })),
+            legs: itineraryEntries(legs, input.validFromDate),
           },
     ticketDetails: {
       heading: "Ticket Details:",
@@ -1101,6 +1159,14 @@ const escapeHtml = (text: string): string =>
 const linkedText = (spans: readonly Rsps3030TextSpan[]): string =>
   spans.map(({ text, href }) => (href ? `<a href='${escapeHtml(href)}'>${escapeHtml(text)}</a>` : escapeHtml(text))).join("");
 
+/** Field E0007: each leg as four lines of text. */
+const itineraryText = ({ legs }: NonNullable<Rsps3030DisplayModel["itinerary"]>): string =>
+  legs
+    .map((leg) => `${`${leg.departureTime} ${leg.tocName}`.trim()}\nFrom ${leg.fromName}\nTo ${leg.toName}\n${leg.seat}`)
+    .join("\n\n");
+
+const testNoticeText = (notice: string): string => `${notice}. Signed with a ZZ test key. It will not open ticket barriers.`;
+
 const linkedField = (key: string, label: string, lines: readonly (readonly Rsps3030TextSpan[])[]): PkpassField => ({
   key,
   label,
@@ -1112,17 +1178,7 @@ const linkedField = (key: string, label: string, lines: readonly (readonly Rsps3
 function passBackFields({ itinerary, ticketDetails, contact, notice }: Rsps3030DisplayModel): PkpassField[] {
   const { restriction, compensation, conditions, refund, facts } = ticketDetails;
   return [
-    ...(itinerary
-      ? [
-          {
-            key: "itinerary",
-            label: itinerary.heading,
-            value: itinerary.legs
-              .map((leg) => `${`${leg.departureTime} ${leg.tocName}`.trim()}\nFrom ${leg.fromName}\nTo ${leg.toName}\n${leg.seat}`)
-              .join("\n\n"),
-          },
-        ]
-      : []),
+    ...(itinerary ? [{ key: "itinerary", label: itinerary.heading, value: itineraryText(itinerary) }] : []),
     linkedField("ticketDetails", ticketDetails.heading, [
       ...(restriction ? [restriction, []] : []),
       compensation,
@@ -1133,9 +1189,7 @@ function passBackFields({ itinerary, ticketDetails, contact, notice }: Rsps3030D
       ...facts.map(({ label, value }) => [{ text: `${label} ${value}` }]),
     ]),
     linkedField("retailer", contact.heading, [[{ text: contact.name }], ...contact.lines]),
-    ...(notice
-      ? [{ key: "testNotice", label: "Test ticket", value: `${notice}. Signed with a ZZ test key. It will not open ticket barriers.` }]
-      : []),
+    ...(notice ? [{ key: "testNotice", label: "Test ticket", value: testNoticeText(notice) }] : []),
   ];
 }
 
@@ -1369,4 +1423,341 @@ export const inspectRsps3030Pkpass = heraFn("Rsps3030.inspectPkpass")(function* 
     crcValid,
     signatureText: UTF8_DECODER.decode(sigBytes),
   } satisfies InspectedPkpassArchive;
+});
+
+// ---------------------------------------------------------------------------
+// 3. Google Wallet Pass Builder & Save-Link Signer (RSPS3030 §5)
+// ---------------------------------------------------------------------------
+
+/** Text as Google's transit templates take it. */
+export interface GoogleWalletText {
+  readonly defaultValue: { readonly language: "en-GB"; readonly value: string };
+}
+
+export interface GoogleWalletTicketLeg {
+  readonly originStationCode?: string;
+  readonly originName: GoogleWalletText;
+  readonly departureDateTime?: string;
+  readonly transitOperatorName?: GoogleWalletText;
+  readonly ticketSeat?: { readonly seatAssignment: GoogleWalletText };
+  readonly destinationStationCode?: string;
+  readonly destinationName: GoogleWalletText;
+  readonly arrivalDateTime?: string;
+}
+
+export interface GoogleWalletTextModule {
+  readonly id: string;
+  readonly localizedHeader?: GoogleWalletText;
+  readonly localizedBody: GoogleWalletText;
+}
+
+export interface GoogleWalletLink {
+  readonly id: string;
+  readonly uri: string;
+  readonly localizedDescription: GoogleWalletText;
+}
+
+interface GoogleWalletTemplateItem {
+  readonly firstValue: { readonly fields: readonly [{ readonly fieldPath: string }] };
+}
+
+export type GoogleWalletCardRow =
+  | { readonly twoItems: { readonly startItem: GoogleWalletTemplateItem; readonly endItem: GoogleWalletTemplateItem } }
+  | {
+      readonly threeItems: {
+        readonly startItem: GoogleWalletTemplateItem;
+        readonly middleItem: GoogleWalletTemplateItem;
+        readonly endItem: GoogleWalletTemplateItem;
+      };
+    };
+
+export interface GoogleWalletTransitClass {
+  readonly id: string;
+  readonly issuerName: string;
+  readonly reviewStatus: "UNDER_REVIEW";
+  readonly transitType: "RAIL";
+  readonly logo: { readonly sourceUri: { readonly uri: string }; readonly contentDescription: GoogleWalletText };
+  readonly multipleDevicesAndHoldersAllowedStatus: "MULTIPLE_HOLDERS" | "ONE_USER_ALL_DEVICES";
+  readonly enableSingleLegItinerary: boolean;
+  readonly classTemplateInfo: {
+    readonly cardTemplateOverride: { readonly cardRowTemplateInfos: readonly GoogleWalletCardRow[] };
+    readonly detailsTemplateOverride: { readonly detailsItemInfos: readonly { readonly item: GoogleWalletTemplateItem }[] };
+  };
+}
+
+export interface GoogleWalletTransitObject {
+  readonly id: string;
+  readonly classId: string;
+  readonly state: "ACTIVE";
+  readonly tripType: "ONE_WAY" | "ROUND_TRIP";
+  readonly passengerType: "SINGLE_PASSENGER";
+  readonly hexBackgroundColor: string;
+  readonly validTimeInterval: { readonly start: { readonly date: string }; readonly end: { readonly date: string } };
+  readonly barcode: { readonly type: "AZTEC"; readonly value: string; readonly alternateText: string };
+  readonly ticketLegs: readonly GoogleWalletTicketLeg[];
+  readonly textModulesData: readonly GoogleWalletTextModule[];
+  readonly linksModuleData: { readonly uris: readonly GoogleWalletLink[] };
+}
+
+export interface Rsps3030GoogleWalletPass {
+  readonly transitClass: GoogleWalletTransitClass;
+  readonly transitObject: GoogleWalletTransitObject;
+}
+
+export interface GoogleWalletPassOptions {
+  /** The numeric id Google gives an issuer. Without one the pass can be read but never signed. */
+  readonly issuerId?: string;
+  /** A public PNG, which Google fetches. Defaults to the Open GBR mark. */
+  readonly logoUri?: string;
+}
+
+/** Stands in for the issuer id of a pass nobody can save. Google's ids are all digits. */
+export const UNCONFIGURED_GOOGLE_WALLET_ISSUER = "UNCONFIGURED";
+
+const googleText = (value: string): GoogleWalletText => ({ defaultValue: { language: "en-GB", value } });
+
+const googleItem = (fieldPath: string): GoogleWalletTemplateItem => ({ firstValue: { fields: [{ fieldPath }] } });
+const googleModuleItem = (id: string): GoogleWalletTemplateItem => googleItem(`object.textModulesData['${id}']`);
+const googleLinkItem = (id: string): GoogleWalletTemplateItem => googleItem(`object.linksModuleData.uris['${id}']`);
+
+/** The modules in the second row of each format, from left to right. */
+const GOOGLE_SECOND_ROW: Readonly<Record<Rsps3030Format, readonly [string, string] | readonly [string, string, string]>> = {
+  D01: ["passenger", "validUntil"],
+  D10: ["passenger", "depart", "coachSeat"],
+  D11: ["passenger", "depart", "reservations"],
+};
+
+function googleCardRow(ids: readonly [string, string] | readonly [string, string, string]): GoogleWalletCardRow {
+  const [start, second, third] = ids;
+  return third === undefined
+    ? { twoItems: { startItem: googleModuleItem(start), endItem: googleModuleItem(second) } }
+    : { threeItems: { startItem: googleModuleItem(start), middleItem: googleModuleItem(second), endItem: googleModuleItem(third) } };
+}
+
+/** The back of the pass, in the order of the §5.3 examples. Google leaves out an item the ticket does not have. */
+const GOOGLE_DETAILS: readonly GoogleWalletTemplateItem[] = [
+  googleModuleItem("testNotice"),
+  googleModuleItem("itinerary"),
+  googleLinkItem("restriction"),
+  googleLinkItem("compensation"),
+  googleLinkItem("conditions"),
+  ...["refund", "ticketNumber", "price", "purchasedOn", "nrsBookingReference", "retailer"].map(googleModuleItem),
+];
+
+/** The two or three captions of the second row. Google shows coach and seat as one, literal E0042. */
+function googleSecondRowCaptions({ format, header }: Rsps3030DisplayModel): readonly Rsps3030Caption[] {
+  if (format !== "D10") return [header.status, ...header.columns];
+  const [depart, coach, seat] = header.columns;
+  return [header.status, depart!, { label: "COACH/SEAT", value: `${coach!.value}/${seat!.value}` }];
+}
+
+const sameStation = (crs: string | undefined, name: string, fare: { readonly crs: string; readonly name: string }): boolean =>
+  crs === undefined ? name.toUpperCase() === fare.name : crs === fare.crs;
+
+/**
+ * §5.2. Google draws both the title and the itinerary from `ticketLegs`, so only a journey between
+ * the fare's own stations (Method B) can put its trains there. Any other itinerary becomes text
+ * (Method C), and a ticket without one has only its fare stations (Method A).
+ */
+function googleItinerary({ header, itinerary }: Rsps3030DisplayModel): {
+  readonly method: "A" | "B" | "C";
+  readonly ticketLegs: readonly GoogleWalletTicketLeg[];
+} {
+  const [first, last] = [itinerary?.legs[0], itinerary?.legs.at(-1)];
+  if (
+    itinerary &&
+    first &&
+    last &&
+    sameStation(first.fromCrs, first.fromName, header.origin) &&
+    sameStation(last.toCrs, last.toName, header.destination)
+  ) {
+    return {
+      method: "B",
+      ticketLegs: itinerary.legs.map((leg) => {
+        const originStationCode = leg.fromCrs ?? (leg === first ? header.origin.crs : undefined);
+        const destinationStationCode = leg.toCrs ?? (leg === last ? header.destination.crs : undefined);
+        return {
+          ...(originStationCode ? { originStationCode } : {}),
+          originName: googleText(leg.fromName),
+          ...(leg.departureDateTime ? { departureDateTime: leg.departureDateTime } : {}),
+          ...(leg.tocName ? { transitOperatorName: googleText(leg.tocName) } : {}),
+          ticketSeat: { seatAssignment: googleText(leg.seat) },
+          // Google takes a destination code only beside an origin code.
+          ...(originStationCode && destinationStationCode ? { destinationStationCode } : {}),
+          destinationName: googleText(leg.toName),
+          ...(leg.arrivalDateTime ? { arrivalDateTime: leg.arrivalDateTime } : {}),
+        };
+      }),
+    };
+  }
+  return {
+    method: itinerary ? "C" : "A",
+    ticketLegs: [
+      {
+        originStationCode: header.origin.crs,
+        originName: googleText(header.origin.name),
+        destinationStationCode: header.destination.crs,
+        destinationName: googleText(header.destination.name),
+      },
+    ],
+  };
+}
+
+/**
+ * Builds the `transitClass` and `transitObject` of a native Google Wallet pass to RSPS3030 v05-02 §5,
+ * for formats D01, D10 and D11. It carries no `SPECIMEN` text, which §2.2 asks of the PDF alone: a test
+ * pass is told by its issuer name, its Appendix B colour and its notice.
+ */
+export const buildRsps3030GoogleWalletPass = heraFn("Rsps3030.buildGoogleWalletPass")(function* (
+  input: Rsps3030RenderInput,
+  options: GoogleWalletPassOptions = {},
+) {
+  const { isAccredited, utn } = yield* validateRenderInput(input);
+  // The railway's day ends at 04:30, so a ticket still counts on the last trains of its last day.
+  const lastMorning = addDays(input.validUntilDate, 1);
+  if (addDays(input.validFromDate, 0) === null || lastMorning === null) {
+    return yield* new Rsps3001Error({ reasonCode: "invalid_date", detail: "A wallet pass needs ISO dates of validity" });
+  }
+  const model = buildRsps3030DisplayModel({ ...input, utn });
+  const { format, header, itinerary, ticketDetails, contact, notice } = model;
+  const { method, ticketLegs } = googleItinerary(model);
+  const issuerId = options.issuerId ?? UNCONFIGURED_GOOGLE_WALLET_ISSUER;
+
+  const captions = [header.ticketType, { label: "VALID FROM", value: header.startDate }, header.route, ...googleSecondRowCaptions(model)];
+  const captionIds = ["ticketType", "validFrom", "route", ...GOOGLE_SECOND_ROW[format]];
+  const factIds = ["ticketNumber", "price", "purchasedOn", "nrsBookingReference"];
+  const textModule = (id: string, body: string, label?: string): GoogleWalletTextModule => ({
+    id,
+    ...(label ? { localizedHeader: googleText(label) } : {}),
+    localizedBody: googleText(body),
+  });
+  const link = (id: string, spans: readonly Rsps3030TextSpan[]): GoogleWalletLink[] => {
+    const uri = spans.find(({ href }) => href)?.href;
+    return uri ? [{ id, uri, localizedDescription: googleText(plainText(spans)) }] : [];
+  };
+
+  // A saved class or object is never replaced by a later link, so its id changes with what it says.
+  const classId = `${issuerId}.rsps3030-${format.toLowerCase()}${method === "B" ? "-legs" : ""}-${isAccredited ? "live" : "test"}-v1`;
+  const content = {
+    classId,
+    state: "ACTIVE",
+    // The §5.3 examples keep the one-way arrow on a return ticket, and give a season ticket both.
+    tripType: input.couponType === "season" ? "ROUND_TRIP" : "ONE_WAY",
+    passengerType: "SINGLE_PASSENGER",
+    hexBackgroundColor: model.colours.background,
+    validTimeInterval: { start: { date: `${input.validFromDate}T00:00:00` }, end: { date: `${lastMorning}T04:29:59` } },
+    barcode: { type: "AZTEC", value: input.barcode, alternateText: utn },
+    ticketLegs,
+    textModulesData: [
+      ...captions.map(({ label, value }, at) => textModule(captionIds[at]!, value, label)),
+      ...(notice ? [textModule("testNotice", testNoticeText(notice), "Test ticket")] : []),
+      ...(method === "C" && itinerary
+        ? [textModule("itinerary", itineraryText(itinerary).replaceAll("\n", "\r\n"), itinerary.heading)]
+        : []),
+      textModule("refund", plainText(ticketDetails.refund)),
+      ...ticketDetails.facts.map(({ label, value }, at) => textModule(factIds[at]!, `${label} ${value}`)),
+      textModule("retailer", [contact.name, ...contact.lines.map(plainText)].join("\r\n"), contact.heading),
+    ],
+    linksModuleData: {
+      uris: [
+        ...link("restriction", ticketDetails.restriction ?? []),
+        ...link("compensation", ticketDetails.compensation),
+        ...link("conditions", ticketDetails.conditions),
+      ],
+    },
+  } as const satisfies Omit<GoogleWalletTransitObject, "id">;
+  const digest = yield* Effect.tryPromise({
+    try: () => sha256HexUpper(UTF8_ENCODER.encode(JSON.stringify(content))),
+    catch: () => new Rsps3001Error({ reasonCode: "google_wallet_hash_failed", detail: "Failed to compute the pass id" }),
+  });
+
+  return {
+    transitClass: {
+      id: classId,
+      // Google shows about 20 characters of this beside the logo.
+      issuerName: isAccredited ? "Open GBR" : "Open GBR TEST",
+      reviewStatus: "UNDER_REVIEW",
+      transitType: "RAIL",
+      logo: {
+        sourceUri: { uri: options.logoUri ?? `${OPEN_GBR_TEST_RETAILER.website}/apple-touch-icon.png` },
+        contentDescription: googleText("Open GBR"),
+      },
+      // Every visitor who saves the same specimen shares its object.
+      multipleDevicesAndHoldersAllowedStatus: isAccredited ? "ONE_USER_ALL_DEVICES" : "MULTIPLE_HOLDERS",
+      enableSingleLegItinerary: method === "B",
+      classTemplateInfo: {
+        cardTemplateOverride: {
+          cardRowTemplateInfos: [googleCardRow(["ticketType", "validFrom", "route"]), googleCardRow(GOOGLE_SECOND_ROW[format])],
+        },
+        detailsTemplateOverride: { detailsItemInfos: GOOGLE_DETAILS.map((item) => ({ item })) },
+      },
+    },
+    transitObject: { id: `${issuerId}.${utn}-${digest.slice(0, 16)}`, ...content },
+  } satisfies Rsps3030GoogleWalletPass;
+});
+
+/** The parts of a Google Cloud service account key that sign a save link. */
+export interface GoogleServiceAccount {
+  readonly clientEmail: string;
+  /** PKCS#8, in PEM. */
+  readonly privateKeyPem: string;
+  readonly privateKeyId?: string;
+}
+
+const googleSigningError = (reasonCode: string, detail: string): Rsps3001Error => new Rsps3001Error({ reasonCode, detail });
+
+/** Reads the JSON key file Google Cloud issues. No failure repeats any of it. */
+export const parseGoogleServiceAccountKey = (json: string): Effect.Effect<GoogleServiceAccount, Rsps3001Error> =>
+  Effect.try({
+    try: () => {
+      const key = JSON.parse(json) as Readonly<Record<string, unknown>>;
+      const { client_email: clientEmail, private_key: privateKeyPem, private_key_id: privateKeyId } = key;
+      if (typeof clientEmail !== "string" || !clientEmail.includes("@")) throw new TypeError("client_email");
+      if (typeof privateKeyPem !== "string" || !privateKeyPem.includes("-----BEGIN PRIVATE KEY-----")) throw new TypeError("private_key");
+      return { clientEmail, privateKeyPem, ...(typeof privateKeyId === "string" ? { privateKeyId } : {}) };
+    },
+    catch: () => googleSigningError("invalid_google_service_account", "The Google service account key is not a valid JSON key file"),
+  });
+
+const base64Url = (bytes: Uint8Array): string =>
+  btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+
+const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
+
+/**
+ * Signs a pass into an "Add to Google Wallet" link, with WebCrypto alone. Refuses a pass built without
+ * a real issuer id, because Google would refuse its link.
+ */
+export const signGoogleWalletSaveJwt = heraFn("Rsps3030.signGoogleWalletSaveJwt")(function* (input: {
+  readonly pass: Rsps3030GoogleWalletPass;
+  readonly serviceAccount: GoogleServiceAccount;
+  readonly issuedAtSeconds: number;
+  /** Sites that may show Google's own save button. A plain link needs none. */
+  readonly origins?: readonly string[];
+}) {
+  const { pass, serviceAccount, issuedAtSeconds, origins = [] } = input;
+  if (![pass.transitClass.id, pass.transitObject.id, pass.transitObject.classId].every((id) => /^\d+\./.test(id))) {
+    return yield* googleSigningError("google_wallet_issuer_missing", "The pass has no Google Wallet issuer id");
+  }
+  const encodeJson = (value: unknown): string => base64Url(UTF8_ENCODER.encode(JSON.stringify(value)));
+  const header = { alg: "RS256", typ: "JWT", ...(serviceAccount.privateKeyId ? { kid: serviceAccount.privateKeyId } : {}) };
+  const claims = {
+    iss: serviceAccount.clientEmail,
+    aud: "google",
+    typ: "savetowallet",
+    iat: issuedAtSeconds,
+    origins,
+    payload: { transitClasses: [pass.transitClass], transitObjects: [pass.transitObject] },
+  };
+  const signingInput = `${encodeJson(header)}.${encodeJson(claims)}`;
+  const signature = yield* Effect.tryPromise({
+    try: async () => {
+      const der = Uint8Array.from(atob(serviceAccount.privateKeyPem.replace(/-----[A-Z ]+-----|\s/g, "")), (ch) => ch.charCodeAt(0));
+      const key = await crypto.subtle.importKey("pkcs8", der, RS256, false, ["sign"]);
+      return new Uint8Array(await crypto.subtle.sign(RS256.name, key, UTF8_ENCODER.encode(signingInput)));
+    },
+    catch: () => googleSigningError("google_wallet_signing_failed", "The Google service account key could not sign the pass"),
+  });
+  const jwt = `${signingInput}.${base64Url(signature)}`;
+  return { jwt, saveUrl: `https://pay.google.com/gp/v/save/${jwt}` };
 });

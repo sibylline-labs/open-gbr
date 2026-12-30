@@ -101,6 +101,7 @@ const EN_GB = {
   "aztec.saveWallet": "Cache eTicket Offline",
   "aztec.downloadPdf": "Download RSPS3030 Specimen PDF",
   "aztec.downloadPkpass": "Download Specimen .pkpass",
+  "aztec.downloadGoogleWallet": "Download Google Wallet JSON",
   "aztec.downloading": "Generating specimen...",
   "copy.done": "Copied",
   "copy.refused": "Copying is blocked",
@@ -320,6 +321,9 @@ const EN_GB = {
   "wallet.specimen": "Saved from the barcode inspector. No ticketing system issued it.",
   "wallet.pdf": "Download PDF",
   "wallet.pkpass": "Download Apple Wallet pass",
+  "wallet.google": "Add to Google Wallet",
+  "wallet.googleUnconfigured":
+    "Nothing was added to Google Wallet, because this site has no Google Wallet issuer account. The pass was downloaded as a JSON file instead.",
   "footer.tagline":
     "Independent MIT-licensed UK national rail retail reference architecture. Built on Cloudflare Workers, Hera (Effect v4 LTS), Pragma 2.0, and Mandate.",
   "footer.disclaimer":
@@ -349,6 +353,7 @@ const EN_GB = {
   "docs.apiPreview": "Read a board with what each delay pays back",
   "docs.apiIssue": "Issue a test ticket. Needs a Mandate",
   "docs.apiClaim": "Claim Delay Repay on a ticket. Needs a Mandate",
+  "docs.apiGoogleWallet": "Turn a test ticket into a Google Wallet pass",
   "docs.key": "Use live National Rail data",
   "docs.keyAccount": "Create a free account at",
   "docs.keySubscribe": "Subscribe to Live Departure Board and copy the consumer key.",
@@ -531,6 +536,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "aztec.saveWallet": "Storio e-Docyn All-lein",
   "aztec.downloadPdf": "Lawrlwytho PDF Sbesimen RSPS3030",
   "aztec.downloadPkpass": "Lawrlwytho Sbesimen .pkpass",
+  "aztec.downloadGoogleWallet": "Lawrlwytho JSON Google Wallet",
   "aztec.downloading": "Yn cynhyrchu sbesimen...",
   "copy.done": "Wedi\u2019i gopïo",
   "copy.refused": "Mae copïo wedi\u2019i rwystro",
@@ -753,6 +759,9 @@ const CY_GB: Record<TranslationKey, string> = {
   "wallet.specimen": "Cadwyd o\u2019r arolygydd cod bar. Ni chyhoeddwyd gan unrhyw system docynnau.",
   "wallet.pdf": "Lawrlwytho PDF",
   "wallet.pkpass": "Lawrlwytho tocyn Apple Wallet",
+  "wallet.google": "Ychwanegu at Google Wallet",
+  "wallet.googleUnconfigured":
+    "Ni ychwanegwyd dim at Google Wallet, oherwydd nid oes gan y wefan hon gyfrif cyhoeddwr Google Wallet. Lawrlwythwyd y tocyn fel ffeil JSON yn lle hynny.",
   "footer.tagline":
     "Pensaernïaeth cyfeirnod manwerthu rheilffyrdd cenedlaethol y DU annibynnol dan drwydded MIT. Wedi\u2019i hadeiladu ar Cloudflare Workers, Hera (Effect v4 LTS), Pragma 2.0, a Mandate.",
   "footer.disclaimer":
@@ -783,6 +792,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "docs.apiPreview": "Darllen bwrdd gyda\u2019r hyn y mae pob oedi\u2019n ei dalu\u2019n ôl",
   "docs.apiIssue": "Cyhoeddi tocyn prawf. Mae angen Mandate",
   "docs.apiClaim": "Hawlio iawndal am oedi ar docyn. Mae angen Mandate",
+  "docs.apiGoogleWallet": "Troi tocyn prawf yn docyn Google Wallet",
   "docs.key": "Defnyddio data byw National Rail",
   "docs.keyAccount": "Creu cyfrif am ddim yn",
   "docs.keySubscribe": "Tanysgrifiwch i Live Departure Board a chopïwch yr allwedd defnyddiwr.",

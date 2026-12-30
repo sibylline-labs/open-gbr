@@ -4,6 +4,7 @@ import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import type { TisBinding } from "../../tis/src/contract.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { makeDepartureRoutes } from "./departures.ts";
+import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
 import { isJourneyPath, makeJourneyRoutes, type JourneyBinding } from "./journey.ts";
 import { isLivePath, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
@@ -46,12 +47,27 @@ export {
   makeJourneyRoutes,
   type JourneyBinding,
 } from "./journey.ts";
+export {
+  GOOGLE_WALLET_PATH,
+  GoogleWalletRequest,
+  issueGoogleWalletPass,
+  makeGoogleWalletRoutes,
+  type GoogleWalletEnv,
+  type GoogleWalletResponse,
+} from "./google-wallet.ts";
 export { isLivePath, liveClient, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
 export { makeMcpHandler, MCP_PROTOCOL_VERSION, MCP_TOOLS, type McpToolDefinition } from "./mcp.ts";
 
 export interface GatewayEnv {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
+  /**
+   * Google Wallet save links need this and the key below. Without both, a pass comes back unsigned.
+   * @pragma:key srn:secret:open-gbr-gateway/GOOGLE_WALLET_ISSUER_ID
+   */
+  readonly GOOGLE_WALLET_ISSUER_ID?: string;
+  /** @pragma:key srn:secret:open-gbr-gateway/GOOGLE_WALLET_SERVICE_ACCOUNT_KEY */
+  readonly GOOGLE_WALLET_SERVICE_ACCOUNT_KEY?: string;
   readonly DARWIN: DarwinBoardBinding;
   readonly JOURNEY: JourneyBinding;
   readonly TIS: TisBinding;
@@ -72,7 +88,7 @@ export const apiDoor = defineDoor({
   ],
   open: {
     because:
-      "public national rail timetable search, live departures, live train positions, MCP server, and mandate submission entrypoint",
+      "public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, and mandate submission entrypoint",
   },
 });
 
@@ -101,6 +117,9 @@ export function createGatewayFetch(
     }
     if (isLivePath(url.pathname)) {
       return makeLiveRoutes(() => env.LIVE_INGEST)(request);
+    }
+    if (url.pathname === GOOGLE_WALLET_PATH) {
+      return makeGoogleWalletRoutes(() => env)(request);
     }
     if (isTicketPath(url.pathname)) {
       return makeBookingRoutes(() => env, options)(request);

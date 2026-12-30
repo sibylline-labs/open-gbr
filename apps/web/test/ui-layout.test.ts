@@ -350,6 +350,11 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       };
       expect(await download(EN["wallet.pdf"])).toStartWith("%PDF-1.4");
       expect(await download(EN["wallet.pkpass"])).toStartWith("PK");
+      // This gateway holds no Google issuer, so the pass is a file and the page says nothing was added.
+      const { transitObject } = JSON.parse(await download(EN["wallet.google"]));
+      expect(transitObject.barcode).toMatchObject({ type: "AZTEC", alternateText: expect.stringMatching(/^ZZ/) });
+      expect(transitObject.ticketLegs[0]).toMatchObject({ originStationCode: "PAD", departureDateTime: expect.stringContaining(TRAVEL_DATE) });
+      expect(await ticket.getByRole("status").innerText()).toBe(EN["wallet.googleUnconfigured"]);
 
       await ticket.getByRole("button", { name: EN["claim.heading"] }).click();
       await ticket.getByRole("button", { name: /^Claim £/ }).first().click();
