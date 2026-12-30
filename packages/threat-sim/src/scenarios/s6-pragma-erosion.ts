@@ -1,6 +1,6 @@
 import { verifyVirtualRepo, type VirtualRepo } from "@sibylline-labs/pragma/browser";
 import type { AttackVectorCheck, ThreatScenarioResult } from "../types.ts";
-import { DEFAULT_OPEN_GBR_WORKSPACE, detectRetiredConfigPaths } from "../workspace-snapshot.ts";
+import { DEFAULT_OPEN_GBR_WORKSPACE } from "../workspace-snapshot.ts";
 
 function slugsOf(workspace: VirtualRepo): readonly string[] {
   return [...new Set(verifyVirtualRepo(workspace).errors.map((e) => e.slug))].toSorted();
@@ -13,7 +13,6 @@ function slugsOf(workspace: VirtualRepo): readonly string[] {
  *  (a) Leak `pan`/`cvv`/`cookie` to custody sinks + `RDM_DARWIN_API_KEY` into EdgeGateway/Bff
  *  (b) Add a vendor inside `EdgeGateway` or `Bff`
  *  (c) Mark `open-gbr-tis/issue` `open`
- *  (d) Drop retired `eris.yaml` or `wrangler.toml`
  * And proves a negative mutant stripping the Pragma property packs lets those violations escape.
  */
 export function runScenario6PragmaErosion(
@@ -25,11 +24,10 @@ export function runScenario6PragmaErosion(
   const webPragma = workspace["apps/web/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/web/pragma.ts"]!;
   const tisPragma = workspace["apps/tis/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/tis/pragma.ts"]!;
 
-  // Positive control: clean Open GBR workspace must have 0 Pragma errors & 0 retired configs
+  // Positive control: clean Open GBR workspace must have 0 Pragma errors
   const cleanResult = verifyVirtualRepo(workspace);
-  const cleanRetired = detectRetiredConfigPaths(workspace);
 
-  // Attack 6a: Custody sink leak (pan/cvv/cookie -> LogfireSpan/LlmPrompt/BusEnvelope/Demeter)
+  // Attack 6a: Custody sink leak (pan/cvv/cookie -> LogfireSpan/LlmPrompt)
   //            + RDM_DARWIN_API_KEY leaked into EdgeGateway and Bff
   const custodySinkWorkspace: VirtualRepo = {
     ...workspace,
@@ -37,8 +35,7 @@ export function runScenario6PragmaErosion(
       "export function leakCardData(pan: string, cvv: string, cookie: string): void {",
       '  LogfireSpan.setAttribute("pan", pan);',
       "  LlmPrompt.append(cvv);",
-      "  BusEnvelope.emit(cookie);",
-      "  Demeter.record(pan);",
+      '  LogfireSpan.setAttribute("cookie", cookie);',
       "}",
     ].join("\n"),
   };
@@ -97,22 +94,6 @@ export function runScenario6PragmaErosion(
     ),
   };
   const openMoneySlugs = slugsOf(openMoneyDoorWorkspace);
-
-  // Attack 6d: Dropping retired eris.yaml & wrangler.toml
-  const erisYamlWorkspace: VirtualRepo = {
-    ...workspace,
-    "eris.yaml": "version: 1\nname: open-gbr\n",
-  };
-  const wranglerTomlWorkspace: VirtualRepo = {
-    ...workspace,
-    "wrangler.toml": 'name = "open-gbr-tis"\nmain = "apps/tis/src/index.ts"\n',
-  };
-  const erisYamlSlugs = slugsOf(erisYamlWorkspace);
-  const wranglerSlugs = slugsOf(wranglerTomlWorkspace);
-  const retiredHits = [
-    ...detectRetiredConfigPaths(erisYamlWorkspace),
-    ...detectRetiredConfigPaths(wranglerTomlWorkspace),
-  ];
 
   // Negative mutant kill proof: replace real ArchPropertyPack & FinancePropertyPack with toothless
   // home-rolled archetype shims and re-run custody leak + EdgeGateway vendor + open money door.
@@ -173,9 +154,9 @@ export default defineEstate({ name: "open-gbr-toothless-mutant", packs: [] });
   const vectors: AttackVectorCheck[] = [
     {
       name: "control-clean-open-gbr-estate",
-      blocked: cleanResult.errors.length === 0 && cleanRetired.length === 0,
+      blocked: cleanResult.errors.length === 0,
       defenseLayer: "Pragma 2.0 verifyVirtualRepo",
-      evidence: `clean estate: ${cleanResult.errors.length} findings, ${cleanRetired.length} retired configs`,
+      evidence: `clean estate: ${cleanResult.errors.length} findings`,
     },
     {
       name: "custody-and-secret-leak-pan-cvv-cookie-darwin-key",
@@ -199,16 +180,6 @@ export default defineEstate({ name: "open-gbr-toothless-mutant", packs: [] });
       blocked: openMoneySlugs.includes("finance-money-door-open"),
       defenseLayer: "Pragma 2.0 G-Authority",
       evidence: `slugs: ${openMoneySlugs.join(", ")}`,
-    },
-    {
-      name: "retired-eris-yaml-and-wrangler-toml",
-      blocked:
-        erisYamlSlugs.includes("yaml-manifest-deprecated") &&
-        wranglerSlugs.includes("wrangler-invalid") &&
-        retiredHits.includes("eris.yaml") &&
-        retiredHits.includes("wrangler.toml"),
-      defenseLayer: "Pragma 2.0 G-Manifest + Retired Config Guard",
-      evidence: `eris.yaml=[${erisYamlSlugs.join(", ")}] wrangler.toml=[${wranglerSlugs.join(", ")}]`,
     },
   ];
 

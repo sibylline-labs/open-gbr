@@ -57,7 +57,7 @@ export function PragmaGraph({ locale, headingLevel }: PragmaGraphProps) {
               { value: "bff-to-tis", label: t(locale, "pragma.mutBffTis") },
               { value: "open-money-door", label: t(locale, "pragma.mutOpenMoney") },
               { value: "custody-leak", label: t(locale, "pragma.mutCustody") },
-              { value: "retired-config", label: t(locale, "pragma.mutRetired") },
+              { value: "gateway-vendor", label: t(locale, "pragma.mutGatewayVendor") },
             ]}
           />
           <Status
