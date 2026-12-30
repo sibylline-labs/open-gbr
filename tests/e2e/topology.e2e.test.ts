@@ -28,6 +28,8 @@ function buildRailTicketScope(input: { readonly crsRoute: string; readonly maxPe
 
 interface TisLedgerRpcHandle {
   getLedgerSummary(): Promise<TisLedgerSummary>;
+  getPendingOutboxRecords(): Promise<readonly { readonly id: string; readonly type: string }[]>;
+  getDeadLetteredOutboxRecords(): Promise<readonly { readonly id: string; readonly type: string }[]>;
 }
 
 async function pollUntil<T>(
@@ -109,6 +111,7 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
         ok: true,
         service: "open-gbr-tis",
         ledgerBound: true,
+        outboxQueueBound: true,
         attestationConfigured: true,
       });
       expect(ssrRes.status).toBe(200);
@@ -576,6 +579,21 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(finalSummary.balanced).toBe(true);
       expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020);
       expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020);
+
+      // Verify TisLedger DO alarm drained all staged outbox events to tis-events with zero failures.
+      const pendingOutbox = await pollUntil(
+        () => ledgerStub.getPendingOutboxRecords(),
+        (records) => records.length === 0,
+        "TisLedger outbox drain to EVENTS queue",
+      );
+      expect(pendingOutbox).toEqual([]);
+      expect(await ledgerStub.getDeadLetteredOutboxRecords()).toEqual([]);
+
+      const outboxFailureLogs = topology
+        .tailEvents()
+        .flatMap((event) => event.logs)
+        .filter((entry) => entry.message.includes("hera.outbox.flush_failed"));
+      expect(outboxFailureLogs).toEqual([]);
     } finally {
       await topology.dispose();
     }

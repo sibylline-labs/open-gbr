@@ -249,6 +249,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           service: SERVICE,
           mode: "test-unaccredited",
           ledgerBound: Boolean(env.TisLedger),
+          outboxQueueBound: Boolean(env.EVENTS),
           attestationConfigured: Boolean(env.TIS_ATTESTATION_KEY),
         });
       }

@@ -45,10 +45,11 @@ export interface DeployOptions {
   readonly help: boolean;
 }
 
-/** Required queues created before deploying `open-gbr-darwin-ingest` (DLQ first). */
+/** Required queues created before deploying Workers (DLQ first, US jurisdiction). */
 export const REQUIRED_QUEUES: readonly QueueSpec[] = [
   { name: "rail-events-dlq", jurisdiction: "us" },
   { name: "rail-events", jurisdiction: "us" },
+  { name: "tis-events", jurisdiction: "us" },
 ];
 
 /**
