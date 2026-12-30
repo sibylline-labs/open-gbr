@@ -9,7 +9,7 @@ export default defineConfig({
     tsconfigPaths: true,
   },
   plugins: [
-    cloudflare({ viteEnvironment: { name: "ssr" } }),
+    cloudflare({ viteEnvironment: { name: "ssr" }, inspectorPort: false, types: { generate: false } }),
     tailwindcss(),
     tanstackStart(),
     viteReact(),

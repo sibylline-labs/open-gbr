@@ -49,19 +49,38 @@ export const delayRepayDoor = defineDoor({
   ],
 });
 
+/** Local workerd's jurisdiction error prefix (jurisdictions are a Cloudflare production runtime feature). */
+const LOCAL_WORKERD_VAR = "HERA_LOCAL_WORKERD";
+const LOCAL_WORKERD_ON = "1";
+const WORKERD_JURISDICTION_UNIMPLEMENTED = "Jurisdiction restrictions are not implemented";
+
 /**
  * Pins every `TisLedger` Durable Object namespace lookup to US jurisdiction (`NFR-RETAIN-1` /
  * `FinancialWorker` `requireWrapper: usNamespace`).
+ *
+ * Always invokes `.jurisdiction("us")` first. Falls back to the bare namespace ONLY when
+ * local `workerd` throws its unimplemented-jurisdiction error AND `env.HERA_LOCAL_WORKERD === "1"`
+ * (never declared in `cloudflare.config.ts`; injected strictly by the local workerd test runtime).
  */
 export function usNamespace<T extends Rpc.DurableObjectBranded | undefined>(
   namespace: DurableObjectNamespace<T>,
+  env?: object,
 ): DurableObjectNamespace<T> {
-  return namespace.jurisdiction("us");
+  try {
+    return namespace.jurisdiction("us");
+  } catch (err) {
+    const unimplemented =
+      err instanceof Error && err.message.includes(WORKERD_JURISDICTION_UNIMPLEMENTED);
+    if (unimplemented && env !== undefined && Reflect.get(env, LOCAL_WORKERD_VAR) === LOCAL_WORKERD_ON) {
+      return namespace;
+    }
+    throw err;
+  }
 }
 
 /** Resolves the verified org's `TisLedger` stub through `usNamespace(...)`. */
 export function getTisLedgerStub(env: TisEnv, orgId: OrgId): DurableObjectStub<TisLedger> {
-  return getTenantStub(usNamespace(env.TisLedger), orgId, {
+  return getTenantStub(usNamespace(env.TisLedger, env), orgId, {
     useOrgPrefix: true,
   });
 }

@@ -671,6 +671,13 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     tocShares: [{ tocCode: normalizeTocCode(leg.tocCode), weight: 1 }],
   }));
 
+  const primaryToc = tisLegs[0]?.tocShares[0]?.tocCode ?? "GW";
+  const seatReservation = {
+    holdId: `rars2:${sequence9}`,
+    trainKey: `${primaryToc}:${travelDate}:${departureTime ?? "00:00"}:${crsRoute}`,
+    seats: 1,
+  };
+
   const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
     quote: {
       reconcileKey,
@@ -682,6 +689,7 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       isReturnTicket: couponType === "return",
       delayRepayScheme: scheme,
       legs: tisLegs,
+      seatReservation,
     },
     mandate: {
       mandateId: verified.mandateId,

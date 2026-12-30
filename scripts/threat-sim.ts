@@ -1,7 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { VirtualRepo } from "@sibylline-labs/pragma/browser";
+import {
+  runDelayRepayDst,
+  runLennonValueConservationDst,
+  runRars2QuotaDst,
+} from "../packages/rail-twins/src/index.ts";
 import {
   DEFAULT_DST_SEEDS,
   formatThreatSimScorecard,
@@ -126,6 +132,63 @@ function runLiveAstGrepFloatCheck(source: string): FloatCurrencyCheckResult {
   return { engine: "ast-grep", matches };
 }
 
+function tisObligationId(subject: string): string {
+  return createHash("sha256").update(`value-conservation\nopen-gbr-tis\n${subject}`).digest("hex");
+}
+
+function writeDstAttestation(root: string, seeds: number): void {
+  const rev = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  if (rev.status !== 0) return;
+  const commitSha = rev.stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(commitSha)) return;
+
+  const rars2 = runRars2QuotaDst({ startSeed: 1, count: seeds });
+  const delayRepay = runDelayRepayDst({ startSeed: 1, count: seeds });
+  const lennon = runLennonValueConservationDst({ startSeed: 1, count: seeds });
+
+  const railTicketPassed = rars2.status === "pass" && delayRepay.status === "pass";
+  const railTicketCounterexample = rars2.shrunkCounterexample ?? delayRepay.shrunkCounterexample;
+  const suiteHash = createHash("sha256")
+    .update(`open-gbr-rail-twins-dst@1|seeds=${seeds}`)
+    .digest("hex");
+
+  const attestation = {
+    schema: "dst-attestation@1",
+    commitSha,
+    suiteHash,
+    results: [
+      {
+        obligationId: tisObligationId("RailTicket"),
+        kind: "value-conservation",
+        status: railTicketPassed ? "pass" : "fail",
+        seedsRun: Math.min(rars2.seedsRun, delayRepay.seedsRun),
+        seedRange: { start: 1, count: seeds },
+        regressionSeedsPassed: [],
+        durationMs: Math.max(0, Math.round(rars2.durationMs + delayRepay.durationMs)),
+        ...(railTicketCounterexample === undefined
+          ? {}
+          : { shrunkCounterexample: railTicketCounterexample }),
+      },
+      {
+        obligationId: tisObligationId("TisSettlement"),
+        kind: "value-conservation",
+        status: lennon.status,
+        seedsRun: lennon.seedsRun,
+        seedRange: { start: lennon.seedRange.start, count: lennon.seedRange.count },
+        regressionSeedsPassed: [...lennon.regressionSeedsPassed],
+        durationMs: Math.max(0, Math.round(lennon.durationMs)),
+        ...(lennon.shrunkCounterexample === undefined
+          ? {}
+          : { shrunkCounterexample: lennon.shrunkCounterexample }),
+      },
+    ],
+  };
+
+  const dstDir = join(root, "dst");
+  mkdirSync(dstDir, { recursive: true });
+  writeFileSync(join(dstDir, "attestation.json"), `${JSON.stringify(attestation, null, 2)}\n`, "utf8");
+}
+
 async function main(): Promise<void> {
   const flags = parseFlags(process.argv.slice(2));
   const nodeOffenders = checkBrowserZeroNodePurity(ROOT);
@@ -137,6 +200,8 @@ async function main(): Promise<void> {
     floatCurrencyChecker: runLiveAstGrepFloatCheck,
     runtimeMode: "cli-live",
   });
+
+  writeDstAttestation(ROOT, flags.dstSeeds);
 
   const browserPure = nodeOffenders.length === 0;
   const ok = report.summary.passed && browserPure;

@@ -5,6 +5,7 @@ build/
 .cloudflare/
 .tanstack/
 .wrangler/
+dst/attestation.json
 coverage/
 *.local
 .env
