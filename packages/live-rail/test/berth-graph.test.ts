@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { createBerthGraph, layoutArea, learnStep, type Schematic } from "../src/berth-graph.ts";
+
+type Step = readonly [from: string, to: string];
+
+function chain(...berths: string[]): Step[] {
+  return berths.slice(1).map((to, i) => [berths[i]!, to] as const);
+}
+
+function learn(steps: readonly Step[], area = "D3") {
+  const graph = createBerthGraph();
+  for (const [from, to] of steps) learnStep(graph, `${area}:${from}`, `${area}:${to}`);
+  return graph;
+}
+
+function draw(steps: readonly Step[], anchors: Readonly<Record<string, string>> = {}): Schematic {
+  return layoutArea(learn(steps), "D3", (berth) => anchors[berth] ?? null);
+}
+
+const at = (s: Schematic, berth: string) => {
+  const node = s.nodes.find((n) => n.berth === berth);
+  if (!node) throw new Error(`no berth ${berth}`);
+  return node;
+};
+
+/** Every grid point a line passes through between two berths, end berths excluded. */
+function crossed(points: Schematic["edges"][number]["points"]): string[] {
+  const hit: string[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1]!;
+    const [bx, by] = points[i]!;
+    const steps = Math.abs(bx - ax);
+    for (let k = 1; k <= steps; k++) hit.push(`${ax + ((bx - ax) * k) / steps},${ay + ((by - ay) * k) / steps}`);
+  }
+  return hit.slice(0, -1);
+}
+
+const MAIN = chain("0001", "0003", "0005", "0007", "0009", "0011");
+const LOOP: Step[] = [["0003", "0105"], ["0105", "0009"]];
+const DOWN = [...MAIN, ...MAIN, ...LOOP];
+const UP = chain("0012", "0010", "0008", "0006", "0004", "0002");
+
+describe("berth graph learned from TD steps", () => {
+  // admits: algorithmic: the schematic must be a function of what was seen, not of arrival order.
+  test("the same steps in any order draw the same connected, directed, non-overlapping schematic", () => {
+    const steps = [...DOWN, ...UP];
+    const first = draw(steps);
+    expect(draw(steps.toReversed())).toEqual(first);
+    expect(draw([...steps.slice(7), ...steps.slice(0, 7)])).toEqual(first);
+
+    expect(first.nodes.length).toBe(13);
+    expect(new Set(first.nodes.map((n) => `${n.x},${n.y}`)).size).toBe(first.nodes.length);
+    expect(first.edges.map((e) => `${e.from}>${e.to}`).toSorted()).toEqual(
+      [...new Set(steps.map(([a, b]) => `${a}>${b}`))].toSorted(),
+    );
+
+    const reached = new Set(["0001"]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const edge of first.edges) {
+        if (reached.has(edge.from) && !reached.has(edge.to)) grew = Boolean(reached.add(edge.to));
+      }
+    }
+    expect([...reached].toSorted()).toEqual(["0001", "0003", "0005", "0007", "0009", "0011", "0105"]);
+  });
+
+  // admits: algorithmic: a loop drawn through the main line's berths would be unreadable.
+  test("the busier line runs straight and no line is drawn through another berth", () => {
+    const drawing = draw(DOWN);
+    const lanes = ["0001", "0003", "0005", "0007", "0009", "0011"].map((b) => at(drawing, b).y);
+    expect(new Set(lanes).size).toBe(1);
+    expect(at(drawing, "0105").y).not.toBe(lanes[0]);
+    const occupied = new Set(drawing.nodes.map((n) => `${n.x},${n.y}`));
+    for (const edge of drawing.edges) {
+      expect(crossed(edge.points).filter((point) => occupied.has(point))).toEqual([]);
+    }
+  });
+
+  // admits: algorithmic: up and down lines are separate graphs that must share one left-to-right axis.
+  test("opposing lines share an axis once two stations anchor them", () => {
+    const drawing = draw([...MAIN, ...UP], { "0003": "PADTON", "0009": "SLOUGH", "0004": "PADTON", "0010": "SLOUGH" });
+    expect(at(drawing, "0003").x).toBeLessThan(at(drawing, "0009").x);
+    expect(at(drawing, "0004").x).toBeLessThan(at(drawing, "0010").x);
+    expect(at(drawing, "0002").x).toBeLessThan(at(drawing, "0012").x);
+  });
+
+  // admits: algorithmic: reversible lines and circular moves put cycles in the graph.
+  test("reversible lines are one two-way edge, and a circular move still lays out", () => {
+    const drawing = draw([...chain("0001", "0003", "0005", "0001"), ["0003", "0001"]]);
+    expect(drawing.edges.filter((e) => e.bidirectional).map((e) => [e.from, e.to].toSorted())).toEqual([["0001", "0003"]]);
+    expect(drawing.edges.length).toBe(3);
+    expect(new Set(drawing.nodes.map((n) => `${n.x},${n.y}`)).size).toBe(3);
+  });
+
+  // admits: algorithmic: steps between areas are jump links, not track inside either area.
+  test("a step into the next area becomes a link", () => {
+    const graph = learn(MAIN);
+    learnStep(graph, "D3:0011", "D4:0201");
+    learnStep(graph, "D4:0201", "D4:0203");
+    const drawing = layoutArea(graph, "D3", () => null);
+    expect(drawing.links).toEqual([{ berth: "0011", area: "D4", toBerth: "0201", direction: "out" }]);
+    expect(drawing.nodes.some((n) => n.berth === "0201")).toBe(false);
+    expect(layoutArea(graph, "D4", () => null).links).toEqual([
+      { berth: "0201", area: "D3", toBerth: "0011", direction: "in" },
+    ]);
+  });
+});

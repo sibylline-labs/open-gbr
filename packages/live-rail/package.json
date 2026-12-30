@@ -1,0 +1,12 @@
+{
+  "name": "@open-gbr/live-rail",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@open-gbr/rail-core": "workspace:*"
+  }
+}

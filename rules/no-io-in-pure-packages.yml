@@ -1,0 +1,27 @@
+id: no-io-in-pure-packages
+language: typescript
+severity: error
+message: "Pure packages run unchanged in Workers, Bun and the browser: import no platform module, and take the time, randomness and network data as arguments."
+files:
+  - "packages/live-rail/src/**/*.ts"
+  - "packages/rail-core/src/**/*.ts"
+  - "packages/rail-twins/src/**/*.ts"
+  - "packages/threat-sim/src/**/*.ts"
+rule:
+  any:
+    - kind: string
+      regex: "^[\"'](node|cloudflare|bun):"
+      inside:
+        any:
+          - kind: import_statement
+          - kind: export_statement
+          - kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                kind: import
+    - pattern: Date.now()
+    - pattern: new Date()
+    - pattern: Math.random()
+    - pattern: fetch($$$ARGS)
