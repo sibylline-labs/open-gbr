@@ -200,12 +200,7 @@ export const CORRIDOR_PRESETS: readonly CorridorPreset[] = [
   {
     id: "eus-man",
     origin: { crs: "EUS", nlc: "1444", nameEn: "London Euston", nameCy: "Llundain Euston" },
-    destination: {
-      crs: "MAN",
-      nlc: "2968",
-      nameEn: "Manchester Piccadilly",
-      nameCy: "Manceinion Piccadilly",
-    },
+    destination: { crs: "MAN", nlc: "2968", nameEn: "Manchester Piccadilly", nameCy: "Manceinion Piccadilly" },
     operator: "Avanti West Coast",
     scheme: "dr15",
     departAfterByBand: { anytime: "08:30", offpeak: "08:50", advance: "09:30" },
