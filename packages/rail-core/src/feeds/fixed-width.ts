@@ -106,9 +106,22 @@ export function parseDdmmyyyy(value: string): IsoDate | null {
   return toIsoDate(`${value.slice(4, 8)}-${value.slice(2, 4)}-${value.slice(0, 2)}`);
 }
 
+/** `dd/mm/yyyy`, used by RSPS5046 `.ALF` Additional Fixed Links optional date bounds. */
+export function parseDdSlashMmSlashYyyy(value: string): IsoDate | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+  if (!match) return null;
+  return toIsoDate(`${match[3]}-${match[2]}-${match[1]}`);
+}
+
 export function parseHhmm(value: string): number | null {
   if (!/^([01]\d|2[0-3])[0-5]\d$/.test(value)) return null;
   return Number(value.slice(0, 2)) * 60 + Number(value.slice(2, 4));
+}
+
+/** `hhmm` allowing `2400` (`1440` minutes) for end-of-day windows in `.ALF` fixed links. */
+export function parseHhmmAllow2400(value: string): number | null {
+  if (value === "2400") return 1440;
+  return parseHhmm(value);
 }
 
 const DECLARED_COUNT = /^\/!! (?:Records:\s*(\d+)|End of file \((\d+) records\))/;

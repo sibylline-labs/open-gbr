@@ -10,6 +10,7 @@ import {
   parseClusters,
   parseFlows,
   parseLocations,
+  parseNonDerivableFareOverrides,
   parseRailcardMinimumFares,
   parseRailcards,
   parseRestrictions,
@@ -20,6 +21,7 @@ import {
   type FareLocation,
   type Flow,
   type FlowFare,
+  type NonDerivableFareOverride,
   type Railcard,
   type RailcardMinimumFare,
   type Restriction,
@@ -27,10 +29,13 @@ import {
   type TicketType,
 } from "./feeds/rsps5045.ts";
 import {
+  parseFixedLinks,
   parseStationNames,
   parseTimetable,
+  type FixedLink,
   type Schedule,
   type ScheduleCall,
+  type TrainAssociation,
 } from "./feeds/rsps5046.ts";
 import {
   parseEasements,
@@ -53,6 +58,10 @@ export interface RailFeeds {
   readonly tty: string;
   readonly rte: string;
   readonly rst: string;
+  /** Optional RSPS5045 non-derivable fare overrides (`.NFO`). */
+  readonly nfo?: string;
+  /** Optional RSPS5046 additional fixed links (`.ALF`), e.g. London terminal Tube/walk links. */
+  readonly alf?: string;
   /** Optional RSPS5045 railcard definitions (`.RLC`). */
   readonly rlc?: string;
   /** Optional RSPS5045 railcard minimum fares (`.RCM`). */
@@ -97,11 +106,36 @@ export interface FareQuote {
   readonly toc: string;
   /** Present when the ticket carries a 2-char restriction code. */
   readonly restriction: Pick<Restriction, "code" | "description" | "outward" | "return"> | null;
+  /** True when `.FFL` (`CROSS_LONDON_IND` 1/3) or `.NFO` (`CROSS_LONDON_IND` Y) marks cross-London validity (`+`). */
+  readonly crossLondon?: boolean;
+  /** True when the fare was supplied or overridden by an RSPS5045 `.NFO` record. */
+  readonly nonDerivable?: boolean;
+}
+
+export interface FindFaresOptions {
+  /** Optional 3-char railcard code for matching railcard-specific `.NFO` overrides (`null` = undiscounted). */
+  readonly railcard?: string | null;
+  /** Passenger category for `.NFO` lookup (default `"adult"`). */
+  readonly passengerType?: "adult" | "child";
+}
+
+/** A passenger join/divide association active on a specific base train date. */
+export interface ActiveAssociation {
+  readonly baseUid: string;
+  readonly assocUid: string;
+  readonly category: "join" | "divide";
+  readonly crs: string;
+  /** Day offset of the associated train's start date relative to the base train's start date. */
+  readonly assocDayOffset: -1 | 0 | 1;
 }
 
 export interface RailDataset {
   readonly stations: ReadonlyMap<string, Station>;
   readonly schedules: readonly Schedule[];
+  /** Parsed RSPS5046 `.MCA` `AA` train association records. */
+  readonly associations: readonly TrainAssociation[];
+  /** Parsed RSPS5046 `.ALF` additional fixed links (London Tube, walk, metro, bus, ferry, transfer). */
+  readonly fixedLinks: readonly FixedLink[];
   readonly validFrom: IsoDate | null;
   readonly validTo: IsoDate | null;
   readonly crsByTiploc: ReadonlyMap<string, string>;
@@ -110,6 +144,8 @@ export interface RailDataset {
   readonly clustersByNlc: ReadonlyMap<string, readonly (Dated & { nlc: string })[]>;
   readonly flowsByPair: ReadonlyMap<string, readonly Flow[]>;
   readonly faresByFlow: ReadonlyMap<string, readonly FlowFare[]>;
+  /** Parsed RSPS5045 `.NFO` non-derivable fare overrides keyed by `${origin}>${destination}`. */
+  readonly nfoByPair: ReadonlyMap<string, readonly NonDerivableFareOverride[]>;
   readonly tickets: ReadonlyMap<string, readonly TicketType[]>;
   readonly routes: ReadonlyMap<string, readonly (Dated & { description: string })[]>;
   readonly restrictions: ReadonlyMap<string, readonly (Dated & { detail: Restriction })[]>;
@@ -141,6 +177,8 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
     places,
     clusters,
     prices,
+    nfoOverrides,
+    fixedLinks,
     tickets,
     routes,
     rules,
@@ -157,6 +195,10 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
     places: parseLocations(feeds.loc),
     clusters: parseClusters(feeds.fsc),
     prices: parseFlows(feeds.ffl),
+    nfoOverrides: feeds.nfo
+      ? parseNonDerivableFareOverrides(feeds.nfo)
+      : Effect.succeed([] as readonly NonDerivableFareOverride[]),
+    fixedLinks: feeds.alf ? parseFixedLinks(feeds.alf) : Effect.succeed([] as readonly FixedLink[]),
     tickets: parseTicketTypes(feeds.tty),
     routes: parseRoutes(feeds.rte),
     rules: parseRestrictions(feeds.rst),
@@ -215,6 +257,10 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
   }
   const faresByFlow = new Map<string, FlowFare[]>();
   for (const fare of prices.fares) append(faresByFlow, fare.flowId, fare);
+  const nfoByPair = new Map<string, NonDerivableFareOverride[]>();
+  for (const override of nfoOverrides) {
+    append(nfoByPair, `${override.origin}>${override.destination}`, override);
+  }
   const ticketsByCode = new Map<string, TicketType[]>();
   for (const ticket of tickets) append(ticketsByCode, ticket.code, ticket);
   const routesByCode = new Map<string, (Dated & { description: string })[]>();
@@ -264,6 +310,8 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
   return {
     stations,
     schedules: timetable.schedules,
+    associations: timetable.associations,
+    fixedLinks,
     validFrom,
     validTo,
     crsByTiploc,
@@ -272,6 +320,7 @@ export const buildRailDataset = heraFn("RailCore.buildRailDataset")(function* (f
     clustersByNlc,
     flowsByPair,
     faresByFlow,
+    nfoByPair,
     tickets: ticketsByCode,
     routes: routesByCode,
     restrictions,
@@ -308,6 +357,122 @@ export function tripsOn(dataset: RailDataset, date: IsoDate): readonly Trip[] {
   return trips;
 }
 
+/**
+ * Passenger join (`JJ`) and divide (`VV`) train associations active on base train date `date`.
+ * STP precedence (`C < N < O < P`) is resolved per association identity; operating (`O`/`NP`)
+ * records and winning `C` cancellations are excluded per RSPS5046 §5.3.4 / §5.5.8.
+ */
+export function activeAssociationsOn(
+  dataset: RailDataset,
+  date: IsoDate,
+): readonly ActiveAssociation[] {
+  const weekday = weekdayIndex(date);
+  const byKey = new Map<
+    string,
+    { winner: TrainAssociation; permanent: TrainAssociation | null }
+  >();
+  for (const assoc of dataset.associations) {
+    if (assoc.daysRun[weekday] !== "1") continue;
+    if (date < assoc.runsFrom || date > assoc.runsTo) continue;
+    const key = `${assoc.baseUid}|${assoc.assocUid}|${assoc.location}|${assoc.baseSuffix ?? ""}|${assoc.assocSuffix ?? ""}`;
+    const entry = byKey.get(key);
+    if (!entry) {
+      byKey.set(key, {
+        winner: assoc,
+        permanent: assoc.stp === "P" ? assoc : null,
+      });
+    } else {
+      if (assoc.stp < entry.winner.stp) entry.winner = assoc;
+      if (assoc.stp === "P") entry.permanent = assoc;
+    }
+  }
+
+  const active: ActiveAssociation[] = [];
+  for (const { winner, permanent } of byKey.values()) {
+    if (winner.stp === "C") continue;
+    const category = winner.category ?? permanent?.category ?? null;
+    if (category !== "join" && category !== "divide") continue;
+    const passenger = winner.passenger || (winner.stp === "O" && (permanent?.passenger ?? false));
+    if (!passenger) continue;
+    const dateIndicator = winner.dateIndicator ?? permanent?.dateIndicator ?? "same";
+    const crs = dataset.crsByTiploc.get(winner.location);
+    if (!crs) continue;
+    const assocDayOffset: -1 | 0 | 1 =
+      dateIndicator === "next" ? 1 : dateIndicator === "previous" ? -1 : 0;
+    active.push({
+      baseUid: winner.baseUid,
+      assocUid: winner.assocUid,
+      category,
+      crs,
+      assocDayOffset,
+    });
+  }
+  return active;
+}
+
+function fixedLinkActiveAt(link: FixedLink, date: IsoDate, timeMinutes: number): boolean {
+  if (link.fromDate !== null && date < link.fromDate) return false;
+  if (link.toDate !== null && date > link.toDate) return false;
+  if (link.daysRun[weekdayIndex(date)] !== "1") return false;
+  const tod = ((timeMinutes % 1440) + 1440) % 1440;
+  if (link.startMinutes <= link.endMinutes) {
+    return tod >= link.startMinutes && tod <= link.endMinutes;
+  }
+  return tod >= link.startMinutes || tod <= link.endMinutes;
+}
+
+/**
+ * Highest-priority active RSPS5046 `.ALF` fixed link from `from` to `to` on `date` at
+ * `timeMinutes` (tie-broken by shortest transit duration).
+ */
+export function resolveFixedLink(
+  dataset: RailDataset,
+  from: string,
+  to: string,
+  date: IsoDate,
+  timeMinutes: number,
+): FixedLink | null {
+  let best: FixedLink | null = null;
+  for (const link of dataset.fixedLinks) {
+    if (link.from !== from || link.to !== to) continue;
+    if (!fixedLinkActiveAt(link, date, timeMinutes)) continue;
+    if (
+      !best ||
+      link.priority > best.priority ||
+      (link.priority === best.priority && link.minutes < best.minutes)
+    ) {
+      best = link;
+    }
+  }
+  return best;
+}
+
+/**
+ * Highest-priority active `.ALF` fixed link per destination reachable from `from` at
+ * `(date, timeMinutes)`.
+ */
+export function outgoingFixedLinks(
+  dataset: RailDataset,
+  from: string,
+  date: IsoDate,
+  timeMinutes: number,
+): readonly FixedLink[] {
+  const bestByDest = new Map<string, FixedLink>();
+  for (const link of dataset.fixedLinks) {
+    if (link.from !== from) continue;
+    if (!fixedLinkActiveAt(link, date, timeMinutes)) continue;
+    const held = bestByDest.get(link.to);
+    if (
+      !held ||
+      link.priority > held.priority ||
+      (link.priority === held.priority && link.minutes < held.minutes)
+    ) {
+      bestByDest.set(link.to, link);
+    }
+  }
+  return [...bestByDest.values()];
+}
+
 /** Exact code first, then names starting with the text, then names containing it. */
 export function searchStations(
   dataset: RailDataset,
@@ -329,7 +494,11 @@ export function searchStations(
 }
 
 /** The codes a station's fares may be filed under: itself (0), its groups (1), its clusters (2). */
-function fareCodes(dataset: RailDataset, crs: string, date: IsoDate): ReadonlyMap<string, number> {
+export function fareCodesForCrs(
+  dataset: Pick<RailDataset, "locationsByCrs" | "groupsByMember" | "clustersByNlc">,
+  crs: string,
+  date: IsoDate,
+): ReadonlyMap<string, number> {
   const codes = new Map<string, number>();
   const add = (nlc: string, rank: number) => {
     if (nlc && !codes.has(nlc)) codes.set(nlc, rank);
@@ -351,34 +520,89 @@ function fareCodes(dataset: RailDataset, crs: string, date: IsoDate): ReadonlyMa
 
 const ADULT_STATUS = "000";
 
+interface ResolvedFareEntry {
+  readonly rank: number;
+  readonly quote: FareQuote | null;
+  readonly fromNfo: boolean;
+  readonly nfoFrom: IsoDate | null;
+}
+
 /**
- * Adult walk-up fares between two stations on `date`, cheapest first. For one route and ticket the
- * most specific flow wins, so a station's own fare replaces its group's or cluster's.
+ * Walk-up fares between two stations on `date`, cheapest first. For one route and ticket the most
+ * specific flow wins, so a station's own fare replaces its group's or cluster's; active composite
+ * RSPS5045 `.NFO` non-derivable fare overrides replace or supplement `.FFL` fares at equal or
+ * better specificity.
  */
 export function findFares(
   dataset: RailDataset,
   from: string,
   to: string,
   date: IsoDate,
+  options?: FindFaresOptions,
 ): readonly FareQuote[] {
-  const best = new Map<string, { readonly rank: number; readonly quote: FareQuote }>();
-  const destinations = fareCodes(dataset, to, date);
-  for (const [origin, originRank] of fareCodes(dataset, from, date)) {
+  const targetRailcard = options?.railcard ?? null;
+  const passengerType = options?.passengerType ?? "adult";
+  const best = new Map<string, ResolvedFareEntry>();
+  const origins = fareCodesForCrs(dataset, from, date);
+  const destinations = fareCodesForCrs(dataset, to, date);
+
+  for (const [origin, originRank] of origins) {
     for (const [destination, destinationRank] of destinations) {
       const rank = originRank + destinationRank;
-      for (const flow of dataset.flowsByPair.get(`${origin}>${destination}`) ?? []) {
+      const pairKey = `${origin}>${destination}`;
+      for (const flow of dataset.flowsByPair.get(pairKey) ?? []) {
         if (flow.statusCode !== ADULT_STATUS || !isCurrent(flow, date)) continue;
         for (const fare of dataset.faresByFlow.get(flow.flowId) ?? []) {
           const key = `${flow.routeCode}/${fare.ticketCode}`;
           const held = best.get(key);
           if (held && held.rank <= rank) continue;
           const quote = quoteFare(dataset, flow, fare, date);
-          if (quote) best.set(key, { rank, quote });
+          if (quote) best.set(key, { rank, quote, fromNfo: false, nfoFrom: null });
         }
       }
     }
   }
-  return [...best.values()].map(({ quote }) => quote).toSorted((a, b) => a.pence - b.pence);
+
+  for (const [origin, originRank] of origins) {
+    for (const [destination, destinationRank] of destinations) {
+      const rank = originRank + destinationRank;
+      const pairKey = `${origin}>${destination}`;
+      for (const override of dataset.nfoByPair.get(pairKey) ?? []) {
+        if (!override.composite || !isCurrent(override, date)) continue;
+        if (override.railcardCode !== targetRailcard) continue;
+        const key = `${override.routeCode}/${override.ticketCode}`;
+        const held = best.get(key);
+        if (held) {
+          if (rank > held.rank) continue;
+          if (
+            rank === held.rank &&
+            held.fromNfo &&
+            held.nfoFrom !== null &&
+            override.from < held.nfoFrom
+          ) {
+            continue;
+          }
+        }
+        if (override.suppressed) {
+          best.set(key, { rank, quote: null, fromNfo: true, nfoFrom: override.from });
+          continue;
+        }
+        const pence = passengerType === "child" ? override.childPence : override.adultPence;
+        if (pence === null) continue;
+        const existingToc = held?.quote?.toc ?? "";
+        const quote = quoteNfoOverride(dataset, override, pence, existingToc, date);
+        if (quote) {
+          best.set(key, { rank, quote, fromNfo: true, nfoFrom: override.from });
+        }
+      }
+    }
+  }
+
+  const quotes: FareQuote[] = [];
+  for (const entry of best.values()) {
+    if (entry.quote) quotes.push(entry.quote);
+  }
+  return quotes.toSorted((a, b) => a.pence - b.pence);
 }
 
 function quoteFare(
@@ -391,6 +615,7 @@ function quoteFare(
   if (!ticket) return null;
   const route = dataset.routes.get(flow.routeCode)?.find((entry) => isCurrent(entry, date));
   const { code, description, travelClass, kind } = ticket;
+  const crossLondon = flow.crossLondonIndicator === "1" || flow.crossLondonIndicator === "3";
   return {
     pence: fare.pence,
     ticket: { code, description, travelClass, kind },
@@ -399,6 +624,31 @@ function quoteFare(
     restriction: fare.restrictionCode
       ? describeRestriction(dataset, fare.restrictionCode, date)
       : null,
+    ...(crossLondon ? { crossLondon: true } : {}),
+  };
+}
+
+function quoteNfoOverride(
+  dataset: RailDataset,
+  override: NonDerivableFareOverride,
+  pence: Pence,
+  toc: string,
+  date: IsoDate,
+): FareQuote | null {
+  const ticket = dataset.tickets.get(override.ticketCode)?.find((type) => isCurrent(type, date));
+  if (!ticket) return null;
+  const route = dataset.routes.get(override.routeCode)?.find((entry) => isCurrent(entry, date));
+  const { code, description, travelClass, kind } = ticket;
+  return {
+    pence,
+    ticket: { code, description, travelClass, kind },
+    route: { code: override.routeCode, description: route?.description ?? "" },
+    toc,
+    restriction: override.restrictionCode
+      ? describeRestriction(dataset, override.restrictionCode, date)
+      : null,
+    ...(override.crossLondon ? { crossLondon: true } : {}),
+    nonDerivable: true,
   };
 }
 
