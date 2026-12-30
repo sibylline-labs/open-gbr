@@ -75,9 +75,9 @@ describe("gateway journey forwarding", () => {
 
     const stations = await callGateway("/v1/stations?q=king&limit=5", { env });
     expect(stations.status).toBe(200);
-    expect(stations.body.stations).toEqual([
-      expect.objectContaining({ crs: "KGX", name: "LONDON KINGS CROSS" }),
-    ]);
+    expect(stations.body.stations.length).toBeGreaterThanOrEqual(1);
+    expect(stations.body.stations.length).toBeLessThanOrEqual(5);
+    expect(stations.body.stations[0]).toMatchObject({ crs: "KGX" });
 
     const fares = await callGateway("/v1/fares?from=KGX&to=DHM&date=2027-01-12", { env });
     expect(fares.status).toBe(200);

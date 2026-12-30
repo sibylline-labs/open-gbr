@@ -77,6 +77,14 @@ Measured on `Bun 1.5.0 (darwin/arm64)` over a synthetic 4.45 MB multi-corridor r
 
 `seedFeeds()` returns a small set of feed files for three corridors, so everything runs with no Rail Data Marketplace account. It goes through the same parsers as a live feed.
 
+## Great Britain Station Directory & Nationwide Multi-Hop Planner
+
+To support searching **any** UK origin–destination pair cleanly without a Rail Data Marketplace subscription while preserving strict live-data precedence when configured, `packages/rail-core` ships two pure zero-I/O modules layered beneath live RDM snapshots and the exact 3-corridor timetable pack:
+
+- **OGL v3.0 GB Station Directory (`packages/rail-core/src/stations/`):** Compact directory of all **2,632** active Great Britain National Rail CRS stations sourced from official UK Department for Transport NaPTAN (ATCO 910) & NPTG under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) (`crs`, `name`, `tiploc`, `lat`, `lon`, `region`, `regionName`, `tocCodes`, `isHub`, `londonGroup`, `aliases`, `changeMinutes`), with lazy-indexed `<5ms` CRS/prefix/hub/alias autocomplete (`searchGbStations`, `getGbStation`, `getTopUkHubs`, `lookupGbStation`, `autocompleteGbStations`).
+- **Nationwide Multi-Hop UK Network Planner (`packages/rail-core/src/network/`):** Pure deterministic Dijkstra & corridor-coalescing planner over ~150+ UK hubs across ECML, WCML, GWML, MML, CrossCountry, Southern/Thameslink/Southeastern/SWR, Greater Anglia, c2c, Chiltern, ScotRail, Transport for Wales, TransPennine Express, Northern, and Merseyrail, plus cross-London Tube/walk fixed links (`+` Maltese Cross) and same-region-biased local access connectors. Computes distance-calibrated integer-pence (`Minted<Pence>`) Standard & First Class × Advance/Off-Peak/Anytime/Return fare matrices, real `evaluateRailcardDiscount` (£12.00 morning minimum + July/August 16-25 exemption + 5p floor), multi-passenger totals (`adults`, `children`, `railcards`), and NRCoT Condition 19 split-ticket discovery (`bookingFeePence: 0`).
+- **Honest `dataSource` provenance:** `apps/journey` badges every `/v1/stations`, `/v1/fares`, and `/v1/journeys/search` response with `"rdm-live-snapshot" | "exact-corridor-timetable" | "national-network-model"` so live RDM snapshots always win when bound (and still fail closed `503` if corrupt/missing), exact 3-corridor timetables win on seeded weekday corridors, and modelled nationwide routes are transparently labelled.
+
 **Do not use it to plan a real journey.** It holds 18 weekday trains, trimmed to the corridor, walk-up fares (including intermediate corridor legs for Condition 19 split-ticketing), RSPS5045 restriction time bands and Railcard tables, and RSPS5047 corridor routeing maps and mileage links.
 
 | Values | Source |
