@@ -4,7 +4,7 @@ export default defineConfig({
   worker: {
     name: "open-gbr-gateway",
     compatibilityDate: "2026-07-01",
-    entrypoint: "src/index.ts",
+    entrypoint: "src/worker.ts",
     env: {
       DARWIN: bindings.worker({ worker: "open-gbr-darwin-ingest", exportName: "DarwinEntrypoint" }),
       JOURNEY: bindings.worker({ worker: "open-gbr-journey", exportName: "JourneyEntrypoint" }),

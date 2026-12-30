@@ -1,0 +1,582 @@
+import { describe, expect, test } from "bun:test";
+import { printScope } from "@sibylline-labs/mandate";
+import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
+import {
+  RSPS3001_BARCODE_LENGTH,
+  TEST_UNACCREDITED_WATERMARK_BANNER,
+  TEST_UNACCREDITED_WATERMARK_SHORT,
+  type Pence,
+} from "../../packages/rail-core/src/index.ts";
+import type { TisLedgerSummary } from "../../apps/tis/src/contract.ts";
+import { startTopology } from "../../scripts/e2e/harness.ts";
+
+const OPEN_GBR_DEFAULT_ORG_ID = "org_01JGBR00000000000000000000";
+const RP_ID = "open-gbr.example";
+const ORIGIN = "https://open-gbr.example";
+const TRAVEL_DATE = "2027-01-12";
+
+function buildRailTicketScope(input: { readonly crsRoute: string; readonly maxPence: Pence }): string {
+  return printScope({
+    domain: "rail",
+    action: "ticket_issue",
+    params: [
+      ["crs_route", input.crsRoute],
+      ["max_pence", String(input.maxPence)],
+    ],
+  });
+}
+
+interface TisLedgerRpcHandle {
+  getLedgerSummary(): Promise<TisLedgerSummary>;
+}
+
+async function pollUntil<T>(
+  read: () => Promise<T>,
+  predicate: (value: T) => boolean,
+  label: string,
+  timeoutMs = 10_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last = await read();
+  while (!predicate(last)) {
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for ${label}; last value: ${JSON.stringify(last)}`);
+    }
+    await Bun.sleep(50);
+    last = await read();
+  }
+  return last;
+}
+
+describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
+  // admits: integration: boots all 5 cf-built Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in real workerd to verify cross-Worker RPC serialization, Mandate refusal before DO writes, RARS2 holds, RSPS3001/3030 fulfilment, LENNON balance, Delay Repay queue idempotency, and Streamable HTTP /mcp.
+  test("proves the full unmocked passenger journey, Mandate gate, TIS DO, Delay Repay queue & /mcp across all 5 Workers", async () => {
+    const topology = await startTopology({
+      workers: [
+        { appDir: "apps/web" },
+        {
+          appDir: "apps/gateway",
+          secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" },
+        },
+        { appDir: "apps/journey" },
+        {
+          appDir: "apps/darwin-ingest",
+          queueConsumerMaxBatchTimeout: 0,
+        },
+        {
+          appDir: "apps/tis",
+          vars: { HERA_LOCAL_WORKERD: "1" },
+          secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" },
+        },
+      ],
+    });
+
+    try {
+      const web = topology.worker("open-gbr-web");
+      const gateway = topology.worker("open-gbr-gateway");
+      const journey = topology.worker("open-gbr-journey");
+      const darwin = topology.worker("open-gbr-darwin-ingest");
+      const tis = topology.worker("open-gbr-tis");
+
+      // 0. Health checks across all 5 Workers + real TanStack Start SSR on open-gbr-web.
+      const [webHealth, gwHealth, journeyHealth, darwinHealth, tisHealth, ssrRes] =
+        await Promise.all([
+          web.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
+          gateway.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
+          journey.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
+          darwin.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
+          tis.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
+          web.fetch("/"),
+        ]);
+
+      expect(webHealth).toMatchObject({ ok: true, service: "open-gbr-web", gatewayBound: true });
+      expect(gwHealth).toMatchObject({
+        ok: true,
+        service: "open-gbr-gateway",
+        signingConfigured: true,
+        darwinBound: true,
+        journeyBound: true,
+        tisBound: true,
+      });
+      expect(journeyHealth).toMatchObject({ ok: true, service: "open-gbr-journey" });
+      expect(darwinHealth).toMatchObject({
+        ok: true,
+        service: "open-gbr-darwin-ingest",
+        queueBound: true,
+        tisBound: true,
+      });
+      expect(tisHealth).toMatchObject({
+        ok: true,
+        service: "open-gbr-tis",
+        ledgerBound: true,
+        attestationConfigured: true,
+      });
+      expect(ssrRes.status).toBe(200);
+      expect(ssrRes.headers.get("content-type")).toContain("text/html");
+      expect(await ssrRes.text()).toContain("Open GBR");
+
+      // Direct handle to the real SQLite TisLedger Durable Object for independent state assertions.
+      const tisNs = await tis.getDurableObjectNamespace("TisLedger");
+      const ledgerStub = tisNs.get(
+        tisNs.idFromName(`org:${OPEN_GBR_DEFAULT_ORG_ID}`),
+      ) as unknown as TisLedgerRpcHandle;
+
+      // 1. web -> gateway -> journey: search Cardiff/Paddington corridor & assert £0-fee Condition 19 split (£149.50 -> £129.10).
+      const presetRes = await web.fetch(
+        `/api/journeys?corridor=cdf-pad&band=anytime&date=${TRAVEL_DATE}`,
+      );
+      expect(presetRes.status).toBe(200);
+      expect(presetRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+      const presetBody = (await presetRes.json()) as {
+        readonly source: string;
+        readonly gatewayBound: boolean;
+        readonly data: {
+          readonly journeys: readonly {
+            readonly splitTicket: {
+              readonly throughPence: number;
+              readonly splitPence: number;
+              readonly savingsPence: number;
+              readonly bookingFeePence: number;
+              readonly isSplit: boolean;
+              readonly splitStations: readonly string[];
+              readonly legs: readonly {
+                readonly from: { readonly crs: string };
+                readonly to: { readonly crs: string };
+                readonly amountPence: number;
+              }[];
+            };
+          }[];
+        };
+      };
+      expect(presetBody.source).toBe("gateway-live");
+      expect(presetBody.gatewayBound).toBe(true);
+      const peakSplit = presetBody.data.journeys[0]!.splitTicket;
+      expect(peakSplit.throughPence).toBe(14950);
+      expect(peakSplit.splitPence).toBe(12910);
+      expect(peakSplit.savingsPence).toBe(2040);
+      expect(peakSplit.bookingFeePence).toBe(0);
+      expect(peakSplit.isSplit).toBe(true);
+      expect(peakSplit.splitStations).toEqual(["SWI"]);
+      expect(peakSplit.legs.map((l) => `${l.from.crs}-${l.to.crs}:${l.amountPence}`)).toEqual([
+        "PAD-SWI:8790",
+        "SWI-CDF:4120",
+      ]);
+
+      const directSearchRes = await web.fetch(
+        `/api/journeys/search?from=PAD&to=CDF&date=${TRAVEL_DATE}&departAfter=08:00&limit=1`,
+      );
+      expect(directSearchRes.status).toBe(200);
+      expect(directSearchRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+      const directSearch = (await directSearchRes.json()) as {
+        readonly journeys: readonly {
+          readonly splitTicket: { readonly throughPence: number; readonly splitPence: number };
+        }[];
+      };
+      expect(directSearch.journeys[0]!.splitTicket.throughPence).toBe(14950);
+      expect(directSearch.journeys[0]!.splitTicket.splitPence).toBe(12910);
+
+      // 2. web -> gateway Mandate gate: over-cap (£50 on £129.10) & wrong-route (PAD-EDB) -> 403 and 0 DO writes.
+      const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      const overCapProof = await auth.signRootProof({
+        request_id: "req_e2e_overcap_001",
+        iat: nowSec - 10,
+        exp: nowSec + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 5000 as Pence })],
+        principal: { _tag: "member", member_id: "passenger_e2e_1" },
+      });
+      const overCapRes = await web.fetch("/api/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          from: "PAD",
+          to: "CDF",
+          date: TRAVEL_DATE,
+          departAfter: "08:00",
+          farePence: 12910,
+          mandate: overCapProof,
+        }),
+      });
+      expect(overCapRes.status).toBe(403);
+      expect(overCapRes.headers.get("content-type")).toContain("application/problem+json");
+      const overCapProblem = (await overCapRes.json()) as { readonly reason?: string };
+      expect(overCapProblem.reason).toBe("not_covered");
+
+      const wrongRouteProof = await auth.signRootProof({
+        request_id: "req_e2e_wrongroute_001",
+        iat: nowSec - 10,
+        exp: nowSec + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-EDB", maxPence: 20000 as Pence })],
+        principal: { _tag: "member", member_id: "passenger_e2e_1" },
+      });
+      const wrongRouteRes = await web.fetch("/api/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          from: "PAD",
+          to: "CDF",
+          date: TRAVEL_DATE,
+          departAfter: "08:00",
+          farePence: 12910,
+          mandate: wrongRouteProof,
+        }),
+      });
+      expect(wrongRouteRes.status).toBe(403);
+      expect(wrongRouteRes.headers.get("content-type")).toContain("application/problem+json");
+      const wrongRouteProblem = (await wrongRouteRes.json()) as { readonly reason?: string };
+      expect(wrongRouteProblem.reason).toBe("not_covered");
+
+      const summaryAfterRefusals = await ledgerStub.getLedgerSummary();
+      expect(summaryAfterRefusals.initialized).toBe(false);
+      expect(summaryAfterRefusals.ticketCount).toBe(0);
+      expect(summaryAfterRefusals.claimCount).toBe(0);
+      expect(summaryAfterRefusals.totalDebitPence).toBe(0);
+      expect(summaryAfterRefusals.totalCreditPence).toBe(0);
+
+      // 3. web -> gateway -> TisEntrypoint.issue() + fulfilEticket(): valid passkey Mandate -> 200, DO persisted, RARS2 held, RSPS3001 + PDF + .pkpass, balanced LENNON.
+      const validProof = await auth.signRootProof({
+        request_id: "req_e2e_valid_001",
+        iat: nowSec - 10,
+        exp: nowSec + 600,
+        max_depth: 1,
+        max_uses: 1,
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 12910 as Pence })],
+        principal: { _tag: "member", member_id: "passenger_e2e_1" },
+      });
+      const issueRes = await web.fetch("/api/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          from: "PAD",
+          to: "CDF",
+          date: TRAVEL_DATE,
+          departAfter: "08:00",
+          farePence: 12910,
+          mandate: validProof,
+        }),
+      });
+      expect(issueRes.status).toBe(200);
+      expect(issueRes.headers.get("x-open-gbr-source")).toBe("gateway-live");
+
+      const issuedEnvelope = (await issueRes.json()) as {
+        readonly data: {
+          readonly ok: boolean;
+          readonly farePence: number;
+          readonly fareDisplay: string;
+          readonly bookingFeePence: number;
+          readonly rars2HoldId: string | null;
+          readonly gatewayAttestation: string;
+          readonly delayRepay: { readonly status: string };
+          readonly eticket: {
+            readonly barcodeType: string;
+            readonly utn: string;
+            readonly issuingSystemId: string;
+            readonly barcode233: string;
+            readonly payload: string;
+            readonly unaccreditedTestWatermark: string;
+            readonly watermarkBanner: string | null;
+            readonly validForRailTravel: boolean;
+            readonly barrierAccepted: boolean;
+            readonly rsps3001: { readonly specVersion: string; readonly barcodeLength: number };
+            readonly rsps3030: {
+              readonly aztecSvg: string;
+              readonly pdfByteLength: number;
+              readonly pkpassByteLength: number;
+              readonly pkpassEntryNames: readonly string[];
+              readonly pkpassPassJson: { readonly barcode: { readonly message: string } };
+            };
+          };
+        };
+      };
+      const issued = issuedEnvelope.data;
+      expect(issued.ok).toBe(true);
+      expect(issued.farePence).toBe(12910);
+      expect(issued.fareDisplay).toBe("£129.10");
+      expect(issued.bookingFeePence).toBe(0);
+      expect(issued.rars2HoldId).toMatch(/^rars2:[A-Z0-9]{9}$/);
+      expect(issued.gatewayAttestation).toMatch(/^[0-9a-f]{64}$/);
+      expect(issued.delayRepay.status).toBe("live_assessed");
+      expect(issued.eticket.barcodeType).toBe("06");
+      expect(issued.eticket.issuingSystemId).toBe("ZZ");
+      expect(issued.eticket.utn).toMatch(/^ZZ[A-Z0-9]{9}$/);
+      expect(issued.eticket.barcode233).toHaveLength(RSPS3001_BARCODE_LENGTH);
+      expect(issued.eticket.payload).toBe(issued.eticket.barcode233);
+      expect(issued.eticket.unaccreditedTestWatermark).toBe(TEST_UNACCREDITED_WATERMARK_SHORT);
+      expect(issued.eticket.watermarkBanner).toBe(TEST_UNACCREDITED_WATERMARK_BANNER);
+      expect(issued.eticket.validForRailTravel).toBe(false);
+      expect(issued.eticket.barrierAccepted).toBe(false);
+      expect(issued.eticket.rsps3001.specVersion).toBe("03-00");
+      expect(issued.eticket.rsps3001.barcodeLength).toBe(RSPS3001_BARCODE_LENGTH);
+      expect(issued.eticket.rsps3030.aztecSvg).toContain("<svg");
+      expect(issued.eticket.rsps3030.pdfByteLength).toBeGreaterThan(1000);
+      expect(issued.eticket.rsps3030.pkpassByteLength).toBeGreaterThan(500);
+      expect(issued.eticket.rsps3030.pkpassEntryNames).toContain("pass.json");
+      expect(issued.eticket.rsps3030.pkpassPassJson.barcode.message).toBe(issued.eticket.barcode233);
+
+      const summaryAfterIssue = await ledgerStub.getLedgerSummary();
+      expect(summaryAfterIssue.initialized).toBe(true);
+      expect(summaryAfterIssue.ticketCount).toBe(1);
+      expect(summaryAfterIssue.claimCount).toBe(0);
+      expect(summaryAfterIssue.balanced).toBe(true);
+      expect(summaryAfterIssue.totalDebitPence).toBe(12910);
+      expect(summaryAfterIssue.totalCreditPence).toBe(12910);
+      expect(summaryAfterIssue.tocSummaries).toEqual([
+        {
+          tocCode: "GW",
+          revenueCreditPence: 12910 as Pence,
+          delayRepayDebitPence: 0 as Pence,
+          netSettlementPence: 12910,
+        },
+      ]);
+
+      // 4. darwin-ingest RAIL_EVENTS Queue -> TisDelayRepayEntrypoint.delayRepay(): 35-min delay = exact 50% (6455p) + zero duplicate on replay.
+      const railEventsQueue = await darwin.getQueueProducer("RAIL_EVENTS");
+      const delayEvent = {
+        type: "darwin.delay",
+        version: 1,
+        eventId: `fixture/${TRAVEL_DATE}/PAD/gw-e2e-0818/30`,
+        source: "fixture",
+        observedAt: `${TRAVEL_DATE}T10:47:00Z`,
+        serviceId: "gw-e2e-0818",
+        operatorCode: "GW",
+        boardingCrs: "PAD",
+        alightingCrs: "CDF",
+        callingCrs: ["RDG", "SWI", "BPW", "NWP", "CDF"],
+        scheduledDeparture: "08:18",
+        delay: { minutes: 35, basis: "arrival" },
+      };
+
+      await railEventsQueue.send(delayEvent);
+      const summaryAfterDelay = await pollUntil(
+        () => ledgerStub.getLedgerSummary(),
+        (s) => s.claimCount === 1,
+        "TisLedger Delay Repay claim settlement from RAIL_EVENTS queue",
+      );
+      expect(summaryAfterDelay.claimCount).toBe(1);
+      expect(summaryAfterDelay.balanced).toBe(true);
+      expect(summaryAfterDelay.totalDebitPence).toBe(12910 + 6455);
+      expect(summaryAfterDelay.totalCreditPence).toBe(12910 + 6455);
+      expect(summaryAfterDelay.tocSummaries).toEqual([
+        {
+          tocCode: "GW",
+          revenueCreditPence: 12910 as Pence,
+          delayRepayDebitPence: 6455 as Pence,
+          netSettlementPence: 6455,
+        },
+      ]);
+
+      // Replay the exact same eventId onto RAIL_EVENTS and wait for TisDelayRepayEntrypoint tail completion.
+      const priorDelayRepayTailCount = topology
+        .tailEvents()
+        .filter((e) => e.worker === "open-gbr-tis" && e.rpcMethod === "delayRepay").length;
+      await railEventsQueue.send(delayEvent);
+      await topology.waitForTail(
+        (events) =>
+          events.filter((e) => e.worker === "open-gbr-tis" && e.rpcMethod === "delayRepay").length >
+          priorDelayRepayTailCount,
+        10_000,
+      );
+
+      const summaryAfterReplay = await ledgerStub.getLedgerSummary();
+      expect(summaryAfterReplay.claimCount).toBe(1);
+      expect(summaryAfterReplay.balanced).toBe(true);
+      expect(summaryAfterReplay.totalDebitPence).toBe(12910 + 6455);
+      expect(summaryAfterReplay.totalCreditPence).toBe(12910 + 6455);
+      expect(summaryAfterReplay.tocSummaries).toEqual([
+        {
+          tocCode: "GW",
+          revenueCreditPence: 12910 as Pence,
+          delayRepayDebitPence: 6455 as Pence,
+          netSettlementPence: 6455,
+        },
+      ]);
+
+      // 5. gateway /mcp Streamable HTTP: initialize, rail_search_split_tickets, rail_book_with_mandate, rail_inspect_eticket.
+      const initRes = await gateway.fetch("/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "open-gbr-e2e", version: "1.0.0" },
+          },
+        }),
+      });
+      expect(initRes.status).toBe(200);
+      const mcpSessionId = initRes.headers.get("mcp-session-id");
+      expect(mcpSessionId).toBeTruthy();
+
+      const mcpSearchRes = await gateway.fetch("/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "mcp-session-id": mcpSessionId!,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "rail_search_split_tickets",
+            arguments: {
+              from: "PAD",
+              to: "CDF",
+              date: TRAVEL_DATE,
+              departAfter: "08:00",
+              limit: 1,
+            },
+          },
+        }),
+      });
+      expect(mcpSearchRes.status).toBe(200);
+      const mcpSearchBody = (await mcpSearchRes.json()) as {
+        readonly result: {
+          readonly isError: boolean;
+          readonly structuredContent: {
+            readonly source: string;
+            readonly throughPence: number;
+            readonly totalPence: number;
+            readonly savingsPence: number;
+            readonly bookingFeePence: number;
+            readonly isSplit: boolean;
+            readonly splitStations: readonly string[];
+          };
+        };
+      };
+      expect(mcpSearchBody.result.isError).toBe(false);
+      expect(mcpSearchBody.result.structuredContent).toMatchObject({
+        source: "open-gbr-journey",
+        throughPence: 14950,
+        totalPence: 12910,
+        savingsPence: 2040,
+        bookingFeePence: 0,
+        isSplit: true,
+        splitStations: ["SWI"],
+      });
+
+      const mcpMandateProof = await auth.signRootProof({
+        request_id: "req_e2e_mcp_book_001",
+        iat: nowSec - 10,
+        exp: nowSec + 600,
+        max_depth: 1,
+        max_uses: 1,
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6020 as Pence })],
+        principal: { _tag: "member", member_id: "agent_e2e_1" },
+      });
+      const mcpBookRes = await gateway.fetch("/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "mcp-session-id": mcpSessionId!,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "rail_book_with_mandate",
+            arguments: {
+              from: "PAD",
+              to: "CDF",
+              date: TRAVEL_DATE,
+              mandate: mcpMandateProof,
+            },
+          },
+        }),
+      });
+      expect(mcpBookRes.status).toBe(200);
+      const mcpBookBody = (await mcpBookRes.json()) as {
+        readonly result: {
+          readonly isError: boolean;
+          readonly structuredContent: {
+            readonly ok: boolean;
+            readonly farePence: number;
+            readonly rars2HoldId: string | null;
+            readonly eticket: {
+              readonly utn: string;
+              readonly issuingSystemId: string;
+              readonly barcode233: string;
+              readonly rsps3030: {
+                readonly pdfByteLength: number;
+                readonly pkpassByteLength: number;
+              };
+            };
+          };
+        };
+      };
+      expect(mcpBookBody.result.isError).toBe(false);
+      expect(mcpBookBody.result.structuredContent.ok).toBe(true);
+      expect(mcpBookBody.result.structuredContent.farePence).toBe(6020);
+      expect(mcpBookBody.result.structuredContent.rars2HoldId).toMatch(/^rars2:[A-Z0-9]{9}$/);
+      expect(mcpBookBody.result.structuredContent.eticket.issuingSystemId).toBe("ZZ");
+      expect(mcpBookBody.result.structuredContent.eticket.barcode233).toHaveLength(
+        RSPS3001_BARCODE_LENGTH,
+      );
+      expect(mcpBookBody.result.structuredContent.eticket.rsps3030.pdfByteLength).toBeGreaterThan(
+        1000,
+      );
+      expect(
+        mcpBookBody.result.structuredContent.eticket.rsps3030.pkpassByteLength,
+      ).toBeGreaterThan(500);
+
+      // Verify the MCP-issued barcode cryptographically through rail_inspect_eticket -> TisEntrypoint.verifyEticket().
+      const mcpInspectRes = await gateway.fetch("/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "mcp-session-id": mcpSessionId!,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: {
+            name: "rail_inspect_eticket",
+            arguments: {
+              barcode: mcpBookBody.result.structuredContent.eticket.barcode233,
+              utn: mcpBookBody.result.structuredContent.eticket.utn,
+            },
+          },
+        }),
+      });
+      expect(mcpInspectRes.status).toBe(200);
+      const mcpInspectBody = (await mcpInspectRes.json()) as {
+        readonly result: {
+          readonly isError: boolean;
+          readonly structuredContent: {
+            readonly validFormat: boolean;
+            readonly utn: string;
+            readonly issuingSystemId: string;
+          };
+        };
+      };
+      expect(mcpInspectBody.result.isError).toBe(false);
+      expect(mcpInspectBody.result.structuredContent).toMatchObject({
+        validFormat: true,
+        utn: mcpBookBody.result.structuredContent.eticket.utn,
+        issuingSystemId: "ZZ",
+      });
+
+      const finalSummary = await ledgerStub.getLedgerSummary();
+      expect(finalSummary.ticketCount).toBe(2);
+      expect(finalSummary.claimCount).toBe(1);
+      expect(finalSummary.balanced).toBe(true);
+      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020);
+      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020);
+    } finally {
+      await topology.dispose();
+    }
+  }, 45_000);
+});

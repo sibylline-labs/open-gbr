@@ -70,11 +70,13 @@ $ bunx pragma graph . --format mermaid
 
 ## 2. Development Setup & 2-Minute Rail Data Marketplace Guide
 
-Requirements: [Bun](https://bun.sh) (`>= 1.4`) and [`ast-grep`](https://ast-grep.github.io) (enforced in CI).
+Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), and [`ast-grep`](https://ast-grep.github.io) (enforced in CI).
 
 ```bash
 bun install --frozen-lockfile
-bun run ci                    # full 8-gate check (scrub, tsc, oxlint, ast-grep, pragma, 90 tests, 7/7 threat-sim)
+bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (5 Workers), unit tests, 5-Worker workerd E2E & 7/7 threat-sim
+bun run build:workers         # build & verify all 5 Cloudflare Workers via cf build (zero wrangler)
+bun run test:e2e              # boot all 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
 bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds
