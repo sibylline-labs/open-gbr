@@ -66,7 +66,8 @@ describe("berth graph learned from TD steps", () => {
 
   // admits: algorithmic: a loop drawn through the main line's berths would be unreadable.
   test("the busier line runs straight and no line is drawn through another berth", () => {
-    const drawing = draw(DOWN);
+    // The last step skips two berths, as a missed message or an express line does.
+    const drawing = draw([...DOWN, ["0003", "0009"]]);
     const lanes = ["0001", "0003", "0005", "0007", "0009", "0011"].map((b) => at(drawing, b).y);
     expect(new Set(lanes).size).toBe(1);
     expect(at(drawing, "0105").y).not.toBe(lanes[0]);

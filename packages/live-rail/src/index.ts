@@ -11,3 +11,4 @@ export * from "./reducer.ts";
 export * from "./view.ts";
 export * from "./wire.ts";
 export * from "./engine.ts";
+export { createReplay, type Replay, type ReplayOptions } from "./replay/index.ts";

@@ -53,3 +53,9 @@ export function clockNear(referenceMs: number, clock: string): number {
 export function clockOn(date: string, clock: string): number {
   return ukWallToEpoch(Date.parse(`${date}T00:00:00Z`) + clockSeconds(clock) * 1000);
 }
+
+/** UK wall-clock time as `HH:MM`, or `HH:MM:SS` when it falls between minutes. */
+export function ukClock(epochMs: number): string {
+  const clock = new Date(epochMs + ukOffsetMs(epochMs)).toISOString().slice(11, 19);
+  return clock.endsWith(":00") ? clock.slice(0, 5) : clock;
+}
