@@ -337,4 +337,37 @@ describe("open-gbr-web BFF Worker boundary", () => {
     expect(tooLargeRes.status).toBe(413);
     expect(seenPaths).toEqual(["POST /mcp", "POST /mcp", "DELETE /mcp"]);
   });
+
+  // admits: boundary-io: a WebSocket lives on the very response the gateway returned, and its upgrade and caller's address travel in headers.
+  test("forwards /api/live/* one to one, hands an accepted socket back untouched, and never makes trains up", async () => {
+    const seen: { readonly url: string; readonly upgrade: string | null; readonly ip: string | null }[] = [];
+    const accepted = { status: 101, webSocket: {} } as unknown as Response;
+    const env = {
+      GATEWAY: {
+        fetch: async (request: Request) => {
+          const { pathname, search } = new URL(request.url);
+          seen.push({ url: pathname + search, upgrade: request.headers.get("upgrade"), ip: request.headers.get("cf-connecting-ip") });
+          return pathname.endsWith("/stream") ? accepted : Response.json({ kind: "snapshot" }, { headers: { "cache-control": "public, s-maxage=3" } });
+        },
+      },
+    } as unknown as WebEnv;
+    const ask = (path: string, init?: RequestInit, bound: WebEnv = env) =>
+      worker.fetch(new Request(`https://open-gbr.example/api/live/${path}`, init), bound, mockCtx);
+
+    const snapshot = await ask("snapshot?area=D1");
+    expect([snapshot.status, snapshot.headers.get("cache-control")]).toEqual([200, "public, s-maxage=3"]);
+    expect(await ask("stream", { headers: { upgrade: "websocket", "cf-connecting-ip": "192.0.2.1" } })).toBe(accepted);
+    await ask("trains/td%3AC1%3A0001%3A1S70%3A1");
+    expect(seen).toEqual([
+      { url: "/v1/live/snapshot?area=D1", upgrade: null, ip: null },
+      { url: "/v1/live/stream", upgrade: "websocket", ip: "192.0.2.1" },
+      { url: "/v1/live/trains/td%3AC1%3A0001%3A1S70%3A1", upgrade: null, ip: null },
+    ]);
+
+    const unbound = await ask("snapshot", {}, {});
+    expect(unbound.status).toBe(503);
+    expect(await unbound.json()).toMatchObject({ code: "gateway_unbound" });
+    expect((await ask("snapshot", { method: "POST" })).status).toBe(405);
+    expect((await ask("admin")).status).toBe(404);
+  });
 });
