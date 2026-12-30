@@ -76,7 +76,7 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 bun install --frozen-lockfile
 bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (5 Workers), unit tests, 5-Worker workerd E2E & 7/7 threat-sim
 bun run build:workers         # build & verify all 5 Cloudflare Workers via cf build (zero wrangler)
-bun run test:e2e              # boot all 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance
+bun run test:e2e              # boot all 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, and check every page's link-preview tags
 CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 5 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
@@ -86,6 +86,8 @@ bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants kill
 Cloudflare Workers use the GA **`cf` CLI** (`cloudflare.config.ts`) — **never add `wrangler`, `wrangler.jsonc`, or `wrangler.toml`**.
 
 ### Change the Passenger UI (`apps/web`)
+
+Every route sets its title, description, link-preview tags and canonical URL with `pageHead` from `apps/web/src/lib/page-head.ts`; add a new route to `tests/e2e/web-meta.e2e.test.ts` too. The preview card and PNG icons in `apps/web/public/` are rendered by `bun apps/web/scripts/render-social-assets.ts`: re-run it when the brand mark or card copy changes, look at the result, and commit it.
 
 Components and design tokens come from the public [Sibylline UI](https://github.com/sibylline-labs/ui) shadcn registry, set up in `apps/web/components.json`:
 

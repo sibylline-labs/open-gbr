@@ -72,5 +72,6 @@ runStep("pragma-lint", ["bunx", "pragma", "lint", ".", "--strict"]);
 runStep("cf-build", ["bun", "scripts/build-workers.ts"]);
 runStep("test", ["bun", "test", "apps", "packages"]);
 runStep("e2e-topology", ["bun", "scripts/e2e/harness.ts", "tests/e2e/topology.e2e.test.ts"]);
+runStep("e2e-web-meta", ["bun", "scripts/e2e/harness.ts", "tests/e2e/web-meta.e2e.test.ts"]);
 runStep("threat-sim", ["bun", "scripts/threat-sim.ts"]);
 console.log("ALL CI GATES PASSED");
