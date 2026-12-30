@@ -273,7 +273,7 @@ export function occupy(
       if (booked && train && booked !== train && !isUnbooked(booked)) mergeTrain(state, train, booked);
       if (booked && (train === null || !isUnbooked(booked))) train = booked;
     }
-    train ??= addTrain(state, `td:${area}:${description}:${at}`, description, at);
+    train ??= addTrain(state, `td:${key}:${description}:${at}`, description, at);
     const newestHere = train.shown.find((shown) => splitBerthKey(shown).area === area);
     // A late message about a train already seen further on.
     if (newestHere !== undefined && (state.berths.get(newestHere)?.since ?? 0) > at) return;

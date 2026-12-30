@@ -1,0 +1,68 @@
+# `@open-gbr/live-rail`
+
+Turns the raw feeds of Britain's railway into one live picture: where each train is, how late it is, what is in front of it, and whether the data can be trusted. It has no I/O, no clock and no randomness, so the same code runs in a Worker, a container, Bun and the browser.
+
+```ts
+import { applyDelta, createLiveRail, createReplay, scopeDelta } from "@open-gbr/live-rail";
+
+const replay = createReplay({ startAt: Date.now() });
+const rail = createLiveRail({ mode: "simulated", reference: replay.reference });
+for (const frame of replay.advanceTo(Date.now())) rail.ingest(frame);
+
+let view = rail.snapshot(Date.now(), { kind: "area", area: "D1" });
+
+// Once a second:
+for (const frame of replay.advanceTo(Date.now())) rail.ingest(frame);
+const delta = scopeDelta(rail.drain(Date.now()), view.scope);
+view = applyDelta(view, delta) ?? rail.snapshot(Date.now(), view.scope);
+```
+
+With live feeds, pass `mode: "live"`, build the reference with `buildReference({ corpus, smart, signals })`, and give `ingest` each message as it arrives.
+
+## Feeds
+
+| Feed | What is read | Published format |
+|---|---|---|
+| Network Rail TD | `CA` step, `CB` cancel, `CC` interpose, `CT` heartbeat; `SF`, `SG`, `SH` signalling bits | [TD](https://wiki.openraildata.com/index.php/TD) |
+| Network Rail TRUST | `0001` activation, `0002` cancellation, `0003` movement, `0005` reinstatement | [Train Movements](https://wiki.openraildata.com/index.php/Train_Movements) |
+| Darwin Push Port v18 JSON | schedules, forecasts and actuals, formations, loading, station messages, deactivations, `PushPortSequence` | [RSPS5051](https://www.rspaccreditation.org/publicDocumentation.php), [RSPS5053](https://www.rspaccreditation.org/publicDocumentation.php) |
+| SMART and CORPUS | which berth is at which station, and what each place is called | [Reference Data](https://wiki.openraildata.com/index.php/Reference_Data) |
+
+A message that does not match its format is refused on its own. `ingest` returns the message type and the reason, never the contents.
+
+The Darwin formation, loading and station-message layouts follow the published XML schema and the way the marketplace converts XML to JSON. They have not been checked against live messages.
+
+## Feed health
+
+Every snapshot and delta carries a `FeedHealth`:
+
+| Field | Meaning |
+|---|---|
+| `mode` | `live` or `simulated`. One simulated frame makes it `simulated` for good. |
+| `health` | `fresh`, `stale` or `unavailable`, with a `reason` for the last two |
+| `lastFreshAt` | When the data was last known to be good |
+| `sequenceGapCount` | How many runs of Darwin messages have been lost |
+| `feedsStale`, `areasStale` | Which feeds, and which signalling areas, have gone quiet |
+
+- **Going stale:** TD or Darwin is silent for more than 45 seconds, or a Darwin sequence number is lost. Silence is measured on the publisher's timestamps, so a frozen feed that keeps repeating itself is stale too.
+- **Lost, not late:** the marketplace delivers messages out of order. A missing number counts as lost only if it has not turned up within 5 seconds.
+- **Recovering:** two fresh heartbeats, at least 5 seconds apart. That outlasts a 3 second edge cache, so a client that polls always sees the warning.
+- **Unavailable:** nothing for 5 minutes, or the feed is switched off with `setEnabled(false)`.
+
+## Trains and headcodes
+
+Headcodes such as `1A23` repeat around the country. A headcode in a berth is matched to a Darwin service only when exactly one train fits the place and time. Otherwise the train is shown with `rid: null`. A train keeps its identity as it crosses from one signalling area to the next.
+
+`rail.train(id)` gives calling points, coaches and loading, the delay reason, the signal ahead and the nearest train or possession in front. `calls[].arrival.minutesLate` is the figure to pass to `calculateDelayRepay` in `@open-gbr/rail-core`.
+
+## Signalling diagrams
+
+`rail.schematic(area)` draws an area from the steps trains have been seen to make. It is a function of those steps alone: the order they arrived in does not matter, no two berths share a place, and no line runs through a berth. No published track diagram is used.
+
+TD says only whether a signal is at danger. It does not tell yellow from green, so the states are `danger` and `clear`. Which bit belongs to which signal differs by area and must be supplied as `signals`.
+
+## Replay
+
+`createReplay` runs about 80 invented trains on three main lines: Paddington to Cardiff, King's Cross to Edinburgh, and Euston to Birmingham and Manchester. Some start late, some are held at signals with others queuing behind, some are cancelled, and loops close for engineering work. The messages go through the same codecs as live ones.
+
+Stations, signalling area codes and running times follow the real railway. Trains, berth and signal numbers, bit positions and STANOX codes are invented.
