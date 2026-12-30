@@ -94,12 +94,15 @@ Components and design tokens come from the public [Sibylline UI](https://github.
 ```bash
 cd apps/web && bunx shadcn@4.24.1 add @sibylline/dialog   # add a component, or name an installed one to update it
 bun run build:cf && bun test test/ui-layout.test.ts       # layout, keyboard & WCAG 2.2 AA in Chrome
+bun test test/live-map.test.ts                            # the live map, against a feed the test controls
 ```
 
 * `src/components/ui/`, `src/lib/sibylline-*.ts` and `styles/sibylline-tokens.css` are installed files. Fix a defect in the registry rather than here. Three local changes have to be kept when you update: the list of skins in `sibylline-skin-names.ts`, `renderLink` and `quiet` in `nav-header.tsx`, and keywords that rank as names do in `sibylline-match.ts`.
 * Use token utilities (`bg-panel`, `text-ink-2`, `rounded-sm`), never a raw colour, so all three skins work: `?skin=sibylline`, `?skin=gbr` and `?skin=govuk`.
 * Controls are rectangles. The `no-pill-controls` ast-grep rule fails CI on `rounded-full` and similar.
 * Each page is a file in `src/routes/` over a component in `src/components/`. Link between them with TanStack Router's `<Link>`, so the wallet, language and skin survive the move. A search lives in the address (`src/lib/journey-search.ts`), and a price never does.
+* The live map draws only files from this repo: never add a tile service or a map key. `bun scripts/build-rail-map.ts` rebuilds `src/assets/map/` from OpenStreetMap and ONS boundaries. Everything the map shows is also in the list beside it, for the keyboard and for screen readers.
+* Words about how fresh the live feed is come only from `src/lib/feed-status.ts` and `FeedStatus.tsx`, so simulated trains can never be called live.
 * The browser suite runs all 8 pages in both languages, at three widths and in every skin, against all five built Workers. Run `bun run build:workers` first when you change another Worker.
 * Every journey in it opens its page with `watched(context)` and ends with `leave(context)`, so the page is checked after each tap and key press. A new journey does the same. See [the page checks](https://github.com/sibylline-labs/ui#page-checks).
 * The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.

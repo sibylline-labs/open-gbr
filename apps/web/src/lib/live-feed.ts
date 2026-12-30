@@ -1,0 +1,246 @@
+/**
+ * Keeps one copy of the live railway up to date. It takes a snapshot, then a delta a second over a
+ * WebSocket. Where a socket is refused it asks for a new snapshot every few seconds. Until the live
+ * service has answered once, a replay runs in the browser instead, and says that it is one.
+ */
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { applyDelta, LiveEnvelope, LiveSnapshot, LiveTrainDetail, type LiveScope } from "@open-gbr/live-rail";
+import { ApiError, callApi } from "./api.ts";
+
+const BASE = "/api/live";
+const POLL_MS = 3_000;
+/** How many polls to make before trying a socket again. */
+const POLLS_PER_SOCKET = 40;
+/** The service sends every second, so a socket this quiet is dead. */
+const SOCKET_SILENCE_MS = 10_000;
+const FIRST_RETRY_MS = 1_000;
+const LAST_RETRY_MS = 30_000;
+/** How often the replay looks for the live service. */
+const REPLAY_RETRY_MS = 60_000;
+/** A request with no answer by now has failed. */
+const ANSWER_MS = 10_000;
+/** How long an old picture may stand as "connecting" before it counts as cut off. */
+const PATIENCE_MS = 3_000;
+
+/** How the picture is being kept up to date. */
+export type LiveLink = "connecting" | "stream" | "poll" | "replay" | "lost";
+
+export interface LivePicture {
+  readonly snapshot: LiveSnapshot | null;
+  readonly link: LiveLink;
+}
+
+export interface LiveReplay {
+  readonly setScope: (scope: LiveScope) => void;
+  readonly readTrain: (id: string) => Promise<LiveTrainDetail | null>;
+  readonly stop: () => void;
+}
+
+export interface LiveFeedOptions {
+  /** Runs the replay and hands over a snapshot each second. */
+  readonly startReplay: (scope: LiveScope, onSnapshot: (snapshot: LiveSnapshot) => void) => LiveReplay;
+  /** Where the page came from, such as `https://example.org`. */
+  readonly origin: string;
+}
+
+export interface LiveFeed {
+  readonly start: () => void;
+  readonly stop: () => void;
+  readonly setScope: (scope: LiveScope) => void;
+  readonly getPicture: () => LivePicture;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** The time by the feed's clock, which runs on between messages. A device's own clock may be wrong. */
+  readonly now: () => number;
+  readonly readTrain: (id: string) => Promise<LiveTrainDetail | null>;
+}
+
+const readSnapshot = Schema.decodeUnknownResult(LiveSnapshot);
+const readEnvelope = Schema.decodeUnknownResult(LiveEnvelope);
+const readDetail = Schema.decodeUnknownResult(LiveTrainDetail);
+
+function decoded<A>(result: Result.Result<A, unknown>): A {
+  if (Result.isFailure(result)) throw new TypeError("The live service sent something this page cannot read");
+  return result.success;
+}
+
+function queryOf(scope: LiveScope): string {
+  switch (scope.kind) {
+    case "gb":
+      return "";
+    case "area":
+      return `?area=${encodeURIComponent(scope.area)}`;
+    case "train":
+      return `?train=${encodeURIComponent(scope.id)}`;
+    case "bbox":
+      return `?bbox=${[scope.west, scope.south, scope.east, scope.north].join(",")}`;
+  }
+}
+
+/** Resolves early when `signal` aborts, so a loop can check it and end. */
+const wait = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
+
+export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFeed {
+  const listeners = new Set<() => void>();
+  let picture: LivePicture = { snapshot: null, link: "connecting" };
+  let scope: LiveScope = { kind: "gb" };
+  let running: AbortController | null = null;
+  let replay: LiveReplay | null = null;
+  let hasService = false;
+  /**
+   * The feed's time at the last message, beside the page's two clocks. The steady one never jumps, but
+   * in some browsers it stops while the device sleeps. The device's own counts sleep, but can be reset.
+   */
+  let heard: { readonly at: number; readonly steady: number; readonly device: number } | null = null;
+
+  const show = (next: LivePicture): void => {
+    picture = next;
+    for (const listener of listeners) listener();
+  };
+  const receive = (snapshot: LiveSnapshot, link: LiveLink): void => {
+    const steady = performance.now();
+    // A message can be late but never early, so one that seems to be from the past does not turn the clock back.
+    const at = heard ? Math.max(snapshot.at, heard.at + steady - heard.steady) : snapshot.at;
+    heard = { at, steady, device: Date.now() };
+    show({ snapshot, link });
+  };
+  const endReplay = (): void => {
+    if (!replay) return;
+    replay.stop();
+    replay = null;
+    // The replay went by the device's clock, which says nothing about the service's.
+    heard = null;
+  };
+
+  const ask = async (path: string, signal?: AbortSignal): Promise<unknown> => {
+    const limit = AbortSignal.timeout(ANSWER_MS);
+    return (await callApi<unknown>(`${origin}${BASE}/${path}`, { signal: signal ? AbortSignal.any([signal, limit]) : limit })).data;
+  };
+
+  /** Follows the stream until it ends. False if it never brought anything. */
+  const followStream = (signal: AbortSignal): Promise<boolean> =>
+    new Promise((resolve) => {
+      const socket = new WebSocket(`${origin.replace(/^http/, "ws")}${BASE}/stream${queryOf(scope)}`);
+      const ended = new AbortController();
+      const once = { signal: ended.signal };
+      let hasSpoken = false;
+      let silence: ReturnType<typeof setTimeout>;
+      const end = (): void => {
+        clearTimeout(silence);
+        ended.abort();
+        socket.close();
+        resolve(hasSpoken);
+      };
+      const listen = (): void => {
+        clearTimeout(silence);
+        silence = setTimeout(end, SOCKET_SILENCE_MS);
+      };
+      const read = (data: unknown): void => {
+        const envelope = decoded(readEnvelope(JSON.parse(String(data))));
+        const held = picture.snapshot;
+        const next = envelope.kind === "snapshot" ? envelope : held && applyDelta(held, envelope);
+        // A delta went missing, so start again from a new snapshot.
+        if (next === null) return end();
+        hasSpoken = true;
+        receive(next, "stream");
+      };
+      socket.addEventListener(
+        "message",
+        ({ data }) => {
+          listen();
+          try {
+            read(data);
+          } catch {
+            end();
+          }
+        },
+        once,
+      );
+      socket.addEventListener("close", end, once);
+      socket.addEventListener("error", end, once);
+      signal.addEventListener("abort", end, once);
+      listen();
+    });
+
+  const run = async (signal: AbortSignal): Promise<void> => {
+    let retry = FIRST_RETRY_MS;
+    let pollsLeft = 0;
+    while (!signal.aborted) {
+      try {
+        const snapshot = decoded(readSnapshot(await ask(`snapshot${queryOf(scope)}`, signal)));
+        if (signal.aborted) return;
+        hasService = true;
+        retry = FIRST_RETRY_MS;
+        endReplay();
+        receive(snapshot, "poll");
+        if (pollsLeft === 0 && !(await followStream(signal))) pollsLeft = POLLS_PER_SOCKET;
+        await wait(pollsLeft > 0 ? POLL_MS : FIRST_RETRY_MS, signal);
+        if (pollsLeft > 0) pollsLeft--;
+      } catch {
+        if (signal.aborted) return;
+        if (hasService) {
+          show({ ...picture, link: "lost" });
+          await wait(retry, signal);
+          retry = Math.min(LAST_RETRY_MS, retry * 2);
+        } else {
+          replay ??= startReplay(scope, (snapshot) => receive(snapshot, "replay"));
+          await wait(REPLAY_RETRY_MS, signal);
+        }
+      }
+    }
+  };
+
+  const start = (): void => {
+    if (running) return;
+    running = new AbortController();
+    const { signal } = running;
+    show({ ...picture, link: "connecting" });
+    void run(signal);
+    void wait(PATIENCE_MS, signal).then(() => {
+      if (!signal.aborted && hasService && picture.link === "connecting") show({ ...picture, link: "lost" });
+    });
+  };
+  const stop = (): void => {
+    running?.abort();
+    running = null;
+    endReplay();
+  };
+
+  return {
+    start,
+    stop,
+    setScope: (next) => {
+      if (queryOf(next) === queryOf(scope)) return;
+      scope = next;
+      if (replay) return replay.setScope(next);
+      if (!running) return;
+      stop();
+      picture = { snapshot: null, link: "connecting" };
+      start();
+    },
+    getPicture: () => picture,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    now: () => (heard ? heard.at + Math.max(performance.now() - heard.steady, Date.now() - heard.device) : Date.now()),
+    readTrain: async (id) => {
+      if (replay) return replay.readTrain(id);
+      try {
+        return decoded(readDetail(await ask(`trains/${encodeURIComponent(id)}`)));
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  };
+}

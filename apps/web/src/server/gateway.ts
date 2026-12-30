@@ -8,6 +8,7 @@
  *   - `GET  /v1/stations`
  *   - `GET  /v1/stations/:crs/departures`
  *   - `GET  /v1/stations/:crs/delay-repay`
+ *   - `GET  /v1/live/{snapshot,health,areas/:area,trains/:id}` and the `/v1/live/stream` WebSocket
  *   - `POST /v1/tickets/issue`
  *   - `POST /v1/tickets/delay-repay`
  *
@@ -154,6 +155,8 @@ export function problemJson(
 }
 
 export function withSecurityHeaders(response: Response): Response {
+  // An accepted WebSocket is lost if its response is built again.
+  if (response.webSocket) return response;
   const headers = new Headers(response.headers);
   headers.set("x-content-type-options", "nosniff");
   headers.set("x-frame-options", "DENY");
@@ -173,6 +176,7 @@ export function withSecurityHeaders(response: Response): Response {
 }
 
 function tagGatewayResponse(upstream: Response): Response {
+  if (upstream.webSocket) return upstream;
   const headers = new Headers(upstream.headers);
   headers.set("x-open-gbr-source", "gateway-live");
   const body =
@@ -800,6 +804,26 @@ async function handleMcpProxy(request: Request, env: WebEnv): Promise<Response> 
   });
 }
 
+const LIVE_ROUTE_RE = /^\/api\/live\/(?:snapshot|stream|health|areas\/[A-Za-z0-9]{2}|trains\/[^/]{1,64})$/;
+
+/** The live railway is never made up here. With no gateway the page runs its own replay, and says so. */
+function handleLive(request: Request, env: WebEnv, url: URL): Promise<Response> | Response {
+  if (!env.GATEWAY) {
+    return problemJson(
+      503,
+      "gateway_unbound",
+      "Gateway binding required for live trains",
+      `${url.pathname} requires the open-gbr-gateway service binding`,
+    );
+  }
+  return proxyToGateway(env.GATEWAY, {
+    method: "GET",
+    pathAndQuery: `${url.pathname.replace(/^\/api\//, "/v1/")}${url.search}`,
+    // The upgrade is in the headers, and so is the address the service counts sockets by.
+    headers: request.headers,
+  });
+}
+
 const STATION_SUBROUTE_RE = /^\/api\/stations\/([^/]+)\/(departures|delay-repay)$/;
 
 async function handleApiRequest(request: Request, env: WebEnv): Promise<Response> {
@@ -862,6 +886,8 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
     }
     return handleLocalStations(url.searchParams);
   }
+
+  if (LIVE_ROUTE_RE.test(url.pathname)) return handleLive(request, env, url);
 
   const stationMatch = STATION_SUBROUTE_RE.exec(url.pathname);
   if (stationMatch) {

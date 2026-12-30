@@ -10,7 +10,7 @@ export const Route = createFileRoute("/live")({
       path: "/live",
       title: "Live trains | Open GBR",
       description:
-        "Departure boards for Great Britain stations, showing platforms, delays and what Delay Repay would pay back.",
+        "A live map of trains in Great Britain, with departure boards, delays and what Delay Repay would pay back.",
     }),
   component: () => <Live search={Route.useSearch()} />,
 });
