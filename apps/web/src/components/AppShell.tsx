@@ -2,6 +2,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import { t } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
+import { BackfillNoticeModal } from "./BackfillNoticeModal.tsx";
 import { Footer } from "./Footer.tsx";
 import { Header } from "./Header.tsx";
 
@@ -29,6 +30,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
         {children}
       </main>
       <Footer locale={locale} />
+      <BackfillNoticeModal />
     </div>
   );
 }
