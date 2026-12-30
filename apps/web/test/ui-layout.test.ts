@@ -486,7 +486,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const ticket = page.getByRole("article", { name: "London Paddington to Penzance" });
       await ticket.waitFor();
       const facts = await ticket.innerText();
-      for (const fact of [total, "Ada Byron", EN["seat.window"], EN["fare.first"], "UTN ZZ"]) expect(facts).toContain(fact);
+      for (const fact of [total, "Ada Byron", EN["seat.window"], EN["fare.first"], "Ticket Number ZZ", "PAD \u2013 PNZ", "VALID UNTIL"]) expect(facts).toContain(fact);
 
       const download = async (name: string) => {
         const [file] = await Promise.all([

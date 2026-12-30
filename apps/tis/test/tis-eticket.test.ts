@@ -138,7 +138,7 @@ describe("apps/tis RSPS3001 Type 06 & RSPS3030 eTicket fulfilment", () => {
     expect(pkpassCheck.crcValid).toBe(true);
     expect(pkpassCheck.manifestValid).toBe(true);
     expect(pkpassCheck.passJson.barcode.message).toBe(issued.barcode.payload);
-    expect(pkpassCheck.passJson.barcode.altText).toContain(TEST_UNACCREDITED_WATERMARK_BANNER);
+    expect(pkpassCheck.passJson.barcode.altText).toBe("ZZC8F23B8HG");
 
     // 4. Direct verification passes on clean barcode and fails closed on tampered or forged TOC issuer
     const verified = await Effect.runPromise(

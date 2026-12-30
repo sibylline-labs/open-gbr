@@ -7,19 +7,23 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { CouponType, Pence, Rsps3001TravelClass } from "@open-gbr/rail-core";
+import { useEffect, useMemo, useState } from "react";
+import type { CouponType, Pence, Rsps3001TravelClass, Rsps3030Format } from "@open-gbr/rail-core";
 import { downloadBytes } from "../lib/download.ts";
 import {
+  asSpecimenFormat,
   buildSyncSpecimenPreview,
   generateSpecimenPdf,
   generateSpecimenPkpass,
   inspectSpecimenTicket,
+  specimenDisplay,
   type SpecimenInspectionState,
   type WebSpecimenTicketInput,
   type WebTamperMode,
 } from "../lib/eticket.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { barcodePicture } from "../lib/ticket-files.ts";
+import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { SectionHeading, type HeadingLevel } from "./SectionHeading.tsx";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -39,6 +43,12 @@ export interface AztecInspectorProps {
 }
 
 const COUPON_TYPES: readonly CouponType[] = ["outward", "return", "single", "season"];
+
+const FORMATS = [
+  ["D01", "aztec.formatD01"],
+  ["D10", "aztec.formatD10"],
+  ["D11", "aztec.formatD11"],
+] as const;
 
 const TAMPERS = [
   ["mutate-base26", "aztec.tamperClass"],
@@ -99,6 +109,8 @@ export function AztecInspector({
   };
 
   const symbol = inspection.aztecSymbol;
+  const model = useMemo(() => specimenDisplay(ticketInput, inspection), [ticketInput, inspection]);
+  const barcode = useMemo(() => barcodePicture(symbol, model.colours), [symbol, model]);
 
   return (
     <section
@@ -122,14 +134,15 @@ export function AztecInspector({
             </div>
 
             <div className="mt-5 flex flex-col items-center">
-              <div className="relative rounded-sm border border-hairline-strong bg-panel p-4">
-                {inspection.valid && inspection.aztecSvg ? (
-                  <img
-                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(inspection.aztecSvg)}`}
-                    alt={`RSPS3001 Type 06 watermarked test Aztec barcode ${inspection.utn}`}
-                    className="mx-auto h-60 w-60 object-contain sm:h-64 sm:w-64"
-                  />
-                ) : (
+              {inspection.valid && (
+                <EticketHeader
+                  model={model}
+                  barcode={barcode}
+                  barcodeAlt={`RSPS3001 Type 06 watermarked test Aztec barcode ${inspection.utn}`}
+                />
+              )}
+              <div className={inspection.valid ? "mt-1" : "rounded-sm border border-hairline-strong bg-panel p-4"}>
+                {!inspection.valid && (
                   <svg
                     role="img"
                     aria-label={`Tampered RSPS3001 Type 06 Aztec barcode ${inspection.utn} rejected by verifier`}
@@ -191,7 +204,20 @@ export function AztecInspector({
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-3">
+            {inspection.valid && (
+              <div className="mt-5 grid justify-items-center">
+                <EticketBlocks model={model} />
+              </div>
+            )}
+
+            <Field label={t(locale, "aztec.fieldFormat")} className="mt-5">
+              <Select<Rsps3030Format>
+                value={model.format}
+                onValueChange={(format) => onInputChange(asSpecimenFormat(ticketInput, format))}
+                options={FORMATS.map(([value, labelKey]) => ({ value, label: t(locale, labelKey) }))}
+              />
+            </Field>
+            <div className="mt-3 grid grid-cols-2 gap-3">
               <Field label={t(locale, "aztec.fieldUtn")}>
                 <Input
                   type="text"

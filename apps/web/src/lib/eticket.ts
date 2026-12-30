@@ -9,6 +9,7 @@
 
 import * as Effect from "effect/Effect";
 import {
+  buildRsps3030DisplayModel,
   buildRsps3030Pkpass,
   bytesToHexUpper,
   decodeRsps3001Type06,
@@ -36,6 +37,9 @@ import {
   type Rsps3001BitfieldEntry,
   type Rsps3001Error,
   type Rsps3001Type06Payload,
+  type Rsps3030DisplayModel,
+  type Rsps3030Format,
+  type Rsps3030ItineraryLeg,
   type Rsps3030PdfArtifact,
   type Rsps3030PkpassArtifact,
   type Rsps3030RenderInput,
@@ -63,6 +67,32 @@ export interface WebSpecimenTicketInput {
   readonly departureTime: string;
   readonly restrictionCode?: string;
   readonly railcardLabel?: string;
+  readonly itineraryLegs?: readonly Rsps3030ItineraryLeg[];
+}
+
+/** The same journey as another kind of ticket, with sample reservations where the format needs them. */
+export function asSpecimenFormat(input: WebSpecimenTicketInput, format: Rsps3030Format): WebSpecimenTicketInput {
+  const { itineraryLegs: _legs, ...ticket } = input;
+  if (format === "D01") return { ...ticket, ticketTypeCode: "SDS", ticketTypeName: "Anytime Day Single" };
+  const advance = { ...ticket, ticketTypeCode: "ADV", ticketTypeName: "Advance Single" };
+  const start = { departureTime: input.departureTime, tocName: "Great Western Railway", fromName: input.originName };
+  const [hour = "0", minute = "00"] = input.departureTime.split(":");
+  const change = "Bristol Parkway";
+  return {
+    ...advance,
+    itineraryLegs:
+      format === "D10"
+        ? [{ ...start, toName: input.destinationName, coach: "B", seat: "27B" }]
+        : [
+            { ...start, toName: change, coach: "D", seat: "12B" },
+            {
+              departureTime: `${String((Number(hour) + 2) % 24).padStart(2, "0")}:${minute}`,
+              tocName: "Great Western Railway",
+              fromName: change,
+              toName: input.destinationName,
+            },
+          ],
+  };
 }
 
 export interface SpecimenBitfieldRow {
@@ -183,7 +213,7 @@ function buildRenderInput(input: WebSpecimenTicketInput, barcode: string, utn: s
     destinationNlc: sanitizeNlc(input.destinationNlc),
     ticketTypeCode: sanitizeTicketCode(input.ticketTypeCode),
     ticketTypeName: input.ticketTypeName,
-    routeDescription: "Any Permitted (00000)",
+    routeDescription: "Any Permitted",
     travelClass: input.travelClass,
     passengerType: "adult",
     couponType: input.couponType,
@@ -193,9 +223,16 @@ function buildRenderInput(input: WebSpecimenTicketInput, barcode: string, utn: s
     farePence,
     ...(input.restrictionCode ? { restrictionCode: input.restrictionCode } : {}),
     ...(input.railcardLabel ? { railcardLabel: input.railcardLabel } : {}),
+    ...(input.itineraryLegs ? { itineraryLegs: input.itineraryLegs } : {}),
     purchaseReference: "GBR00001",
   };
 }
+
+/** The specimen as its ticket shows it, from the same input its PDF and pass are made of. */
+export const specimenDisplay = (
+  input: WebSpecimenTicketInput,
+  { barcode, utn, ubi }: Pick<SpecimenInspectionState, "barcode" | "utn" | "ubi">,
+): Rsps3030DisplayModel => buildRsps3030DisplayModel(buildRenderInput(input, barcode, utn, ubi));
 
 function markTamperedRows(
   rows: readonly Rsps3001BitfieldEntry[],

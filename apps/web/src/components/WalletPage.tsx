@@ -6,9 +6,10 @@ import { downloadBytes } from "../lib/download.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { keepWalletPageOffline, type StoredTrip, type WalletTicket } from "../lib/pwa-wallet.ts";
 import { stationName } from "../lib/stations.ts";
-import { ticketAztec, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
+import { ticketDisplay, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
 import { useApp } from "./AppState.tsx";
 import { DelayClaim } from "./DelayClaim.tsx";
+import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
@@ -16,35 +17,9 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Sheet } from "@/components/ui/sheet";
 
-function Barcode({ locale, ticket, large = false }: { readonly locale: Locale; readonly ticket: WalletTicket; readonly large?: boolean }) {
-  const { data, error } = useQuery({
-    queryKey: ["aztec", ticket.payloadHex],
-    staleTime: Number.POSITIVE_INFINITY,
-    networkMode: "always",
-    queryFn: () => ticketAztec(ticket.payloadHex),
-  });
-  if (error) return <Problem locale={locale} error={error} />;
-  // Scanners need dark bars on white, in every skin.
-  return (
-    <figure className="m-0 grid justify-items-center gap-3 rounded-sm border border-hairline-strong bg-[#fff] p-4">
-      {data ? (
-        <img
-          src={data}
-          alt={t(locale, "wallet.barcodeAlt", { utn: ticket.utn })}
-          className={large ? "aspect-square w-full max-w-96" : "size-44"}
-        />
-      ) : (
-        <span className={large ? "aspect-square w-full max-w-96" : "size-44"} />
-      )}
-      <figcaption className="text-center text-micro font-semibold text-[#8f1322]">{t(locale, "wallet.watermark")}</figcaption>
-    </figure>
-  );
-}
-
 function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: StoredTrip }) {
   const seats = (["quiet", "table", "window", "power"] as const).filter((seat) => trip.seats[seat]);
   const facts = [
-    [t(locale, "wallet.ticket"), `${trip.ticketName} (${trip.ticketCode})`],
     [t(locale, "wallet.class"), t(locale, `fare.${trip.travelClass}`)],
     [
       t(locale, "summary.party"),
@@ -72,11 +47,17 @@ function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: S
 
 function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly ticket: WalletTicket }) {
   const { trip, utn, payloadHex } = ticket;
+  const { data: eticket, error } = useQuery({
+    queryKey: ["eticket", payloadHex],
+    staleTime: Number.POSITIVE_INFINITY,
+    networkMode: "always",
+    queryFn: () => ticketDisplay(ticket),
+  });
   const [failure, setFailure] = useState<unknown>(null);
-  const save = (make: () => Promise<Uint8Array>, type: string, extension: string) => async () => {
+  const save = (make: (from: WalletTicket) => Promise<Uint8Array>, type: string, extension: string) => async () => {
     setFailure(null);
     try {
-      downloadBytes(await make(), type, `open-gbr-${utn}.${extension}`);
+      downloadBytes(await make(ticket), type, `open-gbr-${utn}.${extension}`);
     } catch (reason) {
       setFailure(reason);
     }
@@ -84,65 +65,63 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
   const heading = trip
     ? t(locale, "home.route", { from: stationName(trip.from, locale), to: stationName(trip.to, locale) })
     : ticket.corridorLabel;
+  const barcodeAlt = t(locale, "wallet.barcodeAlt", { utn });
 
   return (
     <Card render={<li />} className="list-none">
-      <article aria-label={heading} className="grid gap-6 md:grid-cols-[auto_1fr]">
-        <div className="grid content-start justify-items-center gap-3">
-          <Barcode locale={locale} ticket={ticket} />
-          <Sheet
-            title={heading}
-            closeLabel={t(locale, "wallet.closeBarcode")}
-            className="w-screen"
-            trigger={
-              <Button size="sm">
-                <Maximize2 aria-hidden="true" />
-                {t(locale, "wallet.fullScreen")}
-              </Button>
-            }
-          >
-            <div className="mx-auto max-w-md">
-              <Barcode locale={locale} ticket={ticket} large />
-              <p className="mt-4 text-center font-mono text-row text-ink">{utn}</p>
-            </div>
-          </Sheet>
-        </div>
-        <div className="grid min-w-0 content-start gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
-            <div>
-              <h2 className="type-h3 text-ink">{heading}</h2>
-              {trip && (
-                <p className="mt-1 text-row text-ink-2">
-                  {longDate(trip.date, locale)},{" "}
-                  <span className="font-mono tabular-nums">
-                    {trip.departure} {"\u2013"} {trip.arrival}
-                  </span>
-                </p>
-              )}
-            </div>
-            <p className="type-money text-ink">{ticket.fareDisplay}</p>
-          </div>
-          {trip ? <TripFacts locale={locale} trip={trip} /> : <p className="text-row text-ink-2">{t(locale, "wallet.specimen")}</p>}
-          <p className="font-mono text-micro text-ink-3">UTN {utn}</p>
+      <article aria-label={heading} className="grid gap-5">
+        <div>
+          <h2 className="type-h3 text-ink">{heading}</h2>
           {trip && (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={save(() => ticketPdf(payloadHex, trip), "application/pdf", "pdf")}>
-                  <FileText aria-hidden="true" />
-                  {t(locale, "wallet.pdf")}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={save(() => ticketPkpass(payloadHex, trip), "application/vnd.apple.pkpass", "pkpass")}
-                >
-                  <Download aria-hidden="true" />
-                  {t(locale, "wallet.pkpass")}
-                </Button>
-              </div>
-              {failure !== null && <Problem locale={locale} error={failure} />}
-              <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />
-            </>
+            <p className="mt-1 text-row text-ink-2">
+              {longDate(trip.date, locale)},{" "}
+              <span className="font-mono tabular-nums">
+                {trip.departure} {"\u2013"} {trip.arrival}
+              </span>
+            </p>
           )}
+        </div>
+        <p className="rounded-sm border border-danger/30 bg-danger/8 px-3 py-2 text-center text-ui font-semibold text-danger">
+          {t(locale, "wallet.watermark")}
+        </p>
+        {error && <Problem locale={locale} error={error} />}
+        {eticket && (
+          <div className="grid justify-center gap-3 md:grid-cols-[repeat(2,minmax(0,20rem))] md:gap-5">
+            <EticketHeader {...eticket} barcodeAlt={barcodeAlt} />
+            <EticketBlocks model={eticket.model} />
+          </div>
+        )}
+        <div className="grid gap-4 border-t border-hairline pt-5">
+          <div className="flex flex-wrap gap-2">
+            {eticket && (
+              <Sheet
+                title={heading}
+                closeLabel={t(locale, "wallet.closeBarcode")}
+                className="w-screen"
+                trigger={
+                  <Button size="sm">
+                    <Maximize2 aria-hidden="true" />
+                    {t(locale, "wallet.fullScreen")}
+                  </Button>
+                }
+              >
+                <div className="grid justify-items-center">
+                  <EticketHeader {...eticket} barcodeAlt={barcodeAlt} barcodeFirst />
+                </div>
+              </Sheet>
+            )}
+            <Button size="sm" onClick={save(ticketPdf, "application/pdf", "pdf")}>
+              <FileText aria-hidden="true" />
+              {t(locale, "wallet.pdf")}
+            </Button>
+            <Button size="sm" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
+              <Download aria-hidden="true" />
+              {t(locale, "wallet.pkpass")}
+            </Button>
+          </div>
+          {failure !== null && <Problem locale={locale} error={failure} />}
+          {trip ? <TripFacts locale={locale} trip={trip} /> : <p className="text-row text-ink-2">{t(locale, "wallet.specimen")}</p>}
+          {trip && <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />}
         </div>
       </article>
     </Card>

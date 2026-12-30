@@ -4,7 +4,9 @@ import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
 import type { Selection } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
+import { operatorName } from "./operators.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
+import { stationName } from "./stations.ts";
 
 export interface SeatPreferences {
   readonly quiet: boolean;
@@ -45,6 +47,15 @@ function toTrip(request: CheckoutRequest, chosen: Selection, direction: "outward
     ticketName: fare.description,
     travelClass: fare.travelClass,
     couponType: search.type === "open_return" ? "return" : "single",
+    ...(fare.restrictionCode ? { restrictionCode: fare.restrictionCode } : {}),
+    legs: train.legs
+      .filter(({ mode }) => mode === undefined)
+      .map((leg) => ({
+        departureTime: leg.departure.time,
+        tocName: operatorName(leg.toc),
+        fromName: stationName(leg.from.crs, "en-GB"),
+        toName: stationName(leg.to.crs, "en-GB"),
+      })),
     adults: search.adults,
     children: search.children,
     ...(search.railcard ? { railcard: search.railcard } : {}),

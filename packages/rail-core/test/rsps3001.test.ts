@@ -385,6 +385,32 @@ describe("RSPS3001 v03-00 Type 06 & RSPS3030 golden vectors", () => {
     ).toBe("unaccredited_issuer_forbidden");
   });
 
+  // admits: algorithmic: a symbol that ZXing has read as this text. The verifier here shares the encoder's idea of the layout, so only an outside reader shows that a scanner can read it.
+  test("aztec_symbol_matches_one_an_independent_reader_decodes", async () => {
+    const symbol = await Effect.runPromise(encodeAztecMatrix("HELLO WORLD", { minEcPercent: 23 }));
+    expect(symbol.matrix.map((row) => Array.from(row, (dark) => (dark ? "#" : ".")).join(""))).toEqual([
+      "....#..#.##...###.#",
+      ".#.#.#......#......",
+      "..##............#..",
+      "#.################.",
+      ".#.#...........#..#",
+      "#.##.#########.#.##",
+      ".###.#.......#.###.",
+      "#..#.#.#####.#.#.#.",
+      "#.##.#.#...#.#.#.##",
+      "#..#.#.#.#.#.#.#..#",
+      "##.#.#.#...#.#.##.#",
+      ".###.#.#####.#.####",
+      "#..#.#.......#.#..#",
+      "...#.#########.##..",
+      "..##...........#.##",
+      "...##############.#",
+      ".#..#.....##.##....",
+      "#....#.##...####.#.",
+      "##.#...#.###..####.",
+    ]);
+  });
+
   // admits: boundary-io: validates generated RSPS3030 PDF 1.4 binary xref byte offsets, header/EOF, vector barcode ops, SPECIMEN & watermark, and unpacks generated Apple Wallet .pkpass ZIP verifying CRC-32, PNG magic bytes, pass.json PKBarcodeFormatAztec 233-char payload, WebCrypto SHA-1 manifest digests, and mandatory unaccredited watermark.
   test("rsps3030_pdf_and_pkpass_bundle_integrity", async () => {
     const signer = new RspTestSigner();
@@ -452,7 +478,7 @@ describe("RSPS3001 v03-00 Type 06 & RSPS3030 golden vectors", () => {
     const xrefPos = Number(startXrefMatch![1]);
     expect(new TextDecoder().decode(pdf.bytes.subarray(xrefPos, xrefPos + 4))).toBe("xref");
     const xrefEntries = [...pdfText.slice(xrefPos).matchAll(/^(\d{10}) 00000 n $/gm)];
-    expect(xrefEntries).toHaveLength(8);
+    expect(xrefEntries).toHaveLength([...pdfText.matchAll(/^\d+ 0 obj$/gm)].length);
     for (let i = 0; i < xrefEntries.length; i++) {
       const objOffset = Number(xrefEntries[i]![1]);
       const prefix = new TextDecoder().decode(pdf.bytes.subarray(objOffset, objOffset + 8));
@@ -482,7 +508,7 @@ describe("RSPS3001 v03-00 Type 06 & RSPS3030 golden vectors", () => {
     expect(inspected.passJson.barcode.format).toBe("PKBarcodeFormatAztec");
     expect(inspected.passJson.barcode.message).toBe(encoded.barcode);
     expect(inspected.passJson.barcode.message).toHaveLength(RSPS3001_BARCODE_LENGTH);
-    expect(inspected.passJson.barcode.altText).toContain(TEST_UNACCREDITED_WATERMARK_BANNER);
+    expect(inspected.passJson.barcode.altText).toBe(encoded.utn);
     expect(inspected.passJson.description).toContain(TEST_UNACCREDITED_WATERMARK_BANNER);
     expect(inspected.passJson.boardingPass.transitType).toBe("PKTransitTypeTrain");
     expect(inspected.signatureText).toContain(TEST_UNACCREDITED_WATERMARK_BANNER);
