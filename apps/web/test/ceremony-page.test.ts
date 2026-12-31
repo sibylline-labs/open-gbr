@@ -150,7 +150,7 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       await page.goto(await buy(), { waitUntil: "networkidle" });
       await context.clearCookies();
       await button(page, cy["ceremony.approve"]).click();
-      await said(page, cy["refusal.unauthenticated"]);
+      await said(page, cy["ceremony.signedOut"]);
       await leave(context);
     },
     TIMEOUT_MS,

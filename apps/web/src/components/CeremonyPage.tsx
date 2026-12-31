@@ -123,15 +123,18 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
         <h2 id="ask-heading" ref={heading} tabIndex={-1} className="type-h3 wrap-anywhere text-ink outline-none">
           {t(locale, ticket ? "ceremony.asksTicket" : "ceremony.asksClaim", { name })}
         </h2>
-        {account.email !== null && (
-          <p className="text-row wrap-anywhere text-ink-2">{t(locale, "consent.signedInAs", { email: account.email })}</p>
-        )}
+        <p className="text-row wrap-anywhere text-ink-2">
+          {account.email === null ? t(locale, "ceremony.signedInPasskey") : t(locale, "consent.signedInAs", { email: account.email })}
+        </p>
       </div>
       <Order locale={locale} order={order} />
-      <dl className="flex items-baseline justify-between gap-4 border-y border-hairline py-3">
-        <dt className="text-body font-semibold text-ink">{t(locale, ticket ? "summary.total" : "ceremony.most")}</dt>
-        <dd className="font-mono text-body font-semibold tabular-nums text-ink">{displayPence(maxPence)}</dd>
-      </dl>
+      <div className="grid gap-2">
+        <dl className="flex items-baseline justify-between gap-4 border-y border-hairline py-3">
+          <dt className="text-body font-semibold text-ink">{t(locale, ticket ? "summary.total" : "ceremony.most")}</dt>
+          <dd className="font-mono text-body font-semibold tabular-nums text-ink">{displayPence(maxPence)}</dd>
+        </dl>
+        {!ticket && <p className="text-row text-ink-2">{t(locale, "ceremony.mostNote")}</p>}
+      </div>
       <div className="grid gap-1 text-row">
         <p className="text-ink-2">{t(locale, "ceremony.returnsTo")}</p>
         <p className="font-mono text-code wrap-anywhere text-ink">{returnsTo}</p>
@@ -166,6 +169,9 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
           <p className="text-ui text-ink-2">{t(locale, "ceremony.approveNote", { time: until.format(new Date(expiresAt)) })}</p>
         </div>
       )}
+      <Link to="/" className={buttonVariants({ className: "justify-self-start" })}>
+        {t(locale, "ceremony.decline")}
+      </Link>
     </Card>
   );
 }
@@ -211,7 +217,7 @@ function Done({ locale, intent, receipt }: { readonly locale: Locale; readonly i
       : receipt.duplicate
         ? t(locale, "claim.duplicate", { amount: receipt.refundDisplay })
         : receipt.eligible
-          ? t(locale, "claim.paid", { amount: receipt.refundDisplay, total: receipt.cumulativePaidDisplay })
+          ? t(locale, "ceremony.claimPaid", { amount: receipt.refundDisplay })
           : t(locale, "claim.nothingMore", { total: receipt.cumulativePaidDisplay });
   return (
     <Outcome>
@@ -288,7 +294,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
       return (
         <>
           <Status live tone="ask">
-            {t(locale, over ? "refusal.unauthenticated" : "ceremony.signInFirst")}
+            {t(locale, over ? "ceremony.signedOut" : "ceremony.signInFirst")}
           </Status>
           <SignedOut locale={locale} onSignedIn={() => change(false)} />
         </>
