@@ -76,8 +76,8 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 ```bash
 bun install --frozen-lockfile
 bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (8 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
-bun run build:workers         # build & verify all 7 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
-bun run test:e2e              # boot all 8 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts end to end
+bun run build:workers         # build & verify all 8 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
+bun run test:e2e              # boot all 8 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts and developer apps end to end
 CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 8 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
@@ -121,9 +121,9 @@ If you have built a UK rail interface mockup, journey planner, or alternate skin
   * Run `bun install --frozen-lockfile && bun run dev` to boot the local journey, fares, and split-ticket API on `http://localhost:8788/v1/*` with zero API keys or Cloudflare account.
   * See **[`docs/API.md`](docs/API.md)** for route schemas, response shapes, and `curl` examples (plus live train feeds when you add free credentials).
   * Note: any UI merged into this repo must preserve integer-pence money (`Pence`), `FeedStatus` live/stale/simulated provenance labels, and `TEST / UNACCREDITED ISSUER` barcode watermarks.
-* **Governed hosted API access (coming next):**
+* **Register your app at [`/developers`](https://opengbr.sibylline.group/developers):**
   * We intentionally do not open wildcard CORS (`*`) or unauthenticated anonymous public APIs against the hosted stack.
-  * Proper self-serve external frontend access — verified builder identity and contact, an exact-origin allowlist, and an agent-friendly OIDC / OAuth 2.1 + [Mandate](https://docs.sibylline.group/mandate/) flow — is being scoped next.
+  * An app registers its exact origins or its public keys, and works once its builder confirms a contact address. A call also needs an access token, and no token is issued yet. See [Developer Apps](docs/ARCHITECTURE.md#developer-apps-appsclients).
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 

@@ -25,6 +25,7 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
+| `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
 
 ---
@@ -62,6 +63,40 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 
 * **Sessions.** The gateway answers one as `{ userId, credential, expiresAt }` and takes the credential back as `Authorization: Bearer`. A browser never sees it: the site serves the same paths under `/api/` in place of `/v1/`, and keeps the credential in an `HttpOnly` cookie. There, a sign-in answers `{ "signedIn": true }`, and `GET /api/account` answers `{ "account": null }` to a visitor who is not signed in.
 * **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `already_linked`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
+
+---
+
+## Developer Apps (`/v1/developers`)
+
+What the [`/developers`](https://opengbr.sibylline.group/developers) page calls. The shapes are the Effect schemas in [`apps/clients/src/contract.ts`](../apps/clients/src/contract.ts). Every route takes a passenger's session as `Authorization: Bearer`, and the site serves the same paths under `/api/`. These routes are on the internal door only.
+
+| Route | Body | Answers |
+|---|---|---|
+| `GET /v1/developers` | | `{ github: { required, linked }, apps }` |
+| `POST /v1/developers/apps` | an app, as below | the app, `pending_contact` |
+| `PUT /v1/developers/apps/{clientId}` | the whole app again | the app. A new contact address makes it `pending_contact` again |
+| `DELETE /v1/developers/apps/{clientId}` | | `{ deleted: true }`. What it held is wiped and its id is never used again |
+| `POST /v1/developers/apps/{clientId}/contact/start` | | `{ sent: true }`, once a 6-digit code is on its way to the contact address |
+| `POST /v1/developers/apps/{clientId}/contact/verify` | `{ code }` | the app, `active` |
+| `POST /v1/developers/github/start` | | `{ authorizeUrl }` |
+| `POST /v1/developers/github/finish` | `{ code, state }` | `{ login, createdAt }` |
+| `DELETE /v1/developers/github` | | `{ unlinked: true }` |
+
+A browser app:
+
+```json
+{
+  "mode": "spa",
+  "name": "Cheap Trains",
+  "contactEmail": "ada@example.com",
+  "origins": ["https://cheap-trains.example"],
+  "redirectUris": ["https://cheap-trains.example/signed-in"]
+}
+```
+
+A server app has `"mode": "bff"`, and `auth` in place of the two lists: `{ "kind": "jwk", "keys": [...] }` with 1 or 2 ES256 public keys, or `{ "kind": "oidc", "jwksUri", "issuer", "subject" }`.
+
+**Refusals** are RFC 7807 problems with a `code`: `github_required` and `builder_closed` (403), `app_not_found` and `github_off` (404), `too_many_apps`, `mode_fixed`, `app_not_active`, `contact_confirmed` and `github_in_use` (409), `key_refused`, `loopback_refused`, `contact_refused` and `github_refused` (422), and those of [Passenger Accounts](#passenger-accounts-v1auth--v1account) for the session and the rate.
 
 ---
 
