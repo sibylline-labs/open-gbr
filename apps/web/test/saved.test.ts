@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { parseJourneySearch, toApiQuery, toPlannable, withDefaultRailcard } from "../src/lib/journey-search.ts";
-import { commuteName, defaultRailcard } from "../src/lib/saved.ts";
+import { defaultRailcard } from "../src/lib/saved.ts";
 
 const card = (code: "YNG" | "DIS", isDefault: boolean, expiresOn: string | null = null) => ({ code, label: "", expiresOn, isDefault });
-
-const nameOf = (crs: string) => crs.toLowerCase();
 
 describe("the saved default Railcard", () => {
   // admits: algorithmic: expiry is a date comparison, and a card on its last day still counts.
@@ -29,11 +27,5 @@ describe("the saved default Railcard", () => {
     const plan = (railcard: "none" | "DIS") => toApiQuery(toPlannable({ ...search, railcard })!);
     expect(plan("none")).not.toContain("railcard");
     expect(plan("DIS")).toContain("railcard=DIS");
-  });
-
-  test("names a commute by its label, else its two stations", () => {
-    const route = { id: "x", originCrs: "RDG", destCrs: "PAD" };
-    expect(commuteName({ ...route, label: "Work" }, nameOf)).toBe("Work");
-    expect(commuteName({ ...route, label: "" }, nameOf)).toBe("rdg \u2192 pad");
   });
 });

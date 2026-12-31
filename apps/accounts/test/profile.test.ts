@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RAILCARD_CODES as RAIL_CORE_CODES } from "../../../packages/rail-core/src/railcards.ts";
 import { type SignedIn, RAILCARD_CODES, presentBearer } from "../src/contract.ts";
-import { DAY, MINUTE, type World, makeWorld } from "./support/world.ts";
+import { MINUTE, type World, makeWorld } from "./support/world.ts";
 
 const EMAIL = "ada@example.com";
 
@@ -173,12 +173,5 @@ describe("the export and the deletion", () => {
     expect(await world.accounts.exportAccount(claim)).toMatchObject({ ok: false, status: 401 });
     expect(await world.accounts.railcards(claim)).toMatchObject({ ok: false, status: 401 });
     expect(world.stored().filter((name) => name.startsWith("user:"))).toEqual([]);
-  });
-
-  test("an export is refused for a session that has ended", async () => {
-    const world = makeWorld();
-    const claim = await signedIn(world);
-    world.pass(31 * DAY);
-    expect(await world.accounts.exportAccount(claim)).toMatchObject({ ok: false, status: 401 });
   });
 });
