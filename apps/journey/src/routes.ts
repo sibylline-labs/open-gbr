@@ -4,9 +4,7 @@ import * as Schema from "effect/Schema";
 import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
 import { publicRoute } from "@sibylline-labs/hera/routes";
 import {
-  CrsCode,
   GB_STATION_COUNT,
-  RailcardQuerySchema,
   ZERO_PENCE,
   computeGroupPricing,
   evaluatePublishedJourneyWithModelFares,
@@ -24,7 +22,6 @@ import {
   quoteNationalFares,
   searchGbStations,
   searchStations,
-  toIsoDate,
   type DataSourceProvenance,
   type FareMatrixTier,
   type FareQuote,
@@ -45,6 +42,7 @@ import {
   addPence,
 } from "@open-gbr/rail-core";
 import { DEFAULT_UK_BANK_HOLIDAYS } from "@open-gbr/rail-core";
+import { FaresQuery, FaresReply, JourneysQuery, JourneysReply, parseRailcardCsv, StationsQuery, StationsReply } from "./contract.ts";
 import { seedJourneySource, type JourneyDatasetSource } from "./dataset.ts";
 
 const service = "open-gbr-journey";
@@ -62,42 +60,6 @@ export class InvalidReturnDateError extends HeraError.define("InvalidReturnDateE
   publicMessage: "Return date must be on or after the outward travel date",
   fields: { date: Schema.String, returnDate: Schema.String },
 }) {}
-
-const TravelDate = Schema.String.check(
-  Schema.makeFilter((text: string) => toIsoDate(text) !== null, { expected: "a YYYY-MM-DD date" }),
-);
-const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
-/** 1 to 20 journeys. */
-const Limit = Schema.String.check(Schema.isPattern(/^([1-9]|1\d|20)$/));
-/** 1 to 50 station autocomplete results. */
-const StationLimit = Schema.String.check(Schema.isPattern(/^([1-9]|[1-4]\d|50)$/));
-/** 1 to 9 adult passengers. */
-const AdultsCount = Schema.String.check(Schema.isPattern(/^[1-9]$/));
-/** 0 to 9 child passengers. */
-const ChildrenCount = Schema.String.check(Schema.isPattern(/^[0-9]$/));
-const TicketTypeParam = Schema.Literals(["single", "return", "open_return"]);
-
-function parseRailcardCsv(raw: string): readonly RailcardCode[] | null {
-  const parts = raw
-    .split(",")
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-  if (parts.length === 0 || parts.length > 9) return null;
-  const codes: RailcardCode[] = [];
-  for (const part of parts) {
-    const normalized = normalizeRailcardCode(part);
-    if (normalized === null) return null;
-    codes.push(normalized);
-  }
-  return codes;
-}
-
-/** Comma-separated list of 1..9 valid UK Railcard codes/aliases (e.g. `16-25,SRN`). */
-const RailcardsParam = Schema.String.check(
-  Schema.makeFilter((text: string) => parseRailcardCsv(text) !== null, {
-    expected: "1 to 9 comma-separated UK railcard codes (YNG, TSU, 2TR, NEW, SRN, FAM, 16-25, ...)",
-  }),
-);
 
 const DEFAULT_JOURNEYS = 5;
 const DEFAULT_STATIONS = 15;
@@ -498,10 +460,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
     path: "/v1/stations",
     service,
     strictQuery: true,
-    query: Schema.Struct({
-      q: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(60))),
-      limit: Schema.optionalKey(StationLimit),
-    }),
+    query: StationsQuery,
     handler: ({ query }) =>
       heraFn("Journey.searchStations")(function* () {
         const source = getSource();
@@ -518,17 +477,17 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                   .toSorted((a, b) => a.name.localeCompare(b.name))
                   .slice(0, limit);
           return {
-            dataSource: "rdm-live-snapshot" satisfies DataSourceProvenance,
+            dataSource: "rdm-live-snapshot" as const satisfies DataSourceProvenance,
             stations: list,
           };
         }
 
         return {
-          dataSource: "national-network-model" satisfies DataSourceProvenance,
+          dataSource: "national-network-model" as const satisfies DataSourceProvenance,
           totalStations: GB_STATION_COUNT,
           stations: searchGbStations(q, limit),
         };
-      })(),
+      })().pipe(Effect.map((reply): typeof StationsReply.Type => reply)),
   });
 
   const fares = publicRoute({
@@ -537,18 +496,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
     path: "/v1/fares",
     service,
     strictQuery: true,
-    query: Schema.Struct({
-      from: CrsCode,
-      to: CrsCode,
-      date: TravelDate,
-      railcard: Schema.optionalKey(RailcardQuerySchema),
-      railcards: Schema.optionalKey(RailcardsParam),
-      departAt: Schema.optionalKey(ClockTime),
-      time: Schema.optionalKey(ClockTime),
-      ticketType: Schema.optionalKey(TicketTypeParam),
-      adults: Schema.optionalKey(AdultsCount),
-      children: Schema.optionalKey(ChildrenCount),
-    }),
+    query: FaresQuery,
     handler: ({ query }) =>
       heraFn("Journey.findFares")(function* () {
         const source = getSource();
@@ -620,14 +568,14 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
         });
 
         return {
-          dataSource: "national-network-model" satisfies DataSourceProvenance,
+          dataSource: "national-network-model" as const satisfies DataSourceProvenance,
           from: { crs: gbFrom.crs, name: gbFrom.name },
           to: { crs: gbTo.crs, name: gbTo.name },
           date: query.date,
           ...(primaryRailcard ? { railcard: primaryRailcard } : {}),
           fares: priced,
         };
-      })(),
+      })().pipe(Effect.map((reply): typeof FaresReply.Type => reply)),
   });
 
   const search = publicRoute({
@@ -636,21 +584,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
     path: "/v1/journeys/search",
     service,
     strictQuery: true,
-    query: Schema.Struct({
-      from: CrsCode,
-      to: CrsCode,
-      date: TravelDate,
-      departAfter: Schema.optionalKey(ClockTime),
-      time: Schema.optionalKey(ClockTime),
-      returnDate: Schema.optionalKey(TravelDate),
-      returnTime: Schema.optionalKey(ClockTime),
-      ticketType: Schema.optionalKey(TicketTypeParam),
-      adults: Schema.optionalKey(AdultsCount),
-      children: Schema.optionalKey(ChildrenCount),
-      limit: Schema.optionalKey(Limit),
-      railcard: Schema.optionalKey(RailcardQuerySchema),
-      railcards: Schema.optionalKey(RailcardsParam),
-    }),
+    query: JourneysQuery,
     handler: ({ query }) =>
       heraFn("Journey.searchJourneys")(function* () {
         const source = getSource();
@@ -804,7 +738,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
 
         if (gbFrom.crs === gbTo.crs) {
           return {
-            dataSource: "national-network-model" satisfies DataSourceProvenance,
+            dataSource: "national-network-model" as const satisfies DataSourceProvenance,
             from: { crs: gbFrom.crs, name: gbFrom.name },
             to: { crs: gbTo.crs, name: gbTo.name },
             date: query.date,
@@ -920,7 +854,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
             });
 
             return {
-              dataSource: "published-timetable-modelled-fares" satisfies DataSourceProvenance,
+              dataSource: "published-timetable-modelled-fares" as const satisfies DataSourceProvenance,
               from: { crs: gbFrom.crs, name: gbFrom.name },
               to: { crs: gbTo.crs, name: gbTo.name },
               date: query.date,
@@ -974,7 +908,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
         });
 
         return {
-          dataSource: "national-network-model" satisfies DataSourceProvenance,
+          dataSource: "national-network-model" as const satisfies DataSourceProvenance,
           from: { crs: gbFrom.crs, name: gbFrom.name },
           to: { crs: gbTo.crs, name: gbTo.name },
           date: query.date,
@@ -985,7 +919,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
           ...(returnJourneys !== undefined ? { returnJourneys } : {}),
           fares: fareList,
         };
-      })(),
+      })().pipe(Effect.map((reply): typeof JourneysReply.Type => reply)),
   });
 
   const health = publicRoute({

@@ -3,10 +3,20 @@ import { Effect } from "effect";
 import { ClientsCodes } from "./contract.ts";
 import { SERVICE } from "./env.ts";
 
-/** Every line this Worker writes. A field holds an app's id or the name of an error or a setting, never a value. */
+/**
+ * Every line this Worker writes. A field holds an app's id or the name of an error, a setting or a quota, never a value.
+ * The `client.*@1` lines are the record of what became of an app.
+ */
 export const log = createHeraLogger({
   service: SERVICE,
   events: [
+    "client.activated@1",
+    "client.quota_exhausted@1",
+    "client.quota_warned@1",
+    "client.registered@1",
+    "client.reinstated@1",
+    "client.retired@1",
+    "client.suspended@1",
     "clients.assertion_reused",
     "clients.code_limited",
     "clients.code_locked",
@@ -16,6 +26,7 @@ export const log = createHeraLogger({
     "clients.grant_reused",
     "clients.key_set_failed",
     "clients.misconfigured",
+    "clients.notice_failed",
   ],
 });
 

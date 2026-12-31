@@ -47,8 +47,8 @@ const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
 /** Default weekday travel date inside the built-in RSPS5046 seed timetable window when omitted. */
 export const DEFAULT_TRAVEL_DATE = "2027-01-12" as const;
 
-export const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
-export const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+export const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u));
+export const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/u));
 
 /** Maps 3-character RSPS5045 fare-setter codes to 2-character ATOC TOC codes for LENNON journals. */
 const FARE_SETTER_TO_ATOC_TOC: Readonly<Record<string, string>> = {
@@ -82,12 +82,12 @@ export type IssueTicketRequest = typeof IssueTicketRequest.Type;
 
 /** The delay is never part of the request: the gateway reads it from Darwin. */
 export const DelayRepayClaim = Schema.Struct({
-  barcode233: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{233}$/)),
+  barcode233: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{233}$/u)),
   /** The leg travelled, in the direction travelled. */
   from: CrsCode,
   to: CrsCode,
   leg: Schema.Literals(["outward", "return"]),
-  serviceId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+/=-]{1,64}$/)),
+  serviceId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+/=-]{1,64}$/u)),
   mandate: Schema.optionalKey(Schema.Unknown),
 });
 export type DelayRepayClaim = typeof DelayRepayClaim.Type;

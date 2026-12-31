@@ -5,6 +5,7 @@ export default defineService("open-gbr-gateway", {
   archetype: EdgeGateway,
   keys: [
     defineKey({ name: "SESSION_SIGNING_KEY", category: "signing" }),
+    defineKey({ name: "OPERATOR_ADMIN_TOKEN", category: "auth", custody: ["secret"] }),
     defineKey({ name: "GOOGLE_WALLET_ISSUER_ID", category: "signing" }),
     defineKey({ name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", category: "signing" }),
   ],
@@ -32,6 +33,7 @@ export default defineService("open-gbr-gateway", {
       accepts: [
         "srn:obj:clients/app#presented",
         "srn:obj:clients/access-token#presented",
+        "srn:obj:clients/operator#presented",
         "srn:obj:clients/checkout-intent#presented",
         "srn:obj:journey/query#raw",
         "srn:obj:darwin/board-query#raw",

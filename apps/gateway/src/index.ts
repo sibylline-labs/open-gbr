@@ -9,12 +9,15 @@ import { isCheckoutPath, makeCheckoutRoutes } from "./checkout.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { isDevelopersPath, makeDevelopersRoutes } from "./developers.ts";
+import { isDocumentPath, makeDocumentRoutes } from "./documents.ts";
 import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
 import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
 import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
 import { isConsentPath, isDiscoveryPath, makeConsentRoutes, makeDiscoveryRoutes, type OAuthEnv, tokenChallenge } from "./oauth.ts";
+import type { OperatorEnv } from "./operator.ts";
 import { answerPublic, type Authenticate, serveInPublic } from "./public.ts";
+import type { QuotaEnv } from "./quota.ts";
 
 export {
   buildDelayRepayScope,
@@ -73,7 +76,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv, OAuthEnv, GatewayBindings {
+export interface GatewayEnv extends AccountsEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -120,6 +123,7 @@ function route(
   if (isConsentPath(pathname)) return makeConsentRoutes(door)(request, requestId);
   // The site serves these too: a client that is given only the issuer looks for them there.
   if (isDiscoveryPath(pathname)) return makeDiscoveryRoutes(door)(request, requestId);
+  if (isDocumentPath(pathname)) return makeDocumentRoutes(env)(request, requestId);
   if (isDevelopersPath(pathname)) return makeDevelopersRoutes(door)(request, requestId);
   if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);

@@ -11,6 +11,7 @@
  *  - A passenger who answers a consent is a user id the gateway has just read from a live session, as a builder is.
  *  - A refused token request is an answer in RFC 6749's own words, not an error, and never says which check failed a grant.
  *  - A purchase an app asks for is priced by the gateway before it comes here, and is spent by its own passenger only.
+ *  - What an app has used of its day is counted by the app's own object, which refuses what goes over and an app that is not active.
  *  - Every input is closed and bounded, and every refusal text is fixed and names no value.
  */
 import { HeraError } from "@sibylline-labs/hera/errors";
@@ -24,7 +25,7 @@ export const REDIRECTS_PER_CLIENT = 5;
 export const KEYS_PER_CLIENT = 2;
 export const APPS_PER_BUILDER = 10;
 
-export const ClientId = HeraSchema.brandedId("ClientId", /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
+export const ClientId = HeraSchema.brandedId("ClientId", /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/u);
 export type ClientId = typeof ClientId.Type;
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
@@ -157,6 +158,16 @@ export interface OriginStanding {
   readonly registered: boolean;
 }
 
+/** The most one app may ask for in a day, which starts at midnight UTC. A copy of this site can set its own. */
+export const QUOTAS = { read: 10_000, checkout: 200 } as const;
+/** Where an app that has outgrown its quota goes. */
+export const SELF_HOST_URL = "https://github.com/sibylline-labs/open-gbr#run-it-locally-30-seconds";
+export const QuotaKind = Schema.Literals(["read", "checkout"]);
+export type QuotaKind = typeof QuotaKind.Type;
+export const QuotaSpend = HeraSchema.closedStruct({ clientId: ClientId, kind: QuotaKind });
+/** How near an app is to its day's most. `warning` starts at 80%. */
+export type QuotaBucket = "ok" | "warning" | "exhausted";
+
 /** What an app may be let do. `checkout:intent` asks for a purchase, which the passenger then signs on this site. */
 export const Scope = Schema.Literals(["rail:read", "live:read", "account:read", "tickets:read", "checkout:intent"]);
 export type Scope = typeof Scope.Type;
@@ -241,7 +252,7 @@ export interface SigningKeys {
 
 // ── checkout ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const IntentId = HeraSchema.brandedId("IntentId", /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
+export const IntentId = HeraSchema.brandedId("IntentId", /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/u);
 export type IntentId = typeof IntentId.Type;
 
 const crs = text("[A-Z]{3}", 3);
@@ -365,6 +376,11 @@ export interface ClientsDirectory {
   originStanding: Rpc<typeof OriginQuery.Encoded, OriginStanding>;
   /** Answers a token request. No reply is held back or repeated: a code and a refresh token work once. */
   exchangeToken: Rpc<typeof TokenRequest.Encoded, TokenReply>;
+  /**
+   * Counts one call against an active app's day. A day that is used up is refused with `rate_limited`, and the seconds until
+   * the next one.
+   */
+  spendQuota: Rpc<typeof QuotaSpend.Encoded, { readonly bucket: QuotaBucket }>;
   signingKeys: Rpc<typeof Nothing.Encoded, SigningKeys>;
 }
 
@@ -401,7 +417,9 @@ export interface ClientsBinding extends ClientsDirectory {
   /** Writes down what a spent purchase came to. */
   settleCheckout: Rpc<typeof CheckoutSettled.Encoded, { readonly settled: true }>;
 
-  /** For an operator. Nothing of the app works from the next question asked about it. */
+  /** These three are for an operator. Nothing of a suspended app works from the next question asked about it, and its contact is told. */
   suspendApp: Rpc<typeof ClientRef.Encoded, ClientStanding>;
   reinstateApp: Rpc<typeof ClientRef.Encoded, ClientStanding>;
+  /** What `deleteApp` does, whoever built the app. Repeating it changes nothing. */
+  purgeApp: Rpc<typeof ClientRef.Encoded, ClientStanding>;
 }

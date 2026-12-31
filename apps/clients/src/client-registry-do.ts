@@ -8,6 +8,8 @@
  *  - A closed builder registers nothing more. A GitHub account belongs to one builder until that builder lets go.
  *  - A passenger who lets an app act for them is written down by the app before the grant exists. Retiring the app owes the
  *    end of all those grants.
+ *  - A call is counted in the transaction that finds the app active, and a day's count never passes its quota.
+ *  - The contact is emailed from a job, so no call waits for an email or fails with one.
  *  - What other objects have to be told is owed as a job, from the same transaction as the change.
  */
 import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
@@ -22,6 +24,7 @@ import { HeraError } from "@sibylline-labs/hera/errors";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Effect, Schema } from "effect";
 import { UserId } from "../../accounts/src/contract.ts";
+import { codeRoute } from "../../accounts/src/mail.ts";
 import { drawCode, hashCode, usablePepper } from "../../accounts/src/secrets.ts";
 import {
   APPS_PER_BUILDER,
@@ -32,10 +35,14 @@ import {
   type ClientStanding,
   type ClientStatus,
   Nothing,
+  type QuotaBucket,
+  QuotaKind,
+  QUOTAS,
 } from "./contract.ts";
 import { type ClientsEnv, SERVICE } from "./env.ts";
 import { APPS } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
+import { type NoticeKind, sendNotice } from "./mail.ts";
 import { githubAccount, grantsOf, registeredClient, registeredOrigin, registryKey } from "./namer.ts";
 import { answer } from "./rpc.ts";
 import { REGISTRY_MIGRATIONS } from "./schema.ts";
@@ -58,6 +65,11 @@ const PLACE_KEPT_MS = MINUTE;
 const APPS_PER_ORIGIN_READ = 10;
 /** The passengers whose grants one run of the job ends. */
 const HOLDERS_PER_RUN = 50;
+/** The share of a day's quota at which the contact is warned. */
+const WARN_AT = 0.8;
+/** How long after one warning the next may go. An email that has not got through by then is given up. */
+const NOTICE_MS = DAY;
+const NOTICE_AGAIN_MS = HOUR;
 
 const ByOwner = HeraSchema.closedStruct({ owner: UserId });
 const ByPassenger = HeraSchema.closedStruct({ passenger: UserId });
@@ -74,6 +86,7 @@ const Admission = HeraSchema.closedStruct({ needsGithub: Schema.Boolean });
 const AddApp = HeraSchema.closedStruct({ needsGithub: Schema.Boolean, clientId: ClientId });
 const OpenState = HeraSchema.closedStruct({ stateHash: Schema.String, verifier: Schema.String });
 const SpendState = HeraSchema.closedStruct({ stateHash: Schema.String });
+const Spend = HeraSchema.closedStruct({ kind: QuotaKind });
 const Profile = HeraSchema.closedStruct({ id: Schema.Int, login: Schema.String, createdAt: Schema.String });
 
 type Tx = HeraKeyedSyncTx<string>;
@@ -128,6 +141,28 @@ const ownApp = (tx: Tx, owner: UserId) =>
     return app;
   });
 
+/** Erases an app that is not retired, and keeps its id for good. */
+const erase = (tx: Tx, jobs: ClientRegistryDO["jobs"], now: number) =>
+  tx.gen(function* () {
+    yield* tx.exec("DELETE FROM contact_code");
+    yield* tx.exec("DELETE FROM quota");
+    yield* tx.exec("DELETE FROM notices");
+    yield* APPS.transition(tx, 1, {
+      from: ["pending_contact", "active", "suspended"],
+      to: "deleted_retired",
+      set: { owner_user_id: null, details_json: null, contact_verified_at: null, created_at: null },
+    });
+    yield* jobs.schedule("settle", now);
+    yield* jobs.schedule("revoke", now);
+  });
+
+/** Owes the contact an email of this kind, in place of the last. */
+const owe = (tx: Tx, jobs: ClientRegistryDO["jobs"], now: number, kind: NoticeKind) =>
+  tx.gen(function* () {
+    yield* tx.exec("INSERT OR REPLACE INTO notices (kind, owed_at, sent) VALUES (?, ?, 0)", [kind, now]);
+    yield* jobs.schedule("notify", now);
+  });
+
 const githubIn = (tx: Tx, now: number) =>
   tx.gen(function* () {
     const [row] = yield* tx.query<GithubRow & Record<string, SqlStorageValue>>(
@@ -156,6 +191,7 @@ export class ClientRegistryDO extends Base {
   static readonly jobs = {
     settle: (_now: number, self: ClientRegistryDO): Effect.Effect<null, unknown> => Effect.as(self.#settle(), null),
     revoke: (now: number, self: ClientRegistryDO): Effect.Effect<number | null, unknown> => self.#revoke(now),
+    notify: (now: number, self: ClientRegistryDO): Effect.Effect<number | null, unknown> => self.#notify(now),
   };
   declare readonly jobs: HeraJobScheduler<HeraJobNames<typeof ClientRegistryDO>>;
 
@@ -206,7 +242,7 @@ export class ClientRegistryDO extends Base {
           });
           return { registered: true as const };
         }),
-      ), meta);
+      ).pipe(Effect.tap(() => this.#told("client.registered@1"))), meta);
   }
 
   /** The app, for its own builder, or null when it is not theirs or is no more. */
@@ -288,7 +324,10 @@ export class ClientRegistryDO extends Base {
         const pepper = yield* this.#pepper();
         const codeHash = yield* Effect.promise(() => hashCode(pepper, this.key, code));
         const outcome = yield* this.#initialized(this.#guess(owner, codeHash));
-        if (typeof outcome === "object") return this.#shown(outcome);
+        if (typeof outcome === "object") {
+          yield* this.#told("client.activated@1");
+          return this.#shown(outcome);
+        }
         if (outcome === "locked") yield* log.warn("clients.code_locked");
         return yield* ClientsCodes.make("contact_refused");
       }), meta);
@@ -299,26 +338,62 @@ export class ClientRegistryDO extends Base {
     const { jobs } = this;
     const now = this.now();
     return answer("registry.retire", Retire, input, ({ owner, evenUnknown }) => {
-      const retired = { retired: true as const };
       const write = this.db.transactSync((tx) =>
         tx.gen(function* () {
           const held = yield* appIn(tx);
           if (evenUnknown && held === null) yield* APPS.insert(tx, { id: 1, status: "deleted_retired" });
-          if (evenUnknown && (held === null || held === "retired")) return retired;
+          if (evenUnknown && (held === null || held === "retired")) return false;
           yield* ownApp(tx, owner);
-          yield* tx.exec("DELETE FROM contact_code");
-          yield* APPS.transition(tx, 1, {
-            from: ["pending_contact", "active", "suspended"],
-            to: "deleted_retired",
-            set: { owner_user_id: null, details_json: null, contact_verified_at: null, created_at: null },
-          });
-          yield* jobs.schedule("settle", now);
-          yield* jobs.schedule("revoke", now);
-          return retired;
+          yield* erase(tx, jobs, now);
+          return true;
         }),
+      ).pipe(
+        Effect.tap((ended) => (ended ? this.#told("client.retired@1") : Effect.void)),
+        Effect.as({ retired: true as const }),
       );
       return evenUnknown ? write : this.#initialized(write);
     }, meta);
+  }
+
+  /** Erases the app for an operator, and answers whose it was, or null when it was retired before. */
+  purge(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
+    const { jobs } = this;
+    const now = this.now();
+    return answer("registry.purge", Nothing, input, () =>
+      Effect.gen({ self: this }, function* () {
+        if (!this.isInitialized()) return yield* ClientsCodes.make("invalid_client");
+        const owner = yield* this.db.transactSync((tx) =>
+          tx.gen(function* () {
+            const app = yield* appIn(tx);
+            if (app === null) return yield* ClientsCodes.make("invalid_client");
+            if (app === "retired") return null;
+            yield* erase(tx, jobs, now);
+            return UserId.make(app.owner);
+          }),
+        );
+        if (owner !== null) yield* this.#told("client.retired@1");
+        return { owner, standing: this.#standingOf("retired") };
+      }), meta);
+  }
+
+  /** Counts one call against the app's day, or refuses it. */
+  spend(input: typeof Spend.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("registry.spend", Spend, input, ({ kind }) =>
+      Effect.gen({ self: this }, function* () {
+        if (!this.isInitialized()) return yield* ClientsCodes.make("invalid_client");
+        const now = this.now();
+        const most = QUOTAS[kind];
+        const { used, warned } = yield* this.#count(kind, now);
+        if (warned) yield* this.#told("client.quota_warned@1", { quota: kind });
+        if (used === most) yield* this.#told("client.quota_exhausted@1", { quota: kind });
+        if (used > most) {
+          return yield* HeraError.rateLimited("This app has used all of its day", {
+            retryAfter: Math.ceil((DAY - (now % DAY)) / 1000),
+          });
+        }
+        const bucket: QuotaBucket = used === most ? "exhausted" : used >= most * WARN_AT ? "warning" : "ok";
+        return { bucket };
+      }), meta);
   }
 
   /** Stops an active app. Repeating it changes nothing. */
@@ -564,6 +639,62 @@ export class ClientRegistryDO extends Base {
     return { clientId, mode: details.mode, status, origins: details.mode === "spa" ? details.origins : [] };
   }
 
+  #told(event: Extract<Parameters<typeof log.info>[0], `client.${string}`>, fields: { readonly quota?: QuotaKind } = {}) {
+    return log.info(event, { client_id: this.#name(), ...fields });
+  }
+
+  /** The day's count with this call in it. A call over the quota is not written down, so the count comes back one over. */
+  #count(kind: QuotaKind, now: number) {
+    const { jobs } = this;
+    const [day, most] = [Math.floor(now / DAY), QUOTAS[kind]];
+    return this.db.transactSync((tx) =>
+      tx.gen(function* () {
+        const app = yield* appIn(tx);
+        if (app === null || app === "retired") return yield* ClientsCodes.make("invalid_client");
+        if (app.status !== "active") {
+          return yield* ClientsCodes.make(app.status === "suspended" ? "client_suspended" : "contact_unverified");
+        }
+        const [held] = yield* tx.query<{ day: number; used: number }>("SELECT day, used FROM quota WHERE kind = ?", [kind]);
+        const used = (held?.day === day ? held.used : 0) + 1;
+        if (used > most) return { used, warned: false };
+        yield* tx.exec("INSERT OR REPLACE INTO quota (kind, day, used) VALUES (?, ?, ?)", [kind, day, used]);
+        if (used < most * WARN_AT) return { used, warned: false };
+        const recent = yield* tx.query("SELECT 1 FROM notices WHERE kind = 'quota' AND owed_at > ?", [now - NOTICE_MS]);
+        if (recent.length > 0) return { used, warned: false };
+        yield* owe(tx, jobs, now, "quota");
+        return { used, warned: true };
+      }),
+    );
+  }
+
+  /** Sends the emails that are owed. One that fails is tried again each hour. A suspension that has ended is not told. */
+  #notify(now: number): Effect.Effect<number | null, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const app = yield* this.db.transactSync(appIn);
+      if (app === null || app === "retired") return null;
+      const route = codeRoute(this.env, this.env.EMAIL);
+      const owed = yield* this.db.query<{ kind: NoticeKind; owed_at: number }>("SELECT kind, owed_at FROM notices WHERE sent = 0");
+      let again: number | null = null;
+      for (const { kind, owed_at } of owed) {
+        const due = owed_at > now - NOTICE_MS && (kind !== "suspended" || app.status === "suspended");
+        if (due && route?.via === "mail") {
+          const { name, contactEmail: to } = app.details;
+          const failure = yield* sendNotice(route.mailer, route.from, { to, kind, name, clientId: this.#name() }).pipe(
+            Effect.as(null),
+            Effect.catch((error_name: string) => Effect.succeed(error_name)),
+          );
+          if (failure !== null) {
+            yield* log.error("clients.notice_failed", { client_id: this.#name(), error_name: failure });
+            again = now + NOTICE_AGAIN_MS;
+            continue;
+          }
+        }
+        yield* this.db.exec("UPDATE notices SET sent = 1 WHERE kind = ? AND owed_at = ?", [kind, owed_at]);
+      }
+      return again;
+    });
+  }
+
   /** Commits the guess whatever it was: a failure inside the transaction would roll the counter back. */
   #guess(owner: UserId, codeHash: string) {
     const { jobs } = this;
@@ -605,17 +736,21 @@ export class ClientRegistryDO extends Base {
         tx.gen(function* () {
           const app = yield* appIn(tx);
           if (app === null || app === "retired") return yield* ClientsCodes.make("invalid_client");
-          if (app.status === to) return app;
+          if (app.status === to) return { app, changed: false };
           const { matched } =
             to === "suspended"
               ? yield* APPS.transition(tx, 1, { from: ["active"], to: "suspended" })
               : yield* APPS.transition(tx, 1, { from: ["suspended"], to: "active" });
           if (!matched) return yield* ClientsCodes.make("app_not_active");
           yield* jobs.schedule("settle", now);
-          return { ...app, status: to } satisfies LiveApp;
+          if (to === "suspended") yield* owe(tx, jobs, now, "suspended");
+          return { app: { ...app, status: to } satisfies LiveApp, changed: true };
         }),
       )
-      .pipe(Effect.map((app) => this.#standingOf(app)));
+      .pipe(
+        Effect.tap(({ changed }) => (changed ? this.#told(to === "suspended" ? "client.suspended@1" : "client.reinstated@1") : Effect.void)),
+        Effect.map(({ app }) => this.#standingOf(app)),
+      );
   }
 
   #unlink(tx: Tx) {
@@ -702,6 +837,8 @@ export type AppMethods = Pick<
   | "retire"
   | "suspend"
   | "reinstate"
+  | "purge"
+  | "spend"
 >;
 export type OriginMethods = Pick<ClientRegistryDO, "listed" | "list" | "unlist">;
 export type BuilderMethods = Pick<

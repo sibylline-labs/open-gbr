@@ -5,7 +5,7 @@ import { HeraError } from "@sibylline-labs/hera/errors";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import { FeedHealth, LiveTrainDetail, Schematic, snapBox, type LiveScope } from "@open-gbr/live-rail";
 
-export { scopeSearch, streamSearch } from "@open-gbr/live-rail";
+export { LiveSnapshot, scopeSearch, streamSearch } from "@open-gbr/live-rail";
 
 export const liveDoor = defineDoor({
   door: "srn:door:open-gbr-live-ingest/live",
@@ -54,14 +54,14 @@ export const unreachable = (): HeraError =>
     retryAfter: 5,
   });
 
-export const AreaId = Schema.String.check(Schema.isPattern(/^[A-Z0-9]{2}$/));
-export const TrainId = Schema.String.check(Schema.isPattern(/^[\x20-\x7e]{1,80}$/));
+export const AreaId = Schema.String.check(Schema.isPattern(/^[A-Z0-9]{2}$/u));
+export const TrainId = Schema.String.check(Schema.isPattern(/^[\x20-\x7e]{1,80}$/u));
 
 /** At most one of these. None means the whole of Great Britain. */
 export const LiveQuery = Schema.Struct({
   area: Schema.optionalKey(AreaId),
   /** `west,south,east,north` in degrees. */
-  bbox: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^-?\d{1,3}(\.\d{1,8})?(,-?\d{1,3}(\.\d{1,8})?){3}$/))),
+  bbox: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^-?\d{1,3}(\.\d{1,8})?(,-?\d{1,3}(\.\d{1,8})?){3}$/u))),
   train: Schema.optionalKey(TrainId),
 });
 export type LiveQuery = typeof LiveQuery.Type;

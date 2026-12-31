@@ -81,6 +81,12 @@ export function memoryOf({ env, clients }: AccessDoor): Memory {
   return held;
 }
 
+/** Drops what this isolate remembers of an app. Its origins are remembered by address alone, so all of those go. */
+export const forgetApp = (door: AccessDoor, clientId: ClientId): Effect.Effect<void> => {
+  const { standings, origins } = memoryOf(door);
+  return Effect.andThen(standings.invalidate(clientId), origins.clear());
+};
+
 interface Presented {
   readonly token: PresentedToken;
   readonly keySets: Memory["keySets"];

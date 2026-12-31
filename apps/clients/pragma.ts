@@ -38,7 +38,7 @@ export default defineService("open-gbr-clients", {
       door: "srn:door:open-gbr-clients/registry",
       exposure: "binding",
       entrypoint: "ClientsEntrypoint",
-      accepts: ["srn:obj:clients/app#presented", "srn:obj:clients/checkout-intent#presented"],
+      accepts: ["srn:obj:clients/app#presented", "srn:obj:clients/checkout-intent#presented", "srn:obj:clients/operator#verified"],
       allowedCallers: ["open-gbr-gateway"],
       open: {
         because: "a browser's preflight carries no token, so the gateway asks whether an origin is registered before it knows the caller",

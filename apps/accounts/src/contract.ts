@@ -21,7 +21,7 @@ const text = (pattern: RegExp, max: number) =>
   Schema.String.check(Schema.isPattern(pattern), Schema.isMaxLength(max));
 const base64Url = (max: number) => text(/^[A-Za-z0-9_-]+$/, max);
 
-export const UserId = HeraSchema.brandedId("UserId", new RegExp(`^${ULID}$`));
+export const UserId = HeraSchema.brandedId("UserId", new RegExp(`^${ULID}$`, "u"));
 export type UserId = typeof UserId.Type;
 
 /** Trimmed and lowercased, so that one mailbox is one account. */
@@ -175,14 +175,17 @@ export const TICKETS_PER_IMPORT = 12;
 /** A passenger's most saved tickets. */
 export const TICKETS_PER_USER = 200;
 
+const ticket = {
+  utn: text(/^[A-Z0-9]{11}$/u, 11),
+  barcode233: text(/^[\x21-\x7e]+$/u, 1024),
+  originCrs: text(/^[A-Z]{3}$/u, 3),
+  destCrs: text(/^[A-Z]{3}$/u, 3),
+  travelDate: text(/^\d{4}-\d{2}-\d{2}$/u, 10),
+  farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+};
 /** An issued eTicket as a browser holds it. Money is whole pence. */
 export const SavedTicket = HeraSchema.closedStruct({
-  utn: text(/^[A-Z0-9]{11}$/, 11),
-  barcode233: text(/^[\x21-\x7e]+$/, 1024),
-  originCrs: text(/^[A-Z]{3}$/, 3),
-  destCrs: text(/^[A-Z]{3}$/, 3),
-  travelDate: text(/^\d{4}-\d{2}-\d{2}$/, 10),
-  farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+  ...ticket,
   /** A JSON object, as text. */
   meta: Schema.String.check(Schema.isMaxLength(META_MAX_BYTES)),
 });
@@ -263,12 +266,12 @@ export interface AccountDeletion {
 export const Consented = HeraSchema.closedStruct({ userId: UserId });
 
 /** What an app sees of an account: no passkey, and nothing of its sessions. */
-export interface ConsentedAccount {
-  readonly userId: UserId;
-  readonly email: string | null;
-}
+/** Open structs: Hera's closed ones come out of its OpenAPI generator with nothing in them. */
+export const ConsentedAccount = Schema.Struct({ userId: UserId, email: Schema.NullOr(Schema.String) });
+export type ConsentedAccount = typeof ConsentedAccount.Type;
 /** A ticket as an app sees it. `meta` stays here: it is whatever a browser wrote, and nothing vouches for it. */
-export type ConsentedTicket = Omit<SavedTicket, "meta">;
+export const ConsentedTicket = Schema.Struct(ticket);
+export type ConsentedTicket = typeof ConsentedTicket.Type;
 
 export const AccountsCodes = HeraError.codes("open_gbr", {
   unauthenticated: { status: 401, publicMessage: "Sign in again" },

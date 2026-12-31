@@ -1,0 +1,5057 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Open GBR",
+    "version": "1.0.0",
+    "description": "UK train times, fares, split tickets and live trains. Money is in whole pence. Register an app at https://opengbr.sibylline.group/developers, and read https://opengbr.sibylline.group/developers/setup.md for how to sign in. Every ticket is a test ticket and is not valid for travel."
+  },
+  "servers": [
+    {
+      "url": "https://api.opengbr.sibylline.group"
+    }
+  ],
+  "paths": {
+    "/v1/account": {
+      "get": {
+        "operationId": "readAccount",
+        "summary": "The account number and email address of the passenger who agreed",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "userId": {
+                          "$ref": "#/components/schemas/UserId"
+                        },
+                        "email": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "userId",
+                        "email"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browser": [
+              "account:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/account/tickets": {
+      "get": {
+        "operationId": "readTickets",
+        "summary": "The saved tickets of the passenger who agreed",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "utn": {
+                            "type": "string",
+                            "pattern": "^[A-Z0-9]{11}$",
+                            "maxLength": 11
+                          },
+                          "barcode233": {
+                            "type": "string",
+                            "pattern": "^[\\x21-\\x7e]+$",
+                            "maxLength": 1024
+                          },
+                          "originCrs": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$",
+                            "maxLength": 3
+                          },
+                          "destCrs": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$",
+                            "maxLength": 3
+                          },
+                          "travelDate": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                            "maxLength": 10
+                          },
+                          "farePence": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100000000
+                          }
+                        },
+                        "required": [
+                          "utn",
+                          "barcode233",
+                          "originCrs",
+                          "destCrs",
+                          "travelDate",
+                          "farePence"
+                        ],
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browser": [
+              "tickets:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/checkout/intents": {
+      "post": {
+        "operationId": "openCheckout",
+        "summary": "Ask the passenger to buy a ticket or claim Delay Repay. This site sets the price. Send them to ceremonyUrl to approve it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "ticket"
+                        ]
+                      },
+                      "redirectUri": {
+                        "type": "string",
+                        "pattern": "^(?:https:\\/\\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::[1-9]\\d{0,4})?|http:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::[1-9]\\d{0,4})?)(?:\\/[A-Za-z0-9._~!$&'()+,;=:@%/?-]*)?$",
+                        "maxLength": 512
+                      },
+                      "from": {
+                        "$ref": "#/components/schemas/CrsCode"
+                      },
+                      "to": {
+                        "$ref": "#/components/schemas/CrsCode"
+                      },
+                      "date": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                      },
+                      "departAfter": {
+                        "type": "string",
+                        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                      },
+                      "railcard": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "redirectUri",
+                      "from",
+                      "to",
+                      "date"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "delay_repay"
+                        ]
+                      },
+                      "redirectUri": {
+                        "type": "string",
+                        "pattern": "^(?:https:\\/\\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::[1-9]\\d{0,4})?|http:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::[1-9]\\d{0,4})?)(?:\\/[A-Za-z0-9._~!$&'()+,;=:@%/?-]*)?$",
+                        "maxLength": 512
+                      },
+                      "barcode233": {
+                        "type": "string",
+                        "pattern": "^[A-Z0-9]{233}$"
+                      },
+                      "from": {
+                        "$ref": "#/components/schemas/CrsCode"
+                      },
+                      "to": {
+                        "$ref": "#/components/schemas/CrsCode"
+                      },
+                      "leg": {
+                        "type": "string",
+                        "enum": [
+                          "outward",
+                          "return"
+                        ]
+                      },
+                      "serviceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_+/=-]{1,64}$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "redirectUri",
+                      "barcode233",
+                      "from",
+                      "to",
+                      "leg",
+                      "serviceId"
+                    ],
+                    "additionalProperties": true
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Opened. It works once, for ten minutes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "intentId": {
+                          "$ref": "#/components/schemas/IntentId"
+                        },
+                        "ceremonyUrl": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "maxPence": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "The most it can move, in whole pence. For a ticket, the price"
+                        }
+                      },
+                      "required": [
+                        "intentId",
+                        "ceremonyUrl",
+                        "expiresAt",
+                        "maxPence"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No train or fare fits",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app is not active",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The app did not register that redirect address",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browser": [
+              "checkout:intent"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/fares": {
+      "get": {
+        "operationId": "findFares",
+        "summary": "Fares between two stations on a date",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CrsCode"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CrsCode"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "A date, YYYY-MM-DD"
+            }
+          },
+          {
+            "name": "time",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+              "description": "A time of day, HH:MM"
+            }
+          },
+          {
+            "name": "ticketType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "single",
+                "return",
+                "open_return"
+              ]
+            }
+          },
+          {
+            "name": "adults",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9]$",
+              "description": "1 to 9 adults. 1 without it"
+            }
+          },
+          {
+            "name": "children",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]$",
+              "description": "0 to 9 children. None without it"
+            }
+          },
+          {
+            "name": "railcard",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "railcards",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departAt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+              "description": "A time of day, HH:MM"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "dataSource": {
+                          "$ref": "#/components/schemas/DataSource"
+                        },
+                        "from": {
+                          "$ref": "#/components/schemas/Place"
+                        },
+                        "to": {
+                          "$ref": "#/components/schemas/Place"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "railcard": {
+                          "type": "string",
+                          "enum": [
+                            "YNG",
+                            "TSU",
+                            "2TR",
+                            "NEW",
+                            "SRN",
+                            "FAM",
+                            "DIS"
+                          ]
+                        },
+                        "fares": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Fare"
+                          }
+                        }
+                      },
+                      "required": [
+                        "dataSource",
+                        "from",
+                        "to",
+                        "date",
+                        "fares"
+                      ],
+                      "additionalProperties": true,
+                      "description": "The answer. Its members are also repeated beside it. Read them here"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "description": "The request that fetched this answer, which may be an earlier one"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "request_id"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "rail:read"
+            ]
+          },
+          {
+            "browser": [
+              "rail:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/journeys/search": {
+      "get": {
+        "operationId": "searchJourneys",
+        "summary": "Trains between two stations, each with its fares and the cheapest split tickets",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CrsCode"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CrsCode"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "A date, YYYY-MM-DD"
+            }
+          },
+          {
+            "name": "time",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+              "description": "A time of day, HH:MM"
+            }
+          },
+          {
+            "name": "ticketType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "single",
+                "return",
+                "open_return"
+              ]
+            }
+          },
+          {
+            "name": "adults",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9]$",
+              "description": "1 to 9 adults. 1 without it"
+            }
+          },
+          {
+            "name": "children",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]$",
+              "description": "0 to 9 children. None without it"
+            }
+          },
+          {
+            "name": "railcard",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "railcards",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departAfter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+              "description": "A time of day, HH:MM"
+            }
+          },
+          {
+            "name": "returnDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "A date, YYYY-MM-DD"
+            }
+          },
+          {
+            "name": "returnTime",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+              "description": "A time of day, HH:MM"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9]|1\\d|20)$",
+              "description": "1 to 20 journeys. 5 without it"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "dataSource": {
+                          "$ref": "#/components/schemas/DataSource"
+                        },
+                        "returnDataSource": {
+                          "$ref": "#/components/schemas/DataSource"
+                        },
+                        "from": {
+                          "$ref": "#/components/schemas/Place"
+                        },
+                        "to": {
+                          "$ref": "#/components/schemas/Place"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "ticketType": {
+                          "type": "string",
+                          "enum": [
+                            "single",
+                            "return",
+                            "open_return"
+                          ]
+                        },
+                        "passengers": {
+                          "type": "object",
+                          "properties": {
+                            "adults": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "children": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "railcards": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "YNG",
+                                  "TSU",
+                                  "2TR",
+                                  "NEW",
+                                  "SRN",
+                                  "FAM",
+                                  "DIS"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "adults",
+                            "children",
+                            "railcards"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "timetable": {
+                          "type": "object",
+                          "properties": {
+                            "validFrom": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "validTo": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "validFrom",
+                            "validTo"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "journeys": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Journey"
+                          }
+                        },
+                        "returnJourneys": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Journey"
+                          }
+                        },
+                        "fares": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Fare"
+                          }
+                        }
+                      },
+                      "required": [
+                        "dataSource",
+                        "from",
+                        "to",
+                        "date",
+                        "ticketType",
+                        "passengers",
+                        "timetable",
+                        "journeys",
+                        "fares"
+                      ],
+                      "additionalProperties": true,
+                      "description": "The answer. Its members are also repeated beside it. Read them here"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "description": "The request that fetched this answer, which may be an earlier one"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "request_id"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "rail:read"
+            ]
+          },
+          {
+            "browser": [
+              "rail:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/live/areas/{areaId}": {
+      "get": {
+        "operationId": "readLiveArea",
+        "summary": "The track diagram of one signalling area",
+        "parameters": [
+          {
+            "name": "areaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "feed": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "fresh"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "stale"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "heartbeat-silence",
+                                "sequence-gap"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "reason",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "unavailable"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "connecting",
+                                "disconnected",
+                                "disabled"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "reason",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        }
+                      ]
+                    },
+                    "schematic": {
+                      "type": "object",
+                      "properties": {
+                        "area": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "width": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "height": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "nodes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "berth": {
+                                "type": "string"
+                              },
+                              "x": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "y": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "tiploc": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "platform": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "berth",
+                              "x",
+                              "y",
+                              "tiploc",
+                              "platform"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        "edges": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "from": {
+                                "type": "string"
+                              },
+                              "to": {
+                                "type": "string"
+                              },
+                              "bidirectional": {
+                                "type": "boolean"
+                              },
+                              "points": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  ],
+                                  "maxItems": 2,
+                                  "minItems": 2
+                                }
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "to",
+                              "bidirectional",
+                              "points"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        "links": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "berth": {
+                                "type": "string"
+                              },
+                              "area": {
+                                "type": "string"
+                              },
+                              "toBerth": {
+                                "type": "string"
+                              },
+                              "direction": {
+                                "type": "string",
+                                "enum": [
+                                  "in",
+                                  "out"
+                                ]
+                              },
+                              "x": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "y": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "berth",
+                              "area",
+                              "toBerth",
+                              "direction",
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "area",
+                        "version",
+                        "width",
+                        "height",
+                        "nodes",
+                        "edges",
+                        "links"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "feed",
+                    "schematic"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "live:read"
+            ]
+          },
+          {
+            "browser": [
+              "live:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/live/snapshot": {
+      "get": {
+        "operationId": "readLiveSnapshot",
+        "summary": "Where trains are now: all of Great Britain, or one of area, bbox and train. Ask every 3 seconds at most",
+        "parameters": [
+          {
+            "name": "area",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{2}$"
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^-?\\d{1,3}(\\.\\d{1,8})?(,-?\\d{1,3}(\\.\\d{1,8})?){3}$"
+            }
+          },
+          {
+            "name": "train",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x20-\\x7e]{1,80}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "snapshot"
+                      ]
+                    },
+                    "v": {
+                      "type": "number",
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "at": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "seq": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "scope": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "gb"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "area"
+                              ]
+                            },
+                            "area": {
+                              "type": "string",
+                              "pattern": "^[A-Z0-9]{2}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "area"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "bbox"
+                              ]
+                            },
+                            "west": {
+                              "type": "number"
+                            },
+                            "south": {
+                              "type": "number"
+                            },
+                            "east": {
+                              "type": "number"
+                            },
+                            "north": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "west",
+                            "south",
+                            "east",
+                            "north"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "train"
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": true
+                        }
+                      ]
+                    },
+                    "feed": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "fresh"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "stale"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "heartbeat-silence",
+                                "sequence-gap"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "reason",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "unavailable"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "connecting",
+                                "disconnected",
+                                "disabled"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "reason",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        }
+                      ]
+                    },
+                    "trains": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "headcode": {
+                            "type": "string"
+                          },
+                          "rid": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "uid": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "runDate": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "operator": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "isPassenger": {
+                            "type": "boolean"
+                          },
+                          "origin": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "destination": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "part-cancelled",
+                              "cancelled"
+                            ]
+                          },
+                          "minutesLate": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "isDelayUnknown": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "berths": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "area": {
+                                  "type": "string"
+                                },
+                                "berth": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "area",
+                                "berth"
+                              ],
+                              "additionalProperties": true
+                            }
+                          },
+                          "segment": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "object",
+                                    "properties": {
+                                      "tiploc": {
+                                        "type": "string"
+                                      },
+                                      "crs": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "name": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "lat": {
+                                        "type": "number"
+                                      },
+                                      "lon": {
+                                        "type": "number"
+                                      },
+                                      "at": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "tiploc",
+                                      "crs",
+                                      "name",
+                                      "lat",
+                                      "lon",
+                                      "at"
+                                    ],
+                                    "additionalProperties": true
+                                  },
+                                  "to": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "tiploc": {
+                                            "type": "string"
+                                          },
+                                          "crs": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "name": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "lat": {
+                                            "type": "number"
+                                          },
+                                          "lon": {
+                                            "type": "number"
+                                          },
+                                          "at": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                          }
+                                        },
+                                        "required": [
+                                          "tiploc",
+                                          "crs",
+                                          "name",
+                                          "lat",
+                                          "lon",
+                                          "at"
+                                        ],
+                                        "additionalProperties": true
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "from",
+                                  "to"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "headcode",
+                          "rid",
+                          "uid",
+                          "runDate",
+                          "operator",
+                          "isPassenger",
+                          "origin",
+                          "destination",
+                          "status",
+                          "minutesLate",
+                          "isDelayUnknown",
+                          "reason",
+                          "berths",
+                          "segment"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "berths": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "area": {
+                            "type": "string"
+                          },
+                          "berth": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "train",
+                                  "possession",
+                                  "other"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "trainId": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "since": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "area",
+                          "berth",
+                          "description",
+                          "kind",
+                          "trainId",
+                          "since"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "signals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "area": {
+                            "type": "string"
+                          },
+                          "signal": {
+                            "type": "string"
+                          },
+                          "berth": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "danger",
+                              "clear"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "area",
+                          "signal",
+                          "berth",
+                          "state"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "routes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "area": {
+                            "type": "string"
+                          },
+                          "from": {
+                            "type": "string"
+                          },
+                          "to": {
+                            "type": "string"
+                          },
+                          "isSet": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "area",
+                          "from",
+                          "to",
+                          "isSet"
+                        ],
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "v",
+                    "at",
+                    "seq",
+                    "scope",
+                    "feed",
+                    "trains",
+                    "berths",
+                    "signals",
+                    "routes"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "live:read"
+            ]
+          },
+          {
+            "browser": [
+              "live:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/live/trains/{id}": {
+      "get": {
+        "operationId": "readLiveTrain",
+        "summary": "One running train, by the id a snapshot gives it",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x20-\\x7e]{1,80}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "headcode": {
+                      "type": "string"
+                    },
+                    "rid": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "uid": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "runDate": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "operator": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "isPassenger": {
+                      "type": "boolean"
+                    },
+                    "origin": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "destination": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "part-cancelled",
+                        "cancelled"
+                      ]
+                    },
+                    "minutesLate": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "isDelayUnknown": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "berths": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "area": {
+                            "type": "string"
+                          },
+                          "berth": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "area",
+                          "berth"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "segment": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "object",
+                              "properties": {
+                                "tiploc": {
+                                  "type": "string"
+                                },
+                                "crs": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "name": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "lat": {
+                                  "type": "number"
+                                },
+                                "lon": {
+                                  "type": "number"
+                                },
+                                "at": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "tiploc",
+                                "crs",
+                                "name",
+                                "lat",
+                                "lon",
+                                "at"
+                              ],
+                              "additionalProperties": true
+                            },
+                            "to": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "tiploc": {
+                                      "type": "string"
+                                    },
+                                    "crs": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "lat": {
+                                      "type": "number"
+                                    },
+                                    "lon": {
+                                      "type": "number"
+                                    },
+                                    "at": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "tiploc",
+                                    "crs",
+                                    "name",
+                                    "lat",
+                                    "lon",
+                                    "at"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "calls": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tiploc": {
+                            "type": "string"
+                          },
+                          "crs": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "isPublic": {
+                            "type": "boolean"
+                          },
+                          "cancelled": {
+                            "type": "boolean"
+                          },
+                          "platform": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "arrival": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "scheduled": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "expected": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "isActual": {
+                                    "type": "boolean"
+                                  },
+                                  "minutesLate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "scheduled",
+                                  "expected",
+                                  "isActual",
+                                  "minutesLate"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "departure": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "scheduled": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "expected": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "isActual": {
+                                    "type": "boolean"
+                                  },
+                                  "minutesLate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "scheduled",
+                                  "expected",
+                                  "isActual",
+                                  "minutesLate"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "pass": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "scheduled": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "expected": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "isActual": {
+                                    "type": "boolean"
+                                  },
+                                  "minutesLate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "scheduled",
+                                  "expected",
+                                  "isActual",
+                                  "minutesLate"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "loading": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "coach": {
+                                      "type": "string"
+                                    },
+                                    "percent": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "coach",
+                                    "percent"
+                                  ],
+                                  "additionalProperties": true
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "tiploc",
+                          "crs",
+                          "name",
+                          "isPublic",
+                          "cancelled",
+                          "platform",
+                          "arrival",
+                          "departure",
+                          "pass",
+                          "loading"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "formation": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "coach": {
+                                "type": "string"
+                              },
+                              "travelClass": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "toilet": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "coach",
+                              "travelClass",
+                              "toilet"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "signal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "signal": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "danger",
+                                "clear"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "signal",
+                            "state"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "ahead": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "area": {
+                              "type": "string"
+                            },
+                            "berth": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "train",
+                                "possession"
+                              ]
+                            },
+                            "trainId": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "berthsAway": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "isOnlyRoute": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "area",
+                            "berth",
+                            "description",
+                            "kind",
+                            "trainId",
+                            "berthsAway",
+                            "isOnlyRoute"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "at": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "feed": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "fresh"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "stale"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "heartbeat-silence",
+                                "sequence-gap"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "reason",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "simulated"
+                              ]
+                            },
+                            "sequenceGapCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "areasStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "feedsStale": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "td",
+                                  "trust",
+                                  "darwin"
+                                ]
+                              }
+                            },
+                            "health": {
+                              "type": "string",
+                              "enum": [
+                                "unavailable"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "connecting",
+                                "disconnected",
+                                "disabled"
+                              ]
+                            },
+                            "lastFreshAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sequenceGapCount",
+                            "areasStale",
+                            "feedsStale",
+                            "health",
+                            "reason",
+                            "lastFreshAt"
+                          ],
+                          "additionalProperties": true
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "headcode",
+                    "rid",
+                    "uid",
+                    "runDate",
+                    "operator",
+                    "isPassenger",
+                    "origin",
+                    "destination",
+                    "status",
+                    "minutesLate",
+                    "isDelayUnknown",
+                    "reason",
+                    "berths",
+                    "segment",
+                    "calls",
+                    "formation",
+                    "signal",
+                    "ahead",
+                    "at",
+                    "feed"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "live:read"
+            ]
+          },
+          {
+            "browser": [
+              "live:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/stations": {
+      "get": {
+        "operationId": "findStations",
+        "summary": "Find stations by name or code",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 60,
+              "description": "A name, part of one, or a CRS code"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9]|[1-4]\\d|50)$",
+              "description": "1 to 50 stations. 15 without it"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "dataSource": {
+                          "$ref": "#/components/schemas/DataSource"
+                        },
+                        "totalStations": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "stations": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Station"
+                          }
+                        }
+                      },
+                      "required": [
+                        "dataSource",
+                        "stations"
+                      ],
+                      "additionalProperties": true,
+                      "description": "The answer. Its members are also repeated beside it. Read them here"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "description": "The request that fetched this answer, which may be an earlier one"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "request_id"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "rail:read"
+            ]
+          },
+          {
+            "browser": [
+              "rail:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/stations/{crs}/departures": {
+      "get": {
+        "operationId": "readDepartures",
+        "summary": "The next departures from a station, with delays",
+        "parameters": [
+          {
+            "name": "crs",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CrsCode"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CrsCode"
+            }
+          },
+          {
+            "name": "rows",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,7}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "live",
+                            "published-timetable",
+                            "fixture"
+                          ],
+                          "description": "`live` has running information, `published-timetable` has none, and `fixture` is invented"
+                        },
+                        "attribution": {
+                          "type": "string"
+                        },
+                        "generatedAt": {
+                          "type": "string"
+                        },
+                        "crs": {
+                          "type": "string"
+                        },
+                        "stationName": {
+                          "type": "string"
+                        },
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/DepartureService"
+                          }
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "attribution",
+                        "generatedAt",
+                        "crs",
+                        "stationName",
+                        "services"
+                      ],
+                      "additionalProperties": true,
+                      "description": "The answer. Its members are also repeated beside it. Read them here"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "description": "The request that fetched this answer, which may be an earlier one"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "request_id"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit this document",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No access token, or one that has run out. Get a new one and try once more",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scopes, its app or the page's origin does not allow this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a minute or a day. Wait as long as Retry-After says",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A part of the service is down. Try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "server": [
+              "rail:read"
+            ]
+          },
+          {
+            "browser": [
+              "rail:read"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CrsCode": {
+        "type": "string",
+        "pattern": "^[A-Z]{3}$",
+        "title": "CrsCode",
+        "description": "A station's three-letter CRS code, such as PAD"
+      },
+      "DataSource": {
+        "type": "string",
+        "enum": [
+          "rdm-live-snapshot",
+          "exact-corridor-timetable",
+          "published-timetable-modelled-fares",
+          "national-network-model"
+        ],
+        "description": "Where the answer came from. Show it: modelled fares are not published ones"
+      },
+      "DepartureService": {
+        "type": "object",
+        "properties": {
+          "serviceId": {
+            "type": "string"
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operatorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "alightingCrs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the arrival delay is measured: the `to` that was asked for, else the last call"
+          },
+          "callingCrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The calls after this one that are not cancelled"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduledDeparture": {
+            "type": "string"
+          },
+          "expectedDeparture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Darwin's own words: a time, `On time`, `Delayed` or `Cancelled`"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "delay": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "arrival",
+                      "departure"
+                    ]
+                  }
+                },
+                "required": [
+                  "minutes",
+                  "basis"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when there is no usable estimate, or the service is cancelled"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The published reason for the delay or cancellation"
+          }
+        },
+        "required": [
+          "serviceId",
+          "operator",
+          "operatorCode",
+          "origin",
+          "destination",
+          "alightingCrs",
+          "platform",
+          "scheduledDeparture",
+          "expectedDeparture",
+          "cancelled",
+          "delay",
+          "reason"
+        ],
+        "additionalProperties": true
+      },
+      "Fare": {
+        "type": "object",
+        "properties": {
+          "amountPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "display": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          },
+          "originalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "discountPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "railcard": {
+            "$ref": "#/components/schemas/RailcardOutcome"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/Ticket"
+          },
+          "route": {
+            "$ref": "#/components/schemas/Route"
+          },
+          "toc": {
+            "type": "string"
+          },
+          "restriction": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "outward": {
+                    "type": "string"
+                  },
+                  "return": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "description",
+                  "outward",
+                  "return"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "crossLondon": {
+            "type": "boolean"
+          },
+          "nonDerivable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "amountPence",
+          "display",
+          "ticket",
+          "route",
+          "toc",
+          "restriction"
+        ],
+        "additionalProperties": true
+      },
+      "FareTier": {
+        "type": "object",
+        "properties": {
+          "ticketCode": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "travelClass": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "first"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "single",
+              "return"
+            ]
+          },
+          "amountPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "originalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "display": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          },
+          "restrictionCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validForDeparture": {
+            "type": "boolean"
+          },
+          "railcard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RailcardDiscount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ticketCode",
+          "description",
+          "travelClass",
+          "kind",
+          "amountPence",
+          "originalPence",
+          "display",
+          "restrictionCode",
+          "validForDeparture",
+          "railcard"
+        ],
+        "additionalProperties": true
+      },
+      "GroupPricing": {
+        "type": "object",
+        "properties": {
+          "undiscountedPartyTotalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "railcardApplied": {
+            "type": "boolean"
+          },
+          "railcardExclusion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Why, as a code"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adults": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "children": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "adultUnitPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "childUnitPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "totalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "totalDisplay": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          },
+          "throughTotalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "throughTotalDisplay": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          },
+          "savingsTotalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "savingsTotalDisplay": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          }
+        },
+        "required": [
+          "undiscountedPartyTotalPence",
+          "railcardApplied",
+          "railcardExclusion",
+          "adults",
+          "children",
+          "adultUnitPence",
+          "childUnitPence",
+          "totalPence",
+          "totalDisplay",
+          "throughTotalPence",
+          "throughTotalDisplay",
+          "savingsTotalPence",
+          "savingsTotalDisplay"
+        ],
+        "additionalProperties": true
+      },
+      "IntentId": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "title": "IntentId"
+      },
+      "Journey": {
+        "type": "object",
+        "properties": {
+          "departure": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "arrival": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "changes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "legs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Leg"
+            }
+          },
+          "splitTicket": {
+            "$ref": "#/components/schemas/SplitTicket"
+          },
+          "fareMatrix": {
+            "type": "object",
+            "properties": {
+              "standard": {
+                "type": "object",
+                "properties": {
+                  "advance": {
+                    "$ref": "#/components/schemas/FareTier"
+                  },
+                  "offPeak": {
+                    "$ref": "#/components/schemas/FareTier"
+                  },
+                  "anytime": {
+                    "$ref": "#/components/schemas/FareTier"
+                  }
+                },
+                "required": [
+                  "advance",
+                  "offPeak",
+                  "anytime"
+                ],
+                "additionalProperties": true
+              },
+              "first": {
+                "type": "object",
+                "properties": {
+                  "advance": {
+                    "$ref": "#/components/schemas/FareTier"
+                  },
+                  "offPeak": {
+                    "$ref": "#/components/schemas/FareTier"
+                  },
+                  "anytime": {
+                    "$ref": "#/components/schemas/FareTier"
+                  }
+                },
+                "required": [
+                  "advance",
+                  "offPeak",
+                  "anytime"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "standard",
+              "first"
+            ],
+            "additionalProperties": true
+          },
+          "groupPricing": {
+            "$ref": "#/components/schemas/GroupPricing"
+          },
+          "ticketOptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketOption"
+            }
+          }
+        },
+        "required": [
+          "departure",
+          "arrival",
+          "durationMinutes",
+          "changes",
+          "legs",
+          "splitTicket",
+          "ticketOptions"
+        ],
+        "additionalProperties": true
+      },
+      "Leg": {
+        "type": "object",
+        "properties": {
+          "trainUid": {
+            "type": "string"
+          },
+          "toc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "description": "How, when it is not by train: WALK, TUBE and so on"
+          },
+          "association": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "join",
+                  "divide"
+                ]
+              },
+              "atCrs": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "category",
+              "atCrs"
+            ],
+            "additionalProperties": true
+          },
+          "from": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "to": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "departure": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "arrival": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "crs": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "arrival": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Moment"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "departure": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Moment"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "platform": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "crs",
+                "name",
+                "arrival",
+                "departure",
+                "platform"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "trainUid",
+          "toc",
+          "from",
+          "to",
+          "departure",
+          "arrival",
+          "calls"
+        ],
+        "additionalProperties": true
+      },
+      "Moment": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "dayOffset": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "1 when the time is on the morning after"
+          }
+        },
+        "required": [
+          "time",
+          "dayOffset"
+        ],
+        "additionalProperties": true
+      },
+      "Place": {
+        "type": "object",
+        "properties": {
+          "crs": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crs",
+          "name"
+        ],
+        "additionalProperties": true
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "What went wrong, to branch on"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Seconds to wait, as in the Retry-After header"
+          },
+          "fields": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "additionalProperties": true
+      },
+      "RailcardDiscount": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "YNG",
+              "TSU",
+              "2TR",
+              "NEW",
+              "SRN",
+              "FAM",
+              "DIS"
+            ]
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, as a code"
+          },
+          "minimumFarePence": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Whole pence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minimumFareApplied": {
+            "type": "boolean"
+          },
+          "julyAugustExempt": {
+            "type": "boolean"
+          },
+          "discountPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          }
+        },
+        "required": [
+          "code",
+          "eligible",
+          "reason",
+          "minimumFarePence",
+          "minimumFareApplied",
+          "julyAugustExempt",
+          "discountPence"
+        ],
+        "additionalProperties": true
+      },
+      "RailcardOutcome": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "YNG",
+              "TSU",
+              "2TR",
+              "NEW",
+              "SRN",
+              "FAM",
+              "DIS"
+            ]
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, as a code"
+          },
+          "minimumFarePence": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Whole pence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minimumFareApplied": {
+            "type": "boolean"
+          },
+          "julyAugustExempt": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "eligible",
+          "reason",
+          "minimumFarePence",
+          "minimumFareApplied",
+          "julyAugustExempt"
+        ],
+        "additionalProperties": true
+      },
+      "Route": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "description"
+        ],
+        "additionalProperties": true
+      },
+      "SplitTicket": {
+        "type": "object",
+        "properties": {
+          "throughPence": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Whole pence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "throughDisplay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "splitPence": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Whole pence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "splitDisplay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "savingsPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "savingsDisplay": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          },
+          "bookingFeePence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "bookingFeeDisplay": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          },
+          "isSplit": {
+            "type": "boolean"
+          },
+          "splitStations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "railcard": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "YNG",
+                  "TSU",
+                  "2TR",
+                  "NEW",
+                  "SRN",
+                  "FAM",
+                  "DIS"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "routeing": {
+            "type": "object",
+            "properties": {
+              "permitted": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why, as a code"
+              },
+              "matchedMaps": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "crossLondonTransfer": {
+                "type": "boolean"
+              },
+              "malteseCrossRequired": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "permitted",
+              "reason",
+              "matchedMaps",
+              "crossLondonTransfer",
+              "malteseCrossRequired"
+            ],
+            "additionalProperties": true
+          },
+          "legs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "$ref": "#/components/schemas/Place"
+                },
+                "to": {
+                  "$ref": "#/components/schemas/Place"
+                },
+                "amountPence": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Whole pence"
+                },
+                "originalPence": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Whole pence"
+                },
+                "display": {
+                  "type": "string",
+                  "description": "The same amount to show, such as £11.20"
+                },
+                "ticket": {
+                  "$ref": "#/components/schemas/Ticket"
+                },
+                "route": {
+                  "$ref": "#/components/schemas/Route"
+                },
+                "toc": {
+                  "type": "string"
+                },
+                "restriction": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "valid": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Why, as a code"
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "valid",
+                    "reason",
+                    "description"
+                  ],
+                  "additionalProperties": true
+                },
+                "railcard": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RailcardDiscount"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "amountPence",
+                "originalPence",
+                "display",
+                "ticket",
+                "route",
+                "toc",
+                "restriction",
+                "railcard"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "throughPence",
+          "throughDisplay",
+          "splitPence",
+          "splitDisplay",
+          "savingsPence",
+          "savingsDisplay",
+          "bookingFeePence",
+          "bookingFeeDisplay",
+          "isSplit",
+          "splitStations",
+          "railcard",
+          "routeing",
+          "legs"
+        ],
+        "additionalProperties": true
+      },
+      "Station": {
+        "type": "object",
+        "properties": {
+          "crs": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changeMinutes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "tiploc": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "region": {
+            "type": "string"
+          },
+          "regionName": {
+            "type": "string"
+          },
+          "tocCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "isHub": {
+            "type": "boolean"
+          },
+          "londonGroup": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "crs",
+          "name",
+          "aliases",
+          "changeMinutes"
+        ],
+        "additionalProperties": true
+      },
+      "Ticket": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "travelClass": {
+            "type": "string",
+            "enum": [
+              "first",
+              "standard",
+              "undefined"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "single",
+              "return",
+              "season"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "description",
+          "travelClass",
+          "kind"
+        ],
+        "additionalProperties": true
+      },
+      "TicketOption": {
+        "type": "object",
+        "properties": {
+          "undiscountedPartyTotalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "railcardApplied": {
+            "type": "boolean"
+          },
+          "railcardExclusion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Why, as a code"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "ticketCode": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "band": {
+            "type": "string",
+            "enum": [
+              "advance",
+              "offPeak",
+              "anytime"
+            ]
+          },
+          "travelClass": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "first"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "single",
+              "return"
+            ]
+          },
+          "restrictionCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validForDeparture": {
+            "type": "boolean"
+          },
+          "amountPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "partyTotalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "partyTotalDisplay": {
+            "type": "string",
+            "description": "The same amount to show, such as £11.20"
+          }
+        },
+        "required": [
+          "undiscountedPartyTotalPence",
+          "railcardApplied",
+          "railcardExclusion",
+          "id",
+          "ticketCode",
+          "description",
+          "band",
+          "travelClass",
+          "kind",
+          "restrictionCode",
+          "validForDeparture",
+          "amountPence",
+          "partyTotalPence",
+          "partyTotalDisplay"
+        ],
+        "additionalProperties": true
+      },
+      "UserId": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "title": "UserId"
+      }
+    },
+    "securitySchemes": {
+      "server": {
+        "type": "oauth2",
+        "description": "A server app, with private_key_jwt or its platform's OIDC token. It acts for no passenger",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "https://api.opengbr.sibylline.group/oauth/token",
+            "scopes": {
+              "rail:read": "Stations, fares, journeys and departures",
+              "live:read": "Where trains are now"
+            }
+          }
+        }
+      },
+      "browser": {
+        "type": "oauth2",
+        "description": "A browser app, with PKCE (S256) and no secret. It acts for the passenger who agreed",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://opengbr.sibylline.group/oauth/authorize",
+            "tokenUrl": "https://api.opengbr.sibylline.group/oauth/token",
+            "refreshUrl": "https://api.opengbr.sibylline.group/oauth/token",
+            "scopes": {
+              "rail:read": "Stations, fares, journeys and departures",
+              "live:read": "Where trains are now",
+              "account:read": "The passenger's account number and email address",
+              "tickets:read": "The passenger's saved tickets",
+              "checkout:intent": "Ask the passenger to buy a ticket or claim Delay Repay, which they approve on this site"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -45,6 +45,16 @@ export const REGISTRY_MIGRATIONS = [
     // client: the passengers who agreed to something, for as long as the app may have to be taken back from them.
     sql: ["CREATE TABLE grant_holders (user_id TEXT NOT NULL PRIMARY KEY)"],
   },
+  {
+    version: 3,
+    name: "quota",
+    sql: [
+      // client: what the app has used of one UTC day, counted in days since 1970.
+      "CREATE TABLE quota (kind TEXT NOT NULL PRIMARY KEY, day INTEGER NOT NULL, used INTEGER NOT NULL)",
+      // client: the last email of each kind that its contact was owed. It is still to go while `sent` is 0.
+      "CREATE TABLE notices (kind TEXT NOT NULL PRIMARY KEY, owed_at INTEGER NOT NULL, sent INTEGER NOT NULL CHECK (sent IN (0, 1)))",
+    ],
+  },
 ] as const;
 
 export const GRANTS_MIGRATIONS = [

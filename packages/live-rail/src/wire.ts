@@ -14,7 +14,7 @@ export const WIRE_VERSION = 1;
 /** What a client wants to hear about. The whole country carries trains only; an area adds its berths. */
 export const LiveScope = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("gb") }),
-  Schema.Struct({ kind: Schema.Literal("area"), area: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{2}$/)) }),
+  Schema.Struct({ kind: Schema.Literal("area"), area: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{2}$/u)) }),
   Schema.Struct({
     kind: Schema.Literal("bbox"),
     west: Schema.Finite,

@@ -45,6 +45,13 @@ export const AccessToken = defineObject({
   states: { presented: "entry", verified: "minted" },
 });
 
+/** Whoever runs the site, acting on an app. Only the gateway makes one `verified`, by comparing a secret. */
+export const Operator = defineObject({
+  id: "srn:obj:clients/operator",
+  domain: "clients",
+  states: { presented: "entry", verified: "minted" },
+});
+
 /** A purchase or claim an app asked for. It is spent once, by the passenger it was opened for. */
 export const CheckoutIntent = defineObject({
   id: "srn:obj:clients/checkout-intent",
