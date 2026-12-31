@@ -3,7 +3,7 @@ import { hostedSite, localSite } from "./passkey-site.ts";
 
 /** A blank value turns off what needs it, with a 503. The passkey site is set in `passkey-site.ts`. */
 const hosted = {
-  EMAIL_FROM: "",
+  EMAIL_FROM: "opengbr@sibylline.group",
   ...hostedSite,
   ACCOUNTS_ALLOW_DEV_OTP: "",
 };

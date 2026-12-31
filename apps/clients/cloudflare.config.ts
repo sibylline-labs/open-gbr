@@ -3,7 +3,7 @@ import { hostedOAuth, hostedSite, localOAuth, localSite } from "../accounts/pass
 
 /** A blank value turns off what needs it, with a 503. The site is set in `apps/accounts/passkey-site.ts`. */
 const hosted = {
-  EMAIL_FROM: "",
+  EMAIL_FROM: "opengbr@sibylline.group",
   PASSKEY_ORIGIN: hostedSite.PASSKEY_ORIGIN,
   ...hostedOAuth,
   ACCOUNTS_ALLOW_DEV_OTP: "",

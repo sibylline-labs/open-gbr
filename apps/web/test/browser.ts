@@ -75,6 +75,7 @@ export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinne
         // A passkey needs a host name, and an IP address is not one.
         vars: {
           HERA_LOCAL_WORKERD: "1",
+          EMAIL_FROM: "",
           PASSKEY_RP_ID: "localhost",
           PASSKEY_ORIGIN: `http://localhost:${port}`,
           ACCOUNTS_ALLOW_DEV_OTP: "true",
@@ -85,6 +86,7 @@ export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinne
         appDir: "apps/clients",
         vars: {
           HERA_LOCAL_WORKERD: "1",
+          EMAIL_FROM: "",
           PASSKEY_ORIGIN: `http://localhost:${port}`,
           ACCOUNTS_ALLOW_DEV_OTP: "true",
         },
