@@ -1,11 +1,9 @@
 /** Builds every RPC method of this Worker: its input is decoded, and a throw becomes a 503 logged by class name. */
 import { Hera, type HeraRpcInvokeMeta, type HeraRpcResult } from "@sibylline-labs/hera";
-import { createHeraLogger } from "@sibylline-labs/hera/logger";
 import type { Effect, Schema } from "effect";
 import { ClientsCodes } from "./contract.ts";
 import { SERVICE } from "./env.ts";
-
-const log = createHeraLogger({ service: SERVICE, events: ["clients.defect"] });
+import { log } from "./log.ts";
 
 export function answer<A, I, Output>(
   name: string,

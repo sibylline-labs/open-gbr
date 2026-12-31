@@ -40,7 +40,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
-| `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, and one binding-only door (`registry`). No app can register yet, so it knows none |
+| `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the email and GitHub clients. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: board RPC door over Darwin `LDBWS` (`RDM_DARWIN_API_KEY`), else the published timetable in R2 with the `live-ingest` snapshot laid over it, plus the cron poller and `rail-events` queue producer/consumer |
 | `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
@@ -118,6 +118,7 @@ flowchart LR
     srn_res_cloudflare_cron_darwin_poll[("cloudflare/cron/darwin-poll")]:::res
     srn_res_cloudflare_email[("cloudflare/email")]:::res
     srn_res_cloudflare_queue_rail_events[("cloudflare/queue/rail-events")]:::res
+    srn_res_github_oauth[("github/oauth")]:::res
     srn_res_national_rail_service_darwin[("national-rail/service/darwin")]:::res
     srn_res_network_rail_service_reference_files[("network-rail/service/reference-files")]:::res
     srn_res_network_rail_service_stomp[("network-rail/service/stomp")]:::res
@@ -131,6 +132,8 @@ flowchart LR
   srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
   srn_svc_open_gbr_accounts -->|"https: ∅ -> void"| srn_res_cloudflare_email
+  srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_cloudflare_email
+  srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_github_oauth
   srn_svc_open_gbr_darwin_ingest -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_darwin_ingest -->|"binding: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_tis_delay_repay
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
@@ -215,6 +218,52 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 A fork that serves another domain sets `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` in `apps/accounts/cloudflare.config.ts`. A passkey works only on the domain it was made for, so `scripts/deploy.ts` refuses settings that do not match the web Worker's domain, and refuses a build that would answer codes to callers. It makes an `OTP_PEPPER` when none is set.
 
 For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/accounts/.dev.vars`. The local settings have no sender and set `ACCOUNTS_ALLOW_DEV_OTP=true`, so `startEmail` answers the code itself as `devCode`. That works only while `PASSKEY_ORIGIN` is a loopback address, so the flag does nothing on a public origin.
+
+---
+
+## Developer Apps (`apps/clients`)
+
+Other people's apps, and the builders who own them. A signed-in account registers an app at [`/developers`](https://opengbr.sibylline.group/developers). Everything is one RPC entrypoint, `ClientsEntrypoint`, typed by `ClientsBinding` in [`apps/clients/src/contract.ts`](../apps/clients/src/contract.ts). Only the gateway calls it, and it passes on a user id that the accounts Worker has just read from a live session.
+
+`ClientRegistryDO` is one class, and what an object holds depends on its name:
+
+| Named by | Holds |
+|---|---|
+| `client:<ulid>` | one app: its state, its builder, its contact address, and its public keys or its origins and redirect addresses |
+| `origin:<sha256>` | the active apps that registered this origin |
+| `builder:<ulid>` | one builder: the ids of their apps, their GitHub link, and the codes sent in the last hour |
+| `github:<number>` | the one builder a GitHub account is linked to |
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending_contact: register
+  pending_contact --> active: enter the emailed code
+  active --> pending_contact: change the contact address
+  active --> suspended: operator
+  suspended --> active: operator
+  pending_contact --> deleted_retired: delete
+  active --> deleted_retired: delete
+  suspended --> deleted_retired: delete
+```
+
+* **Two kinds of app.** A server app (`bff`) registers up to 2 ES256 public keys, or the issuer, key address and subject of its platform's OIDC tokens. A browser app (`spa`) registers up to 5 origins and 5 redirect addresses. An app keeps its kind.
+* **Exact origins.** An origin is `https://` and a host, with a port if it has one. A wildcard, a path or plain `http` is refused. A local Worker also takes `http://localhost` and `http://127.0.0.1`.
+* **No private key.** A key that arrives with its private half is refused and never repeated in the answer.
+* **Reachable before active.** An app works once its builder enters a 6-digit code sent to its contact address. A code lasts 5 minutes, takes 5 guesses and works once. One builder can send 10 an hour.
+* **The app's own object decides.** An `origin:` object only says which apps to ask. The gateway's answer comes from the app itself, so a suspended or deleted app stops at the next question, whatever an origin's list still says.
+* **Deleted at once, for good.** Deleting an app wipes its contact address, keys and addresses in the same transaction. The object keeps its id and the fact that it is retired, so the id is never used again and answers `401 invalid_client`.
+* **Apps go with the account.** Deleting an account at `/account` deletes its apps and lets go of its GitHub account.
+* **GitHub is optional.** With `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` set, a builder links a GitHub account before registering an app, and one GitHub account serves one builder. The link asks for no scope and keeps the account's number, name and opening date. The token is dropped once they are read. Without the pair, an account and a contact address are enough.
+* **Kept in the EU**, like every account object.
+
+To ask builders for a GitHub account, register a GitHub app whose callback is `https://<your domain>/api/developers/github/callback`, and store its pair:
+
+```bash
+bunx cf workers secrets update GITHUB_OAUTH_CLIENT_ID --worker open-gbr-clients --text:file ./github-client-id.txt
+bunx cf workers secrets update GITHUB_OAUTH_CLIENT_SECRET --worker open-gbr-clients --text:file ./github-client-secret.txt
+```
+
+Contact codes need `EMAIL_FROM` in `apps/clients/cloudflare.config.ts` and an `OTP_PEPPER`, which `scripts/deploy.ts` makes when none is set. Without a sender, `startContact` answers 503 and no app becomes active. For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/clients/.dev.vars`. The local settings answer the code itself as `devCode`, on a loopback address only.
 
 ---
 

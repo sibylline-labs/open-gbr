@@ -9,8 +9,10 @@ export type CodeRoute =
   | { readonly via: "mail"; readonly mailer: SendEmail; readonly from: string }
   | { readonly via: "caller" };
 
-/** Null when email sign-in is off. A code goes back to its caller only where the caller is on this machine. */
-export function codeRoute(env: AccountsEnv, mailer: SendEmail | undefined): CodeRoute | null {
+type CodeSettings = Pick<AccountsEnv, "EMAIL_FROM" | "PASSKEY_ORIGIN" | "ACCOUNTS_ALLOW_DEV_OTP">;
+
+/** Null when emailed codes are off. A code goes back to its caller only where the caller is on this machine. */
+export function codeRoute(env: CodeSettings, mailer: SendEmail | undefined): CodeRoute | null {
   const from = setting(env.EMAIL_FROM);
   if (from !== null) return mailer === undefined ? null : { via: "mail", mailer, from };
   const origin = URL.parse(setting(env.PASSKEY_ORIGIN) ?? "");

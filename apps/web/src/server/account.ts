@@ -1,5 +1,5 @@
 /**
- * Passenger sign-in for the browser, over the gateway's `/v1/auth/*` and `/v1/account*` routes.
+ * Everything a browser does with a session, over the gateway's `/v1/auth/*`, `/v1/account*` and `/v1/developers*` routes.
  *
  * Invariants:
  *  - The bearer lives in one cookie that scripts cannot read. No reply holds it: a sign-in is answered with a body
@@ -46,14 +46,23 @@ const ROUTES: Readonly<Record<string, Route>> = {
   "/api/account/commutes": READ_AND_WRITE,
   "/api/account/assist-profile": READ_AND_WRITE,
   "/api/account/delay-repay": READ_AND_WRITE,
+  "/api/developers": { methods: { GET: "uses" } },
+  "/api/developers/github": { methods: { DELETE: "uses" } },
+  "/api/developers/github/start": { methods: { POST: "uses" } },
+  "/api/developers/apps": { methods: { POST: "uses" } },
 };
 
-/** One saved Railcard or commute, named in the address. Only the shapes the gateway takes get through. */
-const ITEM_ROUTE = /^\/api\/account\/(?:railcards\/[0-9A-Z]{3}|commutes\/[0-9a-f]{8}-[0-9a-f-]{27})$/;
-const ITEM: Route = { methods: { DELETE: "uses" } };
+/** Routes that name one thing in the address: a saved Railcard or commute, or an app. Only the shapes the gateway takes get through. */
+const ITEM_ROUTES: readonly (readonly [RegExp, Route])[] = [
+  [/^\/api\/account\/(?:railcards\/[0-9A-Z]{3}|commutes\/[0-9a-f]{8}-[0-9a-f-]{27})$/, { methods: { DELETE: "uses" } }],
+  [/^\/api\/developers\/apps\/[0-9A-Z]{26}$/, { methods: { PUT: "uses", DELETE: "uses" } }],
+  [/^\/api\/developers\/apps\/[0-9A-Z]{26}\/contact\/(?:start|verify)$/, { methods: { POST: "uses" } }],
+];
 
 const routeOf = (pathname: string): Route | null =>
-  Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname]! : ITEM_ROUTE.test(pathname) ? ITEM : null;
+  Object.hasOwn(ROUTES, pathname)
+    ? ROUTES[pathname]!
+    : (ITEM_ROUTES.find(([shape]) => shape.test(pathname))?.[1] ?? null);
 
 export const isAccountRoute = (pathname: string): boolean => routeOf(pathname) !== null;
 
@@ -121,6 +130,52 @@ async function readAccount(upstream: Response): Promise<Response> {
   return account === null ? unreadable() : reply(Response.json({ account }));
 }
 
+/** What the gateway is sent: the address it counts by, and the bearer when the route uses one. */
+function onward(request: Request, bearer: string | null): Headers {
+  const headers = new Headers({ accept: "application/json", "content-type": "application/json" });
+  const address = request.headers.get("cf-connecting-ip");
+  if (address !== null) headers.set("cf-connecting-ip", address);
+  if (bearer !== null) headers.set("authorization", `Bearer ${bearer}`);
+  return headers;
+}
+
+export const GITHUB_CALLBACK_PATH = "/api/developers/github/callback";
+
+/** What `/developers` is told of a trip to GitHub, in its address. */
+const RETURNED: Readonly<Record<string, string>> = {
+  github_refused: "refused",
+  github_in_use: "in-use",
+  unauthenticated: "signed-out",
+};
+
+const back = (github: string): Response =>
+  reply(new Response(null, { status: 303, headers: { location: `/developers?github=${github}` } }));
+
+/**
+ * Where GitHub sends a builder back to, by a link from its own site, so there is no `Origin` to check. The `state` stands
+ * in for it: the clients Worker takes it once, and only from the builder who started.
+ */
+export async function handleGithubReturn(request: Request, env: WebEnv, url: URL): Promise<Response> {
+  if (request.method !== "GET") {
+    return problemJson(405, "method_not_allowed", "Method not allowed", `GET is required for ${url.pathname}`, { allow: "GET" });
+  }
+  const [code, state] = [url.searchParams.get("code"), url.searchParams.get("state")];
+  if (code === null || state === null) return back(url.searchParams.has("error") ? "cancelled" : "refused");
+  const bearer = readBearer(request);
+  if (bearer === null) return back("signed-out");
+  if (!env.GATEWAY) return back("unavailable");
+  const upstream = await proxyToGateway(env.GATEWAY, {
+    method: "POST",
+    pathAndQuery: "/v1/developers/github/finish",
+    headers: onward(request, bearer),
+    body: new TextEncoder().encode(JSON.stringify({ code, state })).buffer,
+  });
+  if (upstream.ok) return back("linked");
+  if (upstream.status === 400) return back("refused");
+  const problem = (await upstream.json().catch(() => null)) as { readonly code?: unknown } | null;
+  return back(RETURNED[String(problem?.code)] ?? "unavailable");
+}
+
 export async function handleAccount(request: Request, env: WebEnv, url: URL): Promise<Response> {
   const route = routeOf(url.pathname)!;
   const method = request.method as Method;
@@ -147,11 +202,8 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
 
   const body = method === "POST" || method === "PUT" ? await readCappedBody(request) : null;
   if (body instanceof Response) return reply(body);
-  const headers = new Headers({ accept: "application/json", "content-type": "application/json" });
-  const address = request.headers.get("cf-connecting-ip");
-  if (address !== null) headers.set("cf-connecting-ip", address);
-  const asPassenger = new Headers(headers);
-  asPassenger.set("authorization", `Bearer ${bearer}`);
+  const headers = onward(request, null);
+  const asPassenger = onward(request, bearer);
   const upstream = await proxyToGateway(env.GATEWAY, {
     method,
     pathAndQuery: url.pathname.replace(/^\/api\//, "/v1/"),

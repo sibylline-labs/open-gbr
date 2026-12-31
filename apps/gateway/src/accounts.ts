@@ -5,8 +5,10 @@
  *  - A bearer stops here. Only the user it claims and its hash go to the accounts Worker, which checks them.
  *  - Every public POST is counted against its caller's network before the accounts Worker hears of it. With no
  *    limiter, it is refused.
+ *  - A deleted account takes its apps with it.
  */
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Hera, type HeraRateLimitBinding, HeraRateLimit } from "@sibylline-labs/hera";
 import {
@@ -32,6 +34,7 @@ const MAX_BODY_BYTES = 65_536;
 /** Twelve tickets, each with a barcode and the trip it was bought for. */
 const MAX_IMPORT_BYTES = 262_144;
 const LIMIT_PERIOD_SECONDS = 60;
+const CLOSE_AGAIN = Schedule.exponential("100 millis");
 
 /** @pragma:obj srn:obj:accounts/session#presented (entry) */
 export type PresentedBearer = string;
@@ -56,27 +59,48 @@ export function clientNetwork(address: string | null): string {
   return `${prefix.map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-const count = (request: Request, limiter: HeraRateLimitBinding | undefined) =>
+/** Counts one try at `route`, which is the request's own path unless that path names a thing. */
+export const count = (
+  request: Request,
+  limiter: HeraRateLimitBinding | undefined,
+  route = new URL(request.url).pathname,
+) =>
   HeraRateLimit.binding(
     limiter,
-    `${new URL(request.url).pathname}:${clientNetwork(request.headers.get("cf-connecting-ip"))}`,
+    `${route}:${clientNetwork(request.headers.get("cf-connecting-ip"))}`,
     { onUnavailable: "refuse", retryAfterSeconds: LIMIT_PERIOD_SECONDS },
   );
+
+/** The claim in a request's bearer, for the accounts Worker to check. */
+export const presentedSession = Hera.fn("Gateway.presentedSession")(function* (request: Request) {
+  const bearer: PresentedBearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
+  const claim = yield* Effect.promise(() => presentBearer(bearer));
+  return claim ?? (yield* AccountsCodes.make("unauthenticated"));
+});
 
 /** Public sign-in routes, and account routes that need `Authorization: Bearer`. */
 export function makeAccountsRoutes({
   env,
-  clients: { accounts },
+  clients: { accounts, registry },
 }: {
   readonly env: AccountsEnv;
-  readonly clients: Pick<GatewayClients, "accounts">;
+  readonly clients: Pick<GatewayClients, "accounts" | "registry">;
 }) {
   const counted = (request: Request) => count(request, env.SIGN_IN_LIMIT);
 
-  const presented = Hera.fn("Gateway.presentedSession")(function* (request: Request) {
-    const bearer: PresentedBearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
-    const claim = yield* Effect.promise(() => presentBearer(bearer));
-    return claim ?? (yield* AccountsCodes.make("unauthenticated"));
+  const presented = presentedSession;
+
+  /**
+   * Deletes the account, then its apps. The clients Worker is asked something first, so that an account is not deleted
+   * while its apps cannot be. Once it has heard, it finishes by itself.
+   */
+  const deleteAccount = Hera.fn("Gateway.deleteAccount")(function* (request: Request) {
+    const claim = yield* presented(request);
+    const { userId } = yield* accounts.account(claim);
+    yield* registry.builderPortal({ builder: userId });
+    const deleted = yield* accounts.deleteAccount(claim);
+    yield* registry.closeBuilder({ builder: userId }).pipe(Effect.retry({ times: 3, schedule: CLOSE_AGAIN }));
+    return deleted;
   });
 
   const post = { method: "POST", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
@@ -182,7 +206,7 @@ export function makeAccountsRoutes({
       name: "Gateway.deleteAccount",
       path: "/v1/account",
       handler: ({ request }) =>
-        Effect.andThen(counted(request), Effect.flatMap(presented(request), (claim) => accounts.deleteAccount(claim))),
+        Effect.andThen(counted(request), deleteAccount(request)),
     }),
     Hera.publicRoute({
       ...get,

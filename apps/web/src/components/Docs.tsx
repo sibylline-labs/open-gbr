@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
@@ -5,6 +6,7 @@ import { API_LINK, REPO_LINKS, STACK_LINKS, type ProjectLink } from "../lib/proj
 import { useApp } from "./AppState.tsx";
 import { Page } from "./Page.tsx";
 import { ScrollRegion } from "./ScrollRegion.tsx";
+import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
 
@@ -120,6 +122,12 @@ export function Docs() {
           <a href={API_LINK.href} rel="noreferrer" className="mt-4 inline-block text-ui font-semibold text-accent">
             {t(locale, "docs.apiMore")}
           </a>
+        </Section>
+        <Section title={t(locale, "docs.build")}>
+          <p className="mt-2 mb-4 max-w-copy text-row text-ink-2">{t(locale, "docs.buildLead")}</p>
+          <Link to="/developers" className={buttonVariants()}>
+            {t(locale, "docs.buildLink")}
+          </Link>
         </Section>
         <Section title={t(locale, "docs.key")}>
           <ol className="mt-3 grid max-w-copy list-decimal gap-2 pl-5 text-row text-ink-2">
