@@ -1,9 +1,11 @@
 import { bindings, defineConfig } from "cf/config";
-import { hostedSite } from "../accounts/passkey-site.ts";
+import { hostedOAuth, hostedSite, localOAuth } from "../accounts/passkey-site.ts";
 
 export default defineConfig(({ mode }) => {
+  const local = mode === "development" || mode === "test";
+  const oauth = local ? localOAuth : hostedOAuth;
   /** A local Worker is reached by any address, so it holds no Mandate to one. A blank value is no pin. */
-  const site = mode === "development" || mode === "test" ? { PASSKEY_RP_ID: "", PASSKEY_ORIGIN: "" } : hostedSite;
+  const site = local ? { PASSKEY_RP_ID: "", PASSKEY_ORIGIN: "" } : hostedSite;
   return {
     worker: {
       name: "open-gbr-gateway",
@@ -17,12 +19,17 @@ export default defineConfig(({ mode }) => {
         /** Every Mandate must be signed for this site. The accounts Worker holds the same two values. */
         PASSKEY_RP_ID: bindings.text(site.PASSKEY_RP_ID),
         PASSKEY_ORIGIN: bindings.text(site.PASSKEY_ORIGIN),
+        /** Whose access tokens the public door takes, and the name they must be made out to. */
+        OAUTH_ISSUER: bindings.text(oauth.OAUTH_ISSUER),
+        API_ORIGIN: bindings.text(oauth.API_ORIGIN),
         ACCOUNTS: bindings.worker({ worker: "open-gbr-accounts", exportName: "AccountsEntrypoint" }),
         CLIENTS: bindings.worker({ worker: "open-gbr-clients", exportName: "ClientsEntrypoint" }),
         /** Tries at signing in or up, counted by route and network. */
         SIGN_IN_LIMIT: bindings.rateLimit({ namespace: "6901", simple: { limit: 30, period: 60 } }),
         /** Codes asked for from one network, whatever the address. */
         EMAIL_LIMIT: bindings.rateLimit({ namespace: "6902", simple: { limit: 10, period: 60 } }),
+        /** Token requests from one network. Many server apps can share an address, so it is higher. */
+        TOKEN_LIMIT: bindings.rateLimit({ namespace: "6903", simple: { limit: 120, period: 60 } }),
         DARWIN: bindings.worker({ worker: "open-gbr-darwin-ingest", exportName: "DarwinEntrypoint" }),
         JOURNEY: bindings.worker({ worker: "open-gbr-journey", exportName: "JourneyEntrypoint" }),
         TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisEntrypoint" }),

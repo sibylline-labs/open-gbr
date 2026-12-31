@@ -2,51 +2,66 @@
  * The public door, for apps other people build: `https://api.opengbr.sibylline.group`.
  *
  * Invariants:
- *  - Everything but a discovery document needs a token. With no way to check one, every token is refused.
+ *  - Everything needs an access token but the discovery documents and the address that issues one.
  *  - A cookie is dropped before anything reads the request.
- *  - A token opens public rail data to read. No write, account or `/mcp` route is reachable from here.
+ *  - A token opens the reads its scopes name and nothing else. No write or `/mcp` route is reachable from here.
+ *  - What a passenger agreed to show is read for that passenger alone, and never stored.
  */
 import * as Effect from "effect/Effect";
 import { Hera, HeraError, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
 import { matchRoutePath } from "@sibylline-labs/hera/routes";
-import type { ClientId } from "../../clients/src/contract.ts";
+import type { Scope } from "../../clients/src/contract.ts";
+import { type authenticateToken, memoryOf, type VerifiedToken } from "./access.ts";
 import type { GatewayClients } from "./clients.ts";
 import { registeredOrigin, type RegisteredOrigin, withCors } from "./cors.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { readThrough } from "./edge-cache.ts";
 import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
+import { isLivePath, makeLiveRoutes } from "./live.ts";
+import { log } from "./log.ts";
+import { type AccessDoor, answerToken, isDiscoveryPath, makeDiscoveryRoutes, TOKEN_PATH } from "./oauth.ts";
 
-/** Documents that say how to sign in and what the API holds. They are public, and answer 404 until they are served. */
-const DISCOVERY: ReadonlySet<string> = new Set([
-  "/.well-known/openid-configuration",
-  "/.well-known/oauth-authorization-server",
-  "/.well-known/oauth-protected-resource",
-  "/.well-known/jwks.json",
-  "/openapi.json",
-  "/llms.txt",
-]);
+/** Documents about the API that are public, and answer 404 until they are served. */
+const PROMISED: ReadonlySet<string> = new Set(["/openapi.json", "/llms.txt"]);
 
-/** What a token may read, and how many seconds the edge keeps each answer. */
-const READS: readonly (readonly [path: string, seconds: number])[] = [
-  ["/v1/stations", 3600],
-  ["/v1/fares", 30],
-  ["/v1/journeys/search", 30],
-  ["/v1/stations/:crs/departures", 15],
+type PublicClients = Pick<GatewayClients, "accounts">;
+type Passenger = NonNullable<VerifiedToken["passenger"]>;
+
+/** What a token may read, and with which scope. */
+type Read = { readonly path: string; readonly scope: Scope } & (
+  | {
+      /** How long the edge keeps the answer, which is the same for everyone. */
+      readonly seconds: number;
+    }
+  | {
+      /** The passenger's own, read for them each time. */
+      readonly own: (clients: PublicClients, userId: Passenger) => Effect.Effect<unknown, HeraError>;
+    }
+);
+const READS: readonly Read[] = [
+  { path: "/v1/stations", scope: "rail:read", seconds: 3600 },
+  { path: "/v1/fares", scope: "rail:read", seconds: 30 },
+  { path: "/v1/journeys/search", scope: "rail:read", seconds: 30 },
+  { path: "/v1/stations/:crs/departures", scope: "rail:read", seconds: 15 },
+  { path: "/v1/live/snapshot", scope: "live:read", seconds: 3 },
+  { path: "/v1/live/areas/:areaId", scope: "live:read", seconds: 3 },
+  { path: "/v1/live/trains/:id", scope: "live:read", seconds: 3 },
+  { path: "/v1/account", scope: "account:read", own: ({ accounts }, userId) => accounts.consentedAccount({ userId }) },
+  { path: "/v1/account/tickets", scope: "tickets:read", own: ({ accounts }, userId) => accounts.consentedTickets({ userId }) },
 ];
 
-export interface GovernedCaller {
-  readonly clientId: ClientId;
-}
 /** Says which app a request's token speaks for, or refuses it. */
-export type Authenticate = (request: Request) => Effect.Effect<GovernedCaller, HeraError>;
+export type Authenticate = (
+  request: Request,
+  door: AccessDoor,
+) => Effect.Effect<VerifiedToken, Effect.Error<ReturnType<typeof authenticateToken>>>;
 
 export const PublicCodes = HeraError.codes("open_gbr", {
-  unauthenticated: { status: 401, publicMessage: "A valid access token is required" },
   origin_not_registered: { status: 403, publicMessage: "No active app registered this origin" },
 });
+const outOfScope = (scope: Scope) =>
+  new HeraError({ code: "insufficient_scope", httpStatus: 403, publicMessage: `This needs the ${scope} scope` });
 const notFound = () => new HeraError({ code: "not_found", httpStatus: 404, publicMessage: "Nothing is served here" });
-
-export const refuseEveryToken: Authenticate = () => Effect.fail(PublicCodes.make("unauthenticated"));
 
 export interface PublicCall {
   readonly request: Request;
@@ -56,38 +71,61 @@ export interface PublicCall {
   readonly onOrigin: (origin: RegisteredOrigin | null) => void;
 }
 
-const PREFLIGHT = {
-  "access-control-allow-methods": "GET",
+const preflight = (pathname: string) => ({
+  "access-control-allow-methods": pathname === TOKEN_PATH ? "POST" : "GET",
   "access-control-allow-headers": "authorization, content-type",
-};
+});
 
 export const answerPublic = (authenticate: Authenticate) =>
   Hera.fn("Gateway.answerPublic")(function* (
-    { clients }: { readonly clients: GatewayClients },
+    door: AccessDoor & { readonly clients: GatewayClients },
     { request, requestId, ctx, onOrigin }: PublicCall,
   ) {
-    const origin = yield* registeredOrigin(clients.registry, request);
+    const { clients } = door;
+    const { pathname } = new URL(request.url);
+    const origin = yield* registeredOrigin(memoryOf(door).origins, request);
     onOrigin(origin);
     if (request.method === "OPTIONS") {
-      if (origin !== null) return new Response(null, { status: 204, headers: PREFLIGHT });
+      if (origin !== null) return new Response(null, { status: 204, headers: preflight(pathname) });
       return yield* PublicCodes.make("origin_not_registered");
     }
-    const { pathname } = new URL(request.url);
-    if (DISCOVERY.has(pathname)) return yield* notFound();
-    yield* authenticate(request);
-    const read = READS.find(([path]) => matchRoutePath(path, pathname) !== null);
-    if (read === undefined || request.method !== "GET") return yield* notFound();
+    if (pathname === TOKEN_PATH) return yield* answerToken(door, request);
+    if (isDiscoveryPath(pathname)) return yield* Effect.promise(() => makeDiscoveryRoutes(door)(request, requestId));
+    if (PROMISED.has(pathname)) return yield* notFound();
 
+    const { clientId, passenger, scopes } = yield* authenticate(request, door);
+    const read = READS.find(({ path }) => matchRoutePath(path, pathname));
+    if (read === undefined || request.method !== "GET") return yield* notFound();
+    if (!scopes.includes(read.scope)) return yield* outOfScope(read.scope);
+    yield* log.info("gateway.governed_read", { client_id: clientId, route: read.path });
+
+    if ("own" in read) {
+      // Only a passenger's token can hold these scopes, and this keeps it so if that ever changes.
+      if (passenger === null) return yield* outOfScope(read.scope);
+      const data = yield* read.own(clients, passenger);
+      return Response.json({ data }, { headers: { "cache-control": "private, no-store" } });
+    }
     const onward = new Request(request.url, { headers: { accept: "application/json" } });
-    const routes = isJourneyPath(pathname) ? makeJourneyRoutes(clients) : makeDepartureRoutes(clients);
+    const routes = isJourneyPath(pathname)
+      ? makeJourneyRoutes(clients)
+      : isLivePath(pathname)
+        ? makeLiveRoutes(() => clients.live)
+        : makeDepartureRoutes(clients);
     return yield* Effect.promise(() =>
-      readThrough({ url: request.url, seconds: read[1], ctx }, () => routes(onward, requestId)),
+      readThrough({ url: request.url, seconds: read.seconds, ctx }, () => routes(onward, requestId)),
     );
   });
 
+export interface PublicService<E> {
+  readonly service: string;
+  /** What a 401 says of how to get a token. */
+  readonly challenge: (env: E) => string;
+  readonly answer: (env: E, call: PublicCall) => Effect.Effect<Response, unknown>;
+}
+
 /** Serves `answer` to the open internet. CORS goes on here, outside the route, so a refusal and a fault get it too. */
 export const serveInPublic =
-  <E>(service: string, answer: (env: E, call: PublicCall) => Effect.Effect<Response, unknown>) =>
+  <E>({ service, challenge, answer }: PublicService<E>) =>
   async (incoming: Request, env: E, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> => {
     const request = new Request(incoming);
     request.headers.delete("cookie");
@@ -101,6 +139,6 @@ export const serveInPublic =
       handler: ({ requestId }) => answer(env, { request, requestId, ctx, onOrigin }),
     })(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
     const dressed = withCors(reply, origin);
-    if (dressed.status === 401) dressed.headers.set("www-authenticate", "Bearer");
+    if (dressed.status === 401) dressed.headers.set("www-authenticate", challenge(env));
     return dressed;
   };

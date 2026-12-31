@@ -15,7 +15,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { Resolver } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
@@ -31,6 +31,10 @@ export interface DeployTarget {
     readonly optional?: boolean;
     /** The Worker ignores a shorter value, so one is refused before anything is deployed. */
     readonly minLength?: number;
+    /** What a value looks like, when the Worker takes one shape only. */
+    readonly shape?: RegExp;
+    /** Makes a value of that shape. Without it, a missing secret is made of random text. */
+    readonly make?: () => string;
   }[];
 }
 
@@ -47,6 +51,10 @@ export interface DeployOptions {
   readonly domain: string;
   readonly help: boolean;
 }
+
+/** One ES256 key as the clients Worker reads its keyring: a version, and the PKCS#8 private key in hex. */
+export const newSigningKeys = (): string =>
+  `v1:${generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("hex")}`;
 
 /** Required queues created before deploying Workers (DLQ first, US jurisdiction). */
 export const REQUIRED_QUEUES: readonly QueueSpec[] = [
@@ -94,6 +102,8 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     workerName: "open-gbr-clients",
     secrets: [
       { name: "OTP_PEPPER", minLength: 32 },
+      // To change keys with no token refused, set `v1:<old>,v2:<new>`, and drop v1 five minutes later.
+      { name: "OAUTH_JWT_SIGNING_KEY", shape: /^v[1-9]\d*:[0-9a-f]+(,v[1-9]\d*:[0-9a-f]+)*$/i, make: newSigningKeys },
       // Set both to make builders link a GitHub account before they register an app.
       { name: "GITHUB_OAUTH_CLIENT_ID", optional: true },
       { name: "GITHUB_OAUTH_CLIENT_SECRET", optional: true },
@@ -285,9 +295,10 @@ function generateEphemeralTestKey(): string {
 
 /** Refuses a secret from the environment that its Worker would ignore. */
 export function checkSecretLengths(env: Readonly<Record<string, string | undefined>>): void {
-  for (const { name, minLength = 0 } of DEPLOY_ORDER.flatMap(({ secrets }) => secrets)) {
+  for (const { name, minLength = 0, shape } of DEPLOY_ORDER.flatMap(({ secrets }) => secrets)) {
     const value = env[name]?.trim() ?? "";
     if (value !== "" && value.length < minLength) throw new Error(`${name} must be at least ${minLength} characters.`);
+    if (value !== "" && shape !== undefined && !shape.test(value)) throw new Error(`${name} is not in the form its Worker reads. See apps/clients/src/env.ts.`);
   }
 }
 
@@ -306,6 +317,14 @@ export function checkPasskeySite({ rpId, origin, devCodes, domains }: PasskeySit
   if (host === undefined) throw new Error(`PASSKEY_ORIGIN ${origin} is not where the web Worker is served. ${fix}`);
   if (host !== rpId && !host.endsWith(`.${rpId}`)) throw new Error(`PASSKEY_RP_ID ${rpId} does not cover ${host}. ${fix}`);
   if (devCodes.trim() !== "") throw new Error("ACCOUNTS_ALLOW_DEV_OTP must be blank in a deployed build.");
+}
+
+/** Refuses tokens made out to an address where the gateway is not served, which it would then refuse itself. */
+export function checkApiOrigin(settings: readonly (string | undefined)[], domains: readonly string[]): void {
+  const [api] = settings;
+  if (settings.some((named) => named !== api) || !domains.some((domain) => api === `https://${domain}`)) {
+    throw new Error(`API_ORIGIN ${api} is not where the gateway is served. Set it in apps/accounts/passkey-site.ts to one of its domains in apps/gateway/cloudflare.config.ts.`);
+  }
 }
 
 interface BuiltConfig {
@@ -402,7 +421,7 @@ function ensureWorkerSecrets(
       continue;
     }
 
-    const value = envOverride.length > 0 ? envOverride : generateEphemeralTestKey();
+    const value = envOverride.length > 0 ? envOverride : (spec.make ?? generateEphemeralTestKey)();
     runCf(
       ["workers", "secrets", "update", spec.name, "--worker", target.workerName, "--type", "secret_text"],
       { accountId, stdin: value },
@@ -422,6 +441,8 @@ function buildAndCheck(): void {
   const site = readPasskeySite();
   checkPasskeySite(site);
   console.log(`  OK: passkeys are for ${site.origin}`);
+  const [gateway, clients] = [readBuiltConfig("apps/gateway"), readBuiltConfig("apps/clients")];
+  checkApiOrigin([gateway.env?.API_ORIGIN?.value, clients.env?.API_ORIGIN?.value], gateway.domains ?? []);
 }
 
 function deployWorkers(accountId: string, options: DeployOptions): void {
