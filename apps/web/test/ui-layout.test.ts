@@ -630,4 +630,21 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: switching cost-of-ownership postures updates the live receipt figures and every un-tabbed receipt section renders cleanly across all skins in a real browser.
+  test(
+    "the cost-of-ownership posture toggle and all receipt sections pass layout and contrast checks",
+    async () => {
+      const { page, context } = await openPage("/cost-of-ownership", VIEWPORTS[2]);
+      for (const headingKey of ["tco.tabScale", "tco.tabUptime", "tco.tabBloat"] as const) {
+        expect(await page.getByRole("heading", { level: 2, name: EN[headingKey], exact: true }).count()).toBe(1);
+      }
+      const postureGroup = page.getByRole("radiogroup", { name: EN["tco.postureLabel"] });
+      await postureGroup.getByRole("radio", { name: "Multi-Cloud Prod", exact: true }).click();
+      await page.getByText("£315k \u2013 £520k / yr").first().waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

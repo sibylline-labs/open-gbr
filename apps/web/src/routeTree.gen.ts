@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ArchitectureRouteImport } from './routes/architecture'
 import { Route as CheckoutRouteImport } from './routes/checkout'
+import { Route as CostOfOwnershipRouteImport } from './routes/cost-of-ownership'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as LiveRouteImport } from './routes/live'
 import { Route as ProofsRouteImport } from './routes/proofs'
@@ -31,6 +32,11 @@ const ArchitectureRoute = ArchitectureRouteImport.update({
 const CheckoutRoute = CheckoutRouteImport.update({
   id: '/checkout',
   path: '/checkout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CostOfOwnershipRoute = CostOfOwnershipRouteImport.update({
+  id: '/cost-of-ownership',
+  path: '/cost-of-ownership',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocsRoute = DocsRouteImport.update({
@@ -63,6 +69,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/architecture': typeof ArchitectureRoute
   '/checkout': typeof CheckoutRoute
+  '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
@@ -73,6 +80,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/architecture': typeof ArchitectureRoute
   '/checkout': typeof CheckoutRoute
+  '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
@@ -84,6 +92,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/architecture': typeof ArchitectureRoute
   '/checkout': typeof CheckoutRoute
+  '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
@@ -96,6 +105,7 @@ export interface FileRouteTypes {
     | '/'
     | '/architecture'
     | '/checkout'
+    | '/cost-of-ownership'
     | '/docs'
     | '/live'
     | '/proofs'
@@ -106,6 +116,7 @@ export interface FileRouteTypes {
     | '/'
     | '/architecture'
     | '/checkout'
+    | '/cost-of-ownership'
     | '/docs'
     | '/live'
     | '/proofs'
@@ -116,6 +127,7 @@ export interface FileRouteTypes {
     | '/'
     | '/architecture'
     | '/checkout'
+    | '/cost-of-ownership'
     | '/docs'
     | '/live'
     | '/proofs'
@@ -127,6 +139,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ArchitectureRoute: typeof ArchitectureRoute
   CheckoutRoute: typeof CheckoutRoute
+  CostOfOwnershipRoute: typeof CostOfOwnershipRoute
   DocsRoute: typeof DocsRoute
   LiveRoute: typeof LiveRoute
   ProofsRoute: typeof ProofsRoute
@@ -155,6 +168,13 @@ declare module '@tanstack/react-router' {
       path: '/checkout'
       fullPath: '/checkout'
       preLoaderRoute: typeof CheckoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cost-of-ownership': {
+      id: '/cost-of-ownership'
+      path: '/cost-of-ownership'
+      fullPath: '/cost-of-ownership'
+      preLoaderRoute: typeof CostOfOwnershipRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/docs': {
@@ -199,6 +219,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ArchitectureRoute: ArchitectureRoute,
   CheckoutRoute: CheckoutRoute,
+  CostOfOwnershipRoute: CostOfOwnershipRoute,
   DocsRoute: DocsRoute,
   LiveRoute: LiveRoute,
   ProofsRoute: ProofsRoute,
