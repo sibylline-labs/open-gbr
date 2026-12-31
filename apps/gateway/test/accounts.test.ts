@@ -128,4 +128,3 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(3);
   });
 });
-
