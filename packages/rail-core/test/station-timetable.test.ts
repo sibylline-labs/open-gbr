@@ -171,3 +171,49 @@ describe("station-indexed published timetable planner", () => {
     }
   });
 });
+
+const trip = (uid: string, bits: string, calls: StationShardTripWire[4]): StationShardTripWire => [uid, "GW", 0, bits, calls];
+
+describe("station departures", () => {
+  const day0 = encodeBitmaskBase36(1n << 0n);
+  const day1 = encodeBitmaskBase36(1n << 1n);
+  const bus: StationShardTripWire = ["B00001", "GW", 1, day0, [["PAD", 600, 600, null, 1, 0], ["RDG", 640, 640, null, 0, 1]]];
+  const shard = [
+    trip("C00002", day0, [["PAD", 610, 610, "4", 1, 0], ["RDG", 640, 641, null, 1, 1], ["BRI", 720, 720, null, 0, 1]]),
+    trip("C00001", day0, [["PAD", 600, 600, "2", 1, 0], ["SWI", 660, 660, null, 0, 1]]),
+    trip("C00003", day1, [["PAD", 620, 620, "1", 1, 0], ["RDG", 650, 650, null, 0, 1]]),
+    trip("C00004", day0, [["RDG", 500, 500, null, 1, 0], ["PAD", 560, 560, "3", 0, 1]]),
+    bus,
+  ];
+  const planner = createStationTimetablePlanner(
+    memoryStationTimetableStore(
+      new Map<string, string | Uint8Array>([
+        [STATION_TIMETABLE_MANIFEST_KEY, JSON.stringify(makeManifest({ shardedStations: [] }))],
+        ["timetable/s/PAD.json.gz", Bun.gzipSync(Buffer.from(JSON.stringify(shard), "utf8"))],
+      ]),
+    ),
+  );
+  const date = toIsoDate("2026-12-30")!;
+  const uids = (r: Awaited<ReturnType<typeof run>>) => r?.departures.map((d) => d.uid);
+  const run = (input: { fromMinute: number; to?: string; crs?: string; date?: typeof date; limit?: number }) =>
+    Effect.runPromise(planner.departures({ crs: "PAD", date, limit: 10, ...input }));
+
+  // admits: algorithmic: wrong active-day, boarding, bus or time-window filtering would show phantom or missing trains on a public board.
+  test("lists today's boardable rail departures in time order, not terminating, bus or other-day trains", async () => {
+    expect(uids(await run({ fromMinute: 0 }))).toEqual(["C00001", "C00002"]);
+    expect(uids(await run({ fromMinute: 605 }))).toEqual(["C00002"]);
+    expect(uids(await run({ fromMinute: 0, limit: 1 }))).toEqual(["C00001"]);
+    expect((await run({ fromMinute: 0 }))!.departures[1]).toMatchObject({
+      origin: "PAD",
+      destination: "BRI",
+      platform: "4",
+      calls: [{ crs: "RDG", arrival: 640 }, { crs: "BRI", arrival: 720 }],
+    });
+  });
+
+  // admits: algorithmic: a `to` filter that keeps trains not calling at the station gives the wrong board for a journey.
+  test("keeps only trains that reach the requested station, and answers null outside the published window", async () => {
+    expect(uids(await run({ fromMinute: 0, to: "BRI" }))).toEqual(["C00002"]);
+    expect(await run({ fromMinute: 0, date: toIsoDate("2027-06-01")! })).toBeNull();
+  });
+});

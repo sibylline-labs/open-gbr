@@ -22,6 +22,8 @@ const train = (over: Partial<LiveTrain>): LiveTrain => ({
   id: "202612308000001",
   headcode: "1S70",
   rid: "202612308000001",
+  uid: null,
+  runDate: null,
   operator: "GR",
   isPassenger: true,
   origin: "London King's Cross",

@@ -649,11 +649,46 @@ export interface StationTimetablePlanResult {
   readonly journeys: readonly Journey[];
 }
 
+export interface StationDeparturesInput {
+  readonly crs: string;
+  readonly date: IsoDate;
+  /** Earliest departure, in minutes after midnight. */
+  readonly fromMinute: number;
+  readonly limit: number;
+  /** Keep only trains that call here later and let passengers alight. */
+  readonly to?: string | undefined;
+}
+
+/** One scheduled train leaving `crs`, with the calls that follow it. */
+export interface StationDeparture {
+  readonly uid: string;
+  readonly toc: string;
+  readonly platform: string | null;
+  readonly departure: number;
+  readonly origin: string;
+  readonly destination: string;
+  /** Calls after the boarding station, in order. */
+  readonly calls: readonly {
+    readonly crs: string;
+    readonly arrival: number;
+    readonly canAlight: boolean;
+  }[];
+}
+
+export interface StationDeparturesResult {
+  readonly manifest: StationTimetableManifest;
+  readonly departures: readonly StationDeparture[];
+}
+
 export interface StationTimetablePlanner {
   readonly getManifest: () => Effect.Effect<StationTimetableManifest | null, StationTimetableError>;
   readonly planJourneys: (
     input: StationTimetableSearchInput,
   ) => Effect.Effect<StationTimetablePlanResult | null, StationTimetableError>;
+  /** `null` when no timetable is published or `date` falls outside its window. */
+  readonly departures: (
+    input: StationDeparturesInput,
+  ) => Effect.Effect<StationDeparturesResult | null, StationTimetableError>;
 }
 
 /**
@@ -852,8 +887,42 @@ export function createStationTimetablePlanner(
     return { manifest, journeys: pruned } satisfies StationTimetablePlanResult;
   });
 
+  const departures = heraFn("RailCore.stationDepartures")(function* (input: StationDeparturesInput) {
+    const manifest = yield* loadManifest();
+    if (manifest === null) return null;
+    const dayIndex = isoDaysBetween(manifest.validFrom, input.date);
+    if (dayIndex < 0 || dayIndex >= manifest.horizonDays || input.date > manifest.validTo) return null;
+
+    const crs = input.crs.toUpperCase();
+    const to = input.to?.toUpperCase();
+    const dayBit = 1n << BigInt(dayIndex);
+    const trips = yield* loadStationShard(crs, weekdayIndex(input.date));
+    const found: StationDeparture[] = [];
+    for (const trip of trips) {
+      if (trip.isBus || (trip.bits & dayBit) === 0n) continue;
+      const at = trip.indexByCrs.get(crs);
+      const call = at === undefined ? undefined : trip.calls[at];
+      if (at === undefined || call === undefined || !call.canBoard || at >= trip.calls.length - 1) continue;
+      if (call.dep < input.fromMinute) continue;
+      const after = trip.calls.slice(at + 1);
+      if (to !== undefined && !after.some((next) => next.crs === to && next.canAlight)) continue;
+      found.push({
+        uid: trip.uid,
+        toc: trip.toc,
+        platform: call.platform,
+        departure: call.dep,
+        origin: trip.calls[0]!.crs,
+        destination: trip.calls.at(-1)!.crs,
+        calls: after.map((next) => ({ crs: next.crs, arrival: next.arr, canAlight: next.canAlight })),
+      });
+    }
+    found.sort((a, b) => a.departure - b.departure || a.uid.localeCompare(b.uid));
+    return { manifest, departures: found.slice(0, input.limit) } satisfies StationDeparturesResult;
+  });
+
   return {
     getManifest: loadManifest,
     planJourneys,
+    departures,
   };
 }
