@@ -80,7 +80,7 @@ async function openPage(
   expect(response?.status()).toBe(path === "/no-such-page" ? 404 : 200);
   await page.evaluate(() => document.fonts.ready);
   if (path === "/proofs") {
-    await page.getByText(/^\d+ms$/).first().waitFor();
+    await page.getByText("ALLOWED — Mandate covers this purchase").waitFor();
   }
   if (path === "/live?view=map") await page.locator("[data-map-report]").waitFor();
   if (path === "/live?view=signals") await main(page).locator("li a").first().waitFor();
@@ -518,7 +518,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await trigger.click();
       await menu.getByRole("link", { name: EN["nav.proofs"] }).click();
       await page.waitForURL("**/proofs");
-      await page.getByRole("heading", { level: 1, name: EN["sim.heading"] }).waitFor();
+      await page.getByRole("heading", { level: 1, name: EN["aztec.heading"] }).waitFor();
       await menu.waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.activeElement?.id === "main-content");
       await leave(context);
@@ -549,9 +549,9 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await from.blur();
       expect(await from.inputValue()).toBe("Thurso (THS)");
 
-      await page.goto(`${topology.url}/proofs`, { waitUntil: "networkidle" });
-      await page.getByRole("tab", { name: EN["sim.tabAttacks"] }).press("ArrowRight");
-      const second = page.getByRole("tab", { name: EN["sim.tabDst"] });
+      await page.goto(`${topology.url}/live`, { waitUntil: "networkidle" });
+      await page.getByRole("tab", { name: EN["live.viewMap"] }).press("ArrowRight");
+      const second = page.getByRole("tab", { name: EN["live.viewSignals"] });
       expect(await second.getAttribute("aria-selected")).toBe("true");
       expect(await second.evaluate((el) => el === document.activeElement)).toBe(true);
       await leave(context);
@@ -643,6 +643,34 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const postureGroup = page.getByRole("radiogroup", { name: EN["tco.postureLabel"] });
       await postureGroup.getByRole("radio", { name: "Multi-Cloud Prod", exact: true }).click();
       await page.getByText("£315k \u2013 £520k / yr").first().waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: proves /proofs lets a real visitor mutate a Spend Mandate (+1p -> live HTTP 403) and double-dip Delay Repay across all skins with zero layout or contrast defects.
+  test(
+    "the interactive proofs sandboxes let users break a Spend Mandate and Delay Repay ledger cleanly",
+    async () => {
+      const { page, context } = await openPage("/proofs", VIEWPORTS[2]);
+      await page.getByText("ALLOWED — Mandate covers this purchase").waitFor();
+
+      await page.getByRole("button", { name: /Over cap by \+1p/ }).click();
+      await page.getByText(/BLOCKED \(not_covered\)/).waitFor();
+
+      await page.getByRole("button", { name: "Send live POST /api/tickets/issue" }).click();
+      await page.getByText("HTTP 403", { exact: true }).waitFor();
+
+      await page.getByRole("button", { name: "Escalate to 60m" }).click();
+      await page.getByText(/Total paid: £40\.00 \/ £40\.00 max cap/).waitFor();
+
+      const guardrails = page.getByRole("radiogroup", { name: "Delay Repay ledger guardrails" });
+      await guardrails.getByRole("radio", { name: "Remove Guard (Broken)", exact: true }).click();
+      await page.getByText(/Function Under Test \(settleDelayRepay\.ts\)/).waitFor();
+      await page.getByRole("button", { name: "Run Test & View Results" }).click();
+      await page.getByText(/INVARIANT BROKEN: Paid £60\.00 on a £40\.00 ticket/).waitFor();
+
       expect(await defectsBySkin(page)).toEqual(CLEAN);
       await leave(context);
     },

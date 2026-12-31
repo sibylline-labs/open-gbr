@@ -1,13 +1,4 @@
-import {
-  AlertTriangle,
-  BookmarkPlus,
-  Download,
-  FileText,
-  RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
-  WalletCards,
-} from "lucide-react";
+import { ArrowUpRight, BookmarkPlus, Download, FileText, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   type CouponType,
@@ -33,12 +24,17 @@ import { t, type Locale } from "../lib/i18n.ts";
 import { barcodePicture, googleWalletJson } from "../lib/ticket-files.ts";
 import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { SectionHeading, type HeadingLevel } from "./SectionHeading.tsx";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Field, FieldRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
+import { Status } from "@/components/ui/status";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export interface AztecInspectorProps {
   readonly locale: Locale;
@@ -53,15 +49,9 @@ export interface AztecInspectorProps {
 const COUPON_TYPES: readonly CouponType[] = ["outward", "return", "single", "season"];
 
 const FORMATS = [
-  ["D01", "aztec.formatD01"],
-  ["D10", "aztec.formatD10"],
-  ["D11", "aztec.formatD11"],
-] as const;
-
-const TAMPERS = [
-  ["mutate-base26", "aztec.tamperClass"],
-  ["forge-live-toc", "aztec.tamperIssuer"],
-  ["mutate-header-utn", "aztec.tamperUtn"],
+  ["D01", "D01 Walk Up"],
+  ["D10", "D10 Advance (1 leg)"],
+  ["D11", "D11 Advance (2 legs)"],
 ] as const;
 
 export function AztecInspector({
@@ -133,12 +123,13 @@ export function AztecInspector({
   const symbol = inspection.aztecSymbol;
   const model = useMemo(() => specimenDisplay(ticketInput, inspection), [ticketInput, inspection]);
   const barcode = useMemo(() => barcodePicture(symbol, model.colours), [symbol, model]);
+  const TableTitle = headingLevel === 1 ? "h2" : "h3";
 
   return (
     <section
       id="aztec-inspector"
       aria-labelledby="aztec-heading"
-      className="border-y border-hairline bg-sunken py-14 lg:py-24"
+      className="reg-bone border-b border-hairline py-6 lg:py-8"
     >
       <div className="mx-auto max-w-site px-4 sm:px-6">
         <SectionHeading
@@ -149,27 +140,60 @@ export function AztecInspector({
           level={headingLevel}
         />
 
-        <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12">
-          <Card className="specimen-reticles lg:col-span-5">
-            <div className="rounded-sm border border-danger/30 bg-danger/8 px-3 py-2 text-center font-mono text-micro font-semibold text-danger">
-              {t(locale, "aztec.watermarkBanner")}
-            </div>
+        <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="w-full lg:max-w-xl">
+            <SegmentedControl<WebTamperMode>
+              stack
+              size="sm"
+              aria-label="Tamper RSPS3001 barcode"
+              value={tamperMode}
+              onValueChange={onTamperChange}
+              options={[
+                { value: "none", label: "Valid ticket" },
+                { value: "mutate-base26", label: "Flip class bit" },
+                { value: "forge-live-toc", label: "Forge GW TOC" },
+                { value: "mutate-header-utn", label: "Tamper UTN" },
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Status
+              live
+              tone={inspection.valid ? "good" : "bad"}
+              className="font-mono text-micro font-semibold"
+            >
+              {inspection.valid
+                ? t(locale, "aztec.verifyPass")
+                : inspection.rejectionCode
+                  ? `[${inspection.rejectionCode}] ${t(locale, "aztec.verifyFail")}`
+                  : t(locale, "aztec.verifyFail")}
+            </Status>
+            <Badge tone={inspection.valid ? "ok" : "danger"}>
+              {symbol.layers}L · {symbol.size}×{symbol.size}
+            </Badge>
+          </div>
+        </div>
 
-            <div className="mt-5 flex flex-col items-center">
-              {inspection.valid && (
+        {inspection.rejectionDetail ? (
+          <p className="mt-2 font-mono text-micro text-danger">{inspection.rejectionDetail}</p>
+        ) : null}
+
+        <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          <Card className="specimen-reticles space-y-3 lg:col-span-4">
+            <div className="flex justify-center">
+              {inspection.valid ? (
                 <EticketHeader
                   model={model}
                   barcode={barcode}
                   barcodeAlt={`RSPS3001 Type 06 watermarked test Aztec barcode ${inspection.utn}`}
                 />
-              )}
-              <div className={inspection.valid ? "mt-1" : "rounded-sm border border-hairline-strong bg-panel p-4"}>
-                {!inspection.valid && (
+              ) : (
+                <div className="w-full max-w-80 rounded-sm border border-danger/40 bg-panel p-4">
                   <svg
                     role="img"
                     aria-label={`Tampered RSPS3001 Type 06 Aztec barcode ${inspection.utn} rejected by verifier`}
                     viewBox={`0 0 ${symbol.size} ${symbol.size}`}
-                    className="mx-auto h-52 w-52 sm:h-56 sm:w-56"
+                    className="mx-auto h-48 w-48"
                     shapeRendering="crispEdges"
                   >
                     <rect width={symbol.size} height={symbol.size} fill="#fdfcfb" />
@@ -188,59 +212,58 @@ export function AztecInspector({
                       ),
                     )}
                   </svg>
-                )}
-                <div className="mt-2 text-center font-mono text-micro font-semibold tracking-wider text-ink">
-                  UTN {inspection.utn} · UBI {inspection.ubi}
-                </div>
-                <div className="mt-0.5 text-center font-mono text-micro text-ink-3">
-                  ISO/IEC 24778 Full {symbol.layers}L ({symbol.size}×{symbol.size}) · EC{" "}
-                  {symbol.ecPercent}%
-                </div>
-              </div>
-
-              <div
-                aria-live="polite"
-                className={`mt-4 flex w-full items-start gap-2.5 rounded-sm border px-3.5 py-3 text-ui ${
-                  inspection.valid
-                    ? "border-ok/30 bg-ok/8 text-ok"
-                    : "border-danger/35 bg-danger/10 text-danger"
-                }`}
-              >
-                {inspection.valid ? (
-                  <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                ) : (
-                  <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                )}
-                <div>
-                  <div className="font-mono text-micro font-semibold">
-                    {inspection.valid
-                      ? t(locale, "aztec.verifyPass")
-                      : t(locale, "aztec.verifyFail")}
+                  <div className="mt-2 text-center font-mono text-micro font-semibold text-danger">
+                    UTN {inspection.utn} · REJECTED
                   </div>
-                  {inspection.rejectionCode ? (
-                    <p className="mt-1 font-mono text-micro">
-                      [{inspection.rejectionCode}] {inspection.rejectionDetail}
-                    </p>
-                  ) : null}
                 </div>
-              </div>
+              )}
             </div>
 
-            {inspection.valid && (
-              <div className="mt-5 grid justify-items-center">
-                <EticketBlocks model={model} />
-              </div>
-            )}
+            <div className="grid grid-cols-2 gap-2 border-t border-hairline pt-3">
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={downloading !== null}
+                onClick={() => void handleDownloadPdf()}
+              >
+                <FileText aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                {downloading === "pdf" ? t(locale, "aztec.downloading") : "PDF"}
+              </Button>
+              <Button size="sm" disabled={downloading !== null} onClick={() => void handleDownloadPkpass()}>
+                <Download aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+                {downloading === "pkpass" ? t(locale, "aztec.downloading") : "Apple Pass"}
+              </Button>
+              <Button
+                size="sm"
+                disabled={downloading !== null}
+                onClick={() => void handleDownloadGoogleWallet()}
+              >
+                <WalletCards aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+                {downloading === "google" ? t(locale, "aztec.downloading") : "Google Pass"}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() =>
+                  onCacheTicket(inspection.utn, inspection.barcode, inspection.watermark)
+                }
+              >
+                <BookmarkPlus aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+                Save Offline
+              </Button>
+            </div>
 
-            <Field label={t(locale, "aztec.fieldFormat")} className="mt-5">
-              <Select<Rsps3030Format>
-                value={model.format}
-                onValueChange={(format) => onInputChange(asSpecimenFormat(ticketInput, format))}
-                options={FORMATS.map(([value, labelKey]) => ({ value, label: t(locale, labelKey) }))}
-              />
-            </Field>
-            <FieldRow className="mt-3 grid-cols-2 gap-x-3">
-              <Field label={t(locale, "aztec.fieldUtn")}>
+            {inspection.valid ? (
+              <Disclosure summary="RSPS3030 conditions & details blocks">
+                <div className="grid justify-items-center">
+                  <EticketBlocks model={model} />
+                </div>
+              </Disclosure>
+            ) : null}
+          </Card>
+
+          <Card className="space-y-3 lg:col-span-8">
+            <FieldRow className="grid-cols-2 gap-x-2.5 border-b border-hairline pb-3 sm:grid-cols-5">
+              <Field label="UTN (9 chars)">
                 <Input
                   type="text"
                   maxLength={9}
@@ -249,7 +272,7 @@ export function AztecInspector({
                   className="font-mono uppercase tabular-nums"
                 />
               </Field>
-              <Field label={t(locale, "aztec.fieldFare")}>
+              <Field label="Fare (pence)">
                 <Input
                   type="number"
                   min={0}
@@ -265,157 +288,122 @@ export function AztecInspector({
                   }}
                 />
               </Field>
-              <Field label={t(locale, "aztec.fieldClass")}>
+              <Field label="Class">
                 <Select<Rsps3001TravelClass>
                   value={ticketInput.travelClass}
                   onValueChange={(travelClass) => onInputChange({ ...ticketInput, travelClass })}
                   options={[
-                    { value: "standard", label: t(locale, "aztec.classStandard") },
-                    { value: "first", label: t(locale, "aztec.classFirst") },
+                    { value: "standard", label: "Standard (1)" },
+                    { value: "first", label: "First (0)" },
                   ]}
                 />
               </Field>
-              <Field label={t(locale, "aztec.fieldCoupon")}>
+              <Field label="Coupon">
                 <Select<CouponType>
                   value={ticketInput.couponType}
                   onValueChange={(couponType) => onInputChange({ ...ticketInput, couponType })}
                   options={COUPON_TYPES.map((value) => ({ value, label: value }))}
                 />
               </Field>
+              <Field label="Format" className="col-span-2 sm:col-span-1">
+                <Select<Rsps3030Format>
+                  value={model.format}
+                  onValueChange={(format) => onInputChange(asSpecimenFormat(ticketInput, format))}
+                  options={FORMATS.map(([value, label]) => ({ value, label }))}
+                />
+              </Field>
             </FieldRow>
 
-            <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {TAMPERS.map(([mode, labelKey]) => (
-                <Button
-                  key={mode}
-                  variant="danger"
-                  size="sm"
-                  className="aria-pressed:border-notice aria-pressed:bg-notice aria-pressed:text-notice-ink"
-                  aria-pressed={tamperMode === mode}
-                  onClick={() => onTamperChange(mode)}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-x-2.5">
+                <TableTitle className="type-h3 text-ink">
+                  RSPS3001 <span className="whitespace-nowrap">v{inspection.specVersion}</span>:{" "}
+                  {t(locale, "aztec.decodeHeading")}
+                </TableTitle>
+                <span className="font-mono text-micro tabular-nums text-ink-3">
+                  {inspection.barcode.length}c · 108B + SHA-256 + RSA-1024 ({inspection.keyId})
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href="https://github.com/sibylline-labs/open-gbr/blob/main/packages/rail-core/src/rsps3001.ts#L1506-L1735"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-micro text-accent underline decoration-accent/50 underline-offset-4 hover:decoration-accent"
                 >
-                  <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                  {t(locale, labelKey)}
-                </Button>
-              ))}
-              <Button size="sm" onClick={() => onTamperChange("none")}>
-                <RotateCcw aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                {t(locale, "aztec.tamperReset")}
-              </Button>
+                  rsps3001.ts
+                  <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                </a>
+                <CopyButton
+                  size="sm"
+                  text={inspection.barcode}
+                  doneLabel={t(locale, "copy.done")}
+                  refusedLabel={t(locale, "copy.refused")}
+                >
+                  {t(locale, "aztec.copyWire")}
+                </CopyButton>
+              </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-2 border-t border-hairline pt-5">
-              <Button
-                variant="primary"
-                disabled={downloading !== null}
-                onClick={() => void handleDownloadPdf()}
-              >
-                <FileText aria-hidden="true" className="h-4 w-4 shrink-0" />
-                {downloading === "pdf" ? t(locale, "aztec.downloading") : t(locale, "aztec.downloadPdf")}
-              </Button>
-              <Button disabled={downloading !== null} onClick={() => void handleDownloadPkpass()}>
-                <Download aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
-                {downloading === "pkpass"
-                  ? t(locale, "aztec.downloading")
-                  : t(locale, "aztec.downloadPkpass")}
-              </Button>
-              <Button disabled={downloading !== null} onClick={() => void handleDownloadGoogleWallet()}>
-                <WalletCards aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
-                {downloading === "google"
-                  ? t(locale, "aztec.downloading")
-                  : t(locale, "aztec.downloadGoogleWallet")}
-              </Button>
-              <Button
-                onClick={() =>
-                  onCacheTicket(inspection.utn, inspection.barcode, inspection.watermark)
-                }
-              >
-                <BookmarkPlus aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
-                {t(locale, "aztec.saveWallet")}
-              </Button>
-            </div>
-          </Card>
-
-          <Card className="lg:col-span-7">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-              <h3 className="type-h3 text-ink">
-                RSPS3001 <span className="whitespace-nowrap">v{inspection.specVersion}</span>:{" "}
-                {t(locale, "aztec.decodeHeading")}
-              </h3>
-              <span className="font-mono text-micro tabular-nums text-ink-3">
-                {inspection.barcode.length} chars · 108B payload + 8B SHA-256 + RSA-1024 ({inspection.keyId})
-              </span>
-            </div>
-
-            <div className="mt-4">
-              <table className="w-full border-collapse text-left text-ui">
-                <thead>
-                  <tr className="border-b border-hairline-strong font-mono text-micro text-ink-3">
-                    <th scope="col" className="py-2 pr-3 font-medium max-sm:hidden">
-                      {t(locale, "aztec.colBits")}
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      {t(locale, "aztec.colField")}
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium max-sm:hidden">
-                      {t(locale, "aztec.colHex")}
-                    </th>
-                    <th scope="col" className="py-2 font-medium">
-                      {t(locale, "aztec.colValue")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-hairline">
-                  {inspection.fields.map((row) => (
-                    <tr
-                      key={`${row.bitRange}-${row.field}`}
-                      className={row.tampered ? "bg-danger/8 align-top" : "align-top"}
+            <Table
+              label="RSPS3001 Type 06 decoded bitfields"
+              columns={["fit", "text", "fit", "long"]}
+              stack="md"
+              density="compact"
+            >
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t(locale, "aztec.colBits")}</TableHead>
+                  <TableHead>{t(locale, "aztec.colField")}</TableHead>
+                  <TableHead>{t(locale, "aztec.colHex")}</TableHead>
+                  <TableHead>{t(locale, "aztec.colValue")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {inspection.fields.map((row) => (
+                  <TableRow key={`${row.bitRange}-${row.field}`} selected={row.tampered}>
+                    <TableCell
+                      label={t(locale, "aztec.colBits")}
+                      className="font-mono text-micro tabular-nums text-ink-3"
                     >
-                      <td className="py-2.5 pr-3 font-mono text-micro tabular-nums text-ink-3 max-sm:hidden">
-                        {row.bitRange}
-                      </td>
-                      <td className="py-2.5 pr-3 font-medium text-ink">
-                        <div>{row.field}</div>
-                        <div className="font-mono text-micro text-ink-3">
-                          <span className="sm:hidden">
-                            {t(locale, "aztec.colBits")} {row.bitRange} ·{" "}
-                          </span>
-                          {row.specRef}
-                        </div>
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-micro wrap-anywhere tabular-nums text-ink-2 max-sm:hidden">
-                        {row.raw}
-                      </td>
-                      <td
-                        className={`py-2.5 font-mono text-micro wrap-anywhere ${
-                          row.tampered ? "font-semibold text-danger" : "text-ink"
-                        }`}
-                      >
-                        {row.decoded}
-                        <div className="mt-1 font-normal text-ink-3 sm:hidden">
-                          {t(locale, "aztec.colHex")}: {row.raw}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                      {row.bitRange}
+                    </TableCell>
+                    <TableCell
+                      primary
+                      title={row.specRef}
+                      className="text-micro font-medium text-ink"
+                    >
+                      {row.field}
+                    </TableCell>
+                    <TableCell
+                      label={t(locale, "aztec.colHex")}
+                      truncate
+                      className="max-w-36 font-mono text-micro tabular-nums text-ink-2"
+                    >
+                      {row.raw}
+                    </TableCell>
+                    <TableCell
+                      label={t(locale, "aztec.colValue")}
+                      truncate
+                      title={row.decoded}
+                      className={
+                        row.tampered
+                          ? "font-mono text-micro font-semibold text-danger"
+                          : "font-mono text-micro text-ink"
+                      }
+                    >
+                      {row.decoded}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
 
-            <div className="mt-4 rounded-sm border border-hairline bg-sunken p-3 font-mono text-micro break-all text-ink-2">
-              <span className="text-ink-3">TYPE-06 WIRE ({inspection.barcode.length}c): </span>
+            <div className="rounded-sm border border-hairline bg-sunken px-2.5 py-2 font-mono text-micro break-all text-ink-2">
+              <span className="text-ink-3">WIRE ({inspection.barcode.length}c): </span>
               <span className="font-semibold text-accent">{inspection.barcode.slice(0, 15)}</span>
               {inspection.barcode.slice(15)}
             </div>
-            <CopyButton
-              size="sm"
-              className="mt-3"
-              text={inspection.barcode}
-              doneLabel={t(locale, "copy.done")}
-              refusedLabel={t(locale, "copy.refused")}
-            >
-              {t(locale, "aztec.copyWire")}
-            </CopyButton>
           </Card>
         </div>
       </div>
