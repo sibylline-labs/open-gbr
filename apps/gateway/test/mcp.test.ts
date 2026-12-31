@@ -5,7 +5,7 @@ import {
   RSPS3001_BARCODE_LENGTH,
   tamperBase26PayloadChar,
   TEST_UNACCREDITED_WATERMARK_BANNER,
-  type Pence,
+  pence,
 } from "@open-gbr/rail-core";
 import type { TisBinding, TisEnv } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
@@ -287,7 +287,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6500 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6500) })],
       principal: { _tag: "member", member_id: "passenger_mcp_1" },
     });
 
@@ -384,7 +384,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6000 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6000) })],
       principal: { _tag: "member", member_id: "passenger_mcp_2" },
     });
 
@@ -394,7 +394,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
         ...underBudgetProof.root,
         request: {
           ...underBudgetProof.root.request,
-          scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 50000 as Pence })],
+          scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(50000) })],
         },
       },
     };

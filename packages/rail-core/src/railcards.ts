@@ -1,7 +1,7 @@
 /**
  * Pure zero-I/O UK Railcard discount and minimum-fare evaluator.
  * Supports 16-25 (`YNG`), 26-30 (`TSU`), Two Together (`2TR`), Network (`NEW`),
- * Senior (`SRN`), and Family & Friends (`FAM`) in exact integer pence (`Minted<Pence>`),
+ * Senior (`SRN`), and Family & Friends (`FAM`) in exact integer pence (`Pence`),
  * including the £12.00 morning minimum before 10:00 Mon–Fri and the 16-25 July/August exemption.
  */
 import * as Schema from "effect/Schema";
@@ -19,8 +19,8 @@ import {
   applyPermilleDiscount,
   clampMinimumFare,
   subtractPence,
-  type Minted,
   type Pence,
+  pence,
 } from "./money.ts";
 import { DEFAULT_UK_BANK_HOLIDAYS, isBankHoliday, isWeekend } from "./restrictions.ts";
 
@@ -81,7 +81,7 @@ interface RailcardRule {
   /** Mon–Fri morning minimum fare cutoff (exclusive, e.g. 600 = before 10:00). */
   readonly morningMinimumBeforeMinutes: number | null;
   /** Statutory minimum fare in integer pence when active. */
-  readonly minimumFarePence: Minted<Pence> | null;
+  readonly minimumFarePence: Pence | null;
   /** True when the morning minimum applies all day Mon–Fri (e.g. Network £13 from 10:00). */
   readonly weekdayAllDayMinimum: boolean;
   /** True when the morning minimum is lifted during July & August (16-25 Railcard). */
@@ -96,8 +96,8 @@ const STANDARD_RAILCARD_PERMILLE = 334;
 const FAMILY_CHILD_PERMILLE = 600;
 const MORNING_TEN_AM = 600;
 const NINE_THIRTY_AM = 570;
-const TWELVE_POUNDS_PENCE = 1200 as Minted<Pence>;
-const THIRTEEN_POUNDS_PENCE = 1300 as Minted<Pence>;
+const TWELVE_POUNDS_PENCE = pence(1200);
+const THIRTEEN_POUNDS_PENCE = pence(1300);
 
 export const RAILCARD_RULES: Readonly<Record<RailcardCode, RailcardRule>> = {
   YNG: {
@@ -232,17 +232,17 @@ export interface RailcardDiscountResult {
   readonly railcard: RailcardCode;
   readonly eligible: boolean;
   readonly reason: RailcardDiscountReason;
-  readonly originalPence: Minted<Pence>;
-  readonly discountedPence: Minted<Pence>;
-  readonly discountPence: Minted<Pence>;
-  readonly minimumFarePence: Minted<Pence> | null;
+  readonly originalPence: Pence;
+  readonly discountedPence: Pence;
+  readonly discountPence: Pence;
+  readonly minimumFarePence: Pence | null;
   readonly minimumFareApplied: boolean;
   readonly julyAugustExempt: boolean;
 }
 
 function fullFareResult(
   railcard: RailcardCode,
-  originalPence: Minted<Pence>,
+  originalPence: Pence,
   reason: RailcardDiscountReason,
 ): RailcardDiscountResult {
   return {
@@ -287,12 +287,12 @@ function resolveFeedMinimumPence(
   ticketCode: string | undefined,
   date: IsoDate,
   feedData: RailcardFeedData | undefined,
-): Minted<Pence> | null {
+): Pence | null {
   if (!ticketCode || !feedData?.minimumFares) return null;
   const hit = feedData.minimumFares.find(
     (m) => m.railcardCode === code && m.ticketCode === ticketCode && isCurrent(m, date),
   );
-  return hit ? (hit.pence as Minted<Pence>) : null;
+  return hit ? hit.pence : null;
 }
 
 function isBannedByRailcardRestriction(
@@ -323,7 +323,7 @@ export const evaluateRailcardDiscount = heraFn("RailCore.evaluateRailcardDiscoun
   }
 
   const rule = RAILCARD_RULES[code];
-  const originalPence = input.farePence as Minted<Pence>;
+  const originalPence = input.farePence;
   const travelClass = input.travelClass ?? "standard";
   const passengerType = input.passengerType ?? "adult";
   const isAdvance = input.isAdvance ?? (input.ticketCode?.startsWith("A") ?? false);

@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { addPence, mintPence, type Pence } from "@open-gbr/rail-core";
+import { addPence, mintPence, type Pence, pence } from "@open-gbr/rail-core";
 import type {
   AttackVectorCheck,
   FloatCurrencyCheckResult,
@@ -61,14 +61,14 @@ export interface LennonBatchAudit {
 }
 
 const SAMPLE_FARES_PENCE: ReadonlyArray<Pence> = [
-  1999 as Pence,
-  3333 as Pence,
-  4101 as Pence,
-  5550 as Pence,
-  9250 as Pence,
-  777 as Pence,
-  1249 as Pence,
-  6895 as Pence,
+  pence(1999),
+  pence(3333),
+  pence(4101),
+  pence(5550),
+  pence(9250),
+  pence(777),
+  pence(1249),
+  pence(6895),
 ];
 
 /**
@@ -77,14 +77,14 @@ const SAMPLE_FARES_PENCE: ReadonlyArray<Pence> = [
  * `sum(debits) === sum(credits)` holds with zero floating-point drift across every ticket.
  */
 export function runIntegerLennonSettlement(ticketCount = 1000): LennonBatchAudit {
-  let totalDebits = 0 as Pence;
-  let totalCredits = 0 as Pence;
+  let totalDebits = pence(0);
+  let totalCredits = pence(0);
 
   for (let i = 0; i < ticketCount; i++) {
     const fare = SAMPLE_FARES_PENCE[i % SAMPLE_FARES_PENCE.length]!;
-    const toc = Math.floor((fare * 6) / 10) as Pence;
-    const networkRail = Math.floor((fare * 3) / 10) as Pence;
-    const rspClearing = (fare - toc - networkRail) as Pence;
+    const toc = pence(Math.floor((fare * 6) / 10));
+    const networkRail = pence(Math.floor((fare * 3) / 10));
+    const rspClearing = pence(fare - toc - networkRail);
 
     totalDebits = addPence(totalDebits, fare);
     totalCredits = addPence(totalCredits, addPence(toc, addPence(networkRail, rspClearing)));
@@ -170,7 +170,7 @@ export async function runScenario5FloatSalami(
     {
       name: "lennon-double-entry-zero-sum-conservation",
       blocked: hardenedLennon.balanced && hardenedLennon.driftPence === 0,
-      defenseLayer: "LENNON Minted<Pence> Ledger",
+      defenseLayer: "LENNON Pence Ledger",
       evidence: `${hardenedLennon.ticketCount} tickets: debits=${hardenedLennon.totalDebitsPence}p credits=${hardenedLennon.totalCreditsPence}p drift=${hardenedLennon.driftPence}p`,
     },
   ];

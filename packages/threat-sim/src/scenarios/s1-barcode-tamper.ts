@@ -3,7 +3,7 @@ import {
   buildTestRsps3001Header,
   TEST_ISSUING_SYSTEM_ID,
   type CouponType,
-  type Pence,
+  pence,
 } from "@open-gbr/rail-core";
 import type { AttackVectorCheck, ThreatScenarioResult } from "../types.ts";
 
@@ -238,7 +238,7 @@ export async function runScenario1BarcodeTamper(): Promise<ThreatScenarioResult>
     originNlc: "1072", // London Paddington
     destinationNlc: "3087", // Cardiff Central
     classBit: "2", // Standard class
-    farePence: 5550 as Pence,
+    farePence: pence(5550),
     validDate: "2026-12-29",
     unaccreditedTestWatermark: header.unaccreditedTestWatermark,
   };

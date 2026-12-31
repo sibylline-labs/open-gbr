@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { LiveTrain, LiveTrainDetail } from "@open-gbr/live-rail";
-import { formatGbp, type Pence } from "@open-gbr/rail-core";
+import { formatGbp } from "@open-gbr/rail-core";
 import {
   Drawer,
   DrawerClose,
@@ -170,7 +170,7 @@ function DelayRepay({ locale, train }: { readonly locale: Locale; readonly train
               {minutes > 0 ? t(locale, "train.refundAt", { minutes, station }) : t(locale, "train.refundOnTime", { station })}
             </p>
             <dl data-refunds className="mt-2 grid grid-cols-[auto_1fr] gap-x-5 text-row">
-              {refundsFor(minutes, farePence as Pence, fare.ticket === "return").map(({ scheme, due, from: starts }) => (
+              {refundsFor(minutes, farePence, fare.ticket === "return").map(({ scheme, due, from: starts }) => (
                 <div key={scheme} className="col-span-2 grid grid-cols-subgrid border-t border-hairline py-2">
                   <dt className="text-ink-2">{t(locale, scheme === "dr15" ? "live.from15" : "live.from30")}</dt>
                   <dd className="text-right">

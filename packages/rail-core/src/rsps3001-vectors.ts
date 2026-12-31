@@ -6,7 +6,7 @@
  * Pure zero-Node ES2023 data module.
  */
 
-import type { Minted, Pence } from "./money.ts";
+import { pence } from "./money.ts";
 import {
   TEST_ISSUING_SYSTEM_ID,
   type Rsa1024PublicKey,
@@ -101,7 +101,7 @@ export const RSPS3001_FOIA_APPENDIX_F2_VECTOR = {
     purchaseDetails: {
       purchaseDateDays: 4864,
       purchaseTimeMinutes: 490,
-      purchasePricePence: 11800 as Minted<Pence>,
+      purchasePricePence: pence(11800),
       discounted: false,
       purchaseReferenceCode: "REF12345",
       daysValid: 30,
@@ -162,7 +162,7 @@ export const RSPS3001_POSITIVE_TEST_VECTORS: readonly Rsps3001PositiveVector[] =
       purchaseDetails: {
         purchaseDateDays: 10954,
         purchaseTimeMinutes: 540,
-        purchasePricePence: 6160 as Minted<Pence>,
+        purchasePricePence: pence(6160),
         discounted: true,
         validityCode: "01",
         purchaseReferenceCode: "GBR00001",
@@ -207,7 +207,7 @@ export const RSPS3001_POSITIVE_TEST_VECTORS: readonly Rsps3001PositiveVector[] =
       purchaseDetails: {
         purchaseDateDays: 10954,
         purchaseTimeMinutes: 615,
-        purchasePricePence: 14250 as Minted<Pence>,
+        purchasePricePence: pence(14250),
         discounted: false,
         validityCode: "01",
         purchaseReferenceCode: "ECML9902",
@@ -256,7 +256,7 @@ export const RSPS3001_POSITIVE_TEST_VECTORS: readonly Rsps3001PositiveVector[] =
       purchaseDetails: {
         purchaseDateDays: 10954,
         purchaseTimeMinutes: 700,
-        purchasePricePence: 5925 as Minted<Pence>,
+        purchasePricePence: pence(5925),
         discounted: true,
         purchaseReferenceCode: "WCML4403",
         daysValid: 30,

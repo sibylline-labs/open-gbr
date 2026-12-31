@@ -5,6 +5,7 @@ import {
   buildRailDataset,
   createSnapshotLoader,
   findFares,
+  fnv1a64Hex,
   kvSnapshotStore,
   memorySnapshotStore,
   optimizeJourneySplit,
@@ -422,4 +423,18 @@ describe("partitioned RDM snapshot builder & Worker-safe loader", () => {
     expect(coldMs).toBeLessThan(500);
     expect(warmMs).toBeLessThan(50);
   });
+});
+
+// admits: boundary-io: stored shard bytes are untyped, so a fare that is not whole pence must be refused at decode.
+test("refuses a fare shard whose amount is not whole pence, even with a matching checksum", async () => {
+  const built = await Effect.runPromise(buildPartitionedSnapshot(seedFeeds(), { fareShardCount: 1 }));
+  const [key, raw] = [...built.shards].find(([, text]) => text.includes('"fares":[['))!;
+  const wire = JSON.parse(raw) as { fares: unknown[][] };
+  wire.fares[0]![2] = 10.5;
+  const altered = JSON.stringify(wire);
+  const store = memorySnapshotStore(built.shards);
+  store.entries.set(key, altered);
+  store.entries.set("manifest.json", store.entries.get("manifest.json")!.replace(fnv1a64Hex(raw), fnv1a64Hex(altered)));
+  const error = await Effect.runPromise(Effect.flip(createSnapshotLoader(store).loadFaresDataset("PAD", TUESDAY)));
+  expect(error).toMatchObject({ _tag: "SnapshotLoadError", reason: "shard_invalid_schema", key });
 });

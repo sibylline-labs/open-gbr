@@ -27,11 +27,11 @@ import {
   type IsoDate,
   type Journey,
   type JourneySplitResult,
-  type Minted,
   type Pence,
   type RailcardCode,
   type RailcardDiscountResult,
   type RailDataset,
+  isPence,
 } from "@open-gbr/rail-core";
 import type { Locale } from "./i18n.ts";
 
@@ -95,7 +95,7 @@ export interface PricedCorridorResult {
   readonly splitTotalPence: Pence;
   readonly savingsPence: Pence;
   readonly savingsPercent: number;
-  readonly bookingFeePence: Minted<Pence>;
+  readonly bookingFeePence: Pence;
   /** Real `SOR` Anytime Return benchmark fare from `@open-gbr/rail-core` when present on this flow. */
   readonly anytimeReturnBenchmarkPence: Pence | null;
   readonly splitStations: readonly string[];
@@ -416,9 +416,9 @@ function buildPricedFromJourney(
   split: JourneySplitResult,
   anytimeReturnBenchmarkPence: Pence | null,
 ): PricedCorridorResult {
-  const throughPence = (split.throughPence ?? split.splitPence ?? ZERO_PENCE) as Pence;
-  const splitTotalPence = (split.splitPence ?? throughPence) as Pence;
-  const savingsPence = split.savingsPence as Pence;
+  const throughPence = split.throughPence ?? split.splitPence ?? ZERO_PENCE;
+  const splitTotalPence = split.splitPence ?? throughPence;
+  const savingsPence = split.savingsPence;
   const savingsPercent = throughPence > 0 ? Math.floor((savingsPence * 100) / throughPence) : 0;
 
   const legs: SplitLegView[] = split.legs.map((leg) => ({
@@ -575,7 +575,7 @@ export function mapGatewayDelayRepayPayload(
             | 25
             | 50
             | 100,
-          refundPence: (typeof repayRaw.refundPence === "number" ? repayRaw.refundPence : 0) as Pence,
+          refundPence: isPence(repayRaw.refundPence) ? repayRaw.refundPence : ZERO_PENCE,
         }
       : null;
 
@@ -647,9 +647,9 @@ export const SIX_REAL_WALLS: readonly RealWall[] = [
     titleEn: "LENNON Clearing & PCI Card Acquiring",
     titleCy: "Clirio LENNON a Phrosesu Cardiau PCI",
     summaryEn:
-      "National rail revenue clears across 14+ TOCs, TfW, ScotRail, and open-access operators via nightly LENNON files alongside PCI-DSS acquiring. Open GBR enforces integer Minted<Pence> conservation and zero PCI custody in web/gateway tiers.",
+      "National rail revenue clears across 14+ TOCs, TfW, ScotRail, and open-access operators via nightly LENNON files alongside PCI-DSS acquiring. Open GBR enforces integer Pence conservation and zero PCI custody in web/gateway tiers.",
     summaryCy:
-      "Mae refeniw rheilffyrdd yn clirio ar draws 14+ TOC trwy ffeiliau LENNON bob nos. Mae Open GBR yn gorfodi ceiniogau cyfanrif Minted<Pence> a dim data PCI yn yr haen we.",
+      "Mae refeniw rheilffyrdd yn clirio ar draws 14+ TOC trwy ffeiliau LENNON bob nos. Mae Open GBR yn gorfodi ceiniogau cyfanrif Pence a dim data PCI yn yr haen we.",
   },
   {
     number: 4,

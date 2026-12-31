@@ -1,7 +1,7 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import type { Pence } from "../../../packages/rail-core/src/index.ts";
+import { pence } from "../../../packages/rail-core/src/index.ts";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import { allocateSplitTicketRevenue, buildTicketSaleJournal } from "../src/lennon.ts";
 import { makeTwinBackedTisPortsLayer } from "../src/ports.ts";
@@ -57,7 +57,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       ]),
     );
 
-    expect(result.totalFarePence).toBe(433 as Pence);
+    expect(result.totalFarePence).toBe(pence(433));
     expect(result.perToc.reduce((acc, s) => acc + s.pence, 0)).toBe(433);
 
     const journal = await Effect.runPromise(
@@ -91,8 +91,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       }),
     );
 
-    expect(journal.totalDebitPence).toBe(433 as Pence);
-    expect(journal.totalCreditPence).toBe(433 as Pence);
+    expect(journal.totalDebitPence).toBe(pence(433));
+    expect(journal.totalCreditPence).toBe(pence(433));
   });
 
   // admits: integration: exercises real SQLite TenantDurableObject across all 5 twin-backed Pragma ports, atomic outbox staging, and idempotent replay.
@@ -150,7 +150,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
 
     const issued = await harness.instance.issueTicket(request, portsLayer);
     expect(issued.utn).toBe("ZZAB12CD349");
-    expect(issued.totalPence).toBe(4101 as Pence);
+    expect(issued.totalPence).toBe(pence(4101));
     expect(issued.barcode.issuingSystemId).toBe("ZZ");
     expect(issued.barcode.unaccreditedTestWatermark).toBe("TEST / UNACCREDITED ISSUER");
     expect(issued.todCtr).toMatch(/^[A-Z2-9]{8}$/);
@@ -359,7 +359,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       mandate: drMandate,
     });
     expect(c14.eligible).toBe(false);
-    expect(c14.deltaPence).toBe(0 as Pence);
+    expect(c14.deltaPence).toBe(pence(0));
 
     // 15 min -> 25% of 4101p rounded up to passenger's favour = 1026p.
     const c15 = await harness.instance.claimDelayRepay({
@@ -371,8 +371,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       mandate: drMandate,
     });
     expect(c15.eligible).toBe(true);
-    expect(c15.deltaPence).toBe(1026 as Pence);
-    expect(c15.cumulativePaidPence).toBe(1026 as Pence);
+    expect(c15.deltaPence).toBe(pence(1026));
+    expect(c15.cumulativePaidPence).toBe(pence(1026));
     expect(c15.duplicate).toBe(false);
 
     // Idempotent duplicate of 15 min claim.
@@ -385,7 +385,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       mandate: drMandate,
     });
     expect(c15Dup.duplicate).toBe(true);
-    expect(c15Dup.deltaPence).toBe(1026 as Pence);
+    expect(c15Dup.deltaPence).toBe(pence(1026));
 
     // Escalation to 30 min -> entitled 2051p, delta = 2051 - 1026 = 1025p.
     const c30 = await harness.instance.claimDelayRepay({
@@ -396,8 +396,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       delayedToc: "GW",
       mandate: drMandate,
     });
-    expect(c30.deltaPence).toBe(1025 as Pence);
-    expect(c30.cumulativePaidPence).toBe(2051 as Pence);
+    expect(c30.deltaPence).toBe(pence(1025));
+    expect(c30.cumulativePaidPence).toBe(pence(2051));
 
     // Escalation to 60 min -> entitled 4101p, delta = 2050p; reaches 100% fare cap.
     const c60 = await harness.instance.claimDelayRepay({
@@ -408,8 +408,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       delayedToc: "GW",
       mandate: drMandate,
     });
-    expect(c60.deltaPence).toBe(2050 as Pence);
-    expect(c60.cumulativePaidPence).toBe(4101 as Pence);
+    expect(c60.deltaPence).toBe(pence(2050));
+    expect(c60.cumulativePaidPence).toBe(pence(4101));
 
     // Further escalation to 120 min on single ticket -> 0p delta (hard cap at 100%).
     const c120 = await harness.instance.claimDelayRepay({
@@ -421,8 +421,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       mandate: drMandate,
     });
     expect(c120.eligible).toBe(false);
-    expect(c120.deltaPence).toBe(0 as Pence);
-    expect(c120.cumulativePaidPence).toBe(4101 as Pence);
+    expect(c120.deltaPence).toBe(pence(0));
+    expect(c120.cumulativePaidPence).toBe(pence(4101));
 
     // Inject timeout_after_mutation on LennonTwin: executePaymentRail must reconcile via findBatchByReconcileKey
     // without double-settling.
@@ -435,8 +435,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     };
 
     const exported = await harness.instance.exportNightlyLennon(exportReq, portsLayer);
-    expect(exported.totalDebitPence).toBe(8202 as Pence); // 4101p sale + 4101p Delay Repay
-    expect(exported.totalCreditPence).toBe(8202 as Pence);
+    expect(exported.totalDebitPence).toBe(pence(8202)); // 4101p sale + 4101p Delay Repay
+    expect(exported.totalCreditPence).toBe(pence(8202));
     expect(exported.totalDebitGbp).toBe("£82.02");
     expect(exported.records.at(-1)).toBe("TRL|LINES=10|DEBIT_P=8202|CREDIT_P=8202|BALANCED=TRUE");
     expect(twins.lennon.settledBatches()).toHaveLength(1);
@@ -601,7 +601,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(firstBatch.value.matchedTickets).toBe(1);
     expect(firstBatch.value.settledCount).toBe(1);
     expect(firstBatch.value.duplicateCount).toBe(0);
-    expect(firstBatch.value.totalDeltaPence).toBe(5600 as Pence);
+    expect(firstBatch.value.totalDeltaPence).toBe(pence(5600));
 
     const dupBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, drEvent);
     expect(dupBatch.ok).toBe(true);
@@ -609,7 +609,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(dupBatch.value.matchedTickets).toBe(1);
     expect(dupBatch.value.settledCount).toBe(0);
     expect(dupBatch.value.duplicateCount).toBe(1);
-    expect(dupBatch.value.totalDeltaPence).toBe(0 as Pence);
+    expect(dupBatch.value.totalDeltaPence).toBe(pence(0));
 
     const summary = await harness.instance.getLedgerSummary();
     expect(summary.ticketCount).toBe(1);

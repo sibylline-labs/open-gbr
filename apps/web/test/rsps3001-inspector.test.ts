@@ -6,7 +6,7 @@ import {
   TEST_ISSUING_SYSTEM_ID,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   verifyAztecSymbolIntegrity,
-  type Pence,
+  pence,
 } from "@open-gbr/rail-core";
 import {
   generateSpecimenPdf,
@@ -27,7 +27,7 @@ const SAMPLE_INPUT: WebSpecimenTicketInput = {
   ticketTypeName: "Anytime Day Single",
   travelClass: "standard",
   couponType: "outward",
-  farePence: 11200 as Pence,
+  farePence: pence(11200),
   validFromDate: "2027-01-12",
   departureTime: "09:18",
   restrictionCode: "YV",

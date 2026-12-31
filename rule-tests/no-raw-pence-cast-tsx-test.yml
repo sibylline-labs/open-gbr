@@ -1,0 +1,5 @@
+id: no-raw-pence-cast-tsx
+valid:
+  - "const a = <span>{formatGbp(pence(5))}</span>;"
+invalid:
+  - "const a = <span>{formatGbp(n as Pence)}</span>;"

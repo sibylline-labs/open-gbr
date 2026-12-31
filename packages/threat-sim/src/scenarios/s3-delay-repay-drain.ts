@@ -1,5 +1,5 @@
 import { HeraDst, type DstContext, type DstSuite } from "@sibylline-labs/hera/testing/dst";
-import { calculateDelayRepay, type DelayRepayScheme, type Pence } from "@open-gbr/rail-core";
+import { calculateDelayRepay, type DelayRepayScheme, type Pence, pence } from "@open-gbr/rail-core";
 import { DEFAULT_DST_SEEDS, type AttackVectorCheck, type ThreatScenarioResult } from "../types.ts";
 
 export interface DelayBurstCommand {
@@ -38,10 +38,10 @@ const TICKET_POOL: ReadonlyArray<{
   readonly isReturnTicket: boolean;
   readonly scheme: DelayRepayScheme;
 }> = [
-  { ticketId: "TKT-PAD-CDF-01", singleLegPence: 5550 as Pence, isReturnTicket: false, scheme: "dr15" },
-  { ticketId: "TKT-KGX-EDB-02", singleLegPence: 8940 as Pence, isReturnTicket: true, scheme: "dr30" },
-  { ticketId: "TKT-EUS-MAN-03", singleLegPence: 4101 as Pence, isReturnTicket: false, scheme: "dr15" },
-  { ticketId: "TKT-BRI-BHM-04", singleLegPence: 3333 as Pence, isReturnTicket: true, scheme: "dr15" },
+  { ticketId: "TKT-PAD-CDF-01", singleLegPence: pence(5550), isReturnTicket: false, scheme: "dr15" },
+  { ticketId: "TKT-KGX-EDB-02", singleLegPence: pence(8940), isReturnTicket: true, scheme: "dr30" },
+  { ticketId: "TKT-EUS-MAN-03", singleLegPence: pence(4101), isReturnTicket: false, scheme: "dr15" },
+  { ticketId: "TKT-BRI-BHM-04", singleLegPence: pence(3333), isReturnTicket: true, scheme: "dr15" },
 ];
 
 const DELAY_BANDS = [14, 15, 22, 30, 45, 60, 120] as const;
@@ -143,8 +143,8 @@ export function makeDelayRepayDstSuite(): DstSuite<DelayBurstCommand, undefined,
 
       if (ctx.storage.get<boolean>(eventKey)) {
         return {
-          disbursedPence: 0 as Pence,
-          cumulativePaidPence: (prev?.paidPence ?? 0) as Pence,
+          disbursedPence: pence(0),
+          cumulativePaidPence: pence(prev?.paidPence ?? 0),
           deduplicated: true,
         };
       }
@@ -156,9 +156,9 @@ export function makeDelayRepayDstSuite(): DstSuite<DelayBurstCommand, undefined,
         isReturnTicket: msg.isReturnTicket,
         scheme: msg.scheme,
       }).refundPence;
-      const alreadyPaid = prev?.paidPence ?? (0 as Pence);
-      const delta = (entitlement > alreadyPaid ? entitlement - alreadyPaid : 0) as Pence;
-      const nextPaid = (alreadyPaid + delta) as Pence;
+      const alreadyPaid = prev?.paidPence ?? pence(0);
+      const delta = pence(entitlement > alreadyPaid ? entitlement - alreadyPaid : 0);
+      const nextPaid = pence(alreadyPaid + delta);
 
       // Atomic durable commit before yield so crashes or concurrent retries never double-pay.
       ctx.storage.put(eventKey, true);
@@ -213,15 +213,15 @@ export function makeBuggyDelayRepayMutantSuite(): DstSuite<DelayBurstCommand, un
       });
       if (!calc.eligible) {
         return {
-          disbursedPence: 0 as Pence,
-          cumulativePaidPence: (observed?.paidPence ?? 0) as Pence,
+          disbursedPence: pence(0),
+          cumulativePaidPence: pence(observed?.paidPence ?? 0),
           deduplicated: false,
         };
       }
       // BUG: yield before persisting payout & pay full refund without idempotency key!
       yield;
       const latest = ctx.storage.get<TicketDelayState>(ticketKey);
-      const nextPaid = ((latest?.paidPence ?? 0) + calc.refundPence) as Pence;
+      const nextPaid = pence((latest?.paidPence ?? 0) + calc.refundPence);
       const maxDelayMinutes = Math.max(latest?.maxDelayMinutes ?? 0, msg.delayMinutes);
       ctx.storage.put(ticketKey, {
         maxDelayMinutes,

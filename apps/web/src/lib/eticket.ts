@@ -21,7 +21,7 @@ import {
   formatRsps3001Ubi,
   hhmmToRsps3001Minutes,
   isoDateToRsps3001Days,
-  mintMintedPence,
+  mintPence,
   packRsps3001Type06Payload,
   renderRsps3001AztecSvg,
   renderRsps3030Pdf,
@@ -46,6 +46,7 @@ import {
   type Rsps3030PkpassArtifact,
   type Rsps3030RenderInput,
   type Rsps3001TravelClass,
+  ZERO_PENCE,
 } from "@open-gbr/rail-core";
 
 export type { CouponType, Rsps3001TravelClass };
@@ -157,7 +158,7 @@ function buildPayloadSync(input: WebSpecimenTicketInput): Rsps3001Type06Payload 
   const destinationNlc = sanitizeNlc(input.destinationNlc);
   const ticketCode = sanitizeTicketCode(input.ticketTypeCode);
   const clampedPence = Math.max(0, Math.min(2_097_151, Math.trunc(input.farePence)));
-  const purchasePricePence = Effect.runSync(mintMintedPence(clampedPence));
+  const purchasePricePence = Effect.runSync(mintPence(clampedPence));
   const startDateDays = Effect.runSync(
     isoDateToRsps3001Days(input.validFromDate).pipe(Effect.orElseSucceed(() => 10968)),
   );
@@ -209,7 +210,7 @@ function buildPayloadSync(input: WebSpecimenTicketInput): Rsps3001Type06Payload 
 
 function buildRenderInput(input: WebSpecimenTicketInput, barcode: string, utn: string, ubi: string): Rsps3030RenderInput {
   const clampedPence = Math.max(0, Math.min(2_097_151, Math.trunc(input.farePence)));
-  const farePence = Effect.runSync(mintMintedPence(clampedPence));
+  const farePence = Effect.runSync(mintPence(clampedPence));
   return {
     barcode,
     utn,
@@ -323,9 +324,9 @@ export function buildSyncSpecimenPreview(input: WebSpecimenTicketInput): Specime
     },
     {
       bitRange: "390..511",
-      field: "Purchase Details (Minted<Pence>)",
+      field: "Purchase Details (Pence)",
       raw: `${payload.purchaseDetails?.purchasePricePence ?? 0}p/1d`,
-      decoded: `${formatGbp((payload.purchaseDetails?.purchasePricePence ?? 0) as Pence)} (${payload.purchaseDetails?.purchasePricePence ?? 0}p)`,
+      decoded: `${formatGbp(payload.purchaseDetails?.purchasePricePence ?? ZERO_PENCE)} (${payload.purchaseDetails?.purchasePricePence ?? 0}p)`,
       specRef: "RSPS3001 App A #36-44",
       tampered: false,
     },

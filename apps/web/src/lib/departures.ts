@@ -1,6 +1,6 @@
 /** Departure boards, with what each delay would pay back on a given fare. */
 import { useQuery } from "@tanstack/react-query";
-import type { DelayRepayScheme } from "@open-gbr/rail-core";
+import { type DelayRepayScheme, type Pence, pence } from "@open-gbr/rail-core";
 import { callApi } from "./api.ts";
 import { mapGatewayDelayRepayPayload, type DepartureBoardRow } from "./corridors.ts";
 
@@ -47,8 +47,8 @@ export const useBoard = (request: BoardRequest | null) =>
   });
 
 /** Pounds and pence as typed, to whole pence without passing through a fraction. */
-export function parsePounds(text: string): number | null {
+export function parsePounds(text: string): Pence | null {
   const match = /^£?\s*(\d{1,4})(?:\.(\d{1,2}))?$/.exec(text.trim());
   if (!match) return null;
-  return Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return pence(Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0")));
 }

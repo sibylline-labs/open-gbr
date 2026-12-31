@@ -1,0 +1,19 @@
+id: no-raw-pence-cast
+language: typescript
+severity: error
+message: "Do not cast to Pence. Use pence(), mintPence, isPence or addPence/subtractPence from rail-core's money.ts."
+files: ["apps/**/*.ts", "packages/**/*.ts"]
+ignores: ["packages/rail-core/src/money.ts", "**/dist/**"]
+utils:
+  money-type:
+    any:
+      - { kind: type_identifier, regex: '^(Pence|Minted)$' }
+      - has: { stopBy: end, kind: type_identifier, regex: '^(Pence|Minted)$' }
+rule:
+  any:
+    - all:
+        - kind: as_expression
+        - has: { matches: money-type, nthChild: { position: 1, reverse: true, ofRule: { regex: '.' } } }
+    - all:
+        - kind: type_assertion
+        - has: { kind: type_arguments, has: { stopBy: end, kind: type_identifier, regex: '^(Pence|Minted)$' } }
