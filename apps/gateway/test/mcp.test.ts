@@ -14,7 +14,7 @@ const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object")
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { OPEN_GBR_DEFAULT_ORG_ID, TisEntrypoint, TisLedger } = await import("../../tis/src/index.ts");
-const { buildRailTicketScope, createGatewayFetch, MCP_PROTOCOL_VERSION } = await import("../src/index.ts");
+const { buildDelayRepayScope, buildRailTicketScope, createGatewayFetch, MCP_PROTOCOL_VERSION } = await import("../src/index.ts");
 
 const TEST_SIGNING_KEY = "test-gateway-session-signing-key-32bytes-min";
 const RP_ID = "open-gbr.example";
@@ -151,7 +151,26 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       "rail_book_with_mandate",
       "rail_inspect_eticket",
       "rail_check_delay_repay",
+      "rail_search_stations",
+      "rail_get_fares",
+      "rail_live_trains",
+      "rail_live_train_detail",
+      "rail_live_signals",
+      "rail_claim_delay_repay",
     ]);
+
+    const resources = await rpc(
+      fetchGateway,
+      env,
+      { id: 5, method: "resources/list" },
+      { "mcp-session-id": sessionId! },
+    );
+    expect(resources.body.result.resources.map((r: any) => r.uri)).toEqual([
+      "open-gbr://live/health",
+      "open-gbr://railcards",
+      "open-gbr://capabilities",
+    ]);
+    expect(init.body.result.capabilities.resources).toEqual({ listChanged: false, subscribe: false });
 
     const sse = await rpc(
       fetchGateway,
@@ -454,5 +473,179 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
 
     expect(spy.issueCalls).toBe(0);
     expect(spy.ledger.isInitialized()).toBe(false);
+  });
+
+  // admits: integration: stations and fares tools return the real JourneyEntrypoint answer, and a split search forwards the full passenger and return options.
+  test("rail_search_stations and rail_get_fares read the real Journey Worker; the split search forwards passengers and return options", async () => {
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const call = (id: number, name: string, args: unknown, e: typeof env = env) =>
+      rpc(fetchGateway, e, { id, method: "tools/call", params: { name, arguments: args } });
+
+    const stations = await call(50, "rail_search_stations", { q: "paddington", limit: 3 });
+    expect(stations.body.result.isError).toBe(false);
+    expect(JSON.stringify(stations.body.result.structuredContent.stations)).toContain("PAD");
+
+    const fares = await call(51, "rail_get_fares", { from: "PAD", to: "CDF", date: "2027-01-12", railcards: ["YNG"], adults: 2 });
+    expect(fares.body.result.isError).toBe(false);
+    expect(fares.body.result.structuredContent.fares.length).toBeGreaterThan(0);
+
+    const seen: string[] = [];
+    const journey: JourneyBinding = {
+      async handle(input) {
+        seen.push(input.url);
+        return Reflect.construct(JourneyEntrypoint, [{}, {}]).handle(input);
+      },
+    };
+    await call(52, "rail_search_split_tickets", {
+      from: "PAD",
+      to: "CDF",
+      date: "2027-01-12",
+      adults: 2,
+      children: 1,
+      railcards: ["YNG", "2TR"],
+      ticketType: "return",
+      returnDate: "2027-01-14",
+    }, makeEnv(spy.tis, journey));
+    const query = new URL(seen[0]!).searchParams;
+    expect(Object.fromEntries(query)).toMatchObject({
+      adults: "2",
+      children: "1",
+      railcards: "YNG,2TR",
+      ticketType: "return",
+      returnDate: "2027-01-14",
+    });
+
+    const bad = await call(53, "rail_search_split_tickets", { from: "PAD", to: "CDF", adults: 10 });
+    expect(bad.body.error.code).toBe(-32602);
+  });
+
+  // admits: boundary-io: live tools must ask the live Worker for exactly the documented paths, send no caller identity, and fail closed when it is unbound.
+  test("live tools and the live health resource reach LIVE_INGEST, and fail closed without it", async () => {
+    const spy = makeRealTis();
+    const requested: Request[] = [];
+    const live = {
+      async fetch(request: Request) {
+        requested.push(request);
+        return Response.json({ at: 1, feed: { state: "replay" } });
+      },
+    };
+    const env = { ...makeEnv(spy.tis), LIVE_INGEST: live };
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const call = (id: number, name: string, args: unknown, e: typeof env | ReturnType<typeof makeEnv> = env) =>
+      rpc(fetchGateway, e as never, { id, method: "tools/call", params: { name, arguments: args } }, { cookie: "s=1" });
+
+    expect((await call(60, "rail_live_trains", {})).body.result.isError).toBe(false);
+    await call(61, "rail_live_trains", { area: "D1" });
+    await call(62, "rail_live_trains", { bbox: "-1.27,51.12,0.31,51.73" });
+    await call(63, "rail_live_train_detail", { train: "td:D1:0001:1A23" });
+    await call(64, "rail_live_signals", { areaId: "D1" });
+    expect(requested.map((r) => r.url.replace("https://open-gbr-live.internal", ""))).toEqual([
+      "/v1/live/snapshot",
+      "/v1/live/snapshot?area=D1",
+      "/v1/live/snapshot?bbox=-1.5,51,0.5,52",
+      "/v1/live/trains/td%3AD1%3A0001%3A1A23",
+      "/v1/live/areas/D1",
+    ]);
+    expect(requested.every((r) => !r.headers.has("cookie"))).toBe(true);
+
+    expect((await call(65, "rail_live_trains", { area: "D1", train: "x" })).body.result.isError).toBe(true);
+    expect((await call(66, "rail_live_signals", { areaId: "nope" })).body.error.code).toBe(-32602);
+
+    const unbound = makeEnv(spy.tis);
+    const down = await call(67, "rail_live_trains", {}, unbound);
+    expect(down.body.result.isError).toBe(true);
+    expect(down.body.result.structuredContent.error.status).toBe(503);
+
+    const health = await rpc(fetchGateway, env as never, {
+      id: 68,
+      method: "resources/read",
+      params: { uri: "open-gbr://live/health" },
+    });
+    expect(JSON.parse(health.body.result.contents[0].text)).toEqual({ at: 1, feed: { state: "replay" } });
+  });
+
+  // admits: boundary-io: static resources and the unknown-URI refusal are what an agent reads before choosing a tool.
+  test("railcards and capabilities resources read, and an unknown resource is refused", async () => {
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const read = (uri: string) => rpc(fetchGateway, env, { id: 70, method: "resources/read", params: { uri } });
+
+    const cards = JSON.parse((await read("open-gbr://railcards")).body.result.contents[0].text);
+    expect(cards.railcards.map((c: any) => c.code)).toEqual(["YNG", "TSU", "2TR", "NEW", "SRN", "FAM"]);
+
+    const caps = JSON.parse((await read("open-gbr://capabilities")).body.result.contents[0].text);
+    expect(caps.tools).toHaveLength(11);
+    expect(caps.resources).toHaveLength(3);
+    expect(caps.backends).toEqual({ journey: true, darwin: true, tis: true, liveIngest: false });
+
+    const missing = await read("open-gbr://nope");
+    expect(missing.body.error.code).toBe(-32002);
+  });
+
+  // admits: integration: the claim tool pays through the real TisLedger on a Darwin-read delay, and refuses every unauthorised or delay-supplied claim before the ledger moves.
+  test("rail_claim_delay_repay pays from the Darwin delay, fails closed without a valid Mandate, and takes no delay input", async () => {
+    const spy = makeRealTis();
+    const env = makeEnv(spy.tis);
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW, expectedRpId: RP_ID, expectedOrigin: ORIGIN });
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    let n = 0;
+    const sign = (scope: string) =>
+      auth.signRootProof({
+        request_id: `req_mcp_claim_${n++}`,
+        iat: FIXED_NOW - 10,
+        exp: FIXED_NOW + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [scope],
+        principal: { _tag: "member", member_id: "passenger_mcp_claim" },
+      });
+    const call = (id: number, name: string, args: unknown) =>
+      rpc(fetchGateway, env, { id, method: "tools/call", params: { name, arguments: args } });
+
+    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: pence(10_000) });
+    const booked = await call(80, "rail_book_with_mandate", {
+      from: "PAD",
+      to: "PNZ",
+      farePence: 10_000,
+      mandate: await sign(issueScope),
+    });
+    expect(booked.body.result.isError).toBe(false);
+    const { barcode233, utn } = booked.body.result.structuredContent.eticket;
+
+    const claim = { barcode233, from: "PAD", to: "PNZ", leg: "outward", serviceId: "1000003PADTON__" };
+    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(10_000) });
+    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: pence(10_000) }));
+
+    const refused: ReadonlyArray<readonly [string, unknown]> = [
+      ["no Mandate", claim],
+      ["a Mandate to buy, not to claim", { ...claim, mandate: await sign(issueScope) }],
+      ["a Mandate for another ticket", { ...claim, mandate: otherTicket }],
+      ["a Mandate capped below the fare", { ...claim, mandate: await sign(buildDelayRepayScope({ utn, maxPence: pence(100) })) }],
+    ];
+    for (const [label, args] of refused) {
+      const res = await call(81, "rail_claim_delay_repay", args);
+      expect({ label, status: res.status }).toEqual({ label, status: 403 });
+    }
+
+    const supplied = await call(82, "rail_claim_delay_repay", { ...claim, delayMinutes: 120, mandate: await sign(claimScope) });
+    expect(supplied.body.error.code).toBe(-32602);
+    expect((await spy.ledger.getLedgerSummary()).totalDebitPence).toBe(10_000);
+
+    const mandate = await sign(claimScope);
+    const paid = await call(83, "rail_claim_delay_repay", { ...claim, mandate });
+    expect(paid.body.result.isError).toBe(false);
+    expect(paid.body.result.structuredContent).toMatchObject({
+      utn,
+      service: { delayMinutes: 39 },
+      eligible: true,
+      deltaPence: 5_000,
+      duplicate: false,
+    });
+
+    const replay = await call(84, "rail_claim_delay_repay", { ...claim, mandate });
+    expect(replay.body.result.structuredContent).toMatchObject({ duplicate: true, cumulativePaidPence: 5_000 });
   });
 });

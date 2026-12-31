@@ -334,6 +334,12 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
     readonly limit?: number;
     readonly railcard?: string;
     readonly throughOnly?: boolean;
+    readonly adults?: number;
+    readonly children?: number;
+    readonly railcards?: ReadonlyArray<string>;
+    readonly ticketType?: "single" | "return" | "open_return";
+    readonly returnDate?: string;
+    readonly returnTime?: string;
   },
 ) {
   if (input.from === input.to) {
@@ -357,6 +363,12 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
   if (input.departAfter !== undefined) params.set("departAfter", input.departAfter);
   if (input.limit !== undefined) params.set("limit", String(input.limit));
   if (input.railcard !== undefined) params.set("railcard", input.railcard);
+  if (input.railcards !== undefined) params.set("railcards", input.railcards.join(","));
+  if (input.adults !== undefined) params.set("adults", String(input.adults));
+  if (input.children !== undefined) params.set("children", String(input.children));
+  if (input.ticketType !== undefined) params.set("ticketType", input.ticketType);
+  if (input.returnDate !== undefined) params.set("returnDate", input.returnDate);
+  if (input.returnTime !== undefined) params.set("returnTime", input.returnTime);
 
   const journeyClient = Hera.httpRpcClient(() => binding, {
     service: "journey",

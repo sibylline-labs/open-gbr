@@ -91,6 +91,7 @@ describe("@open-gbr/threat-sim", () => {
     for (const vec of res.vectors) {
       expect(vec.blocked).toBe(true);
     }
+    expect(res.vectors.map((v) => v.name)).toContain("delay-repay-claim-wrong-ticket-over-cap-or-buy-mandate");
   });
 
   // admits: algorithmic: pins real IEEE-754 float salami penny drift vs exact integer-pence LENNON zero-sum conservation and float-literal detection.

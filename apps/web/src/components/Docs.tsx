@@ -23,6 +23,12 @@ const TOOLS: readonly (readonly [name: string, purpose: TranslationKey])[] = [
   ["rail_book_with_mandate", "docs.toolBook"],
   ["rail_inspect_eticket", "docs.toolInspect"],
   ["rail_check_delay_repay", "docs.toolRepay"],
+  ["rail_search_stations", "docs.toolStations"],
+  ["rail_get_fares", "docs.toolFares"],
+  ["rail_live_trains", "docs.toolTrains"],
+  ["rail_live_train_detail", "docs.toolTrainDetail"],
+  ["rail_live_signals", "docs.toolSignals"],
+  ["rail_claim_delay_repay", "docs.toolClaim"],
 ];
 
 const ROUTES: readonly (readonly [route: string, purpose: TranslationKey])[] = [

@@ -618,6 +618,68 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
         issuingSystemId: "ZZ",
       });
 
+      // 6. Expanded /mcp over Streamable HTTP: 11 tools, 3 resources, stations, fares, capabilities, and a claim with no Mandate.
+      const mcpCall = async (id: number, method: string, params?: unknown) => {
+        const res = await gateway.fetch("/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json", "mcp-session-id": mcpSessionId! },
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }),
+        });
+        return { status: res.status, body: (await res.json()) as any };
+      };
+
+      const toolList = await mcpCall(10, "tools/list");
+      expect(toolList.body.result.tools.map((t: { name: string }) => t.name)).toEqual([
+        "rail_search_split_tickets",
+        "rail_live_departures",
+        "rail_book_with_mandate",
+        "rail_inspect_eticket",
+        "rail_check_delay_repay",
+        "rail_search_stations",
+        "rail_get_fares",
+        "rail_live_trains",
+        "rail_live_train_detail",
+        "rail_live_signals",
+        "rail_claim_delay_repay",
+      ]);
+      const resourceList = await mcpCall(11, "resources/list");
+      expect(resourceList.body.result.resources.map((r: { uri: string }) => r.uri)).toEqual([
+        "open-gbr://live/health",
+        "open-gbr://railcards",
+        "open-gbr://capabilities",
+      ]);
+
+      const stationsCall = await mcpCall(12, "tools/call", {
+        name: "rail_search_stations",
+        arguments: { q: "paddington", limit: 3 },
+      });
+      expect(stationsCall.body.result.isError).toBe(false);
+      expect(JSON.stringify(stationsCall.body.result.structuredContent)).toContain("PAD");
+
+      const faresCall = await mcpCall(13, "tools/call", {
+        name: "rail_get_fares",
+        arguments: { from: "PAD", to: "CDF", date: TRAVEL_DATE },
+      });
+      expect(faresCall.body.result.isError).toBe(false);
+      expect(faresCall.body.result.structuredContent.fares.length).toBeGreaterThan(0);
+
+      const capabilities = await mcpCall(14, "resources/read", { uri: "open-gbr://capabilities" });
+      expect(JSON.parse(capabilities.body.result.contents[0].text).tools).toHaveLength(11);
+
+      // A claim with no Mandate fails closed before the ledger moves.
+      const noMandateClaim = await mcpCall(15, "tools/call", {
+        name: "rail_claim_delay_repay",
+        arguments: {
+          barcode233: mcpBookBody.result.structuredContent.eticket.barcode233,
+          from: "PAD",
+          to: "CDF",
+          leg: "outward",
+          serviceId: "1000003PADTON__",
+        },
+      });
+      expect(noMandateClaim.status).toBe(403);
+      expect(noMandateClaim.body.error.data.reason).toBe("missing_proof");
+
       const finalSummary = await ledgerStub.getLedgerSummary();
       expect(finalSummary.ticketCount).toBe(2);
       expect(finalSummary.claimCount).toBe(1);
