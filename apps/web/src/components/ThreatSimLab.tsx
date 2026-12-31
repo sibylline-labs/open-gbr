@@ -93,7 +93,7 @@ function toLabResult<M extends { readonly op: string }>(
   const ce = report.shrunkCounterexample;
   return {
     suiteName: report.suite,
-    status: report.status,
+    status: report.status === "pass" ? "pass" : "fail",
     seedsRun: report.seedsRun,
     durationMs: Math.max(1, Math.round(report.durationMs)),
     injectMutant,

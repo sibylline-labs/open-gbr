@@ -57,7 +57,8 @@ function start(): void {
 }
 
 // Nothing is stored, so there is nothing to finish. As the container's first process it must handle this itself.
-process.once("SIGTERM", () => process.exit(0));
+const signals: NodeJS.EventEmitter = process;
+signals.once("SIGTERM", () => process.exit(0));
 try {
   start();
 } catch (error) {
