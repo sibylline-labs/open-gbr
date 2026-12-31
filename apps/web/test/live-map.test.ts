@@ -116,7 +116,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
         await mapReport(page).getByText("Nearest station").waitFor();
         // The map keeps the train in the middle of the part the panel leaves clear.
         const [shown, cover] = [(await map(page).boundingBox())!, (await panel(page).boundingBox())!];
-        const middle = "isMobile" in device ? { x: shown.width / 2, y: (cover.y - shown.y) / 2 } : { x: (cover.x - shown.x) / 2, y: shown.height / 2 };
+        const middle = "isMobile" in device ? { x: shown.width / 2, y: (cover.y - shown.y) / 2 } : { x: (Math.min(cover.x, shown.x + shown.width) - shown.x) / 2, y: shown.height / 2 };
         await panel(page).getByRole("button", { name: EN["train.close"] }).click();
         await panel(page).waitFor({ state: "hidden" });
         expect(new URL(page.url()).searchParams.has("train")).toBe(false);

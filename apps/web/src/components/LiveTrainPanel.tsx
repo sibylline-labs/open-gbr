@@ -252,7 +252,7 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
     <Drawer open={name !== null} onOpenChange={(open) => !open && onClose()} side={isWide ? "right" : "bottom"} modal={false}>
       <DrawerContent
         data-train-panel=""
-        style={isWide ? { top, height: `calc(100dvh - ${top}px)` } : {}}
+        style={isWide ? { marginTop: top, height: `calc(100dvh - ${top}px)` } : {}}
         className={cn(
           "m-0 flex max-w-none flex-col overflow-hidden border-hairline-strong bg-ground p-0 text-ink shadow-lift",
           isWide

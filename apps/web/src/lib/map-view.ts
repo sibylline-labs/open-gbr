@@ -179,11 +179,11 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
       "text-size": byZoom(6, 11, 12, 14),
       // Above the line and to the right of the station, because the railway runs through a name set on it and strikes it out.
       "text-anchor": "bottom-left" as const,
-      "text-offset": [0.7, -0.6] as [number, number],
+      "text-offset": [1.2, -0.9] as [number, number],
       "text-max-width": 9,
       "text-justify": "left" as const,
     },
-    paint: { "text-color": colour["ink-2"], "text-halo-color": colour.panel, "text-halo-width": 2.5, "text-halo-blur": 0.5 },
+    paint: { "text-color": colour["ink-2"], "text-halo-color": colour.panel, "text-halo-width": 3, "text-halo-blur": 0.5 },
   };
   return {
     version: 8,
@@ -369,7 +369,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       const { x, y } = map.project([lon, lat]);
       const length = name.length * 0.56 * size;
       const lines = Math.ceil(length / (9 * size));
-      boxes.push({ left: x + 0.7 * size, right: x + 0.7 * size + Math.min(length, 9 * size), top: y - 0.6 * size - lines * 1.2 * size, bottom: y - 0.6 * size });
+      boxes.push({ left: x + 1.2 * size, right: x + 1.2 * size + Math.min(length, 9 * size), top: y - 0.9 * size - lines * 1.2 * size, bottom: y - 0.9 * size });
     }
     return boxes;
   };
