@@ -7,6 +7,7 @@ import {
   LiveEnvelope,
   positionAt,
   scopeDelta,
+  type LiveDelta,
   type LiveRail,
   type LiveScope,
   type SignalBit,
@@ -256,12 +257,117 @@ describe("snapshots and deltas", () => {
     expect(held[1]!.routes).toEqual([{ area: "D3", from: "0005", to: "0007", isSet: true }]);
   });
 
+  // admits: algorithmic: what a view is sent has to follow what it shows, or a quiet corner costs as much as the whole country.
+  test("a view is told only about trains it had or gets, and a map only when a train would be drawn differently", () => {
+    const west: LiveScope = { kind: "bbox", west: -3, south: 51, east: -0.4, north: 52 };
+    const east: LiveScope = { kind: "bbox", west: 0, south: 52, east: 1, north: 53 };
+    const cut = (scope: LiveScope, delta = rail.drain(T0)) => {
+      const { trains, gone } = scopeDelta(delta, scope);
+      return { trains: trains.map(({ headcode }) => headcode), gone: gone.length };
+    };
+    put("D3", "0001", "1A23", T0);
+    const entered = rail.drain(T0);
+    expect([cut({ kind: "gb" }, entered), cut(west, entered), cut(east, entered)]).toEqual([
+      { trains: ["1A23"], gone: 0 }, { trains: [], gone: 0 }, { trains: [], gone: 0 },
+    ]);
+    // The next berth is not at a station, so the train stays where it is drawn.
+    step("D3", "0001", "0005", "1A23", T0 + MIN);
+    const stepped = rail.drain(T0 + MIN);
+    expect([cut({ kind: "gb" }, stepped), cut({ kind: "area", area: "D3" }, stepped)]).toEqual([
+      { trains: [], gone: 0 }, { trains: ["1A23"], gone: 0 },
+    ]);
+    cancel("D3", "0005", "1A23", T0 + 2 * MIN);
+    put("D6", "0203", "1A23", T0 + 2 * MIN);
+    const moved = rail.drain(T0 + 2 * MIN);
+    expect([cut(west, moved), cut({ kind: "area", area: "D3" }, moved), cut(east, moved)]).toEqual([
+      { trains: ["1A23"], gone: 0 }, { trains: [], gone: 1 }, { trains: [], gone: 0 },
+    ]);
+  });
+
   // admits: algorithmic: a gap in deltas must force a resync, and a repeat must not.
   test("a missed delta is refused and a repeated one changes nothing", () => {
     const start = rail.snapshot(T0);
-    const [first, second] = [rail.drain(T0 + 1000), rail.drain(T0 + 2000)];
+    const [first, second] = [T0 + 1000, T0 + 2000].map((now) => scopeDelta(rail.drain(now), { kind: "gb" })) as [LiveDelta, LiveDelta];
     expect(applyDelta(start, second)).toBeNull();
     const moved = applyDelta(start, first)!;
     expect(applyDelta(moved, first)).toBe(moved);
+  });
+});
+
+describe("where a train without a timetable is", () => {
+  const at = (id: string) => rail.train(id)?.segment?.from;
+  const trust = (msg_type: string, body: object, sentAt: number) =>
+    rail.ingest({ feed: "trust", receivedAt: sentAt, payload: [{ header: { msg_type, msg_queue_timestamp: String(sentAt) }, body: { train_id: "731A23M512", ...body } }] });
+  const passes = (loc_stanox: string, time: number, sentAt = time) =>
+    trust("0003", {
+      event_type: "DEPARTURE", loc_stanox, actual_timestamp: String(time), planned_timestamp: String(time),
+      timetable_variation: "0", variation_status: "ON TIME", train_terminated: "false",
+    }, sentAt);
+  const stop = (tiploc_id: string, times: object) => ({ ...times, location: { tiploc: { tiploc_id } } });
+  const junction = { STANOX: "73105", TIPLOC: "LDBRKJ", "3ALPHA": " ", NLCDESC: "LADBROKE GROVE JN" };
+  const files = {
+    corpus: { TIPLOCDATA: [
+      { STANOX: "73000", TIPLOC: "PADTON", "3ALPHA": "PAD", NLCDESC: "PADDINGTON" },
+      junction,
+      { STANOX: "74000", TIPLOC: "SLOUGH", "3ALPHA": "SLO", NLCDESC: "SLOUGH" },
+    ] },
+    smart: { BERTHDATA: [
+      { TD: "D3", FROMBERTH: "0001", TOBERTH: "0003", STANOX: "73000", EVENT: "D" },
+      { TD: "D3", FROMBERTH: "0201", TOBERTH: "0203", STANOX: "74000", EVENT: "C" },
+    ] },
+  };
+
+  // admits: algorithmic: junctions have no coordinates and TRUST runs behind the describers, so a train would blink out or jump back.
+  test("it stays at the last station reported, past a junction and through late reports", () => {
+    rail = createLiveRail({ mode: "live", reference: buildReference(files) });
+    trust("0001", { train_uid: "C54321", origin_dep_timestamp: String(T0), sched_origin_stanox: "73000" }, T0 - 60 * MIN);
+    put("D3", "0001", "1A23", T0);
+    const [id] = rail.trainsByHeadcode("1A23");
+    step("D3", "0001", "0005", "1A23", T0 + MIN);
+    passes("73105", T0 + 3 * MIN);
+    expect(at(id!)).toMatchObject({ crs: "PAD", at: T0 });
+    step("D3", "0005", "0203", "1A23", T0 + 15 * MIN);
+    passes("73000", T0 + 4 * MIN, T0 + 16 * MIN);
+    step("D3", "0203", "0301", "1A23", T0 + 17 * MIN);
+    expect(at(id!)).toMatchObject({ crs: "SLO", at: T0 + 15 * MIN });
+  });
+
+  // admits: integration: the reference files arrive after the trains when their first download fails.
+  test("a reference that comes late places the trains already running, and every view hears of it", () => {
+    rail = createLiveRail({ mode: "live" });
+    put("D3", "0001", "1A23", T0);
+    rail.drain(T0);
+    const [id] = rail.trainsByHeadcode("1A23");
+    expect(at(id!)).toBeUndefined();
+    rail.setReference(buildReference(files));
+    expect(scopeDelta(rail.drain(T0 + MIN), { kind: "gb" }).trains).toMatchObject([{ id, segment: { from: { crs: "PAD", at: T0 } } }]);
+  });
+
+  // admits: integration: the schedule, its activation and its movements come from two feeds in any order, and only together place the train.
+  test("a short-notice train takes its route from VSTP, and moves on as TRUST reports it", () => {
+    rail = createLiveRail({ mode: "live", reference: buildReference(files) });
+    const activate = () => trust("0001", { train_uid: "54321", origin_dep_timestamp: String(T0), sched_origin_stanox: "73000" }, T0 - 60 * MIN);
+    const plan = () => rail.ingest({ feed: "vstp", receivedAt: T0 - 90 * MIN, payload: { VSTPCIFMsgV1: { schedule: {
+      transaction_type: "Create", CIF_train_uid: " 54321", CIF_stp_indicator: "N",
+      schedule_start_date: "2027-01-12", schedule_end_date: "2027-01-12", schedule_days_runs: "0100000",
+      schedule_segment: [{ atoc_code: "GW", CIF_train_category: "XX", schedule_location: [
+        stop("PADTON", { scheduled_departure_time: "090000", public_departure_time: "090000" }),
+        stop("LDBRKJ", { scheduled_pass_time: "090300" }),
+        stop("SLOUGH", { scheduled_arrival_time: "091500", public_arrival_time: "091500" }),
+      ] }],
+    } } } });
+    for (const order of [[plan, activate], [activate, plan]]) {
+      rail = createLiveRail({ mode: "live", reference: buildReference(files) });
+      expect(order.flatMap((happen) => happen())).toEqual([]);
+      const id = "trust:731A23M512";
+      passes("73000", T0 + 2 * MIN);
+      expect(rail.train(id)).toMatchObject({
+        operator: "GW", isPassenger: true, destination: "Slough", minutesLate: 2,
+        segment: { from: { crs: "PAD", at: T0 + 2 * MIN }, to: { crs: "SLO", at: T0 + 17 * MIN } },
+      });
+      passes("73105", T0 + 6 * MIN);
+      expect(rail.train(id)).toMatchObject({ minutesLate: 3, segment: { from: { crs: "PAD" }, to: { crs: "SLO", at: T0 + 18 * MIN } } });
+    }
+    expect(rail.health(T0).feedsStale).not.toContain("vstp");
   });
 });

@@ -61,7 +61,7 @@ describe("Network Rail STOMP", () => {
     const got: [string, unknown][] = [];
     let isUp = false;
     const ended = readNetworkRail(
-      { login: { username: "me@example.org", password: "pass" }, feeds: ["td", "trust"] },
+      { login: { username: "me@example.org", password: "pass" }, feeds: ["td", "trust"], isDurable: true },
       (feed, payload) => void got.push([feed, payload]),
       () => (isUp = true),
       { host: "127.0.0.1", port: broker.port },

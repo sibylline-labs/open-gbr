@@ -82,6 +82,7 @@ describe("GB corridor replay", () => {
     const rejected = [...replay.advanceTo(SUMMER), ...replay.advanceTo(now)].flatMap((frame) => rail.ingest(frame));
     expect(rejected).toEqual([]);
     expect(rail.health(now)).toMatchObject({ mode: "simulated", health: "fresh", sequenceGapCount: 0 });
+    rail.drain(now);
     const running = rail.snapshot(now).trains.map(({ id }) => rail.state.trains.get(id)!);
     expect(running.length).toBeGreaterThan(50);
     for (const train of running) {

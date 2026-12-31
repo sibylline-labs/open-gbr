@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { publicRoute, router } from "@sibylline-labs/hera/routes";
-import { scopeDelta, type LiveRail, type LiveScope } from "@open-gbr/live-rail";
+import { scopeDelta, scopeSearch, type LiveRail, type LiveScope } from "@open-gbr/live-rail";
 import {
   AreaId,
   FALLBACK_HEADER,
@@ -15,7 +15,8 @@ import {
   MAX_WS_CLIENTS,
   MAX_WS_PER_IP,
   readScope,
-  scopeSearch,
+  StreamQuery,
+  streamSearch,
   TrainId,
   type LiveAreaReply,
   type LiveHealthReply,
@@ -41,10 +42,14 @@ const LIMITS: EngineLimits = {
 /** One viewer who stops reading is dropped here. It must exceed a full national snapshot. */
 const VIEWER_BACKLOG_BYTES = 8 * MEGABYTE;
 
-interface Viewer {
+interface Topic {
+  readonly scope: LiveScope;
+  readonly isGzip: boolean;
+}
+
+interface Viewer extends Topic {
   readonly ip: string;
   readonly topic: string;
-  readonly scope: LiveScope;
 }
 
 export interface EngineOptions {
@@ -69,11 +74,13 @@ function cached(body: string): Response {
   });
 }
 
+const frameOf = (text: string, isGzip: boolean): string | Uint8Array<ArrayBuffer> => (isGzip ? Bun.gzipSync(text) : text);
+
 export function serveEngine({ rail, log, port, now = Date.now, limits: given }: EngineOptions): EngineServer {
   const limits = { ...LIMITS, ...given };
   const viewers = new Set<ServerWebSocket<Viewer>>();
   const viewersByIp = new Map<string, number>();
-  const topics = new Map<string, { readonly scope: LiveScope; viewers: number }>();
+  const topics = new Map<string, Topic & { viewers: number }>();
   /** Each scope is written out at most once a second, however many ask for it. */
   const snapshots = new Map<string, string>();
   const upgraded = new WeakSet<Request>();
@@ -111,7 +118,7 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
     method: "GET",
     path: LIVE_PATHS.stream,
     service: SERVICE,
-    query: LiveQuery,
+    query: StreamQuery,
     strictQuery: true,
     handler: ({ request, query }) =>
       Effect.gen(function* () {
@@ -121,7 +128,8 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
           refused++;
           return HeraError.toResponse(LiveErrors.make("live_stream_full"), { headers: { [FALLBACK_HEADER]: "poll" } });
         }
-        const data: Viewer = { ip, scope, topic: `live${scopeSearch(scope)}` };
+        const { frames } = query;
+        const data: Viewer = { ip, scope, isGzip: frames === "gzip", topic: `live${streamSearch(scope, frames)}` };
         if (!server.upgrade(request, { data })) {
           return yield* Effect.fail(HeraError.badRequest("Open this address as a WebSocket"));
         }
@@ -190,13 +198,13 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
       backpressureLimit: VIEWER_BACKLOG_BYTES,
       closeOnBackpressureLimit: true,
       open(socket) {
-        const { ip, topic, scope } = socket.data;
+        const { ip, topic, scope, isGzip } = socket.data;
         viewers.add(socket);
         viewersByIp.set(ip, (viewersByIp.get(ip) ?? 0) + 1);
         const held = topics.get(topic);
         if (held) held.viewers++;
-        else topics.set(topic, { scope, viewers: 1 });
-        socket.send(snapshotOf(scope));
+        else topics.set(topic, { scope, isGzip, viewers: 1 });
+        socket.send(frameOf(snapshotOf(scope), isGzip));
         socket.subscribe(topic);
         buffered += socket.getBufferedAmount();
       },
@@ -220,7 +228,9 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
     tick: () => {
       const delta = rail.drain(now());
       snapshots.clear();
-      for (const [topic, { scope }] of topics) server.publish(topic, JSON.stringify(scopeDelta(delta, scope)));
+      for (const [topic, { scope, isGzip }] of topics) {
+        server.publish(topic, frameOf(JSON.stringify(scopeDelta(delta, scope)), isGzip));
+      }
       buffered = backlog();
       if (refused > 0) log.sync.warn("live.streams_refused", { refused, viewers: viewers.size, buffered });
       refused = 0;

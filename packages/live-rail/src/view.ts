@@ -43,7 +43,7 @@ export const LiveTrain = Schema.Struct({
   /** Darwin reports a delay without saying how long. */
   isDelayUnknown: Schema.Boolean,
   reason: Text,
-  /** Berths showing the train, newest first. */
+  /** Berths showing the train, newest first. On a map view, as they were when what it draws last changed. */
   berths: Schema.Array(BerthRef),
   /** The stretch it is on. Position it between the two by time; it needs no further updates. */
   segment: Schema.NullOr(Schema.Struct({ from: Waypoint, to: Schema.NullOr(Waypoint) })),
@@ -142,29 +142,23 @@ function segmentOf(state: RailState, train: Train, events: readonly Event[]): Li
   const timeOf = (event: Event): number => event.reported?.at ?? event.scheduled + lateMs;
   const done = events.findLastIndex((event) => event.reported?.isActual);
 
+  const from = train.seen && waypoint(state, train.seen.tiploc, train.seen.since);
+  // TRUST has reported it, but nowhere that its short-notice schedule goes.
+  if (train.rid === null && done < 0 && from) return { from, to: null };
+
   let start = Math.max(done, 0);
   // Standing at a platform: it leaves this place when it is next expected to depart.
   if (events[start]?.kind === "arrival" && events[start + 1]?.call === events[start]?.call) start++;
   for (let i = Math.min(start, events.length - 1); i >= 0; i--) {
-    const from = waypoint(state, events[i]!.call.tiploc, timeOf(events[i]!));
-    if (!from) continue;
+    const left = waypoint(state, events[i]!.call.tiploc, timeOf(events[i]!));
+    if (!left) continue;
     for (const event of events.slice(start + 1)) {
-      if (event.call.tiploc === from.tiploc) continue;
-      const to = waypoint(state, event.call.tiploc, Math.max(from.at, timeOf(event)));
-      if (to) return { from, to };
+      if (event.call.tiploc === left.tiploc) continue;
+      const to = waypoint(state, event.call.tiploc, Math.max(left.at, timeOf(event)));
+      if (to) return { from: left, to };
     }
-    return { from, to: null };
+    return { from: left, to: null };
   }
-
-  const shown = train.shown[0];
-  if (shown !== undefined) {
-    const { area, berth } = splitBerthKey(shown);
-    const anchor = state.reference.anchorOf(area, berth);
-    const from = anchor && waypoint(state, anchor.tiploc, state.berths.get(shown)?.since ?? train.updatedAt);
-    if (from) return { from, to: null };
-  }
-  const { tiploc, at } = train.trust;
-  const from = tiploc !== null && at !== null ? waypoint(state, tiploc, at) : null;
   return from && { from, to: null };
 }
 
@@ -172,7 +166,7 @@ function segmentOf(state: RailState, train: Train, events: readonly Event[]): Li
 export function isRunning(train: Train): boolean {
   if (train.shown.length > 0) return true;
   if (train.finished) return false;
-  const events = eventsOf(train);
+  const events = train.rid === null ? [] : eventsOf(train);
   const done = events.findLastIndex((event) => event.reported?.isActual);
   return events.length > 0 ? done >= 0 && done < events.length - 1 : train.trust.at !== null;
 }

@@ -1,5 +1,5 @@
 /** Opens the live page on a live service whose clock and faults the test controls. */
-import { scopeDelta, type LiveScope } from "@open-gbr/live-rail";
+import { scopeDelta, snapBox, type LiveScope } from "@open-gbr/live-rail";
 import type { Browser, BrowserContext, BrowserContextOptions, Page, WebSocketRoute } from "playwright-core";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { dismissBackfill, listen, watched } from "./browser.ts";
@@ -11,8 +11,11 @@ export const DESKTOP = { width: 1280, height: 840 } as const;
 export const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true } as const;
 
 function scopeOf(url: string): LiveScope {
-  const area = new URL(url).searchParams.get("area");
-  return area === null ? { kind: "gb" } : { kind: "area", area };
+  const { searchParams } = new URL(url);
+  const area = searchParams.get("area");
+  if (area !== null) return { kind: "area", area };
+  const [west, south, east, north] = (searchParams.get("bbox") ?? "").split(",").map(Number);
+  return north === undefined ? { kind: "gb" } : snapBox({ west: west!, south: south!, east: east!, north })!;
 }
 
 const lastOf = (url: string): string => decodeURIComponent(new URL(url).pathname.split("/").at(-1)!);

@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { splitBerthKey, type BerthKey } from "./berth-graph.ts";
 import { FeedHealth } from "./feed-health.ts";
 import type { SignalBit } from "./reference.ts";
-import type { RailState } from "./state.ts";
+import type { RailState, Told } from "./state.ts";
 import { isRunning, LiveTrain, readSignal, viewTrain } from "./view.ts";
 
 export const WIRE_VERSION = 1;
@@ -25,6 +25,39 @@ export const LiveScope = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("train"), id: Schema.NonEmptyString }),
 ]);
 export type LiveScope = typeof LiveScope.Type;
+export type LiveBox = Extract<LiveScope, { readonly kind: "bbox" }>;
+
+const GRID_DEGREES = 0.5;
+export const GB_BOX: LiveBox = { kind: "bbox", west: -8.5, south: 49.5, east: 2, north: 61 };
+const down = (degrees: number): number => Math.floor(degrees / GRID_DEGREES) * GRID_DEGREES;
+const up = (degrees: number): number => Math.ceil(degrees / GRID_DEGREES) * GRID_DEGREES;
+
+/** Grows a map view to a half-degree grid inside Great Britain, so viewers close together share one answer. `null` when it misses Britain. */
+export function snapBox({ west, south, east, north }: Omit<LiveBox, "kind">): LiveBox | null {
+  if (west >= east || south >= north) return null;
+  if (east <= GB_BOX.west || west >= GB_BOX.east || north <= GB_BOX.south || south >= GB_BOX.north) return null;
+  return {
+    kind: "bbox",
+    west: Math.max(GB_BOX.west, down(west)),
+    south: Math.max(GB_BOX.south, down(south)),
+    east: Math.min(GB_BOX.east, up(east)),
+    north: Math.min(GB_BOX.north, up(north)),
+  };
+}
+
+/** The one spelling of a scope: the query string, the cache key and the broadcast topic. */
+export function scopeSearch(scope: LiveScope): string {
+  switch (scope.kind) {
+    case "gb":
+      return "";
+    case "area":
+      return `?area=${scope.area}`;
+    case "train":
+      return `?train=${encodeURIComponent(scope.id)}`;
+    case "bbox":
+      return `?bbox=${scope.west},${scope.south},${scope.east},${scope.north}`;
+  }
+}
 
 export const LiveBerth = Schema.Struct({
   area: Schema.String,
@@ -74,7 +107,7 @@ export const LiveDelta = Schema.Struct({
   ...contents,
   /** The `seq` this builds on. A client holding any other must take a new snapshot. */
   base: Schema.Int,
-  /** Trains to drop. Some may never have been sent to this client. */
+  /** Trains to drop. */
   gone: Schema.Array(Schema.String),
 });
 export type LiveDelta = typeof LiveDelta.Type;
@@ -139,6 +172,14 @@ function merge<A>(held: readonly A[], changed: readonly A[], idOf: (item: A) => 
   return [...all].toSorted(([a], [b]) => text(a, b)).map(([, item]) => item);
 }
 
+/** Whether a map would draw the two the same. It does not show berths. */
+const looksSame = (a: LiveTrain, b: LiveTrain): boolean =>
+  JSON.stringify({ ...a, berths: null }) === JSON.stringify({ ...b, berths: null });
+
+/** A map view hears of a train again only when it would draw it differently. The others hear of every step. */
+const isMap = (scope: LiveScope): boolean => scope.kind === "gb" || scope.kind === "bbox";
+const toldTo = (scope: LiveScope, { latest, drawn }: Told): LiveTrain => (isMap(scope) ? drawn : latest);
+
 /** Everything in scope at the last delta's `seq`. */
 export function takeSnapshot(
   state: RailState,
@@ -146,12 +187,7 @@ export function takeSnapshot(
   at: number,
   scope: LiveScope = { kind: "gb" },
 ): LiveSnapshot {
-  const trains: LiveTrain[] = [];
-  for (const train of state.trains.values()) {
-    if (!isRunning(train)) continue;
-    const view = viewTrain(state, train);
-    if (inScope(scope, view)) trains.push(view);
-  }
+  const trains = [...state.told.values()].map((told) => toldTo(scope, told)).filter((train) => inScope(scope, train));
   const area = scope.kind === "area" ? scope.area : null;
   const keys = area === null ? [] : [...state.berths.keys()].filter((key) => splitBerthKey(key).area === area);
   const { signals, routes } = viewBits(state, area === null ? [] : state.reference.signalsIn(area));
@@ -169,18 +205,35 @@ export function takeSnapshot(
   };
 }
 
-/**
- * Takes every change since the last call as one national delta. Call it once a second, then cut it
- * down for each client with `scopeDelta`. It carries all berths, so do not send it as it is.
- */
-export function drainDelta(state: RailState, feed: FeedHealth, at: number): LiveDelta {
+/** One second's changes for the whole country. No client is sent this: `scopeDelta` cuts it down for each. */
+export interface NationalDelta extends Omit<LiveDelta, "kind" | "scope"> {
+  /** What viewers had been told about each train here, where they had been told anything. */
+  readonly before: ReadonlyMap<string, Told>;
+  /** Trains that no map would draw differently. */
+  readonly undrawn: ReadonlySet<string>;
+}
+
+/** Takes every change since the last call. Call it once a second. */
+export function drainDelta(state: RailState, feed: FeedHealth, at: number): NationalDelta {
   const { changed } = state;
   const trains: LiveTrain[] = [];
   const gone: string[] = [];
+  const before = new Map<string, Told>();
+  const undrawn = new Set<string>();
   for (const id of changed.trains) {
     const train = state.trains.get(id);
-    if (train && isRunning(train)) trains.push(viewTrain(state, train));
-    else gone.push(id);
+    const told = state.told.get(id);
+    if (told) before.set(id, told);
+    if (!train || !isRunning(train)) {
+      state.told.delete(id);
+      gone.push(id);
+      continue;
+    }
+    const latest = viewTrain(state, train);
+    const isUndrawn = told !== undefined && looksSame(told.drawn, latest);
+    if (isUndrawn) undrawn.add(id);
+    state.told.set(id, { latest, drawn: isUndrawn ? told.drawn : latest });
+    trains.push(latest);
   }
   const berths = [...changed.berths].map((key) => viewBerth(state, key, at));
   const bits = [...changed.bits].flatMap((key) => {
@@ -192,35 +245,31 @@ export function drainDelta(state: RailState, feed: FeedHealth, at: number): Live
   changed.berths.clear();
   changed.bits.clear();
   const base = state.sequence++;
-  return {
-    kind: "delta",
-    v: WIRE_VERSION,
-    at,
-    base,
-    seq: state.sequence,
-    scope: { kind: "gb" },
-    feed,
-    trains,
-    gone,
-    berths,
-    signals,
-    routes,
-  };
+  return { v: WIRE_VERSION, at, base, seq: state.sequence, feed, trains, gone, before, undrawn, berths, signals, routes };
 }
 
 /** The part of a national delta that one client needs. */
-export function scopeDelta(delta: LiveDelta, scope: LiveScope): LiveDelta {
-  const inside = delta.trains.filter((train) => inScope(scope, train));
-  // A train that left the scope looks the same as one that ended.
-  const left = delta.trains.filter((train) => !inScope(scope, train)).map((train) => train.id);
-  const gone = [...delta.gone, ...left];
+export function scopeDelta({ before, undrawn, ...delta }: NationalDelta, scope: LiveScope): LiveDelta {
+  const had = (id: string): boolean => {
+    const told = before.get(id);
+    return told !== undefined && inScope(scope, toldTo(scope, told));
+  };
+  const trains: LiveTrain[] = [];
+  // A train that left the scope looks the same as one that ended. One that was never in it is not mentioned.
+  const gone = delta.gone.filter(had);
+  for (const train of delta.trains) {
+    if (isMap(scope) && undrawn.has(train.id)) continue;
+    if (inScope(scope, train)) trains.push(train);
+    else if (had(train.id)) gone.push(train.id);
+  }
   const here = <A extends { readonly area: string }>(items: readonly A[]): readonly A[] =>
     scope.kind === "area" ? items.filter((item) => item.area === scope.area) : [];
   return {
+    kind: "delta",
     ...delta,
     scope,
-    trains: inside,
-    gone: scope.kind === "train" ? gone.filter((id) => id === scope.id) : gone,
+    trains,
+    gone,
     berths: here(delta.berths),
     signals: here(delta.signals),
     routes: here(delta.routes),

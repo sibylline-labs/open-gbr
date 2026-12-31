@@ -20,7 +20,7 @@ export default defineService("open-gbr-live-ingest", { // @pragma-allow arch-ven
     defineKey({ name: "RDM_KAFKA_TRUST", category: "vendor" }),
     defineKey({ name: "NROD_STOMP", category: "vendor" }),
   ],
-  vendors: ["rail-data-marketplace/service/kafka", "network-rail/service/stomp"],
+  vendors: ["rail-data-marketplace/service/kafka", "network-rail/service/stomp", "network-rail/service/reference-files"],
   doors: {
     live: defineDoor({
       door: "srn:door:open-gbr-live-ingest/live",
