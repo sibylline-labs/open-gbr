@@ -25,7 +25,7 @@ export default defineService("open-gbr-live-ingest", { // @pragma-allow arch-ven
     live: defineDoor({
       door: "srn:door:open-gbr-live-ingest/live",
       accepts: ["srn:obj:live/scope-query#raw"],
-      allowedCallers: ["open-gbr-gateway"],
+      allowedCallers: ["open-gbr-gateway", "open-gbr-darwin-ingest"],
     }),
   },
 });

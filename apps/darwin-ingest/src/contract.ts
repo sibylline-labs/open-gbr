@@ -16,8 +16,11 @@ export const BoardQuery = Schema.Struct({
 });
 export type BoardQuery = typeof BoardQuery.Type;
 
-/** `fixture` marks timetable data that is invented for offline development, never a live train. */
-export const FeedSource = Schema.Literals(["live", "fixture"]);
+/**
+ * `live` is running information from a live feed. `published-timetable` is the scheduled timetable
+ * alone, with no running information. `fixture` is invented for offline development, never a real train.
+ */
+export const FeedSource = Schema.Literals(["live", "published-timetable", "fixture"]);
 export type FeedSource = typeof FeedSource.Type;
 
 /**

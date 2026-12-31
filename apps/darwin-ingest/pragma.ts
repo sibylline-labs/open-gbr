@@ -36,6 +36,11 @@ export default defineService("open-gbr-darwin-ingest", {
       to: "srn:res:cloudflare/queue/rail-events",
       via: "queue:push",
     }),
+    // @pragma-allow arch-ingest-must-queue: the board door is a read-through for a waiting caller, so the live snapshot cannot arrive by queue
+    live: defineClient({
+      to: "srn:door:open-gbr-live-ingest/live",
+      via: "binding",
+    }),
     // @pragma-allow arch-ingest-must-queue: rail-events queue consumer dispatches Delay Repay claims asynchronously after queue decoupling
     delayRepay: defineClient({
       to: "srn:door:open-gbr-tis/delay-repay",

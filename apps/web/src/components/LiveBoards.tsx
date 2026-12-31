@@ -141,7 +141,9 @@ export function LiveBoards({ search }: { readonly search: LiveSearch }) {
               : nameOf(station)}
           </h2>
           {data && (
-            <Badge tone={data.live ? "ok" : "warn"}>{t(locale, data.live ? "live.sourceLive" : "live.sourceSample")}</Badge>
+            <Badge tone={data.source === "fixture" ? "warn" : "ok"}>
+              {t(locale, data.source === "live" ? "live.sourceLive" : data.source === "published-timetable" ? "live.sourcePublished" : "live.sourceSample")}
+            </Badge>
           )}
         </div>
         <div className="mt-2">

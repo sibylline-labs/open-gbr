@@ -29,6 +29,10 @@ export const LiveTrain = Schema.Struct({
   headcode: Schema.String,
   /** Darwin's id, `null` until the headcode has been matched to exactly one service. */
   rid: Text,
+  /** The timetable's schedule id, which with `runDate` names one run of a train. */
+  uid: Text,
+  /** The service date, `YYYY-MM-DD`. */
+  runDate: Text,
   operator: Text,
   isPassenger: Schema.Boolean,
   origin: Text,
@@ -189,6 +193,8 @@ export function viewTrain(state: RailState, train: Train): LiveTrain {
     id: train.id,
     headcode: train.headcode,
     rid: train.rid,
+    uid: train.uid,
+    runDate: train.runDate,
     operator: train.operator,
     isPassenger: train.isPassenger,
     origin: nameOf(train.calls[0]),

@@ -864,11 +864,11 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
     { service: "darwin" },
   );
   const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
-  // Live boards show today only. Sample boards are invented, so any test ticket can try one.
+  // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
   const today = board.generatedAt.slice(0, 10);
   const travelsToday =
     claim.leg === "outward" ? ticket.startDateIso === today : ticket.startDateIso <= today;
-  if (board.source === "live" && !travelsToday) {
+  if (board.source !== "fixture" && !travelsToday) {
     return yield* new WrongTravelDayError({ validFrom: ticket.startDateIso });
   }
   const service = board.services.find(({ serviceId }) => serviceId === claim.serviceId);

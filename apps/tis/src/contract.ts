@@ -161,7 +161,7 @@ export interface DarwinDelayEventClaimRequest {
   readonly serviceId: string;
   readonly scheduledDeparture: string;
   readonly observedAt: string;
-  readonly source: "live" | "fixture";
+  readonly source: "live" | "published-timetable" | "fixture";
 }
 
 export interface DarwinDelayRepayBatchReceipt {

@@ -8,6 +8,8 @@ export default defineConfig({
     workersDev: false,
     previewUrls: false,
     env: {
+      TIMETABLE_R2: bindings.r2({ name: "open-gbr-rdm-snapshots" }),
+      LIVE_INGEST: bindings.worker({ worker: "open-gbr-live-ingest" }),
       RAIL_EVENTS: bindings.queue({ name: "rail-events" }),
       TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisDelayRepayEntrypoint" }),
     },

@@ -17,7 +17,9 @@ export interface BoardRequest {
 }
 
 export interface Board {
-  /** `live` is National Rail's own feed. Anything else is invented for the demonstration. */
+  /** `live` is a live feed over the real timetable, `published-timetable` the scheduled timetable alone, `fixture` invented trains. */
+  readonly source: "live" | "published-timetable" | "fixture";
+  /** Real trains with live running laid over them. */
   readonly live: boolean;
   readonly rows: readonly DepartureBoardRow[];
 }
@@ -34,7 +36,8 @@ async function readBoard(request: BoardRequest, signal: AbortSignal): Promise<Bo
     `/api/stations/${request.station}/delay-repay?${query.toString()}`,
     { signal },
   );
-  return { live: data.source === "live", rows: mapGatewayDelayRepayPayload(request.scheme, data) ?? [] };
+  const source = data.source === "live" || data.source === "published-timetable" ? data.source : "fixture";
+  return { source, live: source === "live", rows: mapGatewayDelayRepayPayload(request.scheme, data) ?? [] };
 }
 
 export const useBoard = (request: BoardRequest | null) =>
