@@ -1,4 +1,4 @@
-/** What the browser tests share: a browser, the five Workers behind the site, and the checks every page has to pass. */
+/** What the browser tests share: a browser, the six Workers behind the site, and the checks every page has to pass. */
 import { expect } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
@@ -45,8 +45,10 @@ export const launchBrowser = (): Promise<Browser | null> =>
       return null;
     });
 
-export const startWebTopology = (): Promise<TopologyHandle> =>
-  startTopology({
+export function startWebTopology(): Promise<TopologyHandle> {
+  const port = freePort();
+  return startTopology({
+    port,
     workers: [
       { appDir: "apps/web" },
       { appDir: "apps/gateway", secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" } },
@@ -57,11 +59,26 @@ export const startWebTopology = (): Promise<TopologyHandle> =>
         vars: { HERA_LOCAL_WORKERD: "1" },
         secrets: { TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b" },
       },
+      {
+        appDir: "apps/accounts",
+        // A passkey needs a host name, and an IP address is not one.
+        vars: {
+          HERA_LOCAL_WORKERD: "1",
+          PASSKEY_RP_ID: "localhost",
+          PASSKEY_ORIGIN: `http://localhost:${port}`,
+          ACCOUNTS_ALLOW_DEV_OTP: "true",
+        },
+        secrets: { OTP_PEPPER: "open-gbr-ui-otp-pepper-0123456789abc" },
+      },
     ],
   });
+}
 
-/** Chrome's own remarks: on drawing without a graphics card, and on the live service, which these Workers do not have. */
-const EXPECTED = /GL Driver Message|\/api\/live\//;
+/**
+ * Chrome's own remarks: on drawing without a graphics card, on the live service, which these Workers do not have, and on
+ * passkeys that take ES256 alone, as the accounts Worker and Mandate do.
+ */
+const EXPECTED = /GL Driver Message|\/api\/live\/|pubKeyCredParams is missing/;
 
 /** Collects what the page logs as an error or a warning, and what it throws. */
 export function listen(page: Page): string[] {
@@ -83,12 +100,14 @@ export async function dismissBackfill(context: BrowserContext): Promise<void> {
 
 /** The largest radius any skin gives. */
 const CORNERS = { maxRadius: 8 } as const;
+/** Set `UI_FRAMES` to a directory to keep a picture of every state a watched page was in. */
+const FILM = process.env.UI_FRAMES ? { ...CORNERS, frames: process.env.UI_FRAMES } : CORNERS;
 const journeys = new WeakMap<BrowserContext, Watched[]>();
 
 /** A page whose every state is checked, after each tap and key press. `leave` reads the verdict. */
 export async function watched(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
-  journeys.set(context, [...(journeys.get(context) ?? []), await watch(page, CORNERS)]);
+  journeys.set(context, [...(journeys.get(context) ?? []), await watch(page, FILM)]);
   return page;
 }
 

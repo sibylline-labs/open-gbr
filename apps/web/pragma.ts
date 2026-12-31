@@ -7,7 +7,7 @@ export default defineService("open-gbr-web", {
     app: defineDoor({
       door: "srn:door:open-gbr-web/app",
       exposure: "public",
-      accepts: ["srn:obj:journey/query#raw"],
+      accepts: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
     }),
   },
   clients: {

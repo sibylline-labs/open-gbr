@@ -17,10 +17,16 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:darwin/board-query#raw",
         "srn:obj:tis/mandate#presented",
         "srn:obj:live/scope-query#raw",
+        "srn:obj:accounts/session#presented",
       ],
     }),
   },
   clients: {
+    accounts: defineClient({
+      to: "srn:door:open-gbr-accounts/passenger",
+      via: "binding",
+      entrypoint: "AccountsEntrypoint",
+    }),
     darwin: defineClient({
       to: "srn:door:open-gbr-darwin-ingest/board",
       via: "binding",

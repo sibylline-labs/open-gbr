@@ -8,7 +8,7 @@ For the human-first overview, see [`README.md`](../README.md).
 
 ## Public Gateway & Worker Routes
 
-`open-gbr-gateway` (`apps/gateway`) routes every external call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST`) with zero direct vendor credentials or owned state:
+`open-gbr-gateway` (`apps/gateway`) routes every external call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST`, `ACCOUNTS`) with zero direct vendor credentials or owned state:
 
 | Method & Path | Upstream Binding | Purpose |
 |---|---|---|
@@ -22,7 +22,30 @@ For the human-first overview, see [`README.md`](../README.md).
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
+| `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
+
+---
+
+## Passenger Accounts (`/v1/auth/*` & `/v1/account`)
+
+The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](../apps/accounts/src/contract.ts). WebAuthn fields are base64url.
+
+| Method & Path | Needs | Returns |
+|---|---|---|
+| `GET /v1/auth/methods` | | `{ passkey, email }`: the ways to sign in that this deployment is set up for |
+| `POST /v1/auth/passkey/register/start` | | `{ challenge, rpId, userHandle, excludeCredentials }`, to create a passkey and with it an account |
+| `POST /v1/auth/passkey/register/finish` | the new passkey | a session |
+| `POST /v1/auth/passkey/start` | | `{ challenge, rpId }`, to sign in with a passkey the device finds by itself |
+| `POST /v1/auth/passkey/verify` | the signed challenge | a session |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true }`, whether or not the address has an account |
+| `POST /v1/auth/email/verify` | `{ email, code }` | a session, in a new account if the address had none |
+| `POST /v1/auth/sign-out` | bearer | `{ signedOut: true }` |
+| `GET /v1/account` | bearer | `{ userId, email, passkeys }` |
+| `POST /v1/account/passkeys/start` & `/finish` | bearer, signed in within 15 minutes | as `register`, then `{ enrolled: true }` |
+
+* **Sessions.** The gateway answers one as `{ userId, credential, expiresAt }` and takes the credential back as `Authorization: Bearer`. A browser never sees it: the site serves the same paths under `/api/` in place of `/v1/`, and keeps the credential in an `HttpOnly` cookie. There, a sign-in answers `{ "signedIn": true }`, and `GET /api/account` answers `{ "account": null }` to a visitor who is not signed in.
+* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `already_linked` (409), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
 
 ---
 

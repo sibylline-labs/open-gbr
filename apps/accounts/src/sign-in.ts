@@ -18,15 +18,16 @@ import {
   type PasskeyEnrolment,
   type PasskeyRegistration,
   type Presented,
+  type SignInMethods,
   type UserId,
   formatBearer,
 } from "./contract.ts";
-import type { AccountsEnv } from "./env.ts";
+import { type AccountsEnv, setting } from "./env.ts";
 import { log, misconfigured } from "./log.ts";
 import { codeRoute, sendCode } from "./mail.ts";
 import { ceremony, identity, vault } from "./namer.ts";
 import { relyingParty, verifyRegistration } from "./passkeys.ts";
-import { mintUserId, randomSecret, userHandle } from "./secrets.ts";
+import { mintUserId, randomSecret, usablePepper, userHandle } from "./secrets.ts";
 
 const identityOf = (...args: Parameters<typeof identity>) => Effect.promise(() => identity(...args));
 const newUserId = Effect.map(Clock.currentTimeMillis, mintUserId);
@@ -42,6 +43,13 @@ const signedIn = (userId: UserId, credential: string, expiresAt: number) => ({
   credential,
   expiresAt: new Date(expiresAt).toISOString(),
 });
+
+/** What a sign-in page may offer. It names no setting. */
+export const signInMethods = (env: AccountsEnv) =>
+  Effect.succeed({
+    passkey: setting(env.PASSKEY_RP_ID) !== null && setting(env.PASSKEY_ORIGIN) !== null,
+    email: codeRoute(env) !== null && usablePepper(env.OTP_PEPPER) !== null,
+  } satisfies SignInMethods);
 
 /** Sends a code. The answer is the same whether or not the address has an account. */
 export const startEmail = Hera.fn("accounts.startEmail")(function* (

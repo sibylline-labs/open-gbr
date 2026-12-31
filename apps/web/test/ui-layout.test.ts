@@ -343,7 +343,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     );
   }
 
-  // admits: integration: search, planner, fares, Mandate, ticketing ledger, wallet storage, file rendering and Delay Repay only join up in a browser over all five Workers.
+  // admits: integration: search, planner, fares, Mandate, ticketing ledger, wallet storage, file rendering and Delay Repay only join up in a browser over all the Workers.
   test(
     "a passenger searches, buys, downloads and claims without a page load or a console error",
     async () => {

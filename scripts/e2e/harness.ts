@@ -50,6 +50,8 @@ export type OutboundHandler = (
 export interface StartTopologyOptions {
   readonly workers: readonly TopologyWorkerInput[];
   readonly repoRoot?: string;
+  /** The port to answer on, for a Worker whose settings name its own address. Any free one without it. */
+  readonly port?: number;
   readonly outboundService?: OutboundHandler;
   readonly queueConsumerMaxBatchTimeout?: number;
   readonly expectRuntimeFailures?: ExpectedRuntimeFailures;
@@ -478,6 +480,15 @@ async function dispatchHttp(
   });
 }
 
+/** A port nothing is using, to give `startTopology` when a setting has to name it first. */
+export function freePort(): number {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = server;
+  void server.stop(true);
+  if (port === undefined) throw new Error("no free port");
+  return port;
+}
+
 export async function startTopology(options: StartTopologyOptions): Promise<TopologyHandle> {
   if (options.workers.length === 0) {
     throw new Error("startTopology requires at least one Worker input");
@@ -508,7 +519,7 @@ export async function startTopology(options: StartTopologyOptions): Promise<Topo
   let lastTailArrival = 0;
 
   const mf = new Miniflare({
-    port: 0,
+    port: options.port ?? 0,
     host: "127.0.0.1",
     cf: false,
     enableDevRegistry: false,

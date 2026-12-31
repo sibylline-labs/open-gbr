@@ -78,6 +78,12 @@ export type ConsentChange = typeof ConsentChange.Type;
 
 export const ConsentRecord = HeraSchema.closedStruct({ presented: Presented, change: ConsentChange });
 
+/** The ways to sign in that this deployment is set up for. */
+export interface SignInMethods {
+  readonly passkey: boolean;
+  readonly email: boolean;
+}
+
 export interface EmailStarted {
   readonly sent: true;
   /** The code itself, on a local Worker with `ACCOUNTS_ALLOW_DEV_OTP=true` and no sender. Never on a public one. */
@@ -145,6 +151,7 @@ type BareRpc<Output> = (meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Outpu
 
 /** `srn:door:open-gbr-accounts/passenger`. Past sign-in, every call carries the credential it acts for. */
 export interface AccountsBinding {
+  signInMethods: BareRpc<SignInMethods>;
   startEmail: Rpc<typeof EmailStart.Encoded, EmailStarted>;
   verifyEmail: Rpc<typeof EmailVerify.Encoded, SignedIn>;
   startPasskeyRegister: BareRpc<PasskeyCreation>;

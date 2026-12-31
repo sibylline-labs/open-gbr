@@ -8,12 +8,15 @@ import {
   type Pence,
 } from "../../packages/rail-core/src/index.ts";
 import type { TisLedgerSummary } from "../../apps/tis/src/contract.ts";
-import { startTopology } from "../../scripts/e2e/harness.ts";
+import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
+import { startTopology, type TopologyWorkerHandle } from "../../scripts/e2e/harness.ts";
 
 const OPEN_GBR_DEFAULT_ORG_ID = "org_01JGBR00000000000000000000";
 const RP_ID = "open-gbr.example";
 const ORIGIN = "https://open-gbr.example";
 const TRAVEL_DATE = "2027-01-12";
+/** Where passengers' passkeys are made for. A code is answered to its caller only on a loopback site. */
+const PASSKEY_SITE = { rpId: "localhost", origin: "http://localhost:3000" };
 
 function buildRailTicketScope(input: { readonly crsRoute: string; readonly maxPence: Pence }): string {
   return printScope({
@@ -50,9 +53,74 @@ async function pollUntil<T>(
   return last;
 }
 
-describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
-  // admits: integration: boots all 5 cf-built Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in real workerd to verify cross-Worker RPC serialization, Mandate refusal before DO writes, RARS2 holds, RSPS3001/3030 fulfilment, LENNON balance, Delay Repay queue idempotency, and Streamable HTTP /mcp.
-  test("proves the full unmocked passenger journey, Mandate gate, TIS DO, Delay Repay queue & /mcp across all 5 Workers", async () => {
+/** One browser: it keeps the session cookie, and sends it and its own origin with every request. */
+function browser(web: TopologyWorkerHandle, siteUrl: string) {
+  let cookie = "";
+  const ask = async (path: string, body?: unknown) => {
+    const response = await web.fetch(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { origin: new URL(siteUrl).origin, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const [set] = response.headers.getSetCookie();
+    if (set !== undefined) cookie = set.includes("Max-Age=0") ? "" : set.split(";")[0]!;
+    const text = await response.text();
+    // Whatever was asked, the page is never sent the bearer.
+    expect(text).not.toMatch(/gbr_[0-9A-Z]{26}_/);
+    return { status: response.status, set, body: JSON.parse(text) as any };
+  };
+  return { ask, cookie: () => cookie, restore: (saved: string) => void (cookie = saved) };
+}
+
+/** Sign-up, a second tab, another passkey, sign-out and an emailed code, all through the web Worker. */
+async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Promise<void> {
+  const { ask, cookie, restore } = browser(web, siteUrl);
+  expect((await ask("/api/auth/methods")).body.data).toEqual({ passkey: true, email: true });
+  expect((await ask("/api/account")).body).toEqual({ account: null });
+
+  const phone = await softPasskey(PASSKEY_SITE);
+  const creation = (await ask("/api/auth/passkey/register/start", {})).body.data;
+  const signedUp = await ask("/api/auth/passkey/register/finish", await phone.register(creation.challenge));
+  expect(signedUp.body).toEqual({ signedIn: true });
+  expect(signedUp.set).toMatch(
+    /^__Host-open-gbr-session=gbr_\S+; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax$/,
+  );
+  const session = cookie();
+  const laptop = await softPasskey(PASSKEY_SITE);
+  const enrolment = (await ask("/api/account/passkeys/start", {})).body.data;
+  expect(enrolment.excludeCredentials).toEqual([phone.id]);
+  const registration = { ...(await laptop.register(enrolment.challenge)), label: "Work laptop" };
+  expect((await ask("/api/account/passkeys/finish", registration)).body.data).toEqual({ enrolled: true });
+  const { account } = (await ask("/api/account")).body;
+  expect(account).toMatchObject({ email: null, passkeys: [{ id: phone.id }, { id: laptop.id, label: "Work laptop" }] });
+
+  expect((await ask("/api/auth/sign-out", {})).body).toEqual({ signedOut: true });
+  expect(cookie()).toBe("");
+  // A copy of the cookie is worth nothing once its session is gone from the vault.
+  restore(session);
+  expect((await ask("/api/account")).body).toEqual({ account: null });
+  restore(session);
+  expect(await ask("/api/account/passkeys/start", {})).toMatchObject({ status: 401, body: { code: "unauthenticated" } });
+
+  const { challenge } = (await ask("/api/auth/passkey/start", {})).body.data;
+  const assertion = await laptop.assert(challenge, 1);
+  expect((await ask("/api/auth/passkey/verify", assertion)).body).toEqual({ signedIn: true });
+  expect(await ask("/api/auth/passkey/verify", assertion)).toMatchObject({ status: 401, body: { code: "sign_in_refused" } });
+  expect((await ask("/api/account")).body.account.userId).toBe(account.userId);
+
+  const email = "ada@example.com";
+  const { devCode } = (await ask("/api/auth/email/start", { email })).body.data;
+  expect((await ask("/api/auth/email/verify", { email, code: devCode })).body).toEqual({ signedIn: true });
+  expect((await ask("/api/account")).body.account).toMatchObject({ email, passkeys: [] });
+
+  // Every try comes from one network, so the last few of these are over the limit the bundle was built with.
+  const tries = await Promise.all(Array.from({ length: 11 }, () => ask("/api/auth/email/start", { email: "x@example.com" })));
+  expect(tries.map(({ status }) => status)).toContain(429);
+}
+
+describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
+  // admits: integration: boots all 7 cf-built Workers + SQLite TisLedger & accounts DOs + RAIL_EVENTS Queue in real workerd to verify cross-Worker RPC serialization, passenger sign-in behind an HttpOnly cookie, Mandate refusal before DO writes, RARS2 holds, RSPS3001/3030 fulfilment, LENNON balance, Delay Repay queue idempotency, and Streamable HTTP /mcp.
+  test("proves the full unmocked passenger journey, Mandate gate, TIS DO, Delay Repay queue, sign-in & /mcp across all 7 Workers", async () => {
     const rs256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const walletKey = await crypto.subtle.generateKey(
       { ...rs256, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
@@ -84,6 +152,18 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
           vars: { HERA_LOCAL_WORKERD: "1" },
           secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" },
         },
+        {
+          appDir: "apps/accounts",
+          vars: {
+            HERA_LOCAL_WORKERD: "1",
+            PASSKEY_RP_ID: PASSKEY_SITE.rpId,
+            PASSKEY_ORIGIN: PASSKEY_SITE.origin,
+            ACCOUNTS_ALLOW_DEV_OTP: "true",
+          },
+          secrets: { OTP_PEPPER: "open-gbr-e2e-otp-pepper-0123456789" },
+        },
+        // Its engine has a suite of its own, `live.e2e.test.ts`. Switched off, it starts no container.
+        { appDir: "apps/live-ingest", vars: { LIVE_INGEST_ENABLED: "false" } },
       ],
     });
 
@@ -94,7 +174,7 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
       const darwin = topology.worker("open-gbr-darwin-ingest");
       const tis = topology.worker("open-gbr-tis");
 
-      // 0. Health checks across all 5 Workers + real TanStack Start SSR on open-gbr-web.
+      // 0. Health checks across all 7 Workers + real TanStack Start SSR on open-gbr-web.
       const [webHealth, gwHealth, journeyHealth, darwinHealth, tisHealth, ssrRes] =
         await Promise.all([
           web.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
@@ -113,6 +193,8 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
         darwinBound: true,
         journeyBound: true,
         tisBound: true,
+        liveIngestBound: true,
+        accountsBound: true,
       });
       expect(journeyHealth).toMatchObject({ ok: true, service: "open-gbr-journey" });
       expect(darwinHealth).toMatchObject({
@@ -131,6 +213,9 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(ssrRes.status).toBe(200);
       expect(ssrRes.headers.get("content-type")).toContain("text/html");
       expect(await ssrRes.text()).toContain("Open GBR");
+      // The accounts Worker answers no HTTP, and the live one answers for itself through both hops.
+      expect((await topology.worker("open-gbr-accounts").fetch("/healthz")).status).toBe(404);
+      expect(await (await web.fetch("/api/live/health")).json()).toMatchObject({ feed: { reason: "disabled" } });
 
       // Direct handle to the real SQLite TisLedger Durable Object for independent state assertions.
       const tisNs = await tis.getDurableObjectNamespace("TisLedger");
@@ -679,6 +764,9 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
       });
       expect(noMandateClaim.status).toBe(403);
       expect(noMandateClaim.body.error.data.reason).toBe("missing_proof");
+
+      // 7. Passenger sign-in through web -> gateway -> accounts.
+      await signsPassengersIn(web, topology.url);
 
       const finalSummary = await ledgerStub.getLedgerSummary();
       expect(finalSummary.ticketCount).toBe(2);

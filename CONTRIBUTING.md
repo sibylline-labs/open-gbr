@@ -76,8 +76,8 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 bun install --frozen-lockfile
 bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (7 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
 bun run build:workers         # build & verify all 7 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
-bun run test:e2e              # boot 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, check every page's link-preview tags, and run passenger accounts end to end
-CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 6 Workers in topological order, bind test keys & smoke-verify
+bun run test:e2e              # boot all 7 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts end to end
+CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 7 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
 bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds
@@ -105,8 +105,8 @@ bun test test/live-map.test.ts test/live-signals.test.ts   # the live map and be
 * The berth diagram is drawn from the layout in `packages/live-rail`, never from a published track diagram. A signal is red, clear or not reported. The feed does not tell yellow from green, so no signal is ever drawn in either colour. Red is the one raw colour, `.signal-red` in `src/styles/app.css`.
 * The map and the berth diagram stand in the same `LiveFrame`, so that nothing else on the page moves when one takes the other's place.
 * Words about how fresh the live feed is come only from `src/lib/feed-status.ts` and `FeedStatus.tsx`, so simulated trains can never be called live.
-* The browser suite runs all 8 pages in both languages, at three widths and in every skin, against all five built Workers. Run `bun run build:workers` first when you change another Worker.
-* Every journey in it opens its page with `watched(context)` and ends with `leave(context)`, so the page is checked after each tap and key press. A new journey does the same. See [the page checks](https://github.com/sibylline-labs/ui#page-checks).
+* The browser suite runs all 9 pages in both languages, at three widths and in every skin, against the built Workers. Run `bun run build:workers` first when you change another Worker.
+* Every journey in it opens its page with `watched(context)` and ends with `leave(context)`, so the page is checked after each tap and key press. A new journey does the same. Set `UI_FRAMES=<empty directory>` to keep a picture of every state. See [the page checks](https://github.com/sibylline-labs/ui#page-checks).
 * The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
