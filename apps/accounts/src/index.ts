@@ -15,6 +15,7 @@ import {
   PasskeyEnrolment,
   PasskeyRegistration,
   Presented,
+  TicketImportRequest,
 } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
 import { vault } from "./namer.ts";
@@ -80,6 +81,18 @@ export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements
   consents(input: Input<"consents">, meta?: HeraRpcInvokeMeta) {
     return answer("consents", Presented, input, ({ userId, credentialHash: hash }) =>
       vault(this.env, userId).consents({ hash }), meta);
+  }
+  tickets(input: Input<"tickets">, meta?: HeraRpcInvokeMeta) {
+    return answer("tickets", Presented, input, ({ userId, credentialHash: hash }) =>
+      vault(this.env, userId).tickets({ hash }), meta);
+  }
+  importTickets(input: Input<"importTickets">, meta?: HeraRpcInvokeMeta) {
+    return answer("importTickets", TicketImportRequest, input, ({ presented, import: batch }) =>
+      vault(this.env, presented.userId).saveTickets({ hash: presented.credentialHash, tickets: batch.tickets }), meta);
+  }
+  passkeySigners(input: Input<"passkeySigners">, meta?: HeraRpcInvokeMeta) {
+    return answer("passkeySigners", Presented, input, ({ userId, credentialHash: hash }) =>
+      vault(this.env, userId).passkeySigners({ hash }), meta);
   }
   deleteAccount(input: Input<"deleteAccount">, meta?: HeraRpcInvokeMeta) {
     return answer("deleteAccount", Presented, input, ({ userId, credentialHash: hash }) =>

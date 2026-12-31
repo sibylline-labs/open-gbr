@@ -78,6 +78,47 @@ export type ConsentChange = typeof ConsentChange.Type;
 
 export const ConsentRecord = HeraSchema.closedStruct({ presented: Presented, change: ConsentChange });
 
+/** What a ticket's trip and display fields say, kept as the browser wrote it. The vault never reads inside. */
+const META_MAX_BYTES = 16_384;
+/** One call's most tickets: the browser keeps twelve. */
+export const TICKETS_PER_IMPORT = 12;
+/** A passenger's most saved tickets. */
+export const TICKETS_PER_USER = 200;
+
+/** An issued eTicket as a browser holds it. Money is whole pence. */
+export const SavedTicket = HeraSchema.closedStruct({
+  utn: text(/^[A-Z0-9]{11}$/, 11),
+  barcode233: text(/^[\x21-\x7e]+$/, 1024),
+  originCrs: text(/^[A-Z]{3}$/, 3),
+  destCrs: text(/^[A-Z]{3}$/, 3),
+  travelDate: text(/^\d{4}-\d{2}-\d{2}$/, 10),
+  farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+  /** A JSON object, as text. */
+  meta: Schema.String.check(Schema.isMaxLength(META_MAX_BYTES)),
+});
+export type SavedTicket = typeof SavedTicket.Type;
+
+export const TicketImport = HeraSchema.closedStruct({
+  tickets: Schema.Array(SavedTicket).check(Schema.isMaxLength(TICKETS_PER_IMPORT)),
+});
+export type TicketImport = typeof TicketImport.Type;
+
+export const TicketImportRequest = HeraSchema.closedStruct({ presented: Presented, import: TicketImport });
+
+export interface TicketsImported {
+  /** How many were new. A ticket already held counts for none. */
+  readonly added: number;
+  readonly total: number;
+}
+
+/** The public half of a passkey that signed the passenger in, for the page to sign a Mandate with. */
+export interface PasskeySigner {
+  readonly id: string;
+  readonly label: string;
+  readonly rpId: string;
+  readonly publicKey: { readonly kty: "EC"; readonly crv: "P-256"; readonly x: string; readonly y: string };
+}
+
 /** The ways to sign in that this deployment is set up for. */
 export interface SignInMethods {
   readonly passkey: boolean;
@@ -133,6 +174,8 @@ export const AccountsCodes = HeraError.codes("open_gbr", {
   sign_in_refused: { status: 401, publicMessage: "That sign-in did not work. Start again" },
   reauth_required: { status: 403, publicMessage: "Sign in again to do this" },
   already_linked: { status: 409, publicMessage: "This passkey cannot be added" },
+  too_many_tickets: { status: 409, publicMessage: "This account holds as many tickets as it can" },
+  ticket_refused: { status: 422, publicMessage: "That ticket cannot be saved" },
   unavailable: { status: 503, publicMessage: "Accounts are unavailable. Try again later" },
 });
 
@@ -164,6 +207,11 @@ export interface AccountsBinding {
   account: Rpc<typeof Presented.Encoded, Account>;
   recordConsent: Rpc<typeof ConsentRecord.Encoded, ConsentEvent>;
   consents: Rpc<typeof Presented.Encoded, readonly ConsentEvent[]>;
+  tickets: Rpc<typeof Presented.Encoded, readonly SavedTicket[]>;
+  /** Idempotent by UTN: a ticket already held is left as it was. */
+  importTickets: Rpc<typeof TicketImportRequest.Encoded, TicketsImported>;
+  /** The passkeys that belong to this deployment's site. */
+  passkeySigners: Rpc<typeof Presented.Encoded, readonly PasskeySigner[]>;
   /** Needs a recent sign-in. Frees every email and passkey, and deletes the vault. */
   deleteAccount: Rpc<typeof Presented.Encoded, AccountDeletion>;
 }
