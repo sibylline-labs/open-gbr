@@ -43,6 +43,10 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
 
+The six Workers behind `web` are built from these files with [`Hera.createWorker(service, handlers, { clients })`](https://docs.sibylline.group/hera/workers-routes-and-rpc/). Each declared door has one handler, and each declared client has one factory, which a handler reads as `ctx.clients.<key>`; a missing or undeclared one does not compile. `pragma lint` then checks each RPC factory's binding against the Worker's `cloudflare.config.ts`, so a factory wired to the wrong service fails CI.
+
+These Workers serve one deployment and have no organisation to verify, so those with a binding-only door state `singleTenant: { because }`. `open-gbr-tis` refuses a call that names any other organisation. `apps/web` is served by TanStack Start and keeps that framework's own handler.
+
 Verify the full estate statically at any time:
 
 ```bash

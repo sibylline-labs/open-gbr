@@ -4,6 +4,7 @@ import type { AccountsBinding } from "../../accounts/src/contract.ts";
 
 // Loaded after the preload has registered its stub: static imports would resolve first.
 const { clientNetwork, makeAccountsRoutes } = await import("../src/accounts.ts");
+const { clients } = await import("../src/clients.ts");
 
 const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
@@ -23,10 +24,10 @@ function gateway({ allow = 1, limited = true } = {}) {
       return { ok: true, value: { sent: true } };
     },
   });
-  const route = makeAccountsRoutes(() => ({
-    ACCOUNTS: accounts,
-    ...(limited ? { SIGN_IN_LIMIT: limiter, EMAIL_LIMIT: limiter } : {}),
-  }));
+  const route = makeAccountsRoutes({
+    env: limited ? { SIGN_IN_LIMIT: limiter, EMAIL_LIMIT: limiter } : {},
+    clients: { accounts: clients.accounts({ ACCOUNTS: accounts }) },
+  });
   const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {

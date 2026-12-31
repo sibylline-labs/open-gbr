@@ -9,22 +9,25 @@ import {
   type OrgId,
 } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import service from "../pragma.ts";
 import type { Rsps3001DecodedBarcode } from "../../../packages/rail-core/src/index.ts";
-import type {
-  DarwinDelayEventClaimRequest,
-  DarwinDelayRepayBatchReceipt,
-  DelayRepayClaimReceipt,
-  DelayRepayClaimRequest,
-  ExportNightlyLennonRequest,
-  FulfilEticketRpcRequest,
-  FulfilledEticketBundle,
-  IssuedTicketPayload,
-  IssueTicketRequest,
-  LennonNightlyExport,
-  TisBinding,
-  TisDelayRepayBinding,
+import {
+  OPEN_GBR_DEFAULT_ORG_ID,
+  type DarwinDelayEventClaimRequest,
+  type DarwinDelayRepayBatchReceipt,
+  type DelayRepayClaimReceipt,
+  type DelayRepayClaimRequest,
+  type ExportNightlyLennonRequest,
+  type FulfilEticketRpcRequest,
+  type FulfilledEticketBundle,
+  type IssuedTicketPayload,
+  type IssueTicketRequest,
+  type LennonNightlyExport,
+  type TisBinding,
+  type TisDelayRepayBinding,
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
+import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TodPort } from "./ports.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
 export * from "./contract.ts";
@@ -32,8 +35,6 @@ export * from "./ports.ts";
 export * from "./lennon.ts";
 export * from "./eticket.ts";
 export * from "./tis-ledger.ts";
-
-const SERVICE = "open-gbr-tis";
 
 export const issueDoor = defineDoor({
   door: "srn:door:open-gbr-tis/issue",
@@ -111,27 +112,60 @@ function isDarwinDelayEventRequest(
   return "kind" in request && request.kind === "darwin_event";
 }
 
-function invokeDelayRepay(
+const ledgerOf = (env: TisEnv): Effect.Effect<DurableObjectStub<TisLedger>, HeraError> =>
+  env.TisLedger
+    ? Effect.sync(() => getTisLedgerStub(env, OPEN_GBR_DEFAULT_ORG_ID))
+    : Effect.fail(HeraError.serviceUnavailable("TIS ledger binding is not configured"));
+
+const settleDelayRepay = (
   env: TisEnv,
-  orgId: OrgId,
   request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest,
-  meta?: HeraRpcInvokeMeta,
-): Promise<HeraRpcResult<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt>> {
-  return Hera.rpcMethod({
-    name: "delayRepay",
-    service: SERVICE,
-    handler: (): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError> => {
-      if (!env.TisLedger) {
-        return Effect.fail(HeraError.serviceUnavailable("TIS ledger binding is not configured"));
-      }
-      const stub = getTisLedgerStub(env, orgId);
-      if (isDarwinDelayEventRequest(request)) {
-        return unwrapDoRpcResult(() => stub.processDarwinDelayEventRpc(request));
-      }
-      return unwrapDoRpcResult(() => stub.claimDelayRepayRpc(request));
+): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError> =>
+  Effect.flatMap(ledgerOf(env), (ledger): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError> =>
+    isDarwinDelayEventRequest(request)
+      ? unwrapDoRpcResult(() => ledger.processDarwinDelayEventRpc(request))
+      : unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(request)),
+  );
+
+/** What a caller admitted at the `issue` door may ask for. */
+const issueOperations = (env: TisEnv) => ({
+  issue: (request: IssueTicketRequest): Effect.Effect<IssuedTicketPayload, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.issueTicketRpc(request))),
+  delayRepay: (request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) => settleDelayRepay(env, request),
+  exportNightlyLennon: (request: ExportNightlyLennonRequest): Effect.Effect<LennonNightlyExport, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.exportNightlyLennonRpc(request))),
+  fulfilEticket: fulfilIssuedEticket,
+  verifyEticket: (barcode233: string) => verifyEticketBarcode({ barcode233 }),
+});
+
+const tis = Hera.createWorker<TisEnv>()(
+  service,
+  {
+    issue: ({ env }) => Effect.succeed(issueOperations(env)),
+    delayRepay: ({ env }, request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) =>
+      settleDelayRepay(env, request),
+  },
+  {
+    // `TisLedger` makes every rail call, in step with its own writes. Each factory names the port it calls.
+    clients: {
+      rars2: () => Rars2Port,
+      rcs: () => RcsPort,
+      tod: () => TodPort,
+      rspSigning: () => RspSigningPort,
+      lennonExport: () => LennonExportPort,
     },
-  })(request, meta);
-}
+    singleTenant: { because: "Each deployment is one retailer with one ledger." },
+  },
+);
+
+/** Callers name the tenant they mean. This deployment has one, and opens no ledger for another. */
+const servesTenant = (orgId: OrgId): Effect.Effect<void, HeraError> =>
+  orgId === OPEN_GBR_DEFAULT_ORG_ID
+    ? Effect.void
+    : Effect.fail(HeraError.forbidden("This ticket issuing system does not serve that organisation"));
+
+const openIssue = (env: TisEnv) => tis.dispatch("issue", { env, org: null });
+const openIssueFor = (orgId: OrgId, env: TisEnv) => Effect.andThen(servesTenant(orgId), openIssue(env));
 
 /** Service-binding RPC entrypoint invoked by `open-gbr-gateway`. */
 export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBinding {
@@ -142,14 +176,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
   ): Promise<HeraRpcResult<IssuedTicketPayload>> {
     return Hera.rpcMethod({
       name: "issue",
-      service: SERVICE,
-      handler: () => {
-        if (!this.env.TisLedger) {
-          return Effect.fail(HeraError.serviceUnavailable("TIS ledger binding is not configured"));
-        }
-        const stub = getTisLedgerStub(this.env, orgId);
-        return unwrapDoRpcResult(() => stub.issueTicketRpc(request));
-      },
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(request)),
     })(request, meta);
   }
 
@@ -168,7 +196,11 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt>> {
-    return invokeDelayRepay(this.env, orgId, request, meta);
+    return Hera.rpcMethod({
+      name: "delayRepay",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(request)),
+    })(request, meta);
   }
 
   exportNightlyLennon(
@@ -178,14 +210,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
   ): Promise<HeraRpcResult<LennonNightlyExport>> {
     return Hera.rpcMethod({
       name: "exportNightlyLennon",
-      service: SERVICE,
-      handler: () => {
-        if (!this.env.TisLedger) {
-          return Effect.fail(HeraError.serviceUnavailable("TIS ledger binding is not configured"));
-        }
-        const stub = getTisLedgerStub(this.env, orgId);
-        return unwrapDoRpcResult(() => stub.exportNightlyLennonRpc(request));
-      },
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(request)),
     })(request, meta);
   }
 
@@ -195,8 +221,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
   ): Promise<HeraRpcResult<FulfilledEticketBundle>> {
     return Hera.rpcMethod({
       name: "fulfilEticket",
-      service: SERVICE,
-      handler: () => fulfilIssuedEticket(request),
+      service: service.name,
+      handler: () => Effect.flatMap(openIssue(this.env), (door) => door.fulfilEticket(request)),
     })(request, meta);
   }
 
@@ -206,8 +232,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
   ): Promise<HeraRpcResult<Rsps3001DecodedBarcode>> {
     return Hera.rpcMethod({
       name: "verifyEticket",
-      service: SERVICE,
-      handler: () => verifyEticketBarcode({ barcode233 }),
+      service: service.name,
+      handler: () => Effect.flatMap(openIssue(this.env), (door) => door.verifyEticket(barcode233)),
     })(barcode233, meta);
   }
 }
@@ -235,7 +261,12 @@ export class TisDelayRepayEntrypoint
     request: DarwinDelayEventClaimRequest | DelayRepayClaimRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt | DelayRepayClaimReceipt>> {
-    return invokeDelayRepay(this.env, orgId, request, meta);
+    return Hera.rpcMethod({
+      name: "delayRepay",
+      service: service.name,
+      handler: () =>
+        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, request)),
+    })(request, meta);
   }
 }
 
@@ -246,7 +277,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
       if (url.pathname === "/healthz") {
         return Response.json({
           ok: true,
-          service: SERVICE,
+          service: service.name,
           mode: "test-unaccredited",
           ledgerBound: Boolean(env.TisLedger),
           outboxQueueBound: Boolean(env.EVENTS),
@@ -256,7 +287,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
       return Response.json(
         {
           ok: true,
-          service: SERVICE,
+          service: service.name,
           mode: "test-unaccredited",
           doors: [issueDoor.door, delayRepayDoor.door],
         },
@@ -264,7 +295,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
       );
     },
   },
-  { service: SERVICE },
+  { service: service.name },
 );
 
 export { TisLedger };

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Hera, resolveRequestId } from "@sibylline-labs/hera";
-import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
+import { Hera } from "@sibylline-labs/hera";
+import { serveAtEdge } from "./edge.ts";
 import { readJson } from "./mcp-upstream.ts";
 import {
   AreaId,
@@ -22,11 +22,6 @@ export interface LiveIngestBinding {
 
 /** @pragma:obj srn:obj:live/scope-query#raw (entry) */
 export type RawLiveQuery = LiveQuery;
-
-export const liveClient = defineClient({
-  to: "srn:door:open-gbr-live-ingest/live",
-  in: ["srn:obj:live/scope-query#raw"],
-});
 
 export const isLivePath = (pathname: string): boolean => pathname.startsWith("/v1/live/");
 
@@ -104,8 +99,7 @@ export function makeLiveRoutes(getBinding: () => LiveIngestBinding | undefined) 
     train,
     health,
   ]);
-  return (request: Request): Promise<Response> =>
-    router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
+  return serveAtEdge(router);
 }
 
 /** GET one live path for an MCP tool, answering the parsed JSON. Nothing identifying the caller goes with it. */

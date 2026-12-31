@@ -7,10 +7,8 @@
  *    limiter, it is refused.
  */
 import * as Effect from "effect/Effect";
-import { Hera, type HeraRateLimitBinding, HeraRateLimit, resolveRequestId } from "@sibylline-labs/hera";
-import { rpcBoundary } from "@sibylline-labs/hera/v1";
+import { Hera, type HeraRateLimitBinding, HeraRateLimit } from "@sibylline-labs/hera";
 import {
-  type AccountsBinding,
   AccountsCodes,
   EmailStart,
   EmailVerify,
@@ -19,6 +17,8 @@ import {
   presentBearer,
   TicketImport,
 } from "../../accounts/src/contract.ts";
+import type { GatewayClients } from "./clients.ts";
+import { serveAtEdge } from "./edge.ts";
 
 const SERVICE = "open-gbr-gateway";
 const MAX_BODY_BYTES = 65_536;
@@ -30,8 +30,6 @@ const LIMIT_PERIOD_SECONDS = 60;
 export type PresentedBearer = string;
 
 export interface AccountsEnv {
-  /** Account routes answer 503 without it; every other route is unaffected. */
-  readonly ACCOUNTS?: AccountsBinding;
   readonly SIGN_IN_LIMIT?: HeraRateLimitBinding;
   readonly EMAIL_LIMIT?: HeraRateLimitBinding;
 }
@@ -59,18 +57,14 @@ const count = (request: Request, limiter: HeraRateLimitBinding | undefined) =>
   );
 
 /** Public sign-in routes, and account routes that need `Authorization: Bearer`. */
-export function makeAccountsRoutes(getEnv: () => AccountsEnv) {
-  const accounts = rpcBoundary(
-    { to: "srn:door:open-gbr-accounts/passenger", in: ["srn:obj:accounts/session#presented"] },
-    () => {
-      const { ACCOUNTS } = getEnv();
-      if (ACCOUNTS === undefined) throw new Error("ACCOUNTS is not bound");
-      return ACCOUNTS;
-    },
-    { service: "accounts", codes: [AccountsCodes], propagate: true },
-  );
-
-  const counted = (request: Request) => count(request, getEnv().SIGN_IN_LIMIT);
+export function makeAccountsRoutes({
+  env,
+  clients: { accounts },
+}: {
+  readonly env: AccountsEnv;
+  readonly clients: Pick<GatewayClients, "accounts">;
+}) {
+  const counted = (request: Request) => count(request, env.SIGN_IN_LIMIT);
 
   const presented = Hera.fn("Gateway.presentedSession")(function* (request: Request) {
     const bearer: PresentedBearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
@@ -119,7 +113,7 @@ export function makeAccountsRoutes(getEnv: () => AccountsEnv) {
       name: "Gateway.startEmail",
       path: "/v1/auth/email/start",
       body: EmailStart,
-      handler: ({ request, body }) => Effect.andThen(count(request, getEnv().EMAIL_LIMIT), accounts.startEmail(body)),
+      handler: ({ request, body }) => Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail(body)),
     }),
     Hera.publicRoute({
       ...post,
@@ -181,6 +175,5 @@ export function makeAccountsRoutes(getEnv: () => AccountsEnv) {
       handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.passkeySigners(claim)),
     }),
   ]);
-  return (request: Request): Promise<Response> =>
-    router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
+  return serveAtEdge(router);
 }

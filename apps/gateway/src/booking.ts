@@ -1,12 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Hera, HeraError, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
-import { rpcBoundary } from "@sibylline-labs/hera/v1";
+import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
 import type { ReplayStore } from "@sibylline-labs/mandate";
 import {
   assessDelayRepay,
   BoardQuery,
-  type DarwinBoardBinding,
   type DepartureBoard,
 } from "@open-gbr/darwin-ingest/contract";
 import {
@@ -28,9 +26,10 @@ import {
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
   type SplitTicketLegInput,
-  type TisBinding,
 } from "../../tis/src/contract.ts";
-import type { JourneyBinding } from "./journey.ts";
+import type { GatewayClients } from "./clients.ts";
+import { serveAtEdge } from "./edge.ts";
+import { journeyUnavailable } from "./journey.ts";
 import {
   formatCrsRoute,
   type PresentedMandate,
@@ -60,11 +59,10 @@ const FARE_SETTER_TO_ATOC_TOC: Readonly<Record<string, string>> = {
   LBR: "LN",
 };
 
-export interface BookingEnv {
-  readonly SESSION_SIGNING_KEY: string;
-  readonly DARWIN?: DarwinBoardBinding;
-  readonly JOURNEY?: JourneyBinding;
-  readonly TIS?: TisBinding;
+/** What booking needs of the gateway's `api` door. */
+export interface BookingDoor {
+  readonly env: { readonly SESSION_SIGNING_KEY: string };
+  readonly clients: Pick<GatewayClients, "darwin" | "journey" | "tis">;
 }
 
 export const IssueTicketRequest = Schema.Struct({
@@ -295,13 +293,12 @@ function normalizeTocCode(raw: string | undefined, fallback?: string): string {
   return "ZZ";
 }
 
-export function makeTisRpcClient(binding: TisBinding) {
-  return rpcBoundary(
-    { to: "srn:door:open-gbr-tis/issue", in: ["srn:obj:tis/mandate#verified"] },
-    () => binding,
-    { service: "tis" },
-  );
-}
+export const tisUnavailable = (): HeraError =>
+  new HeraError({
+    code: "tis_unavailable",
+    httpStatus: 503,
+    publicMessage: "Ticket Issuing System binding is not configured",
+  });
 
 function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
   return Effect.tryPromise({
@@ -322,10 +319,10 @@ function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
 /**
  * Queries the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient`
  * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 19 split tickets.
- * Fails closed (`503`) if `env.JOURNEY` is unbound.
+ * Fails closed (`503`) if `JOURNEY` is unbound.
  */
 export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function* (
-  getEnv: () => BookingEnv,
+  door: BookingDoor,
   input: {
     readonly from: CrsCode;
     readonly to: CrsCode;
@@ -345,14 +342,8 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
   if (input.from === input.to) {
     return yield* HeraError.notFound("Origin and destination CRS codes must differ");
   }
-  const binding = getEnv().JOURNEY;
-  if (binding === undefined) {
-    return yield* new HeraError({
-      code: "journey_unavailable",
-      httpStatus: 503,
-      publicMessage: "Journey planning service binding is not configured",
-    });
-  }
+  const { journey } = door.clients;
+  if (journey === undefined) return yield* journeyUnavailable();
 
   const travelDate = input.date ?? DEFAULT_TRAVEL_DATE;
   const params = new URLSearchParams({
@@ -370,11 +361,7 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
   if (input.returnDate !== undefined) params.set("returnDate", input.returnDate);
   if (input.returnTime !== undefined) params.set("returnTime", input.returnTime);
 
-  const journeyClient = Hera.httpRpcClient(() => binding, {
-    service: "journey",
-    propagate: true,
-  });
-  const response = yield* journeyClient.fetch(
+  const response = yield* journey.fetch(
     new Request(`https://open-gbr-journey.internal/v1/journeys/search?${params.toString()}`, {
       method: "GET",
     }),
@@ -480,18 +467,11 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
  * `IssuingSystemID` is impersonated.
  */
 export const verifyEticketWithTis = Hera.fn("Gateway.verifyEticketWithTis")(function* (
-  getEnv: () => BookingEnv,
+  door: BookingDoor,
   input: { readonly barcode233: string; readonly utn?: string },
 ) {
-  const binding = getEnv().TIS;
-  if (binding === undefined) {
-    return yield* new HeraError({
-      code: "tis_unavailable",
-      httpStatus: 503,
-      publicMessage: "Ticket Issuing System binding is not configured",
-    });
-  }
-  const tis = makeTisRpcClient(binding);
+  const { tis } = door.clients;
+  if (tis === undefined) return yield* tisUnavailable();
   const decoded = yield* tis.verifyEticket(input.barcode233);
   if (input.utn !== undefined && decoded.utn.toUpperCase() !== input.utn.trim().toUpperCase()) {
     return yield* HeraError.badRequest("Provided UTN does not match signed RSPS3001 barcode UTN");
@@ -519,7 +499,7 @@ export const verifyEticketWithTis = Hera.fn("Gateway.verifyEticketWithTis")(func
 });
 
 const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(function* (
-  getDarwin: () => DarwinBoardBinding | undefined,
+  darwin: GatewayClients["darwin"],
   input: {
     readonly from: CrsCode;
     readonly to: CrsCode;
@@ -529,8 +509,7 @@ const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(fun
   },
 ) {
   const zero = yield* mintPence(0).pipe(Effect.orDie);
-  const binding = getDarwin();
-  if (binding === undefined) {
+  if (darwin === undefined) {
     return {
       status: "unavailable",
       scheme: input.scheme,
@@ -540,12 +519,6 @@ const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(fun
       maxRefundDisplay: formatGbp(zero),
     } satisfies BookingDelayRepayStatus;
   }
-
-  const darwin = rpcBoundary(
-    { to: "srn:door:open-gbr-darwin-ingest/board", in: ["srn:obj:darwin/board-query#raw"] },
-    () => binding,
-    { service: "darwin" },
-  );
 
   const boardResult = yield* HeraSchema.decode(BoardQuery, {
     crs: input.from,
@@ -615,10 +588,10 @@ const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(fun
  * barcode + `RSPS3030` fulfilment metadata alongside live Delay Repay status.
  *
  * Fail-closed guarantee: any cryptographic, expiry, attenuation, route, or spend-cap failure
- * returns HTTP 403 (`MandateVerificationError`) BEFORE `env.TIS` is ever invoked.
+ * returns HTTP 403 (`MandateVerificationError`) BEFORE the `tis` client is ever built.
  */
 export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(function* (
-  getEnv: () => BookingEnv,
+  door: BookingDoor,
   rawInput: IssueTicketRequest,
   options: BookTicketOptions = {},
 ) {
@@ -627,7 +600,7 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   const scheme: DelayRepayScheme = rawInput.scheme ?? "dr15";
   const travelDate = rawInput.date ?? DEFAULT_TRAVEL_DATE;
 
-  const corridorLookup = yield* queryCorridorSplit(getEnv, {
+  const corridorLookup = yield* queryCorridorSplit(door, {
     from: rawInput.from,
     to: rawInput.to,
     date: travelDate,
@@ -676,7 +649,7 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
 
   const presented: PresentedMandate = rawInput.mandate;
 
-  // Fail-closed cryptographic gate: executes BEFORE any access to `env.TIS`.
+  // Fail-closed cryptographic gate: executes BEFORE any access to the `tis` client.
   // Clock (`now`) and RP/origin pins come strictly from server-side options, never the request body.
   const verified = yield* verifyMandate({
     proof: presented,
@@ -693,18 +666,11 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     ...(options.now === undefined ? {} : { now: options.now }),
   });
 
-  const env = getEnv();
-  const attestation = yield* signGatewayAttestation(env.SESSION_SIGNING_KEY, verified);
+  const attestation = yield* signGatewayAttestation(door.env.SESSION_SIGNING_KEY, verified);
 
-  if (env.TIS === undefined) {
-    return yield* new HeraError({
-      code: "tis_unavailable",
-      httpStatus: 503,
-      publicMessage: "Ticket Issuing System binding is not configured",
-    });
-  }
+  const { tis } = door.clients;
+  if (tis === undefined) return yield* tisUnavailable();
 
-  const tis = makeTisRpcClient(env.TIS);
   const seed = `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}:${travelDate}`;
   const sequence9 = yield* deriveSequence9(seed);
   const reconcileKey = `sale:${verified.chainDigest.slice(0, 24)}:${crsRoute}:${farePence}:${couponType}`;
@@ -762,7 +728,7 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     ...(departureTime === undefined ? {} : { departureTime }),
   });
 
-  const delayRepay = yield* assessCorridorDelayRepay(() => getEnv().DARWIN, {
+  const delayRepay = yield* assessCorridorDelayRepay(door.clients.darwin, {
     from: rawInput.from,
     to: rawInput.to,
     farePence: issued.totalPence,
@@ -836,16 +802,15 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
  * how late the train is. The ledger then refuses a route that is not the ticket's.
  */
 export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
-  getEnv: () => BookingEnv,
+  door: BookingDoor,
   claim: DelayRepayClaim,
   options: BookTicketOptions = {},
 ) {
-  const env = getEnv();
-  if (env.TIS === undefined || env.DARWIN === undefined) {
+  const { darwin, tis } = door.clients;
+  if (tis === undefined || darwin === undefined) {
     return yield* HeraError.serviceUnavailable("Delay Repay claims are not configured");
   }
-  const darwinBinding = env.DARWIN;
-  const ticket = yield* verifyEticketWithTis(getEnv, { barcode233: claim.barcode233 });
+  const ticket = yield* verifyEticketWithTis(door, { barcode233: claim.barcode233 });
   if (ticket.totalPence === undefined) {
     return yield* HeraError.badRequest("That ticket carries no fare to refund");
   }
@@ -858,11 +823,6 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
     farePence: ticket.totalPence,
   });
 
-  const darwin = rpcBoundary(
-    { to: "srn:door:open-gbr-darwin-ingest/board", in: ["srn:obj:darwin/board-query#raw"] },
-    () => darwinBinding,
-    { service: "darwin" },
-  );
   const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
   // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
   const today = board.generatedAt.slice(0, 10);
@@ -880,7 +840,7 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
   }
 
   const legIndex = claim.leg === "return" ? 1 : 0;
-  const receipt = yield* makeTisRpcClient(env.TIS).delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
+  const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
     claimReconcileKey: `claim:${ticket.utn}:${legIndex}:${claim.serviceId}:${service.delay.minutes}`,
     utn: ticket.utn,
     legIndex,
@@ -953,7 +913,7 @@ export function isTicketPath(pathname: string): boolean {
 
 /** Public checkout and claim routes, each gated by a `@sibylline-labs/mandate` proof. */
 export function makeBookingRoutes(
-  getEnv: () => BookingEnv,
+  door: BookingDoor,
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const issueTicket = Hera.publicRoute({
@@ -965,7 +925,7 @@ export function makeBookingRoutes(
       Effect.gen(function* () {
         const { rawBody, parsed } = yield* readJsonBody(request);
         const decoded = yield* HeraSchema.decode(IssueTicketRequest, parsed);
-        return yield* bookTicketWithMandate(getEnv, decoded, { ...options, httpRequest: request, rawBody });
+        return yield* bookTicketWithMandate(door, decoded, { ...options, httpRequest: request, rawBody });
       }),
   });
 
@@ -978,13 +938,12 @@ export function makeBookingRoutes(
       Effect.gen(function* () {
         const { rawBody, parsed } = yield* readJsonBody(request);
         const decoded = yield* HeraSchema.decode(DelayRepayClaim, parsed);
-        return yield* claimDelayRepay(getEnv, decoded, { ...options, httpRequest: request, rawBody });
+        return yield* claimDelayRepay(door, decoded, { ...options, httpRequest: request, rawBody });
       }),
   });
 
   const router = Hera.router([issueTicket, claimRepay]);
-  return (request: Request): Promise<Response> =>
-    router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
+  return serveAtEdge(router);
 }
 
 export { RSPS3001_BARCODE_LENGTH };

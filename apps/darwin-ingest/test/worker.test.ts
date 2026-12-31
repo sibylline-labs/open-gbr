@@ -12,7 +12,8 @@ const {
   TisEntrypoint,
   TisLedger,
 } = await import("../../tis/src/index.ts");
-const { makeDelaysDoor, makeLogger, publishDelays } = await import("../src/events.ts");
+const { makeLogger, publishDelays } = await import("../src/events.ts");
+const { makeDarwin, makeDelaysDoor } = await import("../src/service.ts");
 const { makeBoardSource } = await import("../src/source.ts");
 const { DarwinEntrypoint, default: worker } = await import("../src/index.ts");
 const KEY = "rdm-consumer-key-abc123";
@@ -98,10 +99,10 @@ describe("rail-events queue", () => {
     await scheduled({}, { RAIL_EVENTS: queue }, { waitUntil() {} });
 
     const lines: Array<Record<string, unknown>> = [];
-    const door = makeDelaysDoor(makeLogger((_line, entry) => void lines.push({ ...entry })));
+    const door = makeDelaysDoor(makeDarwin(makeLogger((_line, entry) => void lines.push({ ...entry }))));
     let acked = 0;
     const messages = queue.sent.map((body, i) => ({ id: `m${i}`, timestamp: new Date(0), attempts: 1, body }));
-    await door({ queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => {} } as never, {});
+    await door({ queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => {} } as never, { RAIL_EVENTS: queue as never });
 
     expect(acked).toBe(1);
     expect(lines.map((l) => [l["delayMinutes"], l["bandMinutes"], l["refundPence"]])).toEqual([
@@ -186,9 +187,11 @@ describe("rail-events queue", () => {
     // Deliver the batch to delaysDoor with real TisDelayRepayEntrypoint bound.
     const settledLogs: Array<Record<string, unknown>> = [];
     const door = makeDelaysDoor(
-      makeLogger((_line, entry) => {
-        if (entry.event === "darwin.delay_repay_settled") settledLogs.push({ ...entry });
-      }),
+      makeDarwin(
+        makeLogger((_line, entry) => {
+          if (entry.event === "darwin.delay_repay_settled") settledLogs.push({ ...entry });
+        }),
+      ),
     );
 
     let acked = 0;
@@ -196,7 +199,7 @@ describe("rail-events queue", () => {
     const messages = queue.sent.map((body, i) => ({ id: `m${i}`, timestamp: new Date(0), attempts: 1, body }));
     await door(
       { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
-      { TIS: tisDelayRepay },
+      { RAIL_EVENTS: queue as never, TIS: tisDelayRepay },
     );
 
     expect(acked).toBe(1);
@@ -214,7 +217,7 @@ describe("rail-events queue", () => {
     settledLogs.length = 0;
     await door(
       { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
-      { TIS: tisDelayRepay },
+      { RAIL_EVENTS: queue as never, TIS: tisDelayRepay },
     );
     expect(acked).toBe(2);
     expect(settledLogs.reduce((sum, l) => sum + Number(l["totalDeltaPence"] ?? 0), 0)).toBe(0);
@@ -230,6 +233,7 @@ describe("rail-events queue", () => {
     await door(
       { queue: "rail-events", messages, ackAll: () => void failAck++, retryAll: () => void failRetry++ } as never,
       {
+        RAIL_EVENTS: queue as never,
         TIS: {
           delayRepay: async () => ({
             ok: false as const,

@@ -1,11 +1,9 @@
 import * as Effect from "effect/Effect";
-import { Hera, HeraSchema } from "@sibylline-labs/hera";
+import { Hera, type HeraRpcClient, HeraSchema } from "@sibylline-labs/hera";
 import { createHeraLogger } from "@sibylline-labs/hera/logger";
 import {
   defineDoor,
   queueClient,
-  queueDoor,
-  rpcBoundary,
   type QueueSendBinding,
   verifier,
 } from "@sibylline-labs/hera/v1";
@@ -20,10 +18,6 @@ export type RawDarwinEvent = unknown;
 
 /** @pragma:obj srn:obj:darwin/event#recorded (minted: open-gbr-darwin-ingest) */
 export type RecordedDarwinEvent = DarwinDelayEvent;
-
-export interface DelaysDoorEnv {
-  readonly TIS?: TisDelayRepayBinding;
-}
 
 export const recordDarwinEvent = verifier(
   {
@@ -56,7 +50,7 @@ const LOG_EVENTS = [
 ] as const;
 export const makeLogger = (sink?: Parameters<typeof createHeraLogger>[0]["sink"]) =>
   createHeraLogger({ service: "open-gbr-darwin-ingest", events: LOG_EVENTS, sink });
-type DarwinLogger = ReturnType<typeof makeLogger>;
+export type DarwinLogger = ReturnType<typeof makeLogger>;
 
 /** Major termini whose boards are polled for delays. */
 export const POLLED_STATIONS = ["PAD", "KGX", "EUS", "WAT", "EDB"] as const;
@@ -101,7 +95,7 @@ export const publishDelays = Hera.fn("Darwin.publishDelays")(function* (
 /** Darwin carries no fares, so each delay is assessed against a £100.00 single for telemetry. */
 const REFERENCE_TICKET = { singleLegPence: pence(10_000), isReturnTicket: false, scheme: "dr15" } as const;
 
-const delaysDoorSpec = defineDoor({
+export const delaysDoorSpec = defineDoor({
   door: "srn:door:open-gbr-darwin-ingest/delays",
   exposure: "queue",
   via: "queue:pull",
@@ -110,56 +104,46 @@ const delaysDoorSpec = defineDoor({
 });
 
 /**
- * Consumes `rail-events` messages, logs the reference assessment, and dispatches idempotent
- * `TisDelayRepayEntrypoint.delayRepay()` RPC settlement keyed on `eventId` when `env.TIS` is bound.
+ * Logs the reference assessment of one delay, then settles it with the ticketing system when that is bound.
+ * Settlement is keyed on `eventId`, so a redelivered message pays nothing twice.
  */
-export const makeDelaysDoor = (log: DarwinLogger) =>
-  queueDoor<typeof delaysDoorSpec, typeof DarwinDelayEvent, DelaysDoorEnv>({
-    door: delaysDoorSpec,
-    service: "open-gbr-darwin-ingest",
-    decode: DarwinDelayEvent,
-    handle: ({ body }, env) =>
-      Effect.gen(function* () {
-        yield* log.info("darwin.delay_repay_assessed", {
-          eventId: body.eventId,
-          source: body.source,
-          delayMinutes: body.delay.minutes,
-          basis: body.delay.basis,
-          referenceFarePence: REFERENCE_TICKET.singleLegPence,
-          ...assessDelayRepay(body.delay, REFERENCE_TICKET),
-        });
-
-        const tisBinding = env?.TIS;
-        if (tisBinding === undefined) return;
-
-        const tis = rpcBoundary(
-          { to: "srn:door:open-gbr-tis/delay-repay", in: ["srn:obj:darwin/event#recorded"] },
-          () => tisBinding,
-          { service: "tis" },
-        );
-        const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
-          kind: "darwin_event",
-          eventId: body.eventId,
-          boardingCrs: body.boardingCrs,
-          alightingCrs: body.alightingCrs,
-          ...(body.callingCrs === undefined ? {} : { callingCrs: body.callingCrs }),
-          delayMinutes: body.delay.minutes,
-          delayedToc: body.operatorCode,
-          serviceId: body.serviceId,
-          scheduledDeparture: body.scheduledDeparture,
-          observedAt: body.observedAt,
-          source: body.source,
-        });
-
-        yield* log.info("darwin.delay_repay_settled", {
-          eventId: receipt.eventId,
-          boardingCrs: receipt.boardingCrs,
-          alightingCrs: receipt.alightingCrs,
-          delayMinutes: receipt.delayMinutes,
-          matchedTickets: receipt.matchedTickets,
-          settledCount: receipt.settledCount,
-          duplicateCount: receipt.duplicateCount,
-          totalDeltaPence: receipt.totalDeltaPence,
-        });
-      }),
+export const settleDelay = Hera.fn("Darwin.settleDelay")(function* (
+  event: RecordedDarwinEvent,
+  tis: HeraRpcClient<TisDelayRepayBinding> | undefined,
+  log: DarwinLogger,
+) {
+  yield* log.info("darwin.delay_repay_assessed", {
+    eventId: event.eventId,
+    source: event.source,
+    delayMinutes: event.delay.minutes,
+    basis: event.delay.basis,
+    referenceFarePence: REFERENCE_TICKET.singleLegPence,
+    ...assessDelayRepay(event.delay, REFERENCE_TICKET),
   });
+  if (tis === undefined) return;
+
+  const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
+    kind: "darwin_event",
+    eventId: event.eventId,
+    boardingCrs: event.boardingCrs,
+    alightingCrs: event.alightingCrs,
+    ...(event.callingCrs === undefined ? {} : { callingCrs: event.callingCrs }),
+    delayMinutes: event.delay.minutes,
+    delayedToc: event.operatorCode,
+    serviceId: event.serviceId,
+    scheduledDeparture: event.scheduledDeparture,
+    observedAt: event.observedAt,
+    source: event.source,
+  });
+
+  yield* log.info("darwin.delay_repay_settled", {
+    eventId: receipt.eventId,
+    boardingCrs: receipt.boardingCrs,
+    alightingCrs: receipt.alightingCrs,
+    delayMinutes: receipt.delayMinutes,
+    matchedTickets: receipt.matchedTickets,
+    settledCount: receipt.settledCount,
+    duplicateCount: receipt.duplicateCount,
+    totalDeltaPence: receipt.totalDeltaPence,
+  });
+});

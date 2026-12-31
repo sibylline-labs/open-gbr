@@ -1,0 +1,64 @@
+/** One client per `clients` entry in `pragma.ts`. An absent binding gives `undefined`, or a client that answers 503. */
+import { Hera, type HeraRpcClient } from "@sibylline-labs/hera";
+import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
+import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
+import { type AccountsBinding, AccountsCodes } from "../../accounts/src/contract.ts";
+import type { TisBinding } from "../../tis/src/contract.ts";
+import type { JourneyBinding } from "./journey.ts";
+import type { LiveIngestBinding } from "./live.ts";
+
+export const accountsClient = defineClient({
+  to: "srn:door:open-gbr-accounts/passenger",
+  in: ["srn:obj:accounts/session#presented"],
+});
+export const darwinClient = defineClient({
+  to: "srn:door:open-gbr-darwin-ingest/board",
+  in: ["srn:obj:darwin/board-query#raw"],
+});
+export const journeyClient = defineClient({
+  to: "srn:door:open-gbr-journey/search",
+  in: ["srn:obj:journey/query#raw"],
+});
+export const tisClient = defineClient({
+  to: "srn:door:open-gbr-tis/issue",
+  in: ["srn:obj:tis/mandate#verified"],
+});
+export const liveClient = defineClient({
+  to: "srn:door:open-gbr-live-ingest/live",
+  in: ["srn:obj:live/scope-query#raw"],
+});
+
+/** The service bindings the gateway calls through. */
+export interface GatewayBindings {
+  /** Account routes answer 503 without it; every other route is unaffected. */
+  readonly ACCOUNTS?: AccountsBinding;
+  readonly DARWIN?: DarwinBoardBinding;
+  readonly JOURNEY?: JourneyBinding;
+  readonly TIS?: TisBinding;
+  /** Live routes answer 503 without it; every other route is unaffected. */
+  readonly LIVE_INGEST?: LiveIngestBinding;
+}
+
+/** `pragma lint` checks each factory against `pragma.ts`, and finds them by the name `clients`. */
+export const clients = {
+  accounts: (env: GatewayBindings): HeraRpcClient<AccountsBinding> =>
+    Hera.rpcClient(
+      () => {
+        if (env.ACCOUNTS === undefined) throw new Error("ACCOUNTS is not bound");
+        return env.ACCOUNTS;
+      },
+      { service: "accounts", codes: [AccountsCodes], propagate: true },
+    ),
+  darwin: (env: GatewayBindings): HeraRpcClient<DarwinBoardBinding> | undefined =>
+    env.DARWIN && Hera.rpcClient(env.DARWIN, { service: "darwin" }),
+  journey: (env: GatewayBindings) =>
+    env.JOURNEY && Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
+  tis: (env: GatewayBindings): HeraRpcClient<TisBinding> | undefined =>
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+  /** The binding itself: the live stream is a WebSocket, which cannot travel over RPC. */
+  live: (env: GatewayBindings) => env.LIVE_INGEST,
+};
+
+export type GatewayClients = {
+  readonly [K in keyof typeof clients]: ReturnType<(typeof clients)[K]>;
+};

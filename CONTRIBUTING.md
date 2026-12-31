@@ -16,6 +16,7 @@ This repo is built on three open-source Sibylline Labs foundations. Keep their l
 * **Source:** [github.com/sibylline-labs/hera](https://github.com/sibylline-labs/hera)
 * **Key rules in this repo:**
   * **Effect v4 LTS only (`effect@4.2+`)** — never write Effect v3 idioms (`Context.Tag`, `catchAll`, `fork`, `@effect/platform`). Verify imports against `node_modules/effect` and the Hera docs.
+  * Build a Worker from its `pragma.ts` with `Hera.createWorker(service, handlers, { clients })`: one handler per declared door, one factory per declared client. Keep the factories in a `const clients`, or in the same file as the `createWorker` call, so `pragma lint` can check their bindings.
   * Domain operations use `Hera.fn("Domain.op")(function* (...) { ... })` with Effect `Schema` validation and `HeraError.define(...)` RFC 7807 errors.
   * Stateful ledgers (`apps/tis/src/tis-ledger.ts`) extend `TenantDurableObject` with lazy initialization and an atomic transactional outbox.
   * Concurrency and money invariants are proven with `HeraTest` and **`@sibylline-labs/hera/testing/dst`** across 1,000 deterministic seeds with negative-mutant shrinking:
