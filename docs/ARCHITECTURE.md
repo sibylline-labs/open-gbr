@@ -15,6 +15,7 @@ open-gbr/
 │   ├── gateway/                # EdgeGateway — public HTTP routes, Mandate verifier & Streamable HTTP /mcp
 │   ├── journey/                # DomainWorker — RSPS5045/5046/5047 fares, Routeing Guide & split-ticketing
 │   ├── tis/                    # FinancialWorker — TisLedger DO, Pence, RARS2/RCS/ToD/RSP & LENNON
+│   ├── accounts/               # DomainWorker — passkey & email sign-in, one SQLite vault per passenger, erasure
 │   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
 │   ├── live-ingest/            # IngestWorker — one container holding the live GB picture in memory, streamed once a second
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
@@ -37,6 +38,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, and `live-ingest` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: board RPC door over Darwin `LDBWS` (`RDM_DARWIN_API_KEY`), else the published timetable in R2 with the `live-ingest` snapshot laid over it, plus the cron poller and `rail-events` queue producer/consumer |
 | `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
@@ -51,7 +53,7 @@ bunx pragma lint . --strict
 
 ## Live Pragma 2.0 Inspection (`bunx pragma inspect`)
 
-Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-darwin-ingest`, `open-gbr-live-ingest`, `open-gbr-web`) in `<= 10` lines:
+Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-accounts`, `open-gbr-darwin-ingest`, `open-gbr-live-ingest`, `open-gbr-web`) in `<= 10` lines:
 
 ```text
 $ bunx pragma inspect open-gbr-tis
@@ -78,6 +80,7 @@ flowchart LR
   classDef config fill:#27272a,stroke:#a1a1aa,color:#f4f4f5
   classDef other fill:#3b2754,stroke:#c084fc,color:#f8fafc
   subgraph doors["door"]
+    srn_door_open_gbr_accounts_passenger[/"open-gbr-accounts/passenger (binding)"/]:::door
     srn_door_open_gbr_darwin_ingest_board[/"open-gbr-darwin-ingest/board (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
     srn_door_open_gbr_darwin_ingest_poll[/"open-gbr-darwin-ingest/poll (cron)"/]:::door
@@ -90,6 +93,7 @@ flowchart LR
   end
   subgraph svcs["svc"]
     srn_svc_live_rail["live-rail"]:::svc
+    srn_svc_open_gbr_accounts["open-gbr-accounts"]:::svc
     srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
     srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
     srn_svc_open_gbr_journey["open-gbr-journey"]:::svc
@@ -103,6 +107,7 @@ flowchart LR
   end
   subgraph ress["res"]
     srn_res_cloudflare_cron_darwin_poll[("cloudflare/cron/darwin-poll")]:::res
+    srn_res_cloudflare_email[("cloudflare/email")]:::res
     srn_res_cloudflare_queue_rail_events[("cloudflare/queue/rail-events")]:::res
     srn_res_national_rail_service_darwin[("national-rail/service/darwin")]:::res
     srn_res_network_rail_service_reference_files[("network-rail/service/reference-files")]:::res
@@ -116,6 +121,7 @@ flowchart LR
   end
   srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
+  srn_svc_open_gbr_accounts -->|"https: ∅ -> void"| srn_res_cloudflare_email
   srn_svc_open_gbr_darwin_ingest -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_darwin_ingest -->|"binding: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_tis_delay_repay
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
@@ -134,6 +140,30 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
   srn_svc_open_gbr_web -->|"binding: query#raw -> query#raw"| srn_door_open_gbr_gateway_api
 ```
+
+---
+
+## Passenger Accounts (`apps/accounts`)
+
+Sign-in with no password and no identity vendor. Everything is one RPC entrypoint, `AccountsEntrypoint`, typed by `AccountsBinding` in [`apps/accounts/src/contract.ts`](../apps/accounts/src/contract.ts). The gateway does not bind it and `scripts/deploy.ts` does not deploy it: today it is built, linted and tested only.
+
+| Object | Named by | Holds |
+|---|---|---|
+| `CeremonyDO` | the WebAuthn challenge | one challenge, its purpose and its user, for 5 minutes |
+| `IdentityDO` | SHA-256 of an email address or passkey id | the user it belongs to, and the codes sent in the last hour |
+| `PassengerVaultDO` | the user id | sessions, passkeys, consents, and the tables for saved tickets, Railcards, commutes, assistance needs and preferences |
+
+* **Two ways in.** A passkey can create an account and sign in to it with no email address. A 6-digit emailed code does both too.
+* **Spent before opened.** A code or challenge is marked used before a session is written, so a copied proof opens at most one session.
+* **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use.
+* **Same answer for every address.** Asking for a code never says whether the address has an account. Five codes an hour go to one address.
+* **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
+* **Consent is append-only.** SQLite triggers abort any `UPDATE` or `DELETE` on `consent_events`.
+* **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, then deletes the vault, the consent ledger included. An alarm completes an erasure that was interrupted.
+
+A fork that serves another domain sets `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` in `apps/accounts/cloudflare.config.ts`. A passkey works only on the domain it was made for.
+
+For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/accounts/.dev.vars`. The local settings have no sender and set `ACCOUNTS_ALLOW_DEV_OTP=true`, so `startEmail` answers the code itself as `devCode`. That works only while `PASSKEY_ORIGIN` is a loopback address, so the flag does nothing on a public origin.
 
 ---
 

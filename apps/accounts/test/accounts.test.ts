@@ -1,0 +1,211 @@
+import { describe, expect, test } from "bun:test";
+import { DAY, HOUR, MINUTE, SITE, type World, makeWorld } from "./support/world.ts";
+import { type SoftPasskey, softPasskey } from "./support/passkey.ts";
+import { type SignedIn, presentBearer } from "../src/contract.ts";
+
+const EMAIL = "ada@example.com";
+const REFUSED = { ok: false, status: 401, code: "sign_in_refused" };
+const DOWN = { ok: false, status: 503, code: "unavailable" };
+const wrong = (code: string): string => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+
+function value<A>(result: { readonly ok: true; readonly value: A } | { readonly ok: false; readonly code: string }): A {
+  if (!result.ok) throw new Error(`refused: ${result.code}`);
+  return result.value;
+}
+
+async function presented({ credential }: SignedIn) {
+  const claim = await presentBearer(credential);
+  if (claim === null) throw new Error("not a bearer");
+  return claim;
+}
+
+async function mailedCode({ accounts, mail }: World, email = EMAIL): Promise<string> {
+  expect(await accounts.startEmail({ email })).toEqual({ ok: true, value: { sent: true } });
+  return mail.at(-1)?.subject.slice(0, 6) ?? "";
+}
+
+const start = (settings: Parameters<typeof makeWorld>[0]) =>
+  makeWorld(settings).accounts.startEmail({ email: EMAIL });
+
+const signIn = async (world: World, email = EMAIL) =>
+  value(await world.accounts.verifyEmail({ email, code: await mailedCode(world, email) }));
+
+async function enrol({ accounts }: World, user: SignedIn, passkey: SoftPasskey, site = SITE) {
+  const claim = await presented(user);
+  const { challenge } = value(await accounts.startPasskeyEnrolment(claim));
+  return accounts.finishPasskeyEnrolment({ presented: claim, registration: await passkey.register(challenge, site) });
+}
+
+describe("an emailed code", () => {
+  // admits: algorithmic: an off-by-one in the guess counter, or a counter rolled back with the refusal, gives endless tries.
+  test("locks on the fifth wrong guess", async () => {
+    const world = makeWorld();
+    const code = await mailedCode(world);
+    for (let guess = 1; guess <= 5; guess += 1) {
+      expect(await world.accounts.verifyEmail({ email: EMAIL, code: wrong(code) })).toMatchObject(REFUSED);
+    }
+    expect(await world.accounts.verifyEmail({ email: EMAIL, code })).toMatchObject(REFUSED);
+  });
+
+  // admits: algorithmic: expiry, replacement and the hourly window are clock arithmetic.
+  test("expires, is replaced by the next, and is capped at five an hour", async () => {
+    const world = makeWorld();
+    const late = await mailedCode(world);
+    world.pass(5 * MINUTE);
+    expect(await world.accounts.verifyEmail({ email: EMAIL, code: late })).toMatchObject(REFUSED);
+    const replaced = await mailedCode(world);
+    for (let sent = 3; sent <= 5; sent += 1) await mailedCode(world);
+    expect(await world.accounts.verifyEmail({ email: EMAIL, code: replaced })).toMatchObject(REFUSED);
+    expect(await world.accounts.startEmail({ email: EMAIL })).toMatchObject({ ok: false, status: 429 });
+    world.pass(HOUR);
+    await mailedCode(world);
+  });
+
+  // admits: boundary-io: a code that was never sent must not count against the hour.
+  test("does not count when the mail fails", async () => {
+    const world = makeWorld();
+    world.mailer.down = true;
+    for (let tries = 0; tries < 6; tries += 1) {
+      expect(await world.accounts.startEmail({ email: EMAIL })).toMatchObject(DOWN);
+    }
+    world.mailer.down = false;
+    await mailedCode(world);
+  });
+
+  // admits: boundary-io: settings are strings read at run time, and a dev flag that works on a public origin hands anyone any account.
+  test("is refused when email is not set up, and goes back to its caller only on this machine", async () => {
+    const dev = { EMAIL_FROM: " ", ACCOUNTS_ALLOW_DEV_OTP: "true" };
+    expect(await start({ EMAIL_FROM: "" })).toMatchObject(DOWN);
+    expect(await start({ OTP_PEPPER: "short" })).toMatchObject(DOWN);
+    expect(await start({ ...dev, ACCOUNTS_ALLOW_DEV_OTP: "1" })).toMatchObject(DOWN);
+    for (const PASSKEY_ORIGIN of ["https://open-gbr.example", "https://localhost.example", ""]) {
+      expect(await start({ ...dev, PASSKEY_ORIGIN })).toMatchObject(DOWN);
+    }
+    expect(await start({ ACCOUNTS_ALLOW_DEV_OTP: "true" })).toEqual({ ok: true, value: { sent: true } });
+    expect(await start(dev)).toEqual({ ok: true, value: { sent: true, devCode: expect.stringMatching(/^\d{6}$/) } });
+  });
+
+  // admits: integration: the address of someone who never signed in must not stay behind.
+  test("leaves nothing stored an hour after it was sent to an address with no account", async () => {
+    const world = makeWorld();
+    await mailedCode(world);
+    const [address = ""] = world.stored();
+    world.pass(HOUR);
+    await world.ring(address);
+    await Bun.sleep(1);
+    expect(world.stored()).toEqual([]);
+  });
+});
+
+// admits: algorithmic: the rolling expiry is written at most daily, so an error in it shows only days later.
+test("a session lives 30 days from its last use", async () => {
+  const world = makeWorld();
+  const claim = await presented(await signIn(world));
+  for (const [wait, ok] of [[20 * DAY, true], [20 * DAY, true], [30 * DAY, false]] as const) {
+    world.pass(wait);
+    expect((await world.accounts.account(claim)).ok).toBe(ok);
+  }
+});
+
+describe("a passkey", () => {
+  // admits: integration: a challenge opened for one flow or one user must be worthless in any other.
+  test("needs a live challenge opened for the same flow, user and site", async () => {
+    const world = makeWorld();
+    const { accounts } = world;
+    const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const passkey = await softPasskey(SITE);
+    const add = async (user: SignedIn, challenge: string) =>
+      accounts.finishPasskeyEnrolment({ presented: await presented(user), registration: await passkey.register(challenge) });
+    const { challenge: forSignIn } = value(await accounts.startPasskeySignIn());
+    const { challenge: forBen } = value(await accounts.startPasskeyEnrolment(await presented(ben)));
+    const { challenge: forSignUp } = value(await accounts.startPasskeyRegister());
+    for (const challenge of [forSignIn, forBen, forSignUp]) expect(await add(ada, challenge)).toMatchObject(REFUSED);
+    expect(await accounts.finishPasskeyRegister(await passkey.register(forBen))).toMatchObject(REFUSED);
+    expect(await enrol(world, ada, passkey, { ...SITE, origin: "https://evil.example" })).toMatchObject(REFUSED);
+    expect(await enrol(world, ada, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+
+    const elsewhere = value(await accounts.startPasskeySignIn()).challenge;
+    const phished = await passkey.assert(elsewhere, 1, { ...SITE, origin: "https://evil.example" });
+    expect(await accounts.verifyPasskeySignIn(phished)).toMatchObject(REFUSED);
+    const late = await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 1);
+    world.pass(5 * MINUTE);
+    expect(await accounts.verifyPasskeySignIn(late)).toMatchObject(REFUSED);
+  });
+
+  // admits: integration: the credential id's owner lives in another object, so a second sign-up with a known id must not take it over.
+  test("cannot be registered again by another sign-up", async () => {
+    const { accounts } = makeWorld();
+    const passkey = await softPasskey(SITE);
+    const register = async () =>
+      accounts.finishPasskeyRegister(await passkey.register(value(await accounts.startPasskeyRegister()).challenge));
+    expect((await register()).ok).toBe(true);
+    expect(await register()).toMatchObject(REFUSED);
+  });
+
+  // admits: algorithmic: adding a passkey or deleting the account with an old stolen bearer turns on one clock comparison.
+  test("cannot be added, nor the account deleted, by a session older than 15 minutes", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    world.pass(15 * MINUTE + 1);
+    const stale = { ok: false, status: 403, code: "reauth_required" };
+    expect(await world.accounts.startPasskeyEnrolment(claim)).toMatchObject(stale);
+    expect(await world.accounts.deleteAccount(claim)).toMatchObject(stale);
+    expect((await world.accounts.account(claim)).ok).toBe(true);
+  });
+
+  // admits: integration: an id claimed for an account that is gone could never be used again, by anyone.
+  test("is free again when the vault refuses it after its id was claimed", async () => {
+    const world = makeWorld();
+    const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const passkey = await softPasskey(SITE);
+    const claim = await presented(ada);
+    world.onCall(async (_object, method) => {
+      if (method !== "addPasskey") return;
+      world.onCall(() => undefined);
+      await world.accounts.deleteAccount(claim);
+    });
+    expect((await enrol(world, ada, passkey)).ok).toBe(false);
+    expect(await enrol(world, ben, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+  });
+});
+
+describe("erasure", () => {
+  // admits: integration: the vault and its pointers are different objects, so a failure between them must be finished later.
+  test("is finished by the alarm when a pointer could not be released", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    await enrol(world, user, await softPasskey(SITE));
+    const claim = await presented(user);
+    const vault = `user:${user.userId}`;
+    world.onCall((object, method) => {
+      if (method === "release" && object.startsWith("passkey:")) throw new Error("no answer");
+    });
+    expect(await world.accounts.deleteAccount(claim)).toEqual({ ok: true, value: { status: "erasing" } });
+    expect(await world.accounts.account(claim)).toMatchObject({ ok: false, status: 401 });
+    expect(world.rows(vault, "SELECT status FROM vault")).toEqual([{ status: "erasing" }]);
+
+    world.onCall(() => undefined);
+    world.pass((world.alarmAt(vault) ?? Number.NaN) - Date.UTC(2027, 0, 4, 9));
+    await world.ring(vault);
+    await Bun.sleep(1);
+    expect(world.stored().filter((name) => name === vault || name.startsWith("passkey:"))).toEqual([]);
+  });
+
+  // admits: integration: a sign-in that read the pointer before the erasure would otherwise bring the account back with nothing pointing at it.
+  test("wins over a sign-in that had already found the account", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const claim = await presented(user);
+    const code = await mailedCode(world);
+    world.onCall(async (_object, method) => {
+      if (method !== "openWithEmail") return;
+      world.onCall(() => undefined);
+      expect(await world.accounts.deleteAccount(claim)).toEqual({ ok: true, value: { status: "erased" } });
+      await Bun.sleep(1);
+    });
+    expect(await world.accounts.verifyEmail({ email: EMAIL, code })).toMatchObject(REFUSED);
+    await Bun.sleep(1);
+    expect(world.stored()).not.toContain(`user:${user.userId}`);
+    expect((await signIn(world)).userId).not.toBe(user.userId);
+  });
+});

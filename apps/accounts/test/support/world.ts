@@ -1,0 +1,114 @@
+/** The real entrypoint over the real Durable Object classes, each on its own in-memory SQLite, with one shared clock. */
+import "@sibylline-labs/hera/testing/bun-preload";
+import type { AccountsBinding } from "../../src/contract.ts";
+import type { AccountsEnv } from "../../src/env.ts";
+
+const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
+const { AccountsEntrypoint, CeremonyDO, IdentityDO, PassengerVaultDO } = await import("../../src/index.ts");
+
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
+export const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
+
+type Method = (...args: unknown[]) => unknown;
+type Live = { alarm(): Promise<void> };
+type ObjectClass = new (ctx: DurableObjectState, env: AccountsEnv) => object;
+
+/** Runs before a call reaches an object. Throwing is an object that did not answer. */
+type Hook = (object: string, method: string) => void | Promise<void>;
+const quiet: Hook = () => undefined;
+
+export function makeWorld(settings: Partial<AccountsEnv> = {}) {
+  let now = Date.UTC(2027, 0, 4, 9);
+  let hook = quiet;
+  const mail: { to: string; subject: string }[] = [];
+  const mailer = { down: false };
+  const clocks: ((at: number) => void)[] = [];
+  const objects = new Map<string, { live: () => Live; sql: SqlStorage; alarmAt: () => number | null }>();
+
+  function open(Class: ObjectClass, name: string) {
+    const held = objects.get(name);
+    if (held !== undefined) return held;
+    let live: object | undefined;
+    const harness = HeraTest.makeTestDurableObjectState({
+      idName: name,
+      initialTimeMs: now,
+      onAbort: () => {
+        live = undefined;
+      },
+    });
+    clocks.push((at) => harness.setClock(at));
+    const made = {
+      live: () => (live ??= new Class(harness.state, env)) as Live,
+      sql: harness.state.storage.sql,
+      alarmAt: () => harness.getScheduledAlarm(),
+    };
+    objects.set(name, made);
+    return made;
+  }
+
+  const namespace = (Class: ObjectClass) => {
+    const self = {
+      jurisdiction: () => self,
+      idFromName: (name: string) => name,
+      get: (name: string) =>
+        new Proxy(
+          {},
+          {
+            get: (_target, method) => {
+              if (typeof method !== "string" || method === "then") return undefined;
+              return async (...args: unknown[]) => {
+                await hook(name, method);
+                const object = open(Class, name).live();
+                return (Reflect.get(object, method) as Method).apply(object, args);
+              };
+            },
+          },
+        ),
+    };
+    return self as never;
+  };
+
+  const env: AccountsEnv = {
+    CEREMONY: namespace(CeremonyDO),
+    IDENTITY: namespace(IdentityDO),
+    VAULT: namespace(PassengerVaultDO),
+    EMAIL: {
+      send: async (message: { to: string; subject: string }) => {
+        if (mailer.down) throw new Error("mail is down");
+        mail.push(message);
+        return { messageId: "test" };
+      },
+    } as unknown as SendEmail,
+    OTP_PEPPER: "test-only-pepper-0123456789-abcdefghijkl",
+    EMAIL_FROM: "sign-in@open-gbr.example",
+    PASSKEY_RP_ID: SITE.rpId,
+    PASSKEY_ORIGIN: SITE.origin,
+    ...settings,
+  };
+  const accounts: AccountsBinding = new AccountsEntrypoint({} as ExecutionContext, env);
+
+  return {
+    accounts,
+    mail,
+    mailer,
+    /** Moves every clock. No alarm fires by itself. */
+    pass(ms: number) {
+      now += ms;
+      for (const set of clocks) set(now);
+    },
+    onCall(next: Hook) {
+      hook = next;
+    },
+    /** The names of the objects that hold any table. SQLite's own `sqlite_sequence` outlives the harness's `deleteAll`. */
+    stored: () =>
+      [...objects]
+        .filter(([, { sql }]) => sql.exec("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").toArray().length > 0)
+        .map(([name]) => name),
+    rows: (name: string, query: string) => objects.get(name)?.sql.exec(query).toArray() ?? [],
+    alarmAt: (name: string) => objects.get(name)?.alarmAt() ?? null,
+    ring: (name: string) => objects.get(name)?.live().alarm(),
+  };
+}
+export type World = ReturnType<typeof makeWorld>;

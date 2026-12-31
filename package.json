@@ -16,7 +16,7 @@
     "lint:rules": "ast-grep scan && ast-grep test --skip-snapshot-tests",
     "graph": "bunx pragma graph . --format mermaid",
     "test": "bun test",
-    "test:e2e": "bun scripts/e2e/harness.ts tests/e2e/topology.e2e.test.ts tests/e2e/web-meta.e2e.test.ts",
+    "test:e2e": "bun scripts/e2e/harness.ts tests/e2e/topology.e2e.test.ts tests/e2e/web-meta.e2e.test.ts tests/e2e/accounts.e2e.test.ts",
     "build:workers": "bun scripts/build-workers.ts",
     "deploy": "bun scripts/deploy.ts",
     "threat-sim": "bun scripts/threat-sim.ts"

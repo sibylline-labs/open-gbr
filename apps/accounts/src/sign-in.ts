@@ -1,0 +1,165 @@
+/**
+ * The sign-in flows. Each proves an identity, finds or claims its user, then opens a session in that user's vault.
+ *
+ * Invariants:
+ *  - A code or challenge is spent before a session opens, so a proof used twice opens at most one. A failure after that
+ *    costs the passenger a restart, never a second session.
+ *  - The bearer exists only in the answer. The vault is given its hash.
+ */
+import { Hera } from "@sibylline-labs/hera";
+import { sha256Hex } from "@sibylline-labs/hera/core";
+import { Clock, Effect } from "effect";
+import {
+  AccountsCodes,
+  type EmailStart,
+  type EmailStarted,
+  type EmailVerify,
+  type PasskeyAssertion,
+  type PasskeyEnrolment,
+  type PasskeyRegistration,
+  type Presented,
+  type UserId,
+  formatBearer,
+} from "./contract.ts";
+import type { AccountsEnv } from "./env.ts";
+import { log, misconfigured } from "./log.ts";
+import { codeRoute, sendCode } from "./mail.ts";
+import { ceremony, identity, vault } from "./namer.ts";
+import { relyingParty, verifyRegistration } from "./passkeys.ts";
+import { mintUserId, randomSecret, userHandle } from "./secrets.ts";
+
+const identityOf = (...args: Parameters<typeof identity>) => Effect.promise(() => identity(...args));
+const newUserId = Effect.map(Clock.currentTimeMillis, mintUserId);
+
+const mintBearer = (userId: UserId) =>
+  Effect.promise(async () => {
+    const credential = formatBearer(userId, randomSecret());
+    return { credential, hash: await sha256Hex(credential) };
+  });
+
+const signedIn = (userId: UserId, credential: string, expiresAt: number) => ({
+  userId,
+  credential,
+  expiresAt: new Date(expiresAt).toISOString(),
+});
+
+/** Sends a code. The answer is the same whether or not the address has an account. */
+export const startEmail = Hera.fn("accounts.startEmail")(function* (
+  env: AccountsEnv,
+  { email }: typeof EmailStart.Type,
+) {
+  const route = codeRoute(env);
+  if (route === null) return yield* misconfigured("EMAIL_FROM");
+  const address = yield* identityOf(env, "email", email);
+  const { id, code } = yield* address.issueCode();
+  if (route.via === "caller") return { sent: true, devCode: code } satisfies EmailStarted;
+  yield* sendCode(route.mailer, route.from, email, code).pipe(
+    Effect.catch((name: string) =>
+      Effect.gen(function* () {
+        yield* log.error("accounts.email_failed", { error_name: name });
+        yield* address.withdrawCode({ id });
+        return yield* AccountsCodes.make("unavailable");
+      }),
+    ),
+  );
+  return { sent: true } satisfies EmailStarted;
+});
+
+/**
+ * An account erased between the claim and the open would come back to life here with nothing pointing at it. The address
+ * is let go before the vault is emptied, so reading its owner again after the open catches that, and erases it.
+ */
+export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
+  env: AccountsEnv,
+  { email, code }: typeof EmailVerify.Type,
+) {
+  const address = yield* identityOf(env, "email", email);
+  yield* address.redeemCode({ code });
+  const userId = yield* address.claim({ userId: yield* newUserId });
+  const { credential, hash } = yield* mintBearer(userId);
+  const { expiresAt } = yield* vault(env, userId).openWithEmail({ hash, email });
+  if ((yield* address.owner()) !== userId) {
+    yield* vault(env, userId).erase({ hash });
+    return yield* AccountsCodes.make("sign_in_refused");
+  }
+  return signedIn(userId, credential, expiresAt);
+});
+
+/** The id of an account that exists only once a passkey made for this challenge comes back. */
+export const startPasskeyRegister = Hera.fn("accounts.startPasskeyRegister")(function* (env: AccountsEnv) {
+  const { rpId } = yield* relyingParty(env);
+  const userId = yield* newUserId;
+  const challenge = randomSecret();
+  yield* ceremony(env, challenge).open({ purpose: "sign_up", userId });
+  return { challenge, rpId, userHandle: userHandle(userId), excludeCredentials: [] };
+});
+
+export const finishPasskeyRegister = Hera.fn("accounts.finishPasskeyRegister")(function* (
+  env: AccountsEnv,
+  registration: PasskeyRegistration,
+) {
+  const rp = yield* relyingParty(env);
+  const { userId } = yield* ceremony(env, registration.challenge).redeem({ purpose: "sign_up" });
+  if (userId === null) return yield* AccountsCodes.make("sign_in_refused");
+  const passkey = yield* verifyRegistration(rp, registration);
+  const pointer = yield* identityOf(env, "passkey", passkey.id);
+  if ((yield* pointer.claim({ userId })) !== userId) return yield* AccountsCodes.make("sign_in_refused");
+  const { credential, hash } = yield* mintBearer(userId);
+  const { expiresAt } = yield* vault(env, userId).openWithNewPasskey({ hash, passkey });
+  return signedIn(userId, credential, expiresAt);
+});
+
+export const startPasskeySignIn = Hera.fn("accounts.startPasskeySignIn")(function* (env: AccountsEnv) {
+  const { rpId } = yield* relyingParty(env);
+  const challenge = randomSecret();
+  yield* ceremony(env, challenge).open({ purpose: "sign_in" });
+  return { challenge, rpId };
+});
+
+export const verifyPasskeySignIn = Hera.fn("accounts.verifyPasskeySignIn")(function* (
+  env: AccountsEnv,
+  assertion: PasskeyAssertion,
+) {
+  const { matched } = yield* ceremony(env, assertion.challenge).redeem({ purpose: "sign_in" });
+  if (!matched) return yield* AccountsCodes.make("sign_in_refused");
+  const pointer = yield* identityOf(env, "passkey", assertion.id);
+  const userId = yield* pointer.owner();
+  if (userId === null) return yield* AccountsCodes.make("sign_in_refused");
+  const { credential, hash } = yield* mintBearer(userId);
+  const { expiresAt } = yield* vault(env, userId).openWithPasskey({ hash, assertion });
+  return signedIn(userId, credential, expiresAt);
+});
+
+export const startPasskeyEnrolment = Hera.fn("accounts.startPasskeyEnrolment")(function* (
+  env: AccountsEnv,
+  { userId, credentialHash: hash }: Presented,
+) {
+  const { rpId } = yield* relyingParty(env);
+  const excludeCredentials = yield* vault(env, userId).passkeyRoom({ hash });
+  const challenge = randomSecret();
+  yield* ceremony(env, challenge).open({ purpose: "enrolment", userId });
+  return { challenge, rpId, userHandle: userHandle(userId), excludeCredentials };
+});
+
+/**
+ * The vault checks the session and its room before the credential id is claimed, so a refused caller claims nothing. A
+ * vault that refuses after the claim gives it back. One that did not answer may have stored the passkey, so it does not.
+ */
+export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")(function* (
+  env: AccountsEnv,
+  { presented, registration }: typeof PasskeyEnrolment.Type,
+) {
+  const { userId, credentialHash: hash } = presented;
+  const rp = yield* relyingParty(env);
+  const own = vault(env, userId);
+  const held = yield* own.passkeyRoom({ hash });
+  const { matched } = yield* ceremony(env, registration.challenge).redeem({ purpose: "enrolment", userId });
+  if (!matched) return yield* AccountsCodes.make("sign_in_refused");
+  const passkey = yield* verifyRegistration(rp, registration);
+  if (held.includes(passkey.id)) return yield* AccountsCodes.make("already_linked");
+  const pointer = yield* identityOf(env, "passkey", passkey.id);
+  if ((yield* pointer.claim({ userId })) !== userId) return yield* AccountsCodes.make("already_linked");
+  return yield* own
+    .addPasskey({ hash, passkey })
+    .pipe(Effect.tapError((error) => (error.httpStatus < 500 ? pointer.release({ userId }) : Effect.void)));
+});

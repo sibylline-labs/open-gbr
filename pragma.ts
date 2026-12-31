@@ -26,6 +26,12 @@ export const DarwinEvent = defineObject({
   states: { raw: "entry", recorded: "minted" },
 });
 
+export const PassengerSession = defineObject({
+  id: "srn:obj:accounts/session",
+  domain: "accounts",
+  states: { presented: "entry", verified: "minted" },
+});
+
 export default defineEstate({
   name: "open-gbr",
   packs: [ArchPropertyPack, FinancePropertyPack],

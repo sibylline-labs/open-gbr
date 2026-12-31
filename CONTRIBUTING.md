@@ -74,9 +74,9 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 
 ```bash
 bun install --frozen-lockfile
-bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (6 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
-bun run build:workers         # build & verify all 6 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
-bun run test:e2e              # boot 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, and check every page's link-preview tags
+bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (7 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
+bun run build:workers         # build & verify all 7 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
+bun run test:e2e              # boot 5 Workers + SQLite TisLedger DO + RAIL_EVENTS Queue in one workerd instance, check every page's link-preview tags, and run passenger accounts end to end
 CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 6 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs

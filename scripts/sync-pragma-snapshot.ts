@@ -156,6 +156,7 @@ const NODE_POSITIONS: Readonly<Record<string, { readonly x: number; readonly y: 
   "open-gbr-tis": { x: 546, y: 120 },
   "open-gbr-darwin-ingest": { x: 546, y: 216 },
   "open-gbr-live-ingest": { x: 546, y: 312 },
+  "open-gbr-accounts": { x: 546, y: 408 },
 };
 
 function targetServiceFromSrn(srn: string): string | null {
