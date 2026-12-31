@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { printScope } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
+  RAILCARD_CODES,
   RSPS3001_BARCODE_LENGTH,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
@@ -794,12 +795,7 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
 
       const railcardsRes = await mcpCall(15, "resources/read", { uri: "open-gbr://railcards" });
       expect(JSON.parse(railcardsRes.body.result.contents[0].text).railcards.map((c: { code: string }) => c.code)).toEqual([
-        "YNG",
-        "TSU",
-        "2TR",
-        "NEW",
-        "SRN",
-        "FAM",
+        ...RAILCARD_CODES,
       ]);
 
       // Darwin departures & Delay Repay estimate through real workerd gateway -> darwin-ingest RPC.
