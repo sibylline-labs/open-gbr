@@ -40,7 +40,7 @@ describe("an app's day", () => {
     expect(await spend(world, clientId, 1)).toEqual(bucket("exhausted"));
     // The clock is a few seconds past 09:00.
     const over = await spend(world, clientId, 1);
-    expect(over).toMatchObject({ ok: false, status: 429, code: "rate_limited", retryAfter: expect.any(Number) });
+    expect(over).toMatchObject({ ok: false, status: 429, code: "rate_limited" });
     const { retryAfter } = over as { retryAfter: number };
     expect([retryAfter > 14 * 3600, retryAfter <= 15 * 3600]).toEqual([true, true]);
     // Reads have a count of their own.
