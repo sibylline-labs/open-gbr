@@ -5,11 +5,10 @@ import { postApi } from "./api.ts";
 
 export interface ConsentSearch {
   /** The app's whole request, as `/oauth/authorize` packed it. Nothing on the page reads it. */
-  readonly request: string;
+  readonly request?: string;
 }
-export const parseConsentSearch = ({ request }: Readonly<Record<string, unknown>>): ConsentSearch => ({
-  request: typeof request === "string" ? request : "",
-});
+export const parseConsentSearch = ({ request }: Readonly<Record<string, unknown>>): ConsentSearch =>
+  typeof request === "string" ? { request } : {};
 
 /** Named like what the vault holds, so that it goes when the session does. */
 export const consentQuery = (request: string) =>

@@ -13,5 +13,5 @@ export const Route = createFileRoute("/oauth/consent")({
     });
     return { meta: [...meta, { name: "robots", content: "noindex" }], links };
   },
-  component: () => <ConsentPage request={Route.useSearch().request} />,
+  component: () => <ConsentPage request={Route.useSearch().request ?? ""} />,
 });
