@@ -88,7 +88,7 @@ Cloudflare Workers are configured with `cloudflare.config.ts` and deployed via t
 
 ### Change the Passenger UI (`apps/web`)
 
-Every route sets its title, description, link-preview tags and canonical URL with `pageHead` from `apps/web/src/lib/page-head.ts`; add a new route to `tests/e2e/web-meta.e2e.test.ts` too. The preview card and PNG icons in `apps/web/public/` are rendered by `bun apps/web/scripts/render-social-assets.ts`: re-run it when the brand mark or card copy changes, look at the result, and commit it.
+Every route sets its title, description, per-route social preview card, link-preview tags and canonical URL in `PAGE_HEADS` (`apps/web/src/lib/page-head.ts`) via `routeHead(...)`; `tests/e2e/web-meta.e2e.test.ts` automatically verifies every entry in `PAGE_HEADS`. All preview cards (`apps/web/public/og-image.png` and `apps/web/public/og/*.png`) and PNG icons are rendered by `bun apps/web/scripts/render-social-assets.ts`: re-run it when the brand mark or any page's card copy changes, inspect the results, and commit them.
 
 Components and design tokens come from the public [Sibylline UI](https://github.com/sibylline-labs/ui) shadcn registry, set up in `apps/web/components.json`:
 

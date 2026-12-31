@@ -3,6 +3,8 @@ import { formatGbp, priceCorridorFromCore, type PricedCorridorResult } from "../
 import type { WebSpecimenTicketInput, WebTamperMode } from "../lib/eticket.ts";
 import { useApp } from "./AppState.tsx";
 import { AztecInspector } from "./AztecInspector.tsx";
+import { MandateAttackLab } from "./MandateAttackLab.tsx";
+import { PragmaGraph } from "./PragmaGraph.tsx";
 import { ThreatSimLab } from "./ThreatSimLab.tsx";
 
 function toSpecimen({ corridor, legs, splitTotalPence, date, departureTime }: PricedCorridorResult): WebSpecimenTicketInput {
@@ -27,17 +29,16 @@ function toSpecimen({ corridor, legs, splitTotalPence, date, departureTime }: Pr
   };
 }
 
-/** Everything a sceptic can try to break, running in their own browser. */
+/** Hands-on proofs in order: real RSPS3001 tickets, real Pragma 2.0 architecture, Spend Mandate & Delay Repay ledger. */
 export function Proofs() {
   const { locale, saveTicket } = useApp();
   const [ticket, setTicket] = useState(() => toSpecimen(priceCorridorFromCore("pad-cdf", "offpeak", "none")));
   const [tamper, setTamper] = useState<WebTamperMode>("none");
   return (
     <>
-      <ThreatSimLab locale={locale} headingLevel={1} />
       <AztecInspector
         locale={locale}
-        headingLevel={2}
+        headingLevel={1}
         ticketInput={ticket}
         tamperMode={tamper}
         onInputChange={setTicket}
@@ -54,6 +55,9 @@ export function Proofs() {
           })
         }
       />
+      <PragmaGraph locale={locale} headingLevel={2} />
+      <MandateAttackLab locale={locale} headingLevel={2} />
+      <ThreatSimLab locale={locale} headingLevel={2} />
     </>
   );
 }
