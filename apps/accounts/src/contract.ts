@@ -26,7 +26,7 @@ export type UserId = typeof UserId.Type;
 export const EmailAddress = Schema.String.pipe(
   Schema.decode(SchemaTransformation.trim()),
   Schema.decode(SchemaTransformation.toLowerCase()),
-  Schema.decodeTo(text(/^[^\s@"'<>,;:]+@[^\s@"'<>,;:]+\.[a-z0-9-]{2,}$/, 254)),
+  Schema.decodeTo(text(/^[^\s@"<>,;:]+@[^\s@"'<>,;:]+\.[a-z0-9-]{2,}$/, 254)),
 );
 
 export const CredentialHash = text(/^[0-9a-f]{64}$/, 64);
@@ -77,6 +77,12 @@ export const ConsentChange = HeraSchema.closedStruct({
 export type ConsentChange = typeof ConsentChange.Type;
 
 export const ConsentRecord = HeraSchema.closedStruct({ presented: Presented, change: ConsentChange });
+
+/** The ways to sign in that this deployment is set up for. */
+export interface SignInMethods {
+  readonly passkey: boolean;
+  readonly email: boolean;
+}
 
 export interface EmailStarted {
   readonly sent: true;
@@ -145,6 +151,7 @@ type BareRpc<Output> = (meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Outpu
 
 /** `srn:door:open-gbr-accounts/passenger`. Past sign-in, every call carries the credential it acts for. */
 export interface AccountsBinding {
+  signInMethods: BareRpc<SignInMethods>;
   startEmail: Rpc<typeof EmailStart.Encoded, EmailStarted>;
   verifyEmail: Rpc<typeof EmailVerify.Encoded, SignedIn>;
   startPasskeyRegister: BareRpc<PasskeyCreation>;

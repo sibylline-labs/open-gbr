@@ -25,11 +25,11 @@ To be fair: part of that ceiling pays for 10 years of card acquiring, 24/7 passe
 
 ![Open GBR Architecture](docs/assets/architecture.svg)
 
-The passenger app has eight pages: [search](https://opengbr.sibylline.group/), `/results`, `/checkout`, `/tickets` and [`/live`](https://opengbr.sibylline.group/live) for travellers, and [`/proofs`](https://opengbr.sibylline.group/proofs), [`/architecture`](https://opengbr.sibylline.group/architecture) and [`/docs`](https://opengbr.sibylline.group/docs) for engineers — available in English and Welsh (`EN`/`CY`) across three switchable skins (`Sibylline`, `GBR`, and `GOV.UK` via `?skin=`). It finds trains between any two of Great Britain's 2,632 stations, issues a watermarked test eTicket with a PDF and an Apple Wallet pass, and claims Delay Repay on it.
+The passenger app has nine pages: [search](https://opengbr.sibylline.group/), `/results`, `/checkout`, `/tickets`, `/account` and [`/live`](https://opengbr.sibylline.group/live) for travellers, and [`/proofs`](https://opengbr.sibylline.group/proofs), [`/architecture`](https://opengbr.sibylline.group/architecture) and [`/docs`](https://opengbr.sibylline.group/docs) for engineers — available in English and Welsh (`EN`/`CY`) across three switchable skins (`Sibylline`, `GBR`, and `GOV.UK` via `?skin=`). It finds trains between any two of Great Britain's 2,632 stations, issues a watermarked test eTicket with a PDF and an Apple Wallet pass, and claims Delay Repay on it.
 
-Open GBR runs as six small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
+Open GBR runs as seven small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
 
-A seventh Worker, [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts), holds passkey and email sign-in and one private vault per passenger. It is built and tested here, and is not yet connected to the site.
+Nobody needs an account to buy a ticket. A passenger who wants one makes it at `/account` with a passkey: no password, no email address and no identity vendor. [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts) keeps one private vault for each.
 
 For engineers: see **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** (workspace layout, `pragma.ts` inspection, and raw Mermaid topology) and **[`docs/API.md`](docs/API.md)** (HTTP routes, `/mcp` tool schemas, `curl` examples, `RSPS3001`/`RSPS3030` codec specs, and live National Rail setup).
 
@@ -71,16 +71,18 @@ Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22
 bun install --frozen-lockfile
 bun run --cwd apps/web dev    # open the passenger app & proof labs (sample corridors, no ticketing)
 bun run build:workers         # build all 7 Workers via cf build (needs Docker)
-bun run test:e2e              # boot 5 Workers + SQLite DO + Queue in real workerd, check every page's link-preview tags, and sign a passenger up, in and out
+bun run test:e2e              # boot all 7 Workers + SQLite DOs + Queue in real workerd (needs Docker), check every page's link-preview tags, and sign a passenger up, in and out
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
 bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
 ```
 
-Want to deploy all 6 Workers to your own Cloudflare account with the GA `cf` CLI? Authenticate with `bunx cf auth login` and pass your account ID at runtime (never commit account IDs or secrets):
+Want to deploy all 7 Workers to your own Cloudflare account with the GA `cf` CLI? Authenticate with `bunx cf auth login` and pass your account ID at runtime (never commit account IDs or secrets):
 
 ```bash
 CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy
 ```
+
+To serve it from your own domain, change `domains` in `apps/web/cloudflare.config.ts` and the two passkey settings in `apps/accounts/cloudflare.config.ts` together. The deploy stops if they disagree.
 
 Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_API_KEY` guide** in **[`docs/API.md`](docs/API.md#plug-in-live-national-rail-data-in-2-minutes-rdm_darwin_api_key)**.
 

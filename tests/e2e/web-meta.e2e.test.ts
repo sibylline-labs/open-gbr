@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { startTopology } from "../../scripts/e2e/harness.ts";
 
 const ORIGIN = "https://opengbr.sibylline.group";
-const ROUTES = ["/", "/results", "/checkout", "/tickets", "/live", "/proofs", "/architecture", "/cost-of-ownership", "/docs"];
+const ROUTES = ["/", "/results", "/checkout", "/tickets", "/account", "/live", "/proofs", "/architecture", "/cost-of-ownership", "/docs"];
 
 interface Head {
   readonly title: string;

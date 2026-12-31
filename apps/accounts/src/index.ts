@@ -34,6 +34,9 @@ type Input<K extends keyof AccountsBinding> = AccountsBinding[K] extends (
 
 /** `srn:door:open-gbr-accounts/passenger`. */
 export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements AccountsBinding {
+  signInMethods(meta?: HeraRpcInvokeMeta) {
+    return answerBare("signInMethods", () => signIn.signInMethods(this.env), meta);
+  }
   startEmail(input: Input<"startEmail">, meta?: HeraRpcInvokeMeta) {
     return answer("startEmail", EmailStart, input, (body) => signIn.startEmail(this.env, body), meta);
   }

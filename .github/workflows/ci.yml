@@ -43,10 +43,10 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/ast-grep"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
-      - run: bun scripts/ci.ts --skip live-container
+      - run: bun scripts/ci.ts --skip e2e-topology,live-container
 
   live-container:
-    # GitHub-hosted because `cf build` builds the live engine's image, which needs a Docker daemon.
+    # GitHub-hosted because building and booting the live Worker needs a Docker daemon.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -61,4 +61,4 @@ jobs:
           node-version: "24"
           package-manager-cache: false
       - run: bun install --frozen-lockfile
-      - run: bun scripts/ci.ts --only live-container
+      - run: bun scripts/ci.ts --only cf-build,e2e-topology,live-container

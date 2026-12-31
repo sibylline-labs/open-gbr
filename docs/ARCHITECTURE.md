@@ -35,7 +35,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, and `live-ingest` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest` and `accounts` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
@@ -126,6 +126,7 @@ flowchart LR
   srn_svc_open_gbr_darwin_ingest -->|"binding: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_tis_delay_repay
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
+  srn_svc_open_gbr_gateway -->|"binding: session#presented -> void"| srn_door_open_gbr_accounts_passenger
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
   srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
@@ -138,14 +139,14 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
   srn_svc_open_gbr_tis -->|"https: settlement#reserved, ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_lennon
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
-  srn_svc_open_gbr_web -->|"binding: query#raw -> query#raw"| srn_door_open_gbr_gateway_api
+  srn_svc_open_gbr_web -->|"binding: session#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_api
 ```
 
 ---
 
 ## Passenger Accounts (`apps/accounts`)
 
-Sign-in with no password and no identity vendor. Everything is one RPC entrypoint, `AccountsEntrypoint`, typed by `AccountsBinding` in [`apps/accounts/src/contract.ts`](../apps/accounts/src/contract.ts). The gateway does not bind it and `scripts/deploy.ts` does not deploy it: today it is built, linted and tested only.
+Sign-in with no password and no identity vendor. Everything is one RPC entrypoint, `AccountsEntrypoint`, typed by `AccountsBinding` in [`apps/accounts/src/contract.ts`](../apps/accounts/src/contract.ts). Only the gateway calls it. The browser talks to the web Worker, the web Worker to the gateway, and each hop knows less about the session than the one before.
 
 | Object | Named by | Holds |
 |---|---|---|
@@ -163,7 +164,22 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has.
 * **Nothing half made stays.** An identity and the vault behind it are written one after the other. A minute later each checks the other, so a call that died in between leaves nothing behind.
 
-A fork that serves another domain sets `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` in `apps/accounts/cloudflare.config.ts`. A passkey works only on the domain it was made for.
+### From the browser to the vault
+
+| Hop | Holds | Sends on |
+|---|---|---|
+| Browser | the cookie `__Host-open-gbr-session`, which no script can read | the cookie, to this host alone |
+| `open-gbr-web` | nothing | the bearer, as `Authorization`, to account routes and no others |
+| `open-gbr-gateway` | nothing | the user the bearer claims, and its SHA-256 |
+| `open-gbr-accounts` | the SHA-256 | |
+
+* **The page never sees the bearer.** The web Worker answers a sign-in with a body of its own, `{ "signedIn": true }`, never with the gateway's.
+* **Same site only.** A `POST` whose `Origin` is not the site's own is refused, so no other site can sign a visitor in to an account it controls.
+* **The vault decides.** Only a sign-in sets the cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
+* **Counted at the edge.** Sign-in routes allow 30 tries a minute for each route from one network, and 10 emailed codes. A network is an IPv4 address or an IPv6 /64. Without the limiter the routes refuse. The numbers are in `apps/gateway/cloudflare.config.ts`.
+* **Only what works is offered.** `/account` asks which ways in are set up, so email appears once a sender and a pepper are.
+
+A fork that serves another domain sets `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` in `apps/accounts/cloudflare.config.ts`. A passkey works only on the domain it was made for, so `scripts/deploy.ts` refuses settings that do not match the web Worker's domain, and refuses a build that would answer codes to callers. It makes an `OTP_PEPPER` when none is set.
 
 For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/accounts/.dev.vars`. The local settings have no sender and set `ACCOUNTS_ALLOW_DEV_OTP=true`, so `startEmail` answers the code itself as `devCode`. That works only while `PASSKEY_ORIGIN` is a loopback address, so the flag does nothing on a public origin.
 

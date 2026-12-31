@@ -12,6 +12,7 @@
  *   - `POST /v1/tickets/issue`
  *   - `POST /v1/tickets/delay-repay`
  *   - `POST /v1/tickets/google-wallet`
+ *   - `/v1/auth/*` and `/v1/account*`, in `account.ts`, which holds the session cookie
  *
  * Fail-closed rules:
  * - When `env.GATEWAY` is bound, upstream status codes and RFC 7807 `problem+json`
@@ -55,37 +56,22 @@ import {
   resolveCorridorPreset,
   type FareBand,
 } from "../lib/corridors.ts";
+import { handleAccount, isAccountRoute } from "./account.ts";
+import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 
-export interface WebEnv {
-  readonly GATEWAY?: Fetcher;
-}
-
-/** @pragma:obj srn:obj:journey/query#raw (entry) */
-export interface RawGatewayProxyCall {
-  readonly pathAndQuery: string;
-  readonly method: "GET" | "POST" | "DELETE";
-  readonly headers?: HeadersInit;
-  readonly body?: ArrayBuffer | null;
-}
-
-/** @pragma:obj srn:obj:journey/query#raw */
-export interface GatewayProxyReply {
-  readonly response: Response;
-}
+export type { WebEnv };
 
 export const appDoor = defineDoor({
   door: "srn:door:open-gbr-web/app",
-  accepts: ["srn:obj:journey/query#raw"],
-  open: { because: "public UK national rail journey planner web application" },
+  accepts: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
+  open: { because: "public UK national rail journey planner web application, with optional passenger sign-in" },
 });
 
 export const gatewayClient = defineClient({
   to: "srn:door:open-gbr-gateway/api",
-  in: ["srn:obj:journey/query#raw"],
+  in: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
 });
 
-const GATEWAY_ORIGIN = "https://open-gbr-gateway";
-const MAX_ISSUE_BODY_BYTES = 65_536;
 const CRS_RE = /^[A-Z]{3}$/;
 const CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const LIMIT_RE = /^([1-9]|1\d|20)$/;
@@ -109,53 +95,6 @@ const FORWARDED_MCP_HEADERS = [
   "mcp-protocol-version",
 ] as const;
 
-function createBoundGatewayClient(gateway: Fetcher) {
-  return defineClient({
-    to: "srn:door:open-gbr-gateway/api",
-    in: ["srn:obj:journey/query#raw"],
-    calls: {
-      async forward(call: RawGatewayProxyCall): Promise<GatewayProxyReply> {
-        const headers = new Headers(call.headers);
-        if (!headers.has("accept")) {
-          headers.set("accept", "application/json");
-        }
-        const init: RequestInit = {
-          method: call.method,
-          headers,
-          ...(call.method === "POST" && call.body ? { body: call.body } : {}),
-        };
-        const response = await gateway.fetch(new Request(`${GATEWAY_ORIGIN}${call.pathAndQuery}`, init));
-        return { response };
-      },
-    },
-  });
-}
-
-export function problemJson(
-  status: number,
-  code: string,
-  title: string,
-  detail: string,
-  extraHeaders?: Record<string, string>,
-): Response {
-  return new Response(
-    JSON.stringify({
-      type: `urn:hera:error:${code}`,
-      title,
-      status,
-      code,
-      detail,
-    }),
-    {
-      status,
-      headers: {
-        "content-type": "application/problem+json; charset=utf-8",
-        ...extraHeaders,
-      },
-    },
-  );
-}
-
 export function withSecurityHeaders(response: Response): Response {
   // An accepted WebSocket is lost if its response is built again.
   if (response.webSocket) return response;
@@ -173,21 +112,6 @@ export function withSecurityHeaders(response: Response): Response {
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
-    headers,
-  });
-}
-
-function tagGatewayResponse(upstream: Response): Response {
-  if (upstream.webSocket) return upstream;
-  const headers = new Headers(upstream.headers);
-  headers.set("x-open-gbr-source", "gateway-live");
-  const body =
-    upstream.status === 204 || upstream.status === 205 || upstream.status === 304
-      ? null
-      : upstream.body;
-  return new Response(body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
     headers,
   });
 }
@@ -322,24 +246,6 @@ function journeyBody(dataset: RailDataset, journey: Journey, split: JourneySplit
     })),
     splitTicket: splitTicketBody(dataset, split),
   };
-}
-
-async function proxyToGateway(
-  gateway: Fetcher,
-  call: RawGatewayProxyCall,
-): Promise<Response> {
-  try {
-    const bound = createBoundGatewayClient(gateway);
-    const { response: upstream } = await bound.calls.forward(call);
-    return tagGatewayResponse(upstream);
-  } catch {
-    return problemJson(
-      502,
-      "upstream_error",
-      "Gateway unavailable",
-      "open-gbr-gateway service binding failed to respond",
-    );
-  }
 }
 
 function handleLocalJourneysSearch(searchParams: URLSearchParams): Response {
@@ -695,37 +601,12 @@ async function handleTicketAction(request: Request, env: WebEnv, pathname: strin
     );
   }
 
-  const contentLength = request.headers.get("content-length");
-  if (contentLength !== null) {
-    const declared = Number(contentLength);
-    if (Number.isFinite(declared) && declared > MAX_ISSUE_BODY_BYTES) {
-      return problemJson(
-        413,
-        "payload_too_large",
-        "Request body too large",
-        `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
-      );
-    }
-  }
-
   if (!env.GATEWAY) {
-    return problemJson(
-      503,
-      "gateway_unbound",
-      "Gateway binding required for ticketing",
-      `POST ${pathname} requires the open-gbr-gateway service binding`,
-    );
+    return gatewayUnbound("Gateway binding required for ticketing", `POST ${pathname} requires the open-gbr-gateway service binding`);
   }
 
-  const rawBody = await request.arrayBuffer();
-  if (rawBody.byteLength > MAX_ISSUE_BODY_BYTES) {
-    return problemJson(
-      413,
-      "payload_too_large",
-      "Request body too large",
-      `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
-    );
-  }
+  const rawBody = await readCappedBody(request);
+  if (rawBody instanceof Response) return rawBody;
 
   const forwardHeaders = new Headers();
   for (const name of FORWARDED_POST_HEADERS) {
@@ -758,38 +639,11 @@ async function handleMcpProxy(request: Request, env: WebEnv): Promise<Response> 
   }
 
   if (!env.GATEWAY) {
-    return problemJson(
-      503,
-      "gateway_unbound",
-      "Gateway binding required for MCP",
-      "/mcp requires the open-gbr-gateway service binding",
-    );
+    return gatewayUnbound("Gateway binding required for MCP", "/mcp requires the open-gbr-gateway service binding");
   }
 
-  let rawBody: ArrayBuffer | null = null;
-  if (request.method === "POST") {
-    const contentLength = request.headers.get("content-length");
-    if (contentLength !== null) {
-      const declared = Number(contentLength);
-      if (Number.isFinite(declared) && declared > MAX_ISSUE_BODY_BYTES) {
-        return problemJson(
-          413,
-          "payload_too_large",
-          "Request body too large",
-          `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
-        );
-      }
-    }
-    rawBody = await request.arrayBuffer();
-    if (rawBody.byteLength > MAX_ISSUE_BODY_BYTES) {
-      return problemJson(
-        413,
-        "payload_too_large",
-        "Request body too large",
-        `Request body exceeds ${MAX_ISSUE_BODY_BYTES} bytes`,
-      );
-    }
-  }
+  const rawBody = request.method === "POST" ? await readCappedBody(request) : null;
+  if (rawBody instanceof Response) return rawBody;
 
   const forwardHeaders = new Headers();
   for (const name of FORWARDED_MCP_HEADERS) {
@@ -815,18 +669,15 @@ const LIVE_ROUTE_RE = /^\/api\/live\/(?:snapshot|stream|health|areas\/[A-Za-z0-9
 /** The live railway is never made up here. With no gateway the page runs its own replay, and says so. */
 function handleLive(request: Request, env: WebEnv, url: URL): Promise<Response> | Response {
   if (!env.GATEWAY) {
-    return problemJson(
-      503,
-      "gateway_unbound",
-      "Gateway binding required for live trains",
-      `${url.pathname} requires the open-gbr-gateway service binding`,
-    );
+    return gatewayUnbound("Gateway binding required for live trains", `${url.pathname} requires the open-gbr-gateway service binding`);
   }
+  // The upgrade is in the headers, and so is the address the service counts sockets by. The session is not its business.
+  const headers = new Headers(request.headers);
+  headers.delete("cookie");
   return proxyToGateway(env.GATEWAY, {
     method: "GET",
     pathAndQuery: `${url.pathname.replace(/^\/api\//, "/v1/")}${url.search}`,
-    // The upgrade is in the headers, and so is the address the service counts sockets by.
-    headers: request.headers,
+    headers,
   });
 }
 
@@ -846,6 +697,10 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
 
   if (url.pathname === "/mcp") {
     return handleMcpProxy(request, env);
+  }
+
+  if (isAccountRoute(url.pathname)) {
+    return handleAccount(request, env, url);
   }
 
   if (TICKET_ACTIONS.has(url.pathname)) {
@@ -933,6 +788,11 @@ export function createWebFetchHandler(
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      // Browsers offer no passkeys and keep no `Secure` cookie on plain HTTP. A development server has a port.
+      if (url.protocol === "http:" && url.port === "" && url.hostname !== "localhost") {
+        url.protocol = "https:";
+        return Response.redirect(url.href, 308);
+      }
       const response =
         url.pathname === "/healthz" || url.pathname === "/mcp" || url.pathname.startsWith("/api/")
           ? await handleApiRequest(request, env)

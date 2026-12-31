@@ -92,7 +92,7 @@ export async function runAstGrepGate(root: string, env: Env): Promise<GateOutput
   return { exitCode: test.exitCode || (orphan ? 1 : scan.exitCode), text: test.text + scan.text };
 }
 
-/** Boots the live engine's image behind the gateway in workerd. The only gate that needs a Docker daemon. */
+/** Boots the live engine's image behind the gateway in workerd. Like `e2e-topology`, it needs a Docker daemon. */
 async function runLiveContainerGate(ctx: Context): Promise<GateOutput> {
   const built = await run(ctx, [process.execPath, "scripts/build-workers.ts", "apps/gateway", ...CONTAINER_APPS]);
   if (built.exitCode !== 0) return built;
@@ -110,6 +110,7 @@ const GATES = {
   "cf-build": (ctx) =>
     run(ctx, [process.execPath, "scripts/build-workers.ts", ...WORKER_APPS.filter((app) => !CONTAINER_APPS.includes(app))]),
   test: (ctx) => run(ctx, [process.execPath, "test", "apps", "packages"]),
+  // Boots every Worker, the live one included, and that one builds and starts only beside a Docker daemon.
   "e2e-topology": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/topology.e2e.test.ts"]),
   "e2e-web-meta": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/web-meta.e2e.test.ts"]),
   "e2e-accounts": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/accounts.e2e.test.ts"]),

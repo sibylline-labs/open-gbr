@@ -1,5 +1,5 @@
 /**
- * Deploys the 6-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
+ * Deploys the 7-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
  * (`cloudflare.config.ts`, zero `wrangler`), ensures US-jurisdiction queues exist, uploads
  * ephemeral test-only Worker signing secrets via stdin (never committed or logged), and runs
  * live HTTPS smoke verification against the deployed domain.
@@ -17,11 +17,11 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { Resolver } from "node:dns/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { join, resolve } from "node:path";
 import { FEED_SECRETS } from "../apps/live-ingest/src/contract.ts";
-import { buildAllWorkers } from "./build-workers.ts";
+import { buildAllWorkers, readBuiltWorkerInfo } from "./build-workers.ts";
 
 export interface DeployTarget {
   readonly appDir: string;
@@ -29,6 +29,8 @@ export interface DeployTarget {
   readonly secrets: readonly {
     readonly name: string;
     readonly optional?: boolean;
+    /** The Worker ignores a shorter value, so one is refused before anything is deployed. */
+    readonly minLength?: number;
   }[];
 }
 
@@ -55,9 +57,11 @@ export const REQUIRED_QUEUES: readonly QueueSpec[] = [
 
 /**
  * Topological deploy order so Service Binding targets exist before callers upload:
- *   1. Leaf Workers (`tis`, `journey`, `darwin-ingest`, `live-ingest` with its container)
- *   2. Edge Gateway (`gateway`, binds `tis`, `journey`, `darwin-ingest`, `live-ingest`)
- *   3. Passenger Web BFF (`web`, binds `gateway`, owns custom domain)
+ *   1. Leaf Workers (`tis`, `journey`, `live-ingest` with its container, `accounts`)
+ *   2. `darwin-ingest`, which binds `live-ingest` and `tis`
+ *   3. Edge Gateway (`gateway`, binds all five)
+ *   4. Passenger Web BFF (`web`, binds `gateway`, owns custom domain)
+ * `checkDeployOrder` holds the list to the bindings in the built bundles.
  */
 export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
@@ -71,14 +75,19 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     secrets: [],
   },
   {
+    appDir: "apps/live-ingest",
+    workerName: "open-gbr-live-ingest",
+    secrets: FEED_SECRETS.map((name) => ({ name, optional: true })),
+  },
+  {
     appDir: "apps/darwin-ingest",
     workerName: "open-gbr-darwin-ingest",
     secrets: [{ name: "RDM_DARWIN_API_KEY", optional: true }],
   },
   {
-    appDir: "apps/live-ingest",
-    workerName: "open-gbr-live-ingest",
-    secrets: FEED_SECRETS.map((name) => ({ name, optional: true })),
+    appDir: "apps/accounts",
+    workerName: "open-gbr-accounts",
+    secrets: [{ name: "OTP_PEPPER", minLength: 32 }],
   },
   {
     appDir: "apps/gateway",
@@ -264,6 +273,60 @@ function generateEphemeralTestKey(): string {
   return `test-ephemeral-${randomBytes(32).toString("hex")}`;
 }
 
+/** Refuses a secret from the environment that its Worker would ignore. */
+export function checkSecretLengths(env: Readonly<Record<string, string | undefined>>): void {
+  for (const { name, minLength = 0 } of DEPLOY_ORDER.flatMap(({ secrets }) => secrets)) {
+    const value = env[name]?.trim() ?? "";
+    if (value !== "" && value.length < minLength) throw new Error(`${name} must be at least ${minLength} characters.`);
+  }
+}
+
+export interface PasskeySite {
+  readonly rpId: string;
+  readonly origin: string;
+  readonly devCodes: string;
+  /** Where the web Worker is served. */
+  readonly domains: readonly string[];
+}
+
+/** Refuses to deploy accounts whose passkeys would not work on the site, or that would hand out sign-in codes. */
+export function checkPasskeySite({ rpId, origin, devCodes, domains }: PasskeySite): void {
+  const fix = "Set PASSKEY_RP_ID and PASSKEY_ORIGIN in apps/accounts/cloudflare.config.ts to the site's domain.";
+  const host = domains.find((domain) => origin === `https://${domain}`);
+  if (host === undefined) throw new Error(`PASSKEY_ORIGIN ${origin} is not where the web Worker is served. ${fix}`);
+  if (host !== rpId && !host.endsWith(`.${rpId}`)) throw new Error(`PASSKEY_RP_ID ${rpId} does not cover ${host}. ${fix}`);
+  if (devCodes.trim() !== "") throw new Error("ACCOUNTS_ALLOW_DEV_OTP must be blank in a deployed build.");
+}
+
+interface BuiltConfig {
+  readonly name: string;
+  readonly env?: Readonly<Record<string, { readonly value?: string; readonly worker?: string }>>;
+  readonly domains?: readonly string[];
+}
+
+/** Refuses an order that uploads a Worker before one it binds, which fails on an account that has neither. */
+export function checkDeployOrder(configs: readonly BuiltConfig[]): void {
+  const deployed = new Set<string>();
+  for (const { name, env = {} } of configs) {
+    deployed.add(name);
+    const early = Object.values(env).find(({ worker }) => worker !== undefined && !deployed.has(worker));
+    if (early) throw new Error(`${name} binds ${early.worker}, so ${early.worker} must come before it in DEPLOY_ORDER.`);
+  }
+}
+
+const readBuiltConfig = (appDir: string): BuiltConfig =>
+  JSON.parse(readFileSync(readBuiltWorkerInfo(appDir, ROOT).configPath, "utf8")) as BuiltConfig;
+
+function readPasskeySite(): PasskeySite {
+  const { env = {} } = readBuiltConfig("apps/accounts");
+  return {
+    rpId: env.PASSKEY_RP_ID?.value ?? "",
+    origin: env.PASSKEY_ORIGIN?.value ?? "",
+    devCodes: env.ACCOUNTS_ALLOW_DEV_OTP?.value ?? "",
+    domains: readBuiltConfig("apps/web").domains ?? [],
+  };
+}
+
 function ensureWorkerSecrets(
   target: DeployTarget,
   accountId: string,
@@ -304,12 +367,20 @@ function ensureWorkerSecrets(
   }
 }
 
-function deployWorkers(accountId: string, options: DeployOptions): void {
+/** Builds every Worker and refuses what would fail or strand passengers, before Cloudflare is asked to change anything. */
+function buildAndCheck(): void {
+  checkSecretLengths(process.env);
   console.log(`==> Building all ${DEPLOY_ORDER.length} Workers via cf build (preflight)`);
   const appDirs = DEPLOY_ORDER.map((t) => t.appDir);
   buildAllWorkers(appDirs, ROOT);
   console.log(`  OK: built ${appDirs.length}/${appDirs.length} Workers (zero wrangler)`);
+  checkDeployOrder(appDirs.map(readBuiltConfig));
+  const site = readPasskeySite();
+  checkPasskeySite(site);
+  console.log(`  OK: passkeys are for ${site.origin}`);
+}
 
+function deployWorkers(accountId: string, options: DeployOptions): void {
   console.log(`==> Deploying ${DEPLOY_ORDER.length} Workers in topological order via GA cf deploy`);
   for (const target of DEPLOY_ORDER) {
     const appDir = resolve(ROOT, target.appDir);
@@ -578,7 +649,21 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   }
   console.log("  OK: POST /api/tickets/issue without Mandate failed closed (403 problem+json)");
 
-  // 6. Streamable HTTP /mcp via WEB -> GATEWAY -> JOURNEY
+  // 6. Live WEB -> GATEWAY -> ACCOUNTS, up to the passkey challenge a device would sign
+  const accountRes = await smokeFetch("/api/account", { headers: { accept: "application/json" } });
+  const account = (await accountRes.json()) as { readonly account?: unknown };
+  if (accountRes.status !== 200 || account.account !== null) {
+    throw new Error(`GET /api/account signed out expected 200 { account: null }, got ${accountRes.status}`);
+  }
+  const passkeyRes = await smokeFetch("/api/auth/passkey/start", { method: "POST", headers: { origin: baseUrl } });
+  const passkey = (await passkeyRes.json()) as { readonly data?: { readonly rpId?: string } };
+  const rpId = passkey.data?.rpId ?? "";
+  if (passkeyRes.status !== 200 || (domain !== rpId && !domain.endsWith(`.${rpId}`))) {
+    throw new Error(`POST /api/auth/passkey/start expected 200 for ${domain}, got ${passkeyRes.status} for ${JSON.stringify(rpId)}`);
+  }
+  console.log(`  OK: WEB -> GATEWAY -> ACCOUNTS live (passkey sign-in for ${rpId})`);
+
+  // 7. Streamable HTTP /mcp via WEB -> GATEWAY -> JOURNEY
   const initRes = await smokeFetch("/mcp", {
     method: "POST",
     headers: {
@@ -684,6 +769,7 @@ async function main(): Promise<void> {
   }
 
   const accountId = validateAccountId(process.env.CLOUDFLARE_ACCOUNT_ID);
+  buildAndCheck();
   ensureQueues(accountId, options.dryRun);
   deployWorkers(accountId, options);
 

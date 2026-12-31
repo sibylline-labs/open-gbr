@@ -2,6 +2,7 @@ import { Hera } from "@sibylline-labs/hera";
 import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import type { TisBinding } from "../../tis/src/contract.ts";
+import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
@@ -40,6 +41,7 @@ export {
   type SplitLegSummary,
   type SplitSearchResult,
 } from "./booking.ts";
+export { clientNetwork, isAccountsPath, makeAccountsRoutes, type AccountsEnv } from "./accounts.ts";
 export {
   isJourneyPath,
   JOURNEY_PATHS,
@@ -65,7 +67,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv {
+export interface GatewayEnv extends AccountsEnv {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -92,10 +94,11 @@ export const apiDoor = defineDoor({
     "srn:obj:tis/mandate#presented",
     "srn:obj:darwin/board-query#raw",
     "srn:obj:live/scope-query#raw",
+    "srn:obj:accounts/session#presented",
   ],
   open: {
     because:
-      "public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, and mandate submission entrypoint",
+      "public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, mandate submission entrypoint, and passenger sign-in, whose account routes check a session",
   },
 });
 
@@ -114,6 +117,7 @@ export function createGatewayFetch(
         journeyBound: Boolean(env.JOURNEY),
         tisBound: Boolean(env.TIS),
         liveIngestBound: Boolean(env.LIVE_INGEST),
+        accountsBound: Boolean(env.ACCOUNTS),
       });
     }
     if (isJourneyPath(url.pathname)) {
@@ -124,6 +128,9 @@ export function createGatewayFetch(
     }
     if (isLivePath(url.pathname)) {
       return makeLiveRoutes(() => env.LIVE_INGEST)(request);
+    }
+    if (isAccountsPath(url.pathname)) {
+      return makeAccountsRoutes(() => env)(request);
     }
     if (url.pathname === GOOGLE_WALLET_PATH) {
       return makeGoogleWalletRoutes(() => env)(request);

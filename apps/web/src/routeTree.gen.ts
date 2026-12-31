@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccountRouteImport } from './routes/account'
 import { Route as ArchitectureRouteImport } from './routes/architecture'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as CostOfOwnershipRouteImport } from './routes/cost-of-ownership'
@@ -22,6 +23,11 @@ import { Route as TicketsRouteImport } from './routes/tickets'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountRoute = AccountRouteImport.update({
+  id: '/account',
+  path: '/account',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ArchitectureRoute = ArchitectureRouteImport.update({
@@ -67,6 +73,7 @@ const TicketsRoute = TicketsRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/architecture': typeof ArchitectureRoute
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
@@ -78,6 +85,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/architecture': typeof ArchitectureRoute
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
@@ -90,6 +98,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/architecture': typeof ArchitectureRoute
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
@@ -103,6 +112,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/account'
     | '/architecture'
     | '/checkout'
     | '/cost-of-ownership'
@@ -114,6 +124,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/account'
     | '/architecture'
     | '/checkout'
     | '/cost-of-ownership'
@@ -125,6 +136,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/account'
     | '/architecture'
     | '/checkout'
     | '/cost-of-ownership'
@@ -137,6 +149,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccountRoute: typeof AccountRoute
   ArchitectureRoute: typeof ArchitectureRoute
   CheckoutRoute: typeof CheckoutRoute
   CostOfOwnershipRoute: typeof CostOfOwnershipRoute
@@ -154,6 +167,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account': {
+      id: '/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/architecture': {
@@ -217,6 +237,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccountRoute: AccountRoute,
   ArchitectureRoute: ArchitectureRoute,
   CheckoutRoute: CheckoutRoute,
   CostOfOwnershipRoute: CostOfOwnershipRoute,
