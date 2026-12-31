@@ -85,4 +85,14 @@ export const VAULT_MIGRATIONS: readonly HeraMigration[] = [
       "CREATE TRIGGER consent_events_no_delete BEFORE DELETE ON consent_events BEGIN SELECT RAISE(ABORT, 'consent_events is append-only'); END",
     ],
   },
+  {
+    version: 2,
+    name: "delay_repay_preference",
+    sql: [
+      "ALTER TABLE preferences ADD COLUMN delay_repay_scheme TEXT CHECK (delay_repay_scheme IN ('dr15', 'dr30'))",
+      "ALTER TABLE preferences ADD COLUMN delay_repay_auto_claim INTEGER NOT NULL DEFAULT 0 CHECK (delay_repay_auto_claim IN (0, 1))",
+      "CREATE UNIQUE INDEX one_railcard_per_code ON railcards (code)",
+      "CREATE UNIQUE INDEX one_commute_per_route ON saved_commutes (origin_crs, dest_crs)",
+    ],
+  },
 ];

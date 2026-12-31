@@ -78,6 +78,94 @@ export type ConsentChange = typeof ConsentChange.Type;
 
 export const ConsentRecord = HeraSchema.closedStruct({ presented: Presented, change: ConsentChange });
 
+/**
+ * The Railcards a passenger can save: the codes `@open-gbr/rail-core` prices. A test holds the two lists equal, since
+ * this Worker bundles nothing from rail-core.
+ */
+export const RAILCARD_CODES = ["YNG", "TSU", "2TR", "NEW", "SRN", "FAM", "DIS"] as const;
+export const RailcardCode = Schema.Literals(RAILCARD_CODES);
+export type RailcardCode = typeof RailcardCode.Type;
+
+/** A passenger's most saved Railcards (one per code), commute presets and note length. */
+export const COMMUTES_PER_USER = 10;
+export const ASSIST_NOTES_MAX = 500;
+
+const CRS = text(/^[A-Z]{3}$/, 3);
+const NAME = text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 40);
+const RECORD_ID = text(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 36);
+
+/** A Railcard as the passenger saved it. One per code: saving a code again replaces it. */
+export const RailcardInput = HeraSchema.closedStruct({
+  code: RailcardCode,
+  /** What the passenger calls it, such as whose card it is. */
+  label: Schema.optionalKey(NAME),
+  /** The last day it is valid, as `YYYY-MM-DD`. */
+  expiresOn: Schema.optionalKey(text(/^\d{4}-\d{2}-\d{2}$/, 10)),
+  /** The one that fills in a search. Saving one as the default makes the rest not. */
+  isDefault: Schema.Boolean,
+});
+export type RailcardInput = typeof RailcardInput.Type;
+export const RailcardSave = HeraSchema.closedStruct({ presented: Presented, railcard: RailcardInput });
+export const RailcardRemoval = HeraSchema.closedStruct({ presented: Presented, code: RailcardCode });
+
+export interface SavedRailcard {
+  readonly code: RailcardCode;
+  readonly label: string;
+  readonly expiresOn: string | null;
+  readonly isDefault: boolean;
+}
+
+/** A route the passenger takes often, for a one-tap search on `/` and `/live`. */
+export const CommuteInput = HeraSchema.closedStruct({ originCrs: CRS, destCrs: CRS, label: Schema.optionalKey(NAME) });
+export type CommuteInput = typeof CommuteInput.Type;
+export const CommuteSave = HeraSchema.closedStruct({ presented: Presented, commute: CommuteInput });
+export const CommuteRemoval = HeraSchema.closedStruct({ presented: Presented, id: RECORD_ID });
+
+export interface SavedCommute {
+  readonly id: string;
+  readonly originCrs: string;
+  readonly destCrs: string;
+  readonly label: string;
+}
+
+/** What a passenger needs at the station. Health data: it is kept only while `assist_profile` consent stands. */
+export const AssistProfile = HeraSchema.closedStruct({
+  wheelchair: Schema.Boolean,
+  rampNeeded: Schema.Boolean,
+  visualAid: Schema.Boolean,
+  hearingAid: Schema.Boolean,
+  notes: Schema.String.check(
+    Schema.isPattern(/^[^\p{Cc}]*$/u),
+    Schema.isMaxLength(ASSIST_NOTES_MAX),
+  ),
+});
+export type AssistProfile = typeof AssistProfile.Type;
+export const AssistSave = HeraSchema.closedStruct({ presented: Presented, profile: AssistProfile });
+
+export const DELAY_REPAY_SCHEMES = ["dr15", "dr30"] as const;
+export const DELAY_REPAY_PAYOUTS = ["original_method", "bank_transfer", "rail_voucher"] as const;
+
+/** How the passenger wants Delay Repay: which threshold to look at, whether to claim for them, and how to be paid. */
+export const DelayRepayPreference = HeraSchema.closedStruct({
+  scheme: Schema.Literals(DELAY_REPAY_SCHEMES),
+  autoClaim: Schema.Boolean,
+  payout: Schema.Literals(DELAY_REPAY_PAYOUTS),
+});
+export type DelayRepayPreference = typeof DelayRepayPreference.Type;
+export const DelayRepaySave = HeraSchema.closedStruct({ presented: Presented, preference: DelayRepayPreference });
+
+/** Everything held about a passenger, for them to keep. Passkey keys are not included: a key is not data about them. */
+export interface AccountExport {
+  readonly exportedAt: string;
+  readonly account: Account;
+  readonly consents: readonly ConsentEvent[];
+  readonly railcards: readonly SavedRailcard[];
+  readonly commutes: readonly SavedCommute[];
+  readonly assistProfile: AssistProfile | null;
+  readonly delayRepay: DelayRepayPreference | null;
+  readonly tickets: readonly SavedTicket[];
+}
+
 /** What a ticket's trip and display fields say, kept as the browser wrote it. The vault never reads inside. */
 const META_MAX_BYTES = 16_384;
 /** One call's most tickets: the browser keeps twelve. */
@@ -172,6 +260,9 @@ export interface AccountDeletion {
 export const AccountsCodes = HeraError.codes("open_gbr", {
   unauthenticated: { status: 401, publicMessage: "Sign in again" },
   sign_in_refused: { status: 401, publicMessage: "That sign-in did not work. Start again" },
+  consent_required: { status: 409, publicMessage: "Agree to keep this first" },
+  too_many_commutes: { status: 409, publicMessage: "This account holds as many commutes as it can" },
+  commute_refused: { status: 422, publicMessage: "That commute cannot be saved" },
   reauth_required: { status: 403, publicMessage: "Sign in again to do this" },
   already_linked: { status: 409, publicMessage: "This passkey cannot be added" },
   too_many_tickets: { status: 409, publicMessage: "This account holds as many tickets as it can" },
@@ -212,6 +303,21 @@ export interface AccountsBinding {
   importTickets: Rpc<typeof TicketImportRequest.Encoded, TicketsImported>;
   /** The passkeys that belong to this deployment's site. */
   passkeySigners: Rpc<typeof Presented.Encoded, readonly PasskeySigner[]>;
+  railcards: Rpc<typeof Presented.Encoded, readonly SavedRailcard[]>;
+  /** Saves a code, or replaces it when it is held. */
+  saveRailcard: Rpc<typeof RailcardSave.Encoded, readonly SavedRailcard[]>;
+  removeRailcard: Rpc<typeof RailcardRemoval.Encoded, readonly SavedRailcard[]>;
+  commutes: Rpc<typeof Presented.Encoded, readonly SavedCommute[]>;
+  /** Saves a route, or renames it when it is held. */
+  saveCommute: Rpc<typeof CommuteSave.Encoded, readonly SavedCommute[]>;
+  removeCommute: Rpc<typeof CommuteRemoval.Encoded, readonly SavedCommute[]>;
+  assistProfile: Rpc<typeof Presented.Encoded, AssistProfile | null>;
+  /** Refused with `consent_required` unless `assist_profile` consent is the latest word. */
+  saveAssistProfile: Rpc<typeof AssistSave.Encoded, AssistProfile>;
+  delayRepay: Rpc<typeof Presented.Encoded, DelayRepayPreference | null>;
+  saveDelayRepay: Rpc<typeof DelayRepaySave.Encoded, DelayRepayPreference>;
+  /** Everything the vault holds about the passenger. */
+  exportAccount: Rpc<typeof Presented.Encoded, AccountExport>;
   /** Needs a recent sign-in. Frees every email and passkey, and deletes the vault. */
   deleteAccount: Rpc<typeof Presented.Encoded, AccountDeletion>;
 }
