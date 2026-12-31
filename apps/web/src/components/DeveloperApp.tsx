@@ -18,6 +18,9 @@ export type Guard = (action: () => Promise<unknown>) => () => Promise<unknown>;
 
 const TONES = { pending_contact: "ask", active: "good", suspended: "bad" } as const;
 
+/** One function for all, because React calls a ref again whenever it is given a new one. */
+const takeFocus = (node: HTMLElement | null) => node?.focus();
+
 const Fact = ({ label, children }: { readonly label: string; readonly children: ReactNode }) => (
   <div className="grid gap-x-6 gap-y-0.5 py-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
     <dt className="text-ui text-ink-2">{label}</dt>
@@ -138,7 +141,7 @@ function DeleteApp({ locale, app: { clientId, details }, guard, onDeleted, onKee
   };
   return (
     <div role="group" aria-labelledby={heading} className="grid justify-items-start gap-4">
-      <h4 id={heading} tabIndex={-1} ref={(node) => node?.focus()} className="text-row font-semibold wrap-anywhere text-ink">
+      <h4 id={heading} tabIndex={-1} ref={takeFocus} className="text-row font-semibold wrap-anywhere text-ink">
         {t(locale, "developers.deleteHeading", { name: details.name })}
       </h4>
       <p className="text-row text-ink-2">{t(locale, "developers.deleteNote")}</p>
@@ -182,7 +185,7 @@ export function DeveloperApp({ locale, app, guard, fresh, mayChange, onDeleted }
   return (
     <Card render={<article aria-labelledby={heading} />} className="grid content-start gap-5">
       <div className="grid gap-2">
-        <h3 id={heading} tabIndex={-1} ref={(node) => void (fresh && node?.focus())} className="type-h3 wrap-anywhere text-ink">
+        <h3 id={heading} tabIndex={-1} ref={fresh ? takeFocus : undefined} className="type-h3 wrap-anywhere text-ink">
           {details.name}
         </h3>
         <Status live tone={TONES[status]}>
@@ -200,6 +203,7 @@ export function DeveloperApp({ locale, app, guard, fresh, mayChange, onDeleted }
               showApp(queryClient, clientId, await updateApp(clientId, next));
               show(null);
               setSaved(true);
+              document.getElementById(heading)?.focus();
             })()
           }
         />

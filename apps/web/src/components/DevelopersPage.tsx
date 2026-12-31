@@ -90,7 +90,7 @@ function Portal({ locale, account, portal: { github, apps }, guard }: PortalProp
     <div className="grid gap-6">
       {github.required && <GithubCard locale={locale} linked={github.linked} guard={guard} />}
       <section aria-labelledby="apps-heading" className="grid gap-4">
-        <h2 id="apps-heading" className="type-h3 text-ink">
+        <h2 id="apps-heading" tabIndex={-1} className="type-h3 text-ink">
           {t(locale, "developers.apps")}
         </h2>
         {deleted && (
@@ -109,32 +109,37 @@ function Portal({ locale, account, portal: { github, apps }, guard }: PortalProp
               guard={guard}
               fresh={app.clientId === fresh}
               mayChange={mayChange}
-              onDeleted={() => setDeleted(true)}
+              onDeleted={() => {
+                setDeleted(true);
+                document.getElementById("apps-heading")?.focus();
+              }}
             />
           ))}
         </div>
       </section>
       {mayChange && apps.length < APPS_AT_MOST && (
-        <Card render={<section aria-labelledby="new-heading" />} className="grid max-w-copy gap-5">
-          <h2 id="new-heading" className="type-h3 text-ink">
-            {t(locale, "developers.new")}
-          </h2>
-          {/* A new app empties the form. */}
-          <DeveloperAppForm
-            key={fresh}
-            locale={locale}
-            contactEmail={account.email ?? ""}
-            action={registering}
-            onSend={(details) =>
-              guard(async () => {
-                const app = await registerApp(details);
-                setDeleted(false);
-                setFresh(app.clientId);
-                showApp(queryClient, app.clientId, app);
-              })()
-            }
-          />
-        </Card>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card render={<section aria-labelledby="new-heading" />} className="grid gap-5">
+            <h2 id="new-heading" className="type-h3 text-ink">
+              {t(locale, "developers.new")}
+            </h2>
+            {/* A new app empties the form. */}
+            <DeveloperAppForm
+              key={fresh}
+              locale={locale}
+              contactEmail={account.email ?? ""}
+              action={registering}
+              onSend={(details) =>
+                guard(async () => {
+                  const app = await registerApp(details);
+                  setDeleted(false);
+                  setFresh(app.clientId);
+                  showApp(queryClient, app.clientId, app);
+                })()
+              }
+            />
+          </Card>
+        </div>
       )}
     </div>
   );

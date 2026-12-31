@@ -76,10 +76,10 @@ export function DeveloperAppForm({ locale, details, contactEmail = "", action, o
       {draft.mode === "spa" ? (
         <>
           <Field {...field("origins", "developers.origins", "developers.originsNote")}>
-            <Textarea {...typed("origins")} className="font-mono" />
+            <Textarea rows={7} {...typed("origins")} className="font-mono" />
           </Field>
           <Field {...field("redirectUris", "developers.redirects", "developers.redirectsNote")}>
-            <Textarea {...typed("redirectUris")} className="font-mono" />
+            <Textarea rows={7} {...typed("redirectUris")} className="font-mono" />
           </Field>
         </>
       ) : (
@@ -97,10 +97,10 @@ export function DeveloperAppForm({ locale, details, contactEmail = "", action, o
           {draft.proof === "jwk" ? (
             <>
               <Field {...field("key", "developers.key", "developers.keyNote")}>
-                <Textarea {...typed("key")} className="font-mono" />
+                <Textarea rows={7} {...typed("key")} className="font-mono" />
               </Field>
               <Field {...field("nextKey", "developers.nextKey", "developers.nextKeyNote")}>
-                <Textarea {...typed("nextKey")} className="font-mono" />
+                <Textarea rows={7} {...typed("nextKey")} className="font-mono" />
               </Field>
             </>
           ) : (

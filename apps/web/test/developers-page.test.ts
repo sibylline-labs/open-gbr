@@ -120,11 +120,13 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await press(page, EN["developers.save"]);
       await said(page, EN["developers.saved"]);
+      expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Cheaper Trains");
       await press(page, "Delete Cheaper Trains");
       await said(page, "Delete Cheaper Trains for good?");
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await press(page, EN["developers.deleteYes"]);
       await said(page, EN["developers.deleted"]);
+      expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Your apps");
       await page.reload();
       await said(page, EN["developers.none"]);
       // The browser's own note of the wrong code.
