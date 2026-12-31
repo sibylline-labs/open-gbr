@@ -77,6 +77,9 @@ export interface GatewayEnv extends AccountsEnv {
   readonly GOOGLE_WALLET_ISSUER_ID?: string;
   /** @pragma:key srn:secret:open-gbr-gateway/GOOGLE_WALLET_SERVICE_ACCOUNT_KEY */
   readonly GOOGLE_WALLET_SERVICE_ACCOUNT_KEY?: string;
+  /** With both set, a Mandate must be signed for this domain and this origin. Without them the proof's own domain stands. */
+  readonly PASSKEY_RP_ID?: string;
+  readonly PASSKEY_ORIGIN?: string;
   readonly DARWIN: DarwinBoardBinding;
   readonly JOURNEY: JourneyBinding;
   readonly TIS: TisBinding;
@@ -101,6 +104,16 @@ export const apiDoor = defineDoor({
       "public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, mandate submission entrypoint, and passenger sign-in, whose account routes check a session",
   },
 });
+
+/** The relying party and origin a Mandate is held to: the Worker's own settings, unless the caller names them. */
+function pinned(env: GatewayEnv, options: Omit<BookTicketOptions, "httpRequest" | "rawBody">) {
+  const [rpId, origin] = [env.PASSKEY_RP_ID?.trim(), env.PASSKEY_ORIGIN?.trim()];
+  return {
+    ...(rpId ? { expectedRpId: rpId } : {}),
+    ...(origin ? { expectedOrigin: origin } : {}),
+    ...options,
+  };
+}
 
 /** Builds the gateway fetch handler with optional server-side Mandate RP/origin/clock configuration. */
 export function createGatewayFetch(
@@ -136,10 +149,10 @@ export function createGatewayFetch(
       return makeGoogleWalletRoutes(() => env)(request);
     }
     if (isTicketPath(url.pathname)) {
-      return makeBookingRoutes(() => env, options)(request);
+      return makeBookingRoutes(() => env, pinned(env, options))(request);
     }
     if (url.pathname === "/mcp") {
-      return makeMcpHandler(() => env, options)(request);
+      return makeMcpHandler(() => env, pinned(env, options))(request);
     }
     return Response.json(
       {

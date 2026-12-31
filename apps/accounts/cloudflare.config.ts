@@ -1,19 +1,15 @@
 import { bindings, defineConfig } from "cf/config";
+import { hostedSite, localSite } from "./passkey-site.ts";
 
-/**
- * A blank value turns off what needs it, with a 503. A fork that serves another domain changes the two passkey values:
- * a passkey works only on the domain it was made for.
- */
+/** A blank value turns off what needs it, with a 503. The passkey site is set in `passkey-site.ts`. */
 const hosted = {
   EMAIL_FROM: "",
-  PASSKEY_RP_ID: "opengbr.sibylline.group",
-  PASSKEY_ORIGIN: "https://opengbr.sibylline.group",
+  ...hostedSite,
   ACCOUNTS_ALLOW_DEV_OTP: "",
 };
 const local = {
   EMAIL_FROM: "",
-  PASSKEY_RP_ID: "localhost",
-  PASSKEY_ORIGIN: "http://localhost:3000",
+  ...localSite,
   ACCOUNTS_ALLOW_DEV_OTP: "true",
 };
 
