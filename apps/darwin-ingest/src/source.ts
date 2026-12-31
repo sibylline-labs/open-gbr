@@ -64,6 +64,8 @@ const readTimetableBoard = (
   Hera.fn("Darwin.readTimetable")(function* (query: BoardQuery) {
     const station = getGbStation(query.crs);
     if (station === undefined) return yield* HeraError.notFound("No Great Britain station has that CRS code");
+    // A bucket that has never been given a timetable (an empty local store) is not a published one.
+    if ((yield* planner.getManifest()) === null) return yield* readOfflineBoard(query);
     const epochMs = yield* Clock.currentTimeMillis;
     const now = londonNow(epochMs);
     const result = yield* planner.departures({

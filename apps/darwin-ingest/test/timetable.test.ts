@@ -104,11 +104,19 @@ describe("published timetable board with live overlay", () => {
     }
   });
 
-  // admits: integration: a bound but empty store must fail closed, not quietly serve invented trains.
-  test("refuses to invent trains when the bound timetable has nothing for today", async () => {
-    const reply = await read({ TIMETABLE_R2: bucket({}) });
+  // admits: integration: a published timetable that does not cover today must fail closed, not quietly serve invented trains.
+  test("refuses to invent trains when the published timetable does not cover today", async () => {
+    const stale = bucket({
+      [STATION_TIMETABLE_MANIFEST_KEY]: JSON.stringify({ ...MANIFEST, validFrom: "2026-11-01", validTo: "2026-11-30", horizonDays: 30 }),
+    });
+    const reply = await read({ TIMETABLE_R2: stale });
     expect(reply.ok).toBe(false);
-    if (!reply.ok) expect(JSON.stringify(reply.error)).not.toContain("fixture");
+  });
+
+  // admits: integration: a bucket with no timetable at all (empty local store) must keep local development working with marked fixtures.
+  test("serves the marked fixture when the bound bucket holds no timetable", async () => {
+    const reply = await read({ TIMETABLE_R2: bucket({}) });
+    expect(reply.ok && reply.value.source).toBe("fixture");
   });
 
   // admits: integration: the offline fixture is only for the case where no timetable is bound.
