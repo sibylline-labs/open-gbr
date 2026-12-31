@@ -1,7 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
-import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
@@ -11,6 +10,7 @@ import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
 import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
 import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
+import { answerPublic, type Authenticate, refuseEveryToken, serveInPublic } from "./public.ts";
 
 export {
   buildDelayRepayScope,
@@ -87,38 +87,8 @@ export interface GatewayEnv extends AccountsEnv, GatewayBindings {
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export type RawJourneyQuery = unknown;
 
-export const internalDoor = defineDoor({
-  door: "srn:door:open-gbr-gateway/internal",
-  accepts: [
-    "srn:obj:journey/query#raw",
-    "srn:obj:tis/mandate#presented",
-    "srn:obj:darwin/board-query#raw",
-    "srn:obj:live/scope-query#raw",
-    "srn:obj:accounts/session#presented",
-  ],
-  open: {
-    because:
-      "only the web Worker's binding reaches it, for public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, mandate submission entrypoint, and passenger sign-in, whose account routes check a session",
-  },
-});
-
-export const apiDoor = defineDoor({
-  door: "srn:door:open-gbr-gateway/api",
-  accepts: [
-    "srn:obj:journey/query#raw",
-    "srn:obj:tis/mandate#presented",
-    "srn:obj:darwin/board-query#raw",
-    "srn:obj:live/scope-query#raw",
-    "srn:obj:accounts/session#presented",
-  ],
-  open: {
-    because:
-      "public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, mandate submission entrypoint, and passenger sign-in, whose account routes check a session",
-  },
-});
-
 /** The relying party and origin a Mandate is held to: the Worker's own settings, unless the caller names them. */
-function pinned(env: GatewayEnv, options: Omit<BookTicketOptions, "httpRequest" | "rawBody">) {
+function pinned(env: GatewayEnv, options: MandateOptions) {
   const [rpId, origin] = [env.PASSKEY_RP_ID?.trim(), env.PASSKEY_ORIGIN?.trim()];
   return {
     ...(rpId ? { expectedRpId: rpId } : {}),
@@ -135,7 +105,7 @@ interface ApiCall {
 function route(
   door: { readonly env: GatewayEnv; readonly clients: GatewayClients },
   { request, requestId }: ApiCall,
-  options: Omit<BookTicketOptions, "httpRequest" | "rawBody">,
+  options: MandateOptions,
 ): Response | Promise<Response> {
   const { env, clients } = door;
   const { pathname } = new URL(request.url);
@@ -152,21 +122,21 @@ function route(
   );
 }
 
-/**
- * Builds the gateway fetch handler with optional server-side Mandate RP/origin/clock configuration. `entry` is the
- * door the caller came in by.
- */
-export function createGatewayFetch(
-  options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
-  entry: "internal" | "api" = "internal",
-) {
-  const answer = (door: Parameters<typeof route>[0], call: ApiCall) =>
-    Effect.promise(async () => route(door, call, options));
-  const gateway = Hera.createWorker<GatewayEnv>()(
+type MandateOptions = Omit<BookTicketOptions, "httpRequest" | "rawBody">;
+
+const makeGateway = (options: MandateOptions, authenticate: Authenticate) =>
+  Hera.createWorker<GatewayEnv>()(
     service,
-    { internal: answer, api: answer },
+    {
+      internal: (door, call: ApiCall) => Effect.promise(async () => route(door, call, options)),
+      api: answerPublic(authenticate),
+    },
     { clients: gatewayClients, singleTenant: { because: "The rail is one tenant. A passenger is checked by the accounts Worker." } },
   );
+
+/** The whole API, for the web Worker, with optional server-side Mandate RP/origin/clock configuration. */
+export function createGatewayFetch(options: MandateOptions = {}) {
+  const gateway = makeGateway(options, refuseEveryToken);
   return (request: Request, env: GatewayEnv): Response | Promise<Response> => {
     if (new URL(request.url).pathname === "/healthz") {
       return Response.json({
@@ -178,14 +148,21 @@ export function createGatewayFetch(
         tisBound: Boolean(env.TIS),
         liveIngestBound: Boolean(env.LIVE_INGEST),
         accountsBound: Boolean(env.ACCOUNTS),
+        clientsBound: Boolean(env.CLIENTS),
       });
     }
     return Hera.publicRoute({
-      name: "Gateway.api",
+      name: "Gateway.internal",
       service: service.name,
-      handler: ({ requestId }) => gateway.dispatch(entry, { env, org: null }, { request, requestId }),
+      handler: ({ requestId }) => gateway.dispatch("internal", { env, org: null }, { request, requestId }),
     })(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
   };
+}
+
+/** What a public hostname serves. `authenticate` decides whose token is good. */
+export function createPublicFetch(authenticate: Authenticate) {
+  const gateway = makeGateway({}, authenticate);
+  return serveInPublic<GatewayEnv>(service.name, (env, call) => gateway.dispatch("api", { env, org: null }, call));
 }
 
 const internalFetch = createGatewayFetch();
@@ -197,9 +174,5 @@ export class InternalGatewayEntrypoint extends WorkerEntrypoint<GatewayEnv> {
   }
 }
 
-export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): Response | Promise<Response> }>(
-  {
-    fetch: createGatewayFetch({}, "api"),
-  },
-  { service: service.name },
-);
+/** No token has been issued yet, so none is good. */
+export default Hera.worker({ fetch: createPublicFetch(refuseEveryToken) }, { service: service.name });

@@ -32,6 +32,12 @@ export const PassengerSession = defineObject({
   states: { presented: "entry", verified: "minted" },
 });
 
+export const ClientApp = defineObject({
+  id: "srn:obj:clients/app",
+  domain: "clients",
+  states: { presented: "entry", active: "minted" },
+});
+
 export default defineEstate({
   name: "open-gbr",
   packs: [ArchPropertyPack, FinancePropertyPack],

@@ -2,10 +2,10 @@ import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
-const { default: gateway } = await import("../src/index.ts");
+const { createGatewayFetch } = await import("../src/index.ts");
 
 const env = { DARWIN: new DarwinEntrypoint({} as never, {} as never) };
-const fetchGateway = gateway.fetch as (...args: ReadonlyArray<unknown>) => Promise<Response>;
+const fetchGateway = createGatewayFetch() as (...args: ReadonlyArray<unknown>) => Promise<Response>;
 const get = async (path: string) => {
   const response = await fetchGateway(new Request(`https://gateway.test${path}`), env, { waitUntil() {} });
   return { status: response.status, body: (await response.json()) as any };

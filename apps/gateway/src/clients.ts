@@ -3,6 +3,7 @@ import { Hera, type HeraRpcClient } from "@sibylline-labs/hera";
 import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
 import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { type AccountsBinding, AccountsCodes } from "../../accounts/src/contract.ts";
+import { type ClientsBinding, ClientsCodes } from "../../clients/src/contract.ts";
 import type { TisBinding } from "../../tis/src/contract.ts";
 import type { JourneyBinding } from "./journey.ts";
 import type { LiveIngestBinding } from "./live.ts";
@@ -10,6 +11,10 @@ import type { LiveIngestBinding } from "./live.ts";
 export const accountsClient = defineClient({
   to: "srn:door:open-gbr-accounts/passenger",
   in: ["srn:obj:accounts/session#presented"],
+});
+export const registryClient = defineClient({
+  to: "srn:door:open-gbr-clients/registry",
+  in: ["srn:obj:clients/app#presented"],
 });
 export const darwinClient = defineClient({
   to: "srn:door:open-gbr-darwin-ingest/board",
@@ -32,6 +37,8 @@ export const liveClient = defineClient({
 export interface GatewayBindings {
   /** Account routes answer 503 without it; every other route is unaffected. */
   readonly ACCOUNTS?: AccountsBinding;
+  /** Without it no other site may read a reply. */
+  readonly CLIENTS?: ClientsBinding;
   readonly DARWIN?: DarwinBoardBinding;
   readonly JOURNEY?: JourneyBinding;
   readonly TIS?: TisBinding;
@@ -48,6 +55,14 @@ export const clients = {
         return env.ACCOUNTS;
       },
       { service: "accounts", codes: [AccountsCodes], propagate: true },
+    ),
+  registry: (env: GatewayBindings): HeraRpcClient<ClientsBinding> =>
+    Hera.rpcClient(
+      () => {
+        if (env.CLIENTS === undefined) throw new Error("CLIENTS is not bound");
+        return env.CLIENTS;
+      },
+      { service: "clients", codes: [ClientsCodes] },
     ),
   darwin: (env: GatewayBindings): HeraRpcClient<DarwinBoardBinding> | undefined =>
     env.DARWIN && Hera.rpcClient(env.DARWIN, { service: "darwin" }),

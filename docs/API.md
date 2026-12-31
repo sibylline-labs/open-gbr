@@ -8,7 +8,9 @@ For the human-first overview, see [`README.md`](../README.md).
 
 ## Public Gateway & Worker Routes
 
-`open-gbr-gateway` (`apps/gateway`) routes every external call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST`, `ACCOUNTS`) with zero direct vendor credentials or owned state:
+`open-gbr-gateway` (`apps/gateway`) routes every call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST`, `ACCOUNTS`, `CLIENTS`) with zero direct vendor credentials or owned state.
+
+These are the routes the web Worker calls over its service binding. The site serves the same ones under `/api/*`, and `/mcp` as it is. Other people's apps come in by a separate door that [refuses every request without an access token](ARCHITECTURE.md#the-public-door-appsgateway), and none is issued yet:
 
 | Method & Path | Upstream Binding | Purpose |
 |---|---|---|

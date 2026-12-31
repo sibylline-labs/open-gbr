@@ -1,6 +1,6 @@
 # Open GBR — The £804,000,000 Question
 
-> **Try It Live → [opengbr.sibylline.group](https://opengbr.sibylline.group)** — live 7-Worker Cloudflare stack (Workers + `WorkerEntrypoint` Service Bindings + SQLite `TisLedger` Durable Object + `rail-events` & `tis-events` Queues + Streamable HTTP `/mcp`), deployed via the GA `cf` CLI.
+> **Try It Live → [opengbr.sibylline.group](https://opengbr.sibylline.group)** — live 8-Worker Cloudflare stack (Workers + `WorkerEntrypoint` Service Bindings + SQLite `TisLedger` Durable Object + `rail-events` & `tis-events` Queues + Streamable HTTP `/mcp`), deployed via the GA `cf` CLI.
 
 In December 2026, DfT Operator Limited published tender **`DFTO 069/25`** (UK Find a Tender [`115137-2026`](https://www.find-tender.service.gov.uk/Notice/115137-2026) / [`120045-2026`](https://www.find-tender.service.gov.uk/Notice/120045-2026)) with an estimated maximum value of **£670m ex-VAT (£804m inc-VAT)** over 5–10 years to replace 14 train-operator websites with one website, app, API gateway, and ticketing engine. Requests to participate close **1 February 2027**.
 
@@ -27,13 +27,13 @@ To be fair: part of that ceiling pays for 10 years of card acquiring, 24/7 passe
 
 The passenger app has nine pages: [search](https://opengbr.sibylline.group/), `/results`, `/checkout`, `/tickets`, `/account` and [`/live`](https://opengbr.sibylline.group/live) for travellers, and [`/proofs`](https://opengbr.sibylline.group/proofs), [`/architecture`](https://opengbr.sibylline.group/architecture) and [`/docs`](https://opengbr.sibylline.group/docs) for engineers — available in English and Welsh (`EN`/`CY`) across three switchable skins (`Sibylline`, `GBR`, and `GOV.UK` via `?skin=`). It finds trains between any two of Great Britain's 2,632 stations, issues a watermarked test eTicket with a PDF and an Apple Wallet pass, and claims Delay Repay on it.
 
-Open GBR runs as seven small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
+Open GBR runs as eight small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
 
 Nobody needs an account to buy a ticket. A passenger who wants one makes it at `/account` with a passkey: no password, no email address and no identity vendor. [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts) keeps one private vault for each. Signing in keeps your tickets on every device (one press on *Save my tickets* moves the ones in your browser into the vault, once), and a passkey on your account becomes the default signer at checkout and for Delay Repay.
 
 A signed-in passenger can also keep, in their private vault: **saved Railcards** (`YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM`, `DIS`), where the default one fills in search and split-ticket pricing; **saved commutes**, one-tap searches on `/` and `/live`; a **Passenger Assist profile** (wheelchair, ramp, visual or hearing aid, notes), kept only while you consent to it; and a **Delay Repay preference** (15 or 30 minute scheme, auto-claim, how to be paid). Under UK GDPR, `/account` downloads everything held as one JSON file (`GET /v1/account/export`) and deletes the account after a recent sign-in (`DELETE /v1/account`), wiping the vault and leaving the anonymised ledger entries in `open-gbr-tis` untouched.
 
-The seven Workers: `open-gbr-web` (passenger UI), `open-gbr-gateway` (public HTTP API, Mandate check and `/mcp`), `open-gbr-journey` (fares and split-ticketing), `open-gbr-tis` (ticketing and settlement ledger), `open-gbr-darwin-ingest` (live boards and the Delay Repay queue), `open-gbr-live-ingest` (the live train engine) and `open-gbr-accounts` (sign-in and one vault per passenger). Built with [Hera](https://docs.sibylline.group/hera/) and checked by [Pragma 2.0](https://docs.sibylline.group/pragma/) and [Mandate](https://docs.sibylline.group/mandate/).
+The eight Workers: `open-gbr-web` (passenger UI), `open-gbr-gateway` (HTTP API, Mandate check and `/mcp`), `open-gbr-journey` (fares and split-ticketing), `open-gbr-tis` (ticketing and settlement ledger), `open-gbr-darwin-ingest` (live boards and the Delay Repay queue), `open-gbr-live-ingest` (the live train engine), `open-gbr-accounts` (sign-in and one vault per passenger) and `open-gbr-clients` (which other apps may call the API). Built with [Hera](https://docs.sibylline.group/hera/) and checked by [Pragma 2.0](https://docs.sibylline.group/pragma/) and [Mandate](https://docs.sibylline.group/mandate/).
 
 For engineers: see **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** (workspace layout, `pragma.ts` inspection, and raw Mermaid topology) and **[`docs/API.md`](docs/API.md)** (HTTP routes, `/mcp` tool schemas, `curl` examples, `RSPS3001`/`RSPS3030` codec specs, and live National Rail setup).
 
@@ -74,19 +74,19 @@ Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22
 ```bash
 bun install --frozen-lockfile
 bun run --cwd apps/web dev    # open the passenger app & proof labs (sample corridors, no ticketing)
-bun run build:workers         # build all 7 Workers via cf build (needs Docker)
-bun run test:e2e              # boot all 7 Workers + SQLite DOs + Queue in real workerd (needs Docker), check every page's link-preview tags, and sign a passenger up, in and out
+bun run build:workers         # build all 8 Workers via cf build (needs Docker)
+bun run test:e2e              # boot all 8 Workers + SQLite DOs + Queue in real workerd (needs Docker), check every page's link-preview tags, and sign a passenger up, in and out
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
 bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
 ```
 
-Want to deploy all 7 Workers to your own Cloudflare account with the GA `cf` CLI? Authenticate with `bunx cf auth login` and pass your account ID at runtime (never commit account IDs or secrets):
+Want to deploy all 8 Workers to your own Cloudflare account with the GA `cf` CLI? Authenticate with `bunx cf auth login` and pass your account ID at runtime (never commit account IDs or secrets):
 
 ```bash
 CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy
 ```
 
-To serve it from your own domain, change `domains` in `apps/web/cloudflare.config.ts` and the two passkey settings in `apps/accounts/passkey-site.ts` together. The accounts Worker makes passkeys for that site and the gateway holds every Mandate to it. The deploy stops if they disagree.
+To serve it from your own domain, change `domains` in `apps/web/cloudflare.config.ts` and `apps/gateway/cloudflare.config.ts` and the two passkey settings in `apps/accounts/passkey-site.ts` together. The accounts Worker makes passkeys for that site and the gateway holds every Mandate to it. The deploy stops if they disagree.
 
 Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_API_KEY` guide** in **[`docs/API.md`](docs/API.md#plug-in-live-national-rail-data-in-2-minutes-rdm_darwin_api_key)**.
 

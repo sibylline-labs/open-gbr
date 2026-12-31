@@ -5,9 +5,9 @@ import type { TisBinding } from "../../tis/src/contract.ts";
 
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
-const { default: gateway } = await import("../src/index.ts");
+const { createGatewayFetch } = await import("../src/index.ts");
 
-const fetchGateway = gateway.fetch as (...args: ReadonlyArray<unknown>) => Promise<Response>;
+const fetchGateway = createGatewayFetch() as (...args: ReadonlyArray<unknown>) => Promise<Response>;
 
 function makeEnv(overrides?: { readonly journey?: JourneyBinding | undefined }) {
   const journey =

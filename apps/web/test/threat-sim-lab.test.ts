@@ -57,6 +57,7 @@ describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced 
     const clean = evaluatePragmaEstate("clean");
     expect(clean.nodes.map((n) => n.id).toSorted()).toEqual([
       "open-gbr-accounts",
+      "open-gbr-clients",
       "open-gbr-darwin-ingest",
       "open-gbr-gateway",
       "open-gbr-journey",

@@ -21,17 +21,17 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:accounts/session#presented",
       ],
       allowedCallers: ["open-gbr-web"],
+      open: {
+        because: "a visitor searches, books with a signed Mandate and signs in without a session, and account routes check one",
+      },
     }),
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",
       exposure: "public",
-      accepts: [
-        "srn:obj:journey/query#raw",
-        "srn:obj:darwin/board-query#raw",
-        "srn:obj:tis/mandate#presented",
-        "srn:obj:live/scope-query#raw",
-        "srn:obj:accounts/session#presented",
-      ],
+      accepts: ["srn:obj:clients/app#presented", "srn:obj:journey/query#raw", "srn:obj:darwin/board-query#raw"],
+      open: {
+        because: "it refuses every caller without a token, and a token reads only public timetable, fare and departure data",
+      },
     }),
   },
   clients: {
@@ -39,6 +39,11 @@ export default defineService("open-gbr-gateway", {
       to: "srn:door:open-gbr-accounts/passenger",
       via: "binding",
       entrypoint: "AccountsEntrypoint",
+    }),
+    registry: defineClient({
+      to: "srn:door:open-gbr-clients/registry",
+      via: "binding",
+      entrypoint: "ClientsEntrypoint",
     }),
     darwin: defineClient({
       to: "srn:door:open-gbr-darwin-ingest/board",
