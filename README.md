@@ -92,6 +92,10 @@ Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_
 
 Start with **[`NOTICE.md`](NOTICE.md)** for the honest scope of `DFTO 069/25` and the Six Real Walls, then **[`CONTRIBUTING.md`](CONTRIBUTING.md)** for good first issues (adding UK corridors, TOC Delay Repay mappings, Welsh translations, or FOIA barcode vectors). Browse or open an issue at **[github.com/sibylline-labs/open-gbr/issues](https://github.com/sibylline-labs/open-gbr/issues)**.
 
+## Commercial Support & Enterprise
+
+Open GBR — along with Hera, Pragma 2.0, and Mandate — is free to use under MIT. For commercial support, LTS & CVE SLAs, IP indemnity, NCSC/DfT supply-chain assurance, or accredited production integration, contact Sibylline Labs at **[sibylline.group/contact](https://sibylline.group/contact)**.
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
