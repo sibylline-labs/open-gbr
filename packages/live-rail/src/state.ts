@@ -6,7 +6,10 @@
 import { createBerthGraph, learnStep, splitBerthKey, type BerthGraph, type BerthKey } from "./berth-graph.ts";
 import type { DarwinCall, DarwinCoach, DarwinStationMessage } from "./feeds/darwin.ts";
 import type { DescriptionKind } from "./feeds/td.ts";
+import type { VstpSchedule } from "./feeds/vstp.ts";
 import type { RailReference } from "./reference.ts";
+import { ukDate } from "./time.ts";
+import type { LiveTrain } from "./view.ts";
 
 const MINUTE_MS = 60_000;
 /** Longest gap between leaving one describer area and showing up in the next. */
@@ -16,6 +19,8 @@ const EARLY_WINDOW_MS = 90 * MINUTE_MS;
 /** How long a train stays believable after its booked arrival. */
 const LATE_WINDOW_MS = 180 * MINUTE_MS;
 const FINISHED_LINGER_MS = 10 * MINUTE_MS;
+/** A train that starts before midnight may still be running a day after its schedule ends. */
+const SCHEDULE_LINGER_MS = 24 * 60 * MINUTE_MS;
 
 export interface Reported {
   /** `null` when Darwin only knows that the train is late. */
@@ -54,6 +59,11 @@ export interface Train {
     at: number | null;
     minutesLate: number | null;
   };
+  /**
+   * The newest place it was reported at that can be drawn. Junctions and sidings have no coordinates, so a train that
+   * passes one is still shown where it was before.
+   */
+  seen: { readonly tiploc: string; readonly since: number; readonly at: number } | null;
   /** Berths showing this train, newest first. Two areas show it at once near a boundary. */
   shown: readonly BerthKey[];
   shownAt: number | null;
@@ -70,8 +80,15 @@ export interface Occupancy {
   readonly since: number;
 }
 
+/** What viewers were last told about a train. */
+export interface Told {
+  readonly latest: LiveTrain;
+  /** The same as it was when something a map shows last changed. */
+  readonly drawn: LiveTrain;
+}
+
 export interface RailState {
-  readonly reference: RailReference;
+  reference: RailReference;
   readonly graph: BerthGraph;
   readonly trains: Map<string, Train>;
   readonly berths: Map<BerthKey, Occupancy>;
@@ -82,6 +99,10 @@ export interface RailState {
   /** Train ids by `uid|run date`, which is how TRUST and Darwin name the same run. */
   readonly byRun: Map<string, string>;
   readonly byTrustId: Map<string, string>;
+  /** Short-notice schedules by uid, newest first. */
+  readonly shortNotice: Map<string, readonly VstpSchedule[]>;
+  /** Every running train as of the last delta. */
+  readonly told: Map<string, Told>;
   /** What has changed since the last delta. */
   readonly changed: {
     readonly trains: Set<string>;
@@ -106,6 +127,8 @@ export function createRailState(reference: RailReference): RailState {
     byHeadcode: new Map(),
     byRun: new Map(),
     byTrustId: new Map(),
+    shortNotice: new Map(),
+    told: new Map(),
     changed: { trains: new Set(), berths: new Set(), bits: new Set() },
     sequence: 0,
     unmatched: 0,
@@ -117,6 +140,21 @@ export const runKey = (uid: string, runDate: string): string => `${uid}|${runDat
 export function touch(state: RailState, train: Train, at: number): void {
   train.updatedAt = Math.max(train.updatedAt, at);
   state.changed.trains.add(train.id);
+}
+
+/** Notes a report of a train at a place. Reports come out of order, and only the newest place that can be drawn counts. */
+export function sight(state: RailState, train: Train, tiploc: string | null, at: number): void {
+  const { seen } = train;
+  if (tiploc === null || (seen !== null && at < seen.at)) return;
+  const { lat, lon } = state.reference.place(tiploc);
+  if (lat === null || lon === null) return;
+  train.seen = { tiploc, at, since: seen?.tiploc === tiploc ? seen.since : at };
+}
+
+/** The place a berth is at, by SMART. */
+export function placeOfBerth(state: RailState, key: BerthKey): string | null {
+  const { area, berth } = splitBerthKey(key);
+  return state.reference.anchorOf(area, berth)?.tiploc ?? null;
 }
 
 export function addTrain(state: RailState, id: string, headcode: string, at: number): Train {
@@ -134,6 +172,7 @@ export function addTrain(state: RailState, id: string, headcode: string, at: num
     cancelReason: null,
     trustId: null,
     trust: { cancelled: false, terminated: false, tiploc: null, at: null, minutesLate: null },
+    seen: null,
     shown: [],
     shownAt: null,
     leftBerth: null,
@@ -190,6 +229,7 @@ export function mergeTrain(state: RailState, from: Train, into: Train): void {
   into.shown = [...new Set(newestFirst.flatMap((train) => train.shown))];
   into.leftBerth = newestFirst[0]!.leftBerth ?? newestFirst[1]!.leftBerth;
   into.shownAt = Math.max(from.shownAt ?? 0, into.shownAt ?? 0) || null;
+  if ((from.seen?.at ?? 0) > (into.seen?.at ?? 0)) into.seen = from.seen;
   from.shown = [];
   removeTrain(state, from);
   touch(state, into, from.updatedAt);
@@ -296,11 +336,16 @@ export function occupy(
   }
   train.shown = [key, ...train.shown.filter((shown) => shown !== key)];
   train.shownAt = Math.max(train.shownAt ?? 0, at);
+  sight(state, train, placeOfBerth(state, key), at);
   touch(state, train, at);
 }
 
-/** Forgets trains that have finished. Call it once a tick so memory stays level. */
-export function pruneTrains(state: RailState, now: number): void {
+/** Forgets trains and schedules that have finished. Call it once a tick so memory stays level. */
+export function prune(state: RailState, now: number): void {
+  const oldest = ukDate(now - SCHEDULE_LINGER_MS);
+  for (const [uid, schedules] of state.shortNotice) {
+    if (schedules.every(({ lastDay }) => lastDay < oldest)) state.shortNotice.delete(uid);
+  }
   for (const train of state.trains.values()) {
     const idleFor = now - train.updatedAt;
     const last = train.calls.at(-1);

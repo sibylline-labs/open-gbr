@@ -2,10 +2,12 @@ import * as Schema from "effect/Schema";
 
 export const FeedName = Schema.Literals(["td", "trust", "darwin"]);
 export type FeedName = typeof FeedName.Type;
+/** VSTP can be quiet for hours, so it never counts towards how fresh the data is. */
+export type FrameFeed = FeedName | "vstp";
 
 /** One message as it came off a feed. `payload` is untrusted until a codec has read it. */
 export interface RailFrame {
-  readonly feed: FeedName;
+  readonly feed: FrameFeed;
   readonly receivedAt: number;
   readonly payload: unknown;
   /** Set by the replay pack. One such frame marks everything derived from it as simulated. */
@@ -16,7 +18,7 @@ export type RejectionReason = "not-json" | "unknown-message" | "invalid-field";
 
 /** Says which message was refused and why. It never carries the refused value. */
 export interface Rejection {
-  readonly feed: FeedName;
+  readonly feed: FrameFeed;
   readonly message: string;
   readonly reason: RejectionReason;
 }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { decodeDarwin } from "../src/feeds/darwin.ts";
 import { decodeTd, describeBerthText } from "../src/feeds/td.ts";
 import { decodeTrust } from "../src/feeds/trust.ts";
+import { callsOn, decodeVstp, runsOn } from "../src/feeds/vstp.ts";
 import { buildReference } from "../src/reference.ts";
 import { clockNear, clockOn, ukDate, ukWallToEpoch } from "../src/time.ts";
 
@@ -156,6 +157,50 @@ describe("Darwin Push Port codec", () => {
     expect(update?.loadings[0]?.percentByCoach.get("A")).toBe(56);
     expect(update?.stationMessages[0]).toMatchObject({ id: "77", severity: 2, stations: ["PAD", "RDG"], text: "Delays at Slough" });
     expect(rejected).toEqual([{ feed: "darwin", message: "deactivated", reason: "invalid-field" }]);
+  });
+});
+
+const vstpStop = (tiploc_id: string, times: Record<string, string>) => ({
+  scheduled_arrival_time: " ", scheduled_departure_time: "      ", scheduled_pass_time: "", public_arrival_time: " ", public_departure_time: " ",
+  CIF_platform: "1", CIF_activity: "", ...times, location: { tiploc: { tiploc_id } },
+});
+const vstpFrame = (over: object = {}) => JSON.stringify({ VSTPCIFMsgV1: {
+  classification: "industry", timestamp: "1356697917000", originMsgId: "2012-12-28T12:31:57-00:00vstp.networkrail.co.uk",
+  schedule: {
+    schedule_id: "", transaction_type: "Create", schedule_start_date: "2027-01-12", schedule_end_date: "2027-01-12", schedule_days_runs: "0100000",
+    applicable_timetable: "Y", CIF_bank_holiday_running: " ", CIF_train_uid: " 43876", train_status: "1", CIF_stp_indicator: "N",
+    schedule_segment: [{ signalling_id: "2C90", atoc_code: "SW", CIF_train_category: "OO", schedule_location: [
+      vstpStop("WOKNGHM", { scheduled_departure_time: "235100", public_departure_time: "235100" }),
+      vstpStop("BRACKNL", { scheduled_arrival_time: "235630", scheduled_departure_time: "235730" }),
+      vstpStop("WATRLOO", { scheduled_arrival_time: "005800", public_arrival_time: "005800" }),
+    ] }],
+    ...over,
+  },
+} });
+
+describe("VSTP codec", () => {
+  // admits: boundary-io: blank clocks are spaces, the uid is padded, and a train past midnight carries no date.
+  test("the published layout gives a schedule whose calls run on past midnight", () => {
+    const read = decodeVstp(vstpFrame());
+    if (!("message" in read) || read.message.type !== "schedule") throw new Error("expected a schedule");
+    const { schedule } = read.message;
+    expect(schedule).toMatchObject({ uid: "43876", operator: "SW", isPassenger: true });
+    expect(["2027-01-12", "2027-01-13"].map((day) => runsOn(schedule, day))).toEqual([true, false]);
+    expect(callsOn(schedule, "2027-01-12").map(({ tiploc, isPublic, arrives, departs }) => [tiploc, isPublic, arrives, departs])).toEqual([
+      ["WOKNGHM", true, null, utc("2027-01-12T23:51:00Z")],
+      ["BRACKNL", false, utc("2027-01-12T23:56:30Z"), utc("2027-01-12T23:57:30Z")],
+      ["WATRLOO", true, utc("2027-01-13T00:58:00Z"), null],
+    ]);
+  });
+
+  // admits: boundary-io: a record created to cancel a train looks like a new train, and a changed layout must not pass for one.
+  test("a deletion and a cancellation withdraw the schedule, and anything else is refused", () => {
+    const withdrawal = { message: { type: "withdrawal" as const, uid: "43876", firstDay: "2027-01-12" } };
+    expect(decodeVstp(vstpFrame({ transaction_type: "Delete", schedule_segment: undefined }))).toEqual(withdrawal);
+    expect(decodeVstp(vstpFrame({ CIF_stp_indicator: "C" }))).toEqual(withdrawal);
+    expect([decodeVstp("{"), decodeVstp("{}"), decodeVstp(vstpFrame({ schedule_segment: [] }))]).toMatchObject([
+      { rejected: { reason: "not-json" } }, { rejected: { reason: "unknown-message" } }, { rejected: { reason: "invalid-field" } },
+    ]);
   });
 });
 

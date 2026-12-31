@@ -1,10 +1,11 @@
-import type { LiveTrain } from "@open-gbr/live-rail";
+import type { LiveScope, LiveTrain } from "@open-gbr/live-rail";
 import { useMemo, useState } from "react";
 import { drawnAt } from "../lib/feed-status.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
 import type { LivePicture } from "../lib/live-feed.ts";
-import { BANDS, matchesFilter, NO_FILTER } from "../lib/live-trains.ts";
+import { BANDS, matchesFilter, NO_FILTER, type TrainFilter } from "../lib/live-trains.ts";
+import { GREAT_BRITAIN, scopeFor, type Bounds } from "../lib/map-scope.ts";
 import { TRAIN_MARKS } from "../lib/train-marks.ts";
 import type { UsedFeed } from "../lib/use-live-feed.ts";
 import { LiveTrains } from "./LiveTrains.tsx";
@@ -17,8 +18,8 @@ const NONE: readonly LiveTrain[] = [];
 export interface LiveMapProps {
   readonly locale: Locale;
   readonly live: UsedFeed;
-  /** The id of the chosen train. */
-  readonly chosen: string | null;
+  /** The chosen train, wherever it is. */
+  readonly chosen: LiveTrain | null;
   readonly isFollowed: boolean;
   /** The signalling area to open on. */
   readonly area: string | undefined;
@@ -26,10 +27,13 @@ export interface LiveMapProps {
   readonly onStation: (crs: string) => void;
   readonly onArea: (area: string) => void;
   readonly onUnfollow: () => void;
+  /** The part of the country being followed. */
+  readonly scope: LiveScope;
+  readonly onScope: (scope: LiveScope) => void;
 }
 
-/** Every train in Great Britain on a map, with the same trains in a list beside it. */
-export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, area, onTrain, onStation, onArea, onUnfollow }: LiveMapProps) {
+/** The trains on the part of the map on screen, with the same trains in a list beside it. */
+export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, area, onTrain, onStation, onArea, onUnfollow, scope, onScope }: LiveMapProps) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [held, setHeld] = useState<{ readonly picture: LivePicture; readonly at: number } | null>(null);
   const now = () => {
@@ -37,10 +41,19 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
     const at = feed?.now() ?? Date.now();
     return picture.snapshot ? drawnAt(picture.snapshot.feed, at) : at;
   };
-  const trains = (held?.picture ?? picture).snapshot?.trains ?? NONE;
+  // Someone who types a headcode wants that train, wherever the map is.
+  const scopeOf = ({ text }: TrainFilter, view?: Bounds): LiveScope =>
+    text.trim() !== "" ? GREAT_BRITAIN : view ? scopeFor(view, scope) : scope;
+
+  const { snapshot } = held?.picture ?? picture;
+  const inView = snapshot?.trains ?? NONE;
+  // The chosen train stays on the map whatever the filter says, and also once it has left the part being followed.
+  const trains = useMemo(
+    () => (chosen === null || inView.some(({ id }) => id === chosen.id) ? inView : [...inView, chosen]),
+    [inView, chosen],
+  );
   const matching = useMemo(
-    // The chosen train stays on the map whatever the filter says.
-    () => trains.filter((train) => train.id === chosen || matchesFilter(train, filter)),
+    () => trains.filter((train) => train.id === chosen?.id || matchesFilter(train, filter)),
     [trains, filter, chosen],
   );
 
@@ -50,7 +63,7 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
         <RailMap
           locale={locale}
           trains={matching}
-          chosen={chosen}
+          chosen={chosen?.id ?? null}
           isFollowed={isFollowed}
           area={area}
           now={now}
@@ -58,6 +71,7 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
           onStation={onStation}
           onArea={onArea}
           onGrab={onUnfollow}
+          onView={(view) => onScope(scopeOf(filter, view))}
         />
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <Button size="sm" onClick={() => setHeld(held ? null : { picture, at: now() })}>
@@ -79,9 +93,13 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
         locale={locale}
         trains={trains}
         matching={matching}
+        isPart={snapshot?.scope.kind === "bbox"}
         filter={filter}
-        onFilter={setFilter}
-        chosen={chosen}
+        onFilter={(next) => {
+          setFilter(next);
+          onScope(scopeOf(next));
+        }}
+        chosen={chosen?.id ?? null}
         onChoose={onTrain}
       />
     </div>

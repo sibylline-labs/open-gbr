@@ -2,11 +2,11 @@
 import {
   createLiveRail,
   createReplay,
-  type LiveDelta,
   type LiveScope,
   type LiveSnapshot,
   type LiveTrain,
   type LiveTrainDetail,
+  type NationalDelta,
   type Schematic,
 } from "@open-gbr/live-rail";
 
@@ -20,7 +20,7 @@ export interface LiveService {
   /** Sets a signal to danger or clear as its area's describer would, by its one bit in the bitmap. */
   readonly setSignal: (area: string, berth: string, state: "danger" | "clear") => void;
   /** Moves the clock on and returns what changed. `isFrozen` keeps the publishers silent, as in an outage. */
-  readonly advance: (ms: number, isFrozen?: boolean) => LiveDelta;
+  readonly advance: (ms: number, isFrozen?: boolean) => NationalDelta;
   /** Makes one train run this late to every stop ahead. The replay's own delays never reach a claim. */
   readonly delay: (id: string, minutes: number) => void;
 }

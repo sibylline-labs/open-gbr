@@ -1,6 +1,7 @@
 export * from "./feeds/frame.ts";
 export * from "./feeds/td.ts";
 export * from "./feeds/trust.ts";
+export * from "./feeds/vstp.ts";
 export * from "./feeds/darwin.ts";
 export * from "./time.ts";
 export * from "./reference.ts";

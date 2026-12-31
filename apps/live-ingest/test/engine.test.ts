@@ -164,6 +164,29 @@ describe("broadcast", () => {
     expect(held?.berths.map(({ berth }) => berth)).toEqual(["0011"]);
   });
 
+  // admits: integration: only a real socket shows that a compressed frame arrives whole, and holds what the plain one does.
+  test("a viewer that asks for gzip is sent the same frames in fewer bytes", async () => {
+    start();
+    for (let berth = 0; berth < 40; berth++) step(String(berth).padStart(4, "0"), String(berth + 100).padStart(4, "0"), `1A${10 + berth}`);
+    engine.tick();
+    const plain = await watch("?area=D1");
+    const url = new URL("/v1/live/stream?area=D1&frames=gzip", engine.url);
+    url.protocol = "ws:";
+    const socket = new WebSocket(url);
+    socket.binaryType = "arraybuffer";
+    const packed: Uint8Array<ArrayBuffer>[] = [];
+    socket.addEventListener("message", ({ data }) => void packed.push(new Uint8Array(data as ArrayBuffer)));
+    await settle(() => packed.length > 0);
+    step("0100", "0101", "1A10");
+    clock += 1_000;
+    engine.tick();
+    await settle(() => packed.length > 1 && plain.frames.length > 1);
+    const unpacked = packed.map((bytes) => new TextDecoder().decode(Bun.gunzipSync(bytes)));
+    expect(unpacked.map((text) => readEnvelope(text))).toEqual(plain.frames);
+    expect(packed[0]!.length).toBeLessThan(unpacked[0]!.length / 5);
+    expect((await get("/v1/live/snapshot?frames=gzip")).status).toBe(400);
+  });
+
   // admits: boundary-io: a viewer of one area must not be sent another area's berths.
   test("each viewer hears only its own scope", async () => {
     start();
@@ -214,7 +237,7 @@ describe("reads", () => {
   });
 
   // admits: boundary-io: the query is public input and its refusal is part of the contract.
-  test.each(["?area=D1&train=x", "?area=d1", "?bbox=1,2,3", "?bbox=2,52,1,53", "?bbox=10,10,11,11", "?zoom=4"])(
+  test.each(["?area=D1&train=x", "?area=d1", "?bbox=1,2,3", "?bbox=2,52,1,53", "?bbox=10,10,11,11", "?zoom=4", "?frames=zip"])(
     "refuses %s on both the snapshot and the stream",
     async (search) => {
       start();

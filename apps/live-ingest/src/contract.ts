@@ -3,7 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
-import { FeedHealth, LiveTrainDetail, Schematic, type LiveScope } from "@open-gbr/live-rail";
+import { FeedHealth, LiveTrainDetail, Schematic, snapBox, type LiveScope } from "@open-gbr/live-rail";
+
+export { scopeSearch, streamSearch } from "@open-gbr/live-rail";
 
 export const liveDoor = defineDoor({
   door: "srn:door:open-gbr-live-ingest/live",
@@ -59,31 +61,16 @@ export const LiveQuery = Schema.Struct({
 });
 export type LiveQuery = typeof LiveQuery.Type;
 
+/** `frames=gzip` sends each frame as a binary message holding gzip. Between Workers a WebSocket cannot compress by itself. */
+export const StreamQuery = Schema.Struct({ ...LiveQuery.fields, frames: Schema.optionalKey(Schema.Literal("gzip")) });
+export type StreamQuery = typeof StreamQuery.Type;
+
 export const LiveHealthReply = Schema.Struct({ at: Schema.Int, feed: FeedHealth });
 export type LiveHealthReply = typeof LiveHealthReply.Type;
 export const LiveAreaReply = Schema.Struct({ ...LiveHealthReply.fields, schematic: Schematic });
 export type LiveAreaReply = typeof LiveAreaReply.Type;
 export const LiveTrainReply = Schema.Struct({ ...LiveTrainDetail.fields, ...LiveHealthReply.fields });
 export type LiveTrainReply = typeof LiveTrainReply.Type;
-
-const GRID_DEGREES = 0.5;
-const GB = { west: -8.5, south: 49.5, east: 2, north: 61 };
-const down = (degrees: number): number => Math.floor(degrees / GRID_DEGREES) * GRID_DEGREES;
-const up = (degrees: number): number => Math.ceil(degrees / GRID_DEGREES) * GRID_DEGREES;
-
-/** Grows a map view to a half-degree grid inside Great Britain, so viewers close together share one cached answer. */
-function snapBox(text: string): LiveScope | null {
-  const [west, south, east, north] = text.split(",").map(Number) as [number, number, number, number];
-  if (west >= east || south >= north) return null;
-  if (east <= GB.west || west >= GB.east || north <= GB.south || south >= GB.north) return null;
-  return {
-    kind: "bbox",
-    west: Math.max(GB.west, down(west)),
-    south: Math.max(GB.south, down(south)),
-    east: Math.min(GB.east, up(east)),
-    north: Math.min(GB.north, up(north)),
-  };
-}
 
 export function readScope(query: LiveQuery): Effect.Effect<LiveScope, HeraError> {
   const { area, bbox, train } = query;
@@ -93,22 +80,9 @@ export function readScope(query: LiveQuery): Effect.Effect<LiveScope, HeraError>
   if (area !== undefined) return Effect.succeed({ kind: "area", area });
   if (train !== undefined) return Effect.succeed({ kind: "train", id: train });
   if (bbox === undefined) return Effect.succeed({ kind: "gb" });
-  const box = snapBox(bbox);
+  const [west, south, east, north] = bbox.split(",").map(Number) as [number, number, number, number];
+  const box = snapBox({ west, south, east, north });
   return box === null
     ? Effect.fail(HeraError.badRequest("bbox must be west,south,east,north and overlap Great Britain"))
     : Effect.succeed(box);
-}
-
-/** The one spelling of a scope, used as the query string, the cache key and the broadcast topic. */
-export function scopeSearch(scope: LiveScope): string {
-  switch (scope.kind) {
-    case "gb":
-      return "";
-    case "area":
-      return `?area=${scope.area}`;
-    case "train":
-      return `?train=${encodeURIComponent(scope.id)}`;
-    case "bbox":
-      return `?bbox=${scope.west},${scope.south},${scope.east},${scope.north}`;
-  }
 }

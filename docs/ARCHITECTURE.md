@@ -105,6 +105,7 @@ flowchart LR
     srn_res_cloudflare_cron_darwin_poll[("cloudflare/cron/darwin-poll")]:::res
     srn_res_cloudflare_queue_rail_events[("cloudflare/queue/rail-events")]:::res
     srn_res_national_rail_service_darwin[("national-rail/service/darwin")]:::res
+    srn_res_network_rail_service_reference_files[("network-rail/service/reference-files")]:::res
     srn_res_network_rail_service_stomp[("network-rail/service/stomp")]:::res
     srn_res_rail_data_marketplace_service_kafka[("rail-data-marketplace/service/kafka")]:::res
     srn_res_rdg_service_rars2[("rdg/service/rars2")]:::res
@@ -113,16 +114,17 @@ flowchart LR
     srn_res_rsp_service_lennon[("rsp/service/lennon")]:::res
     srn_res_rsp_service_signing[("rsp/service/signing")]:::res
   end
-  srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_poll
+  srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
+  srn_svc_open_gbr_darwin_ingest -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_darwin_ingest -->|"binding: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_tis_delay_repay
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
-  srn_svc_open_gbr_darwin_ingest -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
   srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_gateway -->|"binding: mandate#verified -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_door_open_gbr_tis_issue
+  srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_reference_files
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_stomp
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_rail_data_marketplace_service_kafka
   srn_svc_open_gbr_tis -->|"https: settlement#reserved -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_rars2
@@ -140,6 +142,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   feeds["Rail Data Marketplace (Kafka)<br/>Network Rail (STOMP)"] --> engine
+  files["Network Rail CORPUS and SMART<br/>at start, then daily"] --> engine
   replay["GB replay, when no credential is set"] --> engine
   subgraph live["open-gbr-live-ingest"]
     cache["Workers Cache, 3 s"] --> worker["Worker"] --> object["LiveEngine<br/>Durable Object"] --> engine["Engine container<br/>basic, 1 GiB"]
@@ -149,7 +152,9 @@ flowchart LR
 
 * **Memory only.** Britain's feeds carry about 150 million messages a month. The engine folds each into one picture with [`@open-gbr/live-rail`](../packages/live-rail/README.md) and keeps nothing else. A restart starts again from what arrives next.
 * **One engine.** The marketplace gives one consumer group per product, and Darwin numbers its messages across both partitions, so exactly one process may read them. A Durable Object with a fixed name owns the container. A cron run each minute restarts it if it has stopped.
+* **Placed by Network Rail's own files.** The feeds name places and signal berths by code. CORPUS and SMART say where those are, so the engine downloads both before it connects, and again every day. After a failure it tries again within 5 seconds to 10 minutes and goes on with what it has. A train passing a place without coordinates, such as a junction, stays at the last station that reported it.
 * **One frame a second.** Changes are gathered for a second, cut down to each view, written out once per view and sent to everyone watching it.
+* **Only what a view shows.** The map asks for the box on screen plus a margin. It is sent a train again only when it would show that train differently, in gzip frames. In a simulated national peak (3,500 trains) that is 1 to 3 MB an hour for a region, 4 MB for half of England and 5 to 6 MB for the whole country.
 * **Bounded.** 2,000 viewers in all, 10 from one address, and 256 MB of unread frames. Beyond any of these a new stream is refused with `429` and `X-Live-Fallback: poll`, and the client reads the cached snapshot every 3 seconds.
 * **Replaced on deploy.** Cloudflare leaves a running container on its old image. The container carries the Worker version that started it, and the next version replaces it.
 * **Kill switch.** `LIVE_INGEST_ENABLED` must be exactly `true`. Anything else stops the container within a minute, which ends every feed, and refuses reads with `live_ingest_disabled`.

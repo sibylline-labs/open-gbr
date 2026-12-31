@@ -13,14 +13,15 @@ import {
   type FeedMonitorOptions,
 } from "./feed-health.ts";
 import { decodeDarwin, type DarwinStationMessage } from "./feeds/darwin.ts";
-import type { RailFrame, Rejection } from "./feeds/frame.ts";
+import type { FeedName, RailFrame, Rejection } from "./feeds/frame.ts";
 import { decodeTd, type TdMessage } from "./feeds/td.ts";
 import { decodeTrust } from "./feeds/trust.ts";
-import { applyDarwin, applyTd, applyTrust } from "./reducer.ts";
+import { decodeVstp } from "./feeds/vstp.ts";
+import { applyDarwin, applyReference, applyTd, applyTrust, applyVstp } from "./reducer.ts";
 import { buildReference, type RailReference } from "./reference.ts";
-import { createRailState, pruneTrains, type RailState } from "./state.ts";
+import { createRailState, prune, type RailState } from "./state.ts";
 import { viewTrainDetail, type LiveTrainDetail } from "./view.ts";
-import { drainDelta, takeSnapshot, type LiveDelta, type LiveScope, type LiveSnapshot } from "./wire.ts";
+import { drainDelta, takeSnapshot, type LiveScope, type LiveSnapshot, type NationalDelta } from "./wire.ts";
 
 const HALF_DAY_MS = 43_200_000;
 
@@ -33,12 +34,15 @@ export interface LiveRail {
   readonly monitor: FeedMonitor;
   /** Reads one frame and applies it. Returns what was refused. */
   readonly ingest: (frame: RailFrame) => readonly Rejection[];
+  /** Swaps in newer reference files without losing the picture. */
+  readonly setReference: (reference: RailReference) => void;
   /** The kill switch. While off, frames are dropped and the feed reads `unavailable`. */
   readonly setEnabled: (enabled: boolean) => void;
   readonly health: (now: number) => FeedHealth;
+  /** The trains as of the last `drain`, so call that first. */
   readonly snapshot: (now: number, scope?: LiveScope) => LiveSnapshot;
   /** Call once a second. Cut the result down for each client with `scopeDelta`. */
-  readonly drain: (now: number) => LiveDelta;
+  readonly drain: (now: number) => NationalDelta;
   readonly train: (id: string) => LiveTrainDetail | null;
   /** Train ids for a headcode. There can be several. */
   readonly trainsByHeadcode: (headcode: string) => readonly string[];
@@ -55,9 +59,9 @@ export function createLiveRail(options: LiveRailOptions): LiveRail {
   const state = createRailState(options.reference ?? buildReference());
   const monitor = createFeedMonitor(options);
 
-  const beat = (frame: RailFrame, sentAt: number, more: { sequence?: number | null; areas?: string[] } = {}): void =>
+  const beat = (feed: FeedName, frame: RailFrame, sentAt: number, more: { sequence?: number | null; areas?: string[] } = {}): void =>
     observeBeat(monitor, {
-      feed: frame.feed,
+      feed,
       sentAt,
       receivedAt: frame.receivedAt,
       simulated: frame.simulated === true,
@@ -75,20 +79,26 @@ export function createLiveRail(options: LiveRailOptions): LiveRail {
           applyTd(state, message);
           latest.set(message.area, Math.max(message.at, latest.get(message.area) ?? 0));
         }
-        for (const [area, at] of latest) beat(frame, at, { areas: [area] });
+        for (const [area, at] of latest) beat("td", frame, at, { areas: [area] });
         return rejected;
       }
       case "trust": {
         const { messages, rejected } = decodeTrust(frame.payload);
         for (const message of messages) applyTrust(state, message);
-        if (messages.length > 0) beat(frame, Math.max(...messages.map(({ sentAt }) => sentAt)));
+        if (messages.length > 0) beat("trust", frame, Math.max(...messages.map(({ sentAt }) => sentAt)));
         return rejected;
+      }
+      case "vstp": {
+        const read = decodeVstp(frame.payload);
+        if ("rejected" in read) return [read.rejected];
+        applyVstp(state, read.message, frame.receivedAt);
+        return [];
       }
       case "darwin": {
         const { update, rejected } = decodeDarwin(frame.payload);
         if (update) {
           applyDarwin(state, update);
-          beat(frame, update.sentAt, { sequence: update.sequence });
+          beat("darwin", frame, update.sentAt, { sequence: update.sequence });
         }
         return rejected;
       }
@@ -99,11 +109,12 @@ export function createLiveRail(options: LiveRailOptions): LiveRail {
     state,
     monitor,
     ingest,
+    setReference: (reference) => applyReference(state, reference),
     setEnabled: (enabled) => setFeedEnabled(monitor, enabled),
     health: (now) => readFeedHealth(monitor, now),
     snapshot: (now, scope) => takeSnapshot(state, readFeedHealth(monitor, now), now, scope),
     drain: (now) => {
-      pruneTrains(state, now);
+      prune(state, now);
       return drainDelta(state, readFeedHealth(monitor, now), now);
     },
     train: (id) => {

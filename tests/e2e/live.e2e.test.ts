@@ -21,10 +21,11 @@ async function watch(topology: TopologyHandle, search: string, count: number) {
   url.protocol = "ws:";
   const headers = { "MF-Route-Override": GATEWAY, "cf-connecting-ip": "203.0.113.9" };
   const socket = new WebSocket(url, { headers } as never);
+  socket.binaryType = "arraybuffer";
   const frames: (LiveSnapshot | LiveDelta)[] = [];
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   socket.addEventListener("message", ({ data }) => {
-    frames.push(readEnvelope(data));
+    frames.push(readEnvelope(typeof data === "string" ? data : new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(data)))));
     if (frames.length === count) resolve();
   });
   socket.addEventListener("close", () => reject(new Error(`the stream closed after ${frames.length} frames`)));
@@ -53,6 +54,16 @@ describe("live engine container behind the gateway in workerd", () => {
       expect(first.berths.length).toBeGreaterThan(0);
       expect(deltas.reduce<LiveSnapshot | null>((view, delta) => view && applyDelta(view, delta), first)).not.toBeNull();
       expect(performance.now() - started).toBeGreaterThan(1_900);
+
+      // What the page asks for: one part of the map, packed.
+      const { from } = national.trains.find(({ segment }) => segment !== null)!.segment!;
+      const box = [from.lon - 0.1, from.lat - 0.1, from.lon + 0.1, from.lat + 0.1].map((degrees) => degrees.toFixed(4)).join(",");
+      const { socket: mapSocket, frames: packed } = await watch(topology, `?bbox=${box}&frames=gzip`, 3);
+      const [part, ...moves] = packed as [LiveSnapshot, ...LiveDelta[]];
+      expect(part.scope.kind).toBe("bbox");
+      expect(part.trains.length).toBeWithin(1, national.trains.length);
+      expect(moves.reduce<LiveSnapshot | null>((view, delta) => view && applyDelta(view, delta), part)).not.toBeNull();
+      mapSocket.close();
 
       const diagram = Schema.decodeUnknownSync(LiveAreaReply)(await (await gateway.fetch(`/v1/live/areas/${area}`)).json());
       expect(diagram.schematic.nodes.length).toBeGreaterThan(1);

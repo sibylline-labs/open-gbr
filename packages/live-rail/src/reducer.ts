@@ -1,22 +1,37 @@
 /** Applies decoded feed messages to the national picture. */
 import { berthKey, learnStep } from "./berth-graph.ts";
-import type { DarwinForecast, DarwinMovement, DarwinSchedule, DarwinUpdate } from "./feeds/darwin.ts";
+import type { DarwinCall, DarwinForecast, DarwinMovement, DarwinSchedule, DarwinUpdate } from "./feeds/darwin.ts";
 import { describeBerthText, type TdMessage } from "./feeds/td.ts";
 import type { TrustMessage } from "./feeds/trust.ts";
+import { callsOn, runsOn, type VstpMessage } from "./feeds/vstp.ts";
 import {
   addTrain,
   indexHeadcode,
   mergeTrain,
   occupy,
+  placeOfBerth,
   removeTrain,
   runKey,
+  sight,
   touch,
   vacate,
+  type Call,
   type RailState,
   type Reported,
   type Train,
 } from "./state.ts";
+import type { RailReference } from "./reference.ts";
 import { clockNear } from "./time.ts";
+
+/** Swaps in newer reference files. Every train is sent again, since its place and its names may have changed. */
+export function applyReference(state: RailState, reference: RailReference): void {
+  state.reference = reference;
+  for (const train of state.trains.values()) {
+    if (train.trust.at !== null) sight(state, train, train.trust.tiploc, train.trust.at);
+    for (const key of train.shown) sight(state, train, placeOfBerth(state, key), state.berths.get(key)?.since ?? 0);
+    state.changed.trains.add(train.id);
+  }
+}
 
 export function applyTd(state: RailState, message: TdMessage): void {
   const { area, at } = message;
@@ -56,6 +71,63 @@ export function applyTd(state: RailState, message: TdMessage): void {
   }
 }
 
+/** A new timetable for a train replaces the last one, but the reports already received still stand. */
+function carryReports(held: readonly Call[], booked: readonly DarwinCall[]): readonly Call[] {
+  const before = new Map(held.map((call) => [call.key, call]));
+  return booked.map((call) => {
+    const { arrival, departure, pass, platform, loading } = before.get(call.key) ?? {};
+    return {
+      ...call,
+      arrival: arrival ?? null,
+      departure: departure ?? null,
+      pass: pass ?? null,
+      platform: platform ?? null,
+      loading: loading ?? null,
+    };
+  });
+}
+
+/** Gives a train the short-notice schedule made for its run. Darwin's says more, so where there is one it stands. */
+function planShortNotice(state: RailState, train: Train): void {
+  const { rid, uid, runDate } = train;
+  if (rid !== null || uid === null || runDate === null) return;
+  const schedule = state.shortNotice.get(uid)?.find((candidate) => runsOn(candidate, runDate));
+  if (!schedule) return;
+  train.operator = schedule.operator;
+  train.isPassenger = schedule.isPassenger;
+  train.calls = carryReports(train.calls, callsOn(schedule, runDate));
+}
+
+/** Marks off the call a movement belongs to. Places share a STANOX with their sidings, so that is what is compared. */
+function reportCall(state: RailState, train: Train, movement: TrustMessage & { readonly type: "movement" }): void {
+  const reported: Reported = { at: movement.at, isActual: true, isDelayUnknown: false };
+  for (const call of train.calls) {
+    if (state.reference.stanoxOf(call.tiploc) !== movement.stanox) continue;
+    const kind = movement.event === "arrival" ? "arrival" : call.passes === null ? "departure" : "pass";
+    if (call[kind] !== null) continue;
+    call[kind] = reported;
+    call.platform = movement.platform ?? call.platform;
+    return;
+  }
+}
+
+/** `sentAt` is when it was received, since only the envelope is stamped. */
+export function applyVstp(state: RailState, message: VstpMessage, sentAt: number): void {
+  const { uid, firstDay } = message.type === "schedule" ? message.schedule : message;
+  const others = (state.shortNotice.get(uid) ?? []).filter((held) => held.firstDay !== firstDay);
+  if (message.type === "withdrawal") {
+    if (others.length > 0) state.shortNotice.set(uid, others);
+    else state.shortNotice.delete(uid);
+    return;
+  }
+  state.shortNotice.set(uid, [message.schedule, ...others]);
+  for (const train of state.trains.values()) {
+    if (train.uid !== uid || train.rid !== null) continue;
+    planShortNotice(state, train);
+    touch(state, train, sentAt);
+  }
+}
+
 export function applyTrust(state: RailState, message: TrustMessage): void {
   if (message.type === "activation") {
     const run = runKey(message.uid, message.runDate);
@@ -67,6 +139,7 @@ export function applyTrust(state: RailState, message: TrustMessage): void {
     train.trust.tiploc ??= message.originStanox && state.reference.tiplocOfStanox(message.originStanox);
     state.byRun.set(run, train.id);
     state.byTrustId.set(message.trainId, train.id);
+    planShortNotice(state, train);
     touch(state, train, message.sentAt);
     return;
   }
@@ -87,6 +160,8 @@ export function applyTrust(state: RailState, message: TrustMessage): void {
       if (train.trust.at !== null && message.at < train.trust.at) return;
       train.trust.at = message.at;
       train.trust.tiploc = state.reference.tiplocOfStanox(message.stanox) ?? train.trust.tiploc;
+      sight(state, train, train.trust.tiploc, message.at);
+      if (train.rid === null) reportCall(state, train, message);
       train.trust.minutesLate = message.variationMinutes;
       train.trust.terminated = message.terminated;
       if (message.terminated) train.finished = true;
@@ -98,7 +173,6 @@ export function applyTrust(state: RailState, message: TrustMessage): void {
 function applySchedule(state: RailState, schedule: DarwinSchedule, sentAt: number): void {
   const train = state.trains.get(schedule.rid) ?? addTrain(state, schedule.rid, schedule.headcode, sentAt);
   if (train.headcode !== schedule.headcode) indexHeadcode(state, train, schedule.headcode);
-  const before = new Map(train.calls.map((call) => [call.key, call]));
   train.rid = schedule.rid;
   train.uid = schedule.uid;
   train.runDate = schedule.runDate;
@@ -106,18 +180,7 @@ function applySchedule(state: RailState, schedule: DarwinSchedule, sentAt: numbe
   train.isPassenger = schedule.isPassenger;
   train.cancelReason = schedule.cancelReason;
   train.finished = !schedule.isActive;
-  // A schedule replaces the last one, but the forecasts already received still stand.
-  train.calls = schedule.calls.map((call) => {
-    const { arrival, departure, pass, platform, loading } = before.get(call.key) ?? {};
-    return {
-      ...call,
-      arrival: arrival ?? null,
-      departure: departure ?? null,
-      pass: pass ?? null,
-      platform: platform ?? null,
-      loading: loading ?? null,
-    };
-  });
+  train.calls = carryReports(train.calls, schedule.calls);
   const run = runKey(schedule.uid, schedule.runDate);
   const sameRun = state.trains.get(state.byRun.get(run) ?? "");
   state.byRun.set(run, train.id);

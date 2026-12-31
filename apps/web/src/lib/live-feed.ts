@@ -1,11 +1,21 @@
 /**
- * Keeps one copy of the live railway up to date. It takes a snapshot, then a delta a second over a
- * WebSocket. Where a socket is refused it asks for a new snapshot every few seconds. Until the live
+ * Keeps one copy of the live railway up to date, or of the part of it on screen. It takes a snapshot, then a delta a
+ * second over a WebSocket. Where a socket is refused it asks for a new snapshot every few seconds. Until the live
  * service has answered once, a replay runs in the browser instead, and says that it is one.
  */
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { applyDelta, LiveEnvelope, LiveSnapshot, LiveTrainDetail, Schematic, type LiveScope } from "@open-gbr/live-rail";
+import {
+  applyDelta,
+  isMap,
+  LiveEnvelope,
+  LiveSnapshot,
+  LiveTrainDetail,
+  Schematic,
+  scopeSearch,
+  streamSearch,
+  type LiveScope,
+} from "@open-gbr/live-rail";
 import { ApiError, callApi } from "./api.ts";
 
 const BASE = "/api/live";
@@ -68,18 +78,13 @@ function decoded<A>(result: Result.Result<A, unknown>): A {
   return result.success;
 }
 
-function queryOf(scope: LiveScope): string {
-  switch (scope.kind) {
-    case "gb":
-      return "";
-    case "area":
-      return `?area=${encodeURIComponent(scope.area)}`;
-    case "train":
-      return `?train=${encodeURIComponent(scope.id)}`;
-    case "bbox":
-      return `?bbox=${[scope.west, scope.south, scope.east, scope.north].join(",")}`;
-  }
-}
+/** A browser that cannot unpack gzip asks for plain frames. */
+const FRAMES = typeof DecompressionStream === "function" ? "gzip" : undefined;
+
+const textOf = async (frame: unknown): Promise<string> =>
+  frame instanceof ArrayBuffer
+    ? new Response(new Blob([frame]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
+    : String(frame);
 
 /** Resolves early when `signal` aborts, so a loop can check it and end. */
 const wait = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -143,7 +148,8 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
   /** Follows the stream until it ends. False if it never brought anything. */
   const followStream = (signal: AbortSignal): Promise<boolean> =>
     new Promise((resolve) => {
-      const socket = new WebSocket(`${origin.replace(/^http/, "ws")}${BASE}/stream${queryOf(scope)}`);
+      const socket = new WebSocket(`${origin.replace(/^http/, "ws")}${BASE}/stream${streamSearch(scope, FRAMES)}`);
+      socket.binaryType = "arraybuffer";
       const ended = new AbortController();
       const once = { signal: ended.signal };
       let hasSpoken = false;
@@ -158,8 +164,8 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
         clearTimeout(silence);
         silence = setTimeout(end, SOCKET_SILENCE_MS);
       };
-      const read = (data: unknown): void => {
-        const envelope = decoded(readEnvelope(JSON.parse(String(data))));
+      const read = (text: string): void => {
+        const envelope = decoded(readEnvelope(JSON.parse(text)));
         const held = picture.snapshot;
         const next = envelope.kind === "snapshot" ? envelope : held && applyDelta(held, envelope);
         // A delta went missing, so start again from a new snapshot.
@@ -167,15 +173,18 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
         hasSpoken = true;
         receive(next, "stream");
       };
+      // Unpacking takes a moment, and the frames have to be applied in the order they came.
+      let reading = Promise.resolve();
+      const queue = async (before: Promise<void>, frame: unknown): Promise<void> => {
+        await before;
+        const text = await textOf(frame);
+        if (!ended.signal.aborted) read(text);
+      };
       socket.addEventListener(
         "message",
         ({ data }) => {
           listen();
-          try {
-            read(data);
-          } catch {
-            end();
-          }
+          reading = queue(reading, data).catch(end);
         },
         once,
       );
@@ -185,12 +194,14 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
       listen();
     });
 
-  const run = async (signal: AbortSignal): Promise<void> => {
+  /** `isStreaming` when the service was streaming a moment ago. A stream opens with a snapshot, so none is asked for first. */
+  const run = async (signal: AbortSignal, isStreaming: boolean): Promise<void> => {
     let retry = FIRST_RETRY_MS;
     let pollsLeft = 0;
+    if (isStreaming) await followStream(signal);
     while (!signal.aborted) {
       try {
-        const snapshot = decoded(readSnapshot(await ask(`snapshot${queryOf(scope)}`, signal)));
+        const snapshot = decoded(readSnapshot(await ask(`snapshot${scopeSearch(scope)}`, signal)));
         if (signal.aborted) return;
         hasService = true;
         retry = FIRST_RETRY_MS;
@@ -213,15 +224,19 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
     }
   };
 
-  const start = (): void => {
-    if (running) return;
+  const follow = (isStreaming: boolean): void => {
     running = new AbortController();
     const { signal } = running;
-    show({ ...picture, link: "connecting" });
-    void run(signal);
+    const before = picture;
+    void run(signal, isStreaming);
     void wait(PATIENCE_MS, signal).then(() => {
-      if (!signal.aborted && hasService && picture.link === "connecting") show({ ...picture, link: "lost" });
+      if (!signal.aborted && hasService && picture === before) show({ ...picture, link: "lost" });
     });
+  };
+  const start = (): void => {
+    if (running) return;
+    show({ ...picture, link: "connecting" });
+    follow(false);
   };
   const stop = (): void => {
     running?.abort();
@@ -233,10 +248,16 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
     start,
     stop,
     setScope: (next) => {
-      if (queryOf(next) === queryOf(scope)) return;
+      if (scopeSearch(next) === scopeSearch(scope)) return;
+      const isMapMove = isMap(scope) && isMap(next);
       scope = next;
       if (replay) return replay.setScope(next);
       if (!running) return;
+      if (isMapMove && picture.snapshot) {
+        // The trains already on the map stay there until the new ones come.
+        running.abort();
+        return follow(picture.link === "stream");
+      }
       stop();
       picture = { snapshot: null, link: "connecting" };
       start();

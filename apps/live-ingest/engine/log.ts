@@ -7,6 +7,8 @@ const LOG_EVENTS = [
   "live.frames_refused",
   "live.feed_connected",
   "live.feed_lost",
+  "live.reference_loaded",
+  "live.reference_failed",
 ] as const;
 
 export const createEngineLogger = (sink?: Parameters<typeof createHeraLogger>[0]["sink"]) =>

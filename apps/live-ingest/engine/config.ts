@@ -21,14 +21,21 @@ const NetworkRailLogin = Schema.Struct({ username: Schema.NonEmptyString, passwo
 export type NetworkRailLogin = typeof NetworkRailLogin.Type;
 
 export type KafkaFeed = KafkaProduct & { readonly feed: FeedName };
-export interface StompFeeds {
+export interface NetworkRail {
   readonly login: NetworkRailLogin;
+  /** Those the marketplace does not supply. The login is used for the reference files and VSTP whatever is here. */
   readonly feeds: readonly ("td" | "trust")[];
 }
 
 export type EngineConfig =
   | { readonly mode: "simulated" }
-  | { readonly mode: "live"; readonly kafka: readonly KafkaFeed[]; readonly stomp: StompFeeds | null };
+  | {
+      readonly mode: "live";
+      readonly kafka: readonly KafkaFeed[];
+      readonly networkRail: NetworkRail | null;
+      /** Feeds that must all be heard for the data to be called fresh. */
+      readonly required: readonly FeedName[];
+    };
 
 /** Names the setting at fault and never its value. */
 export class EngineConfigError extends Error {
@@ -66,5 +73,9 @@ export function readEngineConfig(env: EngineEnv): EngineConfig {
   const login = read(env, "NROD_STOMP", Schema.fromJsonString(NetworkRailLogin));
   if (kafka.length === 0 && login === null) return { mode: "simulated" };
   const feeds = (["td", "trust"] as const).filter((feed) => !kafka.some((held) => held.feed === feed));
-  return { mode: "live", kafka, stomp: login !== null && feeds.length > 0 ? { login, feeds } : null };
+  const networkRail = login && { login, feeds };
+  const connected = new Set<FeedName>([...kafka.map(({ feed }) => feed), ...(networkRail?.feeds ?? [])]);
+  // TRUST goes quiet for a while every week, so it is relied on only when it is all there is.
+  const steady = (["td", "darwin"] as const).filter((feed) => connected.has(feed));
+  return { mode: "live", kafka, networkRail, required: steady.length > 0 ? steady : ["trust"] };
 }

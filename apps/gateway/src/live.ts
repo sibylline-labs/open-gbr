@@ -9,6 +9,8 @@ import {
   LiveQuery,
   readScope,
   scopeSearch,
+  StreamQuery,
+  streamSearch,
   TrainId,
   unreachable,
 } from "@open-gbr/live-ingest/contract";
@@ -45,17 +47,29 @@ export function makeLiveRoutes(getBinding: () => LiveIngestBinding | undefined) 
     });
   };
 
-  const scoped = (name: string, path: string) =>
-    Hera.publicRoute({
-      name,
-      method: "GET",
-      path,
-      service: "open-gbr-gateway",
-      query: LiveQuery,
-      strictQuery: true,
-      handler: ({ request, query }) =>
-        readScope(query).pipe(Effect.flatMap((scope) => forward(request, `${path}${scopeSearch(scope)}`))),
-    });
+  const stream = Hera.publicRoute({
+    name: "Gateway.liveStream",
+    method: "GET",
+    path: LIVE_PATHS.stream,
+    service: "open-gbr-gateway",
+    query: StreamQuery,
+    strictQuery: true,
+    handler: ({ request, query }) =>
+      readScope(query).pipe(
+        Effect.flatMap((scope) => forward(request, `${LIVE_PATHS.stream}${streamSearch(scope, query.frames)}`)),
+      ),
+  });
+
+  const snapshot = Hera.publicRoute({
+    name: "Gateway.liveSnapshot",
+    method: "GET",
+    path: LIVE_PATHS.snapshot,
+    service: "open-gbr-gateway",
+    query: LiveQuery,
+    strictQuery: true,
+    handler: ({ request, query }) =>
+      readScope(query).pipe(Effect.flatMap((scope) => forward(request, `${LIVE_PATHS.snapshot}${scopeSearch(scope)}`))),
+  });
 
   const area = Hera.publicRoute({
     name: "Gateway.liveArea",
@@ -84,8 +98,8 @@ export function makeLiveRoutes(getBinding: () => LiveIngestBinding | undefined) 
   });
 
   const router = Hera.router([
-    scoped("Gateway.liveStream", LIVE_PATHS.stream),
-    scoped("Gateway.liveSnapshot", LIVE_PATHS.snapshot),
+    stream,
+    snapshot,
     area,
     train,
     health,

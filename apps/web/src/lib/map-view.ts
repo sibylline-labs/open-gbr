@@ -19,6 +19,7 @@ import railUrl from "../assets/map/gb-rail.json?url";
 import { t, type Locale } from "./i18n.ts";
 import { bandOf, type Band } from "./live-trains.ts";
 import { coverOf } from "./panel-cover.ts";
+import type { Bounds } from "./map-scope.ts";
 import type { Position } from "./polyline.ts";
 import { createRailMap, metresBetween, placeTrain, type RailMap, type RailMapFiles } from "./rail-map.ts";
 import { MAIN_LINE_STOPS } from "./signal-areas.ts";
@@ -46,6 +47,8 @@ export interface MapReport {
   /** The station nearest the middle of the map, or `null` while the map shows too much for that to mean anything. */
   readonly near: string | null;
   readonly trains: number;
+  /** What the map shows. */
+  readonly view: Bounds;
 }
 
 export interface MapViewOptions {
@@ -373,7 +376,11 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       const distance = metresBetween([lng, lat], [station.lon, station.lat]);
       if (distance < least) [near, least] = [station.crs, distance];
     }
-    onReport({ near, trains: [...trains.values()].filter(({ place }) => bounds.contains(place as [number, number])).length });
+    onReport({
+      near,
+      trains: [...trains.values()].filter(({ place }) => bounds.contains(place as [number, number])).length,
+      view: { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() },
+    });
   };
 
   const travel = (ms: number): number => {

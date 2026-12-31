@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { t } from "../lib/i18n.ts";
 import { liveView, type LiveSearch, type LiveView } from "../lib/live-search.ts";
 import { isHeadcode, trainRef, trainsNamed } from "../lib/live-trains.ts";
+import { GREAT_BRITAIN } from "../lib/map-scope.ts";
 import { useLiveFeed, useTrainDetail } from "../lib/use-live-feed.ts";
 import { useApp } from "./AppState.tsx";
 import { FeedStatus } from "./FeedStatus.tsx";
@@ -22,23 +23,32 @@ export function Live({ search }: { readonly search: LiveSearch }) {
   const { area, train: name = null } = search;
   /** The train the address was last seen to name. `id` is `null` when none was running. */
   const [known, setKnown] = useState<{ readonly name: string; readonly id: string | null } | null>(null);
+  /** The part of the country the map is on. */
+  const [mapScope, setMapScope] = useState(GREAT_BRITAIN);
   // Only a picture of the whole country can say which train has a headcode.
   const isSought = name !== null && isHeadcode(name) && known?.name !== name;
   const scope = useMemo<LiveScope | null>(() => {
     // Boards come from another feed.
     if (view === "board") return null;
-    return view === "signals" && area !== undefined && !isSought ? { kind: "area", area } : { kind: "gb" };
-  }, [view, area, isSought]);
+    if (isSought) return GREAT_BRITAIN;
+    if (view === "map") return mapScope;
+    return area === undefined ? GREAT_BRITAIN : { kind: "area", area };
+  }, [view, area, isSought, mapScope]);
   const live = useLiveFeed(scope);
   const { snapshot } = live.picture;
-  const named = name === null ? [] : trainsNamed(snapshot?.trains ?? [], name);
+  // Others may have the same headcode, so once one is chosen it is known by its id.
+  const knownId = known?.name === name ? known?.id : null;
+  const canName = snapshot !== null && (!isSought || snapshot.scope.kind === "gb");
+  const named = name !== null && canName ? trainsNamed(snapshot.trains, knownId ?? name) : [];
   const chosen = named.length === 1 ? named[0]! : null;
   if (name !== null && chosen && (known?.name !== name || known.id !== chosen.id)) setKnown({ name, id: chosen.id });
-  else if (isSought && named.length === 0 && snapshot?.scope.kind === "gb") setKnown({ name, id: null });
+  else if (isSought && named.length === 0 && canName) setKnown({ name, id: null });
 
-  // A picture of one area loses a train that has left it. The feed still knows the train by its id.
-  const id = named.length > 1 || isSought ? null : (chosen?.id ?? (known?.name === name ? known.id : null) ?? name);
+  // A picture of one place loses a train that has left it. The feed still knows the train by its id.
+  const id = named.length > 1 || isSought ? null : (chosen?.id ?? knownId ?? name);
   const { data: detail } = useTrainDetail(live, id);
+  // Two records of one train may turn out to be the same, and one id then goes. The headcode finds the other.
+  if (knownId != null && !chosen && detail === null && isHeadcode(name!)) setKnown(null);
   const current = chosen ?? (snapshot && named.length === 0 ? detail : null);
   // A link to a train opens already following it.
   const [isFollowed, setIsFollowed] = useState(name !== null);
@@ -71,9 +81,11 @@ export function Live({ search }: { readonly search: LiveSearch }) {
                 <LiveMap
                   locale={locale}
                   live={live}
-                  chosen={chosen?.id ?? null}
+                  chosen={current ?? null}
                   isFollowed={isFollowed}
                   area={area}
+                  scope={mapScope}
+                  onScope={setMapScope}
                   onTrain={open}
                   onStation={(station) => go({ view: "board", station })}
                   onArea={(next) => {

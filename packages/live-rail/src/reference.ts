@@ -43,6 +43,7 @@ export interface ReferenceInput {
 export interface RailReference {
   readonly place: (tiploc: string) => Place;
   readonly tiplocOfStanox: (stanox: string) => string | null;
+  readonly stanoxOf: (tiploc: string) => string | null;
   readonly anchorOf: (area: string, berth: string) => BerthAnchor | null;
   /** Every place SMART puts inside a describer area. */
   readonly tiplocsIn: (area: string) => ReadonlySet<string>;
@@ -51,6 +52,8 @@ export interface RailReference {
   readonly signalAt: (area: string, berth: string) => SignalBit | null;
   readonly lateReason: (code: string) => string | null;
   readonly cancelReason: (code: string) => string | null;
+  /** Places CORPUS gives a STANOX, and berths SMART puts at one of them. */
+  readonly size: { readonly places: number; readonly berths: number };
   /** Reference rows that did not match their published layout. */
   readonly rowsRefused: number;
 }
@@ -85,7 +88,7 @@ function stationAt(tiploc: string): GbStation | undefined {
 }
 
 export function buildReference(input: ReferenceInput = {}): RailReference {
-  const named = new Map<string, { readonly crs: string | null; readonly name: string | null }>();
+  const named = new Map<string, { readonly crs: string | null; readonly name: string | null; readonly stanox: string | null }>();
   const byStanox = new Map<string, string>();
   const anchors = new Map<BerthKey, BerthAnchor>();
   const inside = new Map<string, Set<string>>();
@@ -104,7 +107,7 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
     const stanox = textOrNull(read.success.STANOX);
     if (tiploc === null) continue;
     const crs = textOrNull(read.success["3ALPHA"]);
-    named.set(tiploc, { crs, name: textOrNull(read.success.NLCDESC) });
+    named.set(tiploc, { crs, name: textOrNull(read.success.NLCDESC), stanox });
     if (stanox === null) continue;
     // Sidings and junctions share a STANOX with their station, and the station is the one with a CRS.
     const held = byStanox.get(stanox);
@@ -157,6 +160,7 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
       };
     },
     tiplocOfStanox: (stanox) => byStanox.get(stanox) ?? null,
+    stanoxOf: (tiploc) => named.get(tiploc)?.stanox ?? null,
     anchorOf: (area, berth) => anchors.get(berthKey(area, berth)) ?? null,
     tiplocsIn: (area) => inside.get(area) ?? EMPTY,
     signalBits: (area, address) => bits.get(`${area}:${address}`) ?? [],
@@ -164,6 +168,7 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
     signalAt: (area, berth) => signals.get(berthKey(area, berth)) ?? null,
     lateReason: (code) => input.lateReasons?.[code] ?? null,
     cancelReason: (code) => input.cancelReasons?.[code] ?? null,
+    size: { places: byStanox.size, berths: anchors.size },
     rowsRefused,
   };
 }

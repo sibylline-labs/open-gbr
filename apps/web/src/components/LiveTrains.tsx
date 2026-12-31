@@ -43,9 +43,11 @@ export const TrainButton = ({ locale, train, isChosen = false, onChoose }: Train
 
 export interface LiveTrainsProps {
   readonly locale: Locale;
-  /** Every train on the feed, before the filter. */
+  /** Every train being followed, before the filter. */
   readonly trains: readonly LiveTrain[];
   readonly matching: readonly LiveTrain[];
+  /** These are the trains in one part of the country. */
+  readonly isPart: boolean;
   readonly filter: TrainFilter;
   readonly onFilter: (filter: TrainFilter) => void;
   readonly chosen: string | null;
@@ -53,7 +55,7 @@ export interface LiveTrainsProps {
 }
 
 /** Everything on the map as a list, for the keyboard, for a screen reader and for a browser that cannot draw the map. */
-export function LiveTrains({ locale, trains, matching, filter, onFilter, chosen, onChoose }: LiveTrainsProps) {
+export function LiveTrains({ locale, trains, matching, isPart, filter, onFilter, chosen, onChoose }: LiveTrainsProps) {
   const operators = [...new Set(trains.flatMap(({ operator }) => operator ?? []))]
     .map((code) => ({ value: code, label: operatorName(code) }))
     .toSorted((a, b) => a.label.localeCompare(b.label));
@@ -93,6 +95,7 @@ export function LiveTrains({ locale, trains, matching, filter, onFilter, chosen,
           ? t(locale, "trains.none")
           : t(locale, "trains.shown", { shown: shown.length, total: matching.length })}
       </p>
+      {isPart && <p className="text-micro text-ink-3">{t(locale, "trains.part")}</p>}
       {shown.length > 0 && (
         <ul className="grid max-h-96 list-none content-start divide-y divide-hairline overflow-y-auto border-y border-hairline-strong p-0 lg:max-h-[26rem]">
           {shown.map((train) => (
