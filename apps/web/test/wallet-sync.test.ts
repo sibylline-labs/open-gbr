@@ -2,10 +2,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
-const EN = DICTIONARIES["en-GB"];
+const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
 const TIMEOUT_MS = 90_000;
 const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0`;
@@ -18,11 +18,23 @@ const site = () => `http://localhost:${new URL(topology.url).port}`;
 const main = (page: Page) => page.getByRole("main");
 const press = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true }).click();
 
+/** Everything wrong with the page at each width and in each skin, keyed so one assertion reports them all. */
+async function sweep(page: Page): Promise<Record<string, unknown>> {
+  const found: Record<string, unknown> = {};
+  for (const [width, height] of Object.entries(WIDTHS)) {
+    await page.setViewportSize({ width: Number(width), height });
+    found[width] = await defectsBySkin(page);
+  }
+  await page.setViewportSize({ width: 1280, height: 840 });
+  return found;
+}
+const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
+
 /** From the results to the checkout, where a guest meets no sign-in. */
-async function toCheckout(page: Page): Promise<void> {
+async function toCheckout(page: Page, T: (typeof DICTIONARIES)[Locale]): Promise<void> {
   await page.goto(`${site()}/results?${SEARCH}&type=single`);
-  await main(page).getByRole("link", { name: EN["results.continue"] }).click();
-  await main(page).getByRole("button", { name: EN["checkout.test"] }).waitFor();
+  await main(page).getByRole("link", { name: T["results.continue"] }).click();
+  await main(page).getByRole("button", { name: T["checkout.test"] }).waitFor();
 }
 
 describe.skipIf(browser === null)("the wallet across a guest and an account", () => {
@@ -34,12 +46,15 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
     await topology?.dispose();
   }, TIMEOUT_MS);
 
+  for (const locale of ["en-GB", "cy-GB"] as const) {
+  const T = DICTIONARIES[locale];
   // admits: integration: localStorage, the cookie-held session, the vault, a second device and a passkey signature meet only in a browser with an authenticator.
   test(
-    "a guest's ticket moves into the account once, shows on a fresh device, and the account's passkey signs the next purchase",
+    `a guest's ticket moves into the account once, shows on a fresh device, and the account's passkey signs the next purchase, in ${locale}`,
     async () => {
       const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" });
       await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
       context.setDefaultTimeout(10_000);
       const page = await watched(context);
       const noise = listen(page);
@@ -57,18 +72,20 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
       });
 
       // A guest buys with no sign-in, and is not offered a passkey that is not theirs.
-      await toCheckout(page);
-      expect(await main(page).getByRole("button", { name: EN["checkout.vault"] }).count()).toBe(0);
-      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await toCheckout(page, T);
+      expect(await main(page).getByRole("button", { name: T["checkout.vault"] }).count()).toBe(0);
+      await main(page).getByRole("button", { name: T["checkout.test"] }).click();
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").first().waitFor();
-      await main(page).getByRole("link", { name: EN["wallet.signInLink"] }).click();
+      await main(page).getByRole("link", { name: T["wallet.signInLink"] }).click();
 
       // Signing up offers to keep what the device holds, and one press does.
-      await press(page, EN["account.create"]);
-      await main(page).getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
-      await press(page, EN["wallet.save"]);
-      await main(page).getByText(EN["wallet.saved"]).waitFor();
+      await press(page, T["account.create"]);
+      await main(page).getByRole("heading", { name: T["account.signedIn"], exact: true }).waitFor();
+      await main(page).getByRole("button", { name: T["wallet.save"] }).waitFor();
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+      await press(page, T["wallet.save"]);
+      await main(page).getByText(T["wallet.saved"]).waitFor();
 
       // Sending the same tickets again adds nothing.
       const again = await page.evaluate(async () => {
@@ -93,14 +110,18 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
       expect(await main(page).getByRole("article").count()).toBe(1);
 
       // The account's passkey signs the next purchase, and the gateway accepts it for this site.
-      await toCheckout(page);
-      await main(page).getByRole("button", { name: EN["checkout.vault"] }).click();
+      await toCheckout(page, T);
+      await main(page).getByRole("button", { name: T["checkout.vault"] }).waitFor();
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+      await main(page).getByRole("button", { name: T["checkout.vault"] }).click();
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").nth(1).waitFor();
       expect(await main(page).getByRole("article").count()).toBe(2);
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
       expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,
   );
+  }
 });

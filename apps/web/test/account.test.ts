@@ -106,3 +106,24 @@ describe("the session cookie", () => {
     expect(anonymous.seen).toEqual([]);
   });
 });
+
+describe("the ticket routes", () => {
+  // admits: boundary-io: a signed-out read is a refusal, not "nobody", and a session that ended must not look like an empty wallet.
+  test("refuse a visitor with no session or an ended one, and pass a bearer on", async () => {
+    for (const [path, method] of [
+      ["/api/account/tickets", "GET"],
+      ["/api/account/signers", "GET"],
+      ["/api/account/tickets/import", "POST"],
+    ] as const) {
+      const none = site(() => Response.json({ data: [] }));
+      const refused = await none.ask(path, { method });
+      expect(refused.status).toBe(401);
+      expect(none.seen).toEqual([]);
+      expect(await outcome(path, over, method)).toEqual([401, "kept"]);
+      const live = site(() => Response.json({ data: [] }));
+      expect((await live.ask(path, { method, cookie: COOKIE })).status).toBe(200);
+      expect(live.seen[0]!.headers.get("authorization")).toBe(`Bearer ${BEARER}`);
+      expect(new URL(live.seen[0]!.url).pathname).toBe(path.replace("/api/", "/v1/"));
+    }
+  });
+});

@@ -29,7 +29,7 @@ The passenger app has nine pages: [search](https://opengbr.sibylline.group/), `/
 
 Open GBR runs as seven small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
 
-Nobody needs an account to buy a ticket. A passenger who wants one makes it at `/account` with a passkey: no password, no email address and no identity vendor. [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts) keeps one private vault for each.
+Nobody needs an account to buy a ticket. A passenger who wants one makes it at `/account` with a passkey: no password, no email address and no identity vendor. [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts) keeps one private vault for each. Signing in keeps your tickets on every device (one press on *Save my tickets* moves the ones in your browser into the vault, once), and a passkey on your account becomes the default signer at checkout and for Delay Repay.
 
 For engineers: see **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** (workspace layout, `pragma.ts` inspection, and raw Mermaid topology) and **[`docs/API.md`](docs/API.md)** (HTTP routes, `/mcp` tool schemas, `curl` examples, `RSPS3001`/`RSPS3030` codec specs, and live National Rail setup).
 
@@ -82,7 +82,7 @@ Want to deploy all 7 Workers to your own Cloudflare account with the GA `cf` CLI
 CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy
 ```
 
-To serve it from your own domain, change `domains` in `apps/web/cloudflare.config.ts` and the two passkey settings in `apps/accounts/cloudflare.config.ts` together. The deploy stops if they disagree.
+To serve it from your own domain, change `domains` in `apps/web/cloudflare.config.ts` and the two passkey settings in `apps/accounts/passkey-site.ts` together. The accounts Worker makes passkeys for that site and the gateway holds every Mandate to it. The deploy stops if they disagree.
 
 Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_API_KEY` guide** in **[`docs/API.md`](docs/API.md#plug-in-live-national-rail-data-in-2-minutes-rdm_darwin_api_key)**.
 
