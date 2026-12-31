@@ -12,13 +12,14 @@
  * Zero `node:*`, `fetch`, `Date.now`, or `Math.random`: safe in Workers, Bun, and browsers.
  */
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
 import { weekdayIndex, type IsoDate } from "./feeds/fixed-width.ts";
 import type { FixedLinkMode } from "./feeds/rsps5046.ts";
 import type { Journey, JourneyLeg } from "./planner.ts";
 import { LONDON_TRANSFER_LINKS, type LondonTransferLink } from "./network/graph.ts";
-import { getGbStation } from "./stations/index.ts";
+import { getGbStation, getGbStations } from "./stations/index.ts";
 
 export const STATION_TIMETABLE_SCHEMA_VERSION = 1 as const;
 export const STATION_TIMETABLE_MANIFEST_KEY = "timetable/manifest.json";
@@ -925,4 +926,102 @@ export function createStationTimetablePlanner(
     planJourneys,
     departures,
   };
+}
+
+/** One published train on one day. Times are minutes after midnight and run past 1440 for an overnight train. */
+export interface DayTrip {
+  readonly uid: string;
+  readonly toc: string;
+  readonly calls: readonly {
+    readonly crs: string;
+    readonly arrives: number;
+    readonly departs: number;
+    readonly canBoard: boolean;
+    readonly canAlight: boolean;
+  }[];
+}
+
+/** Which trips to keep for one date. */
+export interface DayWanted {
+  readonly date: IsoDate;
+  readonly keep: (trip: DayTrip) => boolean;
+}
+
+const FILES_AT_ONCE = 4;
+
+/**
+ * Every train that runs on each wanted date, one per uid, from a single pass over the published files.
+ * `null` when no timetable is published. A date outside its window is left out of the result. One file is held at a time per reader, so
+ * memory stays near what the kept trains need. A file that cannot be read fails the whole load.
+ */
+export async function loadDayTrips(
+  store: StationTimetableStore,
+  wanted: readonly DayWanted[],
+): Promise<ReadonlyMap<string, ReadonlyMap<string, DayTrip>> | null> {
+  const text = await store.getText(STATION_TIMETABLE_MANIFEST_KEY);
+  if (text === null) return null;
+  const read = Schema.decodeUnknownResult(StationTimetableManifestSchema)(JSON.parse(text));
+  if (Result.isFailure(read)) throw new StationTimetableError({ key: STATION_TIMETABLE_MANIFEST_KEY, reason: "invalid_manifest_schema" });
+  const manifest = read.success;
+
+  const days = wanted
+    .map(({ date, keep }) => ({ date, keep, index: isoDaysBetween(manifest.validFrom, date), trips: new Map<string, DayTrip>() }))
+    .filter(({ index, date }) => index >= 0 && index < manifest.horizonDays && date <= manifest.validTo);
+
+  const sharded = new Set(manifest.shardedStations.map((crs) => crs.toUpperCase()));
+  const bucketCount = Math.max(0, Math.trunc(manifest.bucketCount ?? 0));
+  const keys = new Set<string>();
+  for (const crs of sharded) for (const { date } of days) keys.add(stationShardKey(crs, weekdayIndex(date), sharded, bucketCount));
+  if (bucketCount > 0) {
+    for (let id = 0; id < bucketCount; id++) keys.add(`timetable/b-${String(id).padStart(3, "0")}.json.gz`);
+  } else {
+    for (const { crs } of getGbStations()) if (!sharded.has(crs)) keys.add(stationShardKey(crs, 0, sharded, 0));
+  }
+
+  const take = (rows: unknown): void => {
+    if (!Array.isArray(rows)) throw new Error("shard payload is not an array");
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length < 5 || !Array.isArray(row[4]) || row[4].length < 2 || row[2] === 1) continue;
+      const uid = String(row[0]);
+      let bits: bigint | null = null;
+      let trip: DayTrip | null = null;
+      for (const day of days) {
+        if (day.trips.has(uid)) continue;
+        bits ??= decodeBitmaskBase36(String(row[3]));
+        if ((bits & (1n << BigInt(day.index))) === 0n) continue;
+        trip ??= {
+          uid,
+          toc: String(row[1]),
+          calls: (row[4] as StationShardCallWire[]).map((call) => ({
+            crs: String(call[0]),
+            arrives: Number(call[1]),
+            departs: Number(call[2]),
+            canBoard: call[4] !== 0,
+            canAlight: call[5] !== 0,
+          })),
+        };
+        if (day.keep(trip)) day.trips.set(uid, trip);
+      }
+    }
+  };
+
+  const queue = [...keys];
+  const worker = async (): Promise<void> => {
+    for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
+      const bytes = await store.getBytes(key).catch(() => {
+        throw new StationTimetableError({ key, reason: "storage_read_failed" });
+      });
+      if (bytes === null) continue;
+      try {
+        const parsed = JSON.parse(await decodeShardPayload(bytes)) as unknown;
+        if (Array.isArray(parsed)) take(parsed);
+        else if (typeof parsed === "object" && parsed !== null) for (const rows of Object.values(parsed)) take(rows);
+        else throw new Error("shard payload is neither a list nor an object");
+      } catch {
+        throw new StationTimetableError({ key, reason: "corrupt_shard" });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: FILES_AT_ONCE }, worker));
+  return new Map(days.map(({ date, trips }) => [date, trips]));
 }

@@ -9,6 +9,7 @@ export * from "./feed-health.ts";
 export * from "./main-lines.ts";
 export * from "./berth-graph.ts";
 export * from "./state.ts";
+export * from "./timetable.ts";
 export * from "./reducer.ts";
 export * from "./view.ts";
 export * from "./wire.ts";

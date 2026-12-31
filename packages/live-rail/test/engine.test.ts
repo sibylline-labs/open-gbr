@@ -117,6 +117,19 @@ describe("headcode to train", () => {
     expect(rail.train(strangers[0]!)?.rid).toBeNull();
   });
 
+  // admits: integration: two trains with one headcode in neighbouring areas were mixed up at the hand-over, or split into a third.
+  test("two trains sharing a headcode stay apart where one area hands over to the next", () => {
+    const other = "202701127000001";
+    // The first passes Slough on its way up, so its route goes on into D6. The second has been through already.
+    darwin({ schedule: [schedule(RID, "1A23", "PADTON", "RDNGSTN"), schedule(other, "1A23", "SLOUGH", "KNGX", { IP: undefined })] }, T0 - MIN);
+    put("D3", "0001", "1A23", T0);
+    put("Y9", "0001", "1A23", T0);
+    put("D6", "0201", "1A23", T0 + MIN);
+    expect(rail.train(RID)?.berths).toEqual([{ area: "D6", berth: "0201" }, { area: "D3", berth: "0001" }]);
+    expect(rail.train(other)?.berths).toEqual([{ area: "Y9", berth: "0001" }]);
+    expect(rail.trainsByHeadcode("1A23").toSorted()).toEqual([other, RID].toSorted());
+  });
+
   // admits: integration: TRUST and Darwin name one run differently and arrive in either order.
   test("TRUST and Darwin records of one run join, whichever comes first", () => {
     const trust = (msg_type: string, body: object, at: number) =>

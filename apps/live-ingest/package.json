@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@open-gbr/live-rail": "workspace:*",
+    "@open-gbr/rail-core": "workspace:*",
     "@platformatic/kafka": "2.24.0",
     "@stomp/stompjs": "7.5.0"
   }

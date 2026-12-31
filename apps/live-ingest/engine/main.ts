@@ -1,11 +1,12 @@
 /** Container entry point: one feed source, one picture, one server. */
 import { createLiveRail, createReplay, type FrameFeed, type LiveRail } from "@open-gbr/live-rail";
-import { ENGINE_PORT, FEED_SECRETS } from "../src/contract.ts";
+import { ENGINE_PORT, FEED_SECRETS, TIMETABLE_ORIGIN_VAR } from "../src/contract.ts";
 import { EngineConfigError, readEngineConfig, type EngineConfig } from "./config.ts";
 import { keepConnected } from "./feeds/keep-connected.ts";
 import { readTopic } from "./feeds/kafka.ts";
 import { keepReference, loadReference } from "./feeds/reference.ts";
 import { readNetworkRail } from "./feeds/stomp.ts";
+import { httpTimetableStore, keepTimetable } from "./feeds/timetable.ts";
 import { createIntake, type Intake } from "./intake.ts";
 import { createEngineLogger } from "./log.ts";
 import { serveEngine } from "./server.ts";
@@ -19,6 +20,9 @@ async function connectFeeds({ kafka, networkRail }: EngineConfig & { mode: "live
   const take = (feed: FrameFeed, payload: unknown): void => intake.take({ feed, receivedAt: Date.now(), payload });
   // Before the first message, so that every train is placed from the start.
   if (networkRail) await keepReference({ log, load: () => loadReference(networkRail.login), use: rail.setReference });
+  // Alongside the feeds: a train is placed without it, and planned as soon as it arrives.
+  const timetable = process.env[TIMETABLE_ORIGIN_VAR];
+  if (timetable) void keepTimetable({ log, store: httpTimetableStore(timetable), use: rail.setTimetable });
   for (const product of kafka) {
     const { feed } = product;
     void keepConnected({ name: feed, log, connect: (up) => readTopic(product, (payload) => take(feed, payload), up) });

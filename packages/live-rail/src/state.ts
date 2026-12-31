@@ -8,6 +8,7 @@ import type { DarwinCall, DarwinCoach, DarwinStationMessage } from "./feeds/darw
 import type { DescriptionKind } from "./feeds/td.ts";
 import type { VstpSchedule } from "./feeds/vstp.ts";
 import type { RailReference } from "./reference.ts";
+import type { TimetableDay, TimetableMatch } from "./timetable.ts";
 import { ukDate } from "./time.ts";
 import type { LiveTrain } from "./view.ts";
 
@@ -51,6 +52,8 @@ export interface Train {
   lateReason: string | null;
   cancelReason: string | null;
   trustId: string | null;
+  /** Published trips this train could be, until one call is enough to tell. `null` once planned or when nothing fits. */
+  candidates: readonly TimetableMatch[] | null;
   trust: {
     cancelled: boolean;
     terminated: boolean;
@@ -101,6 +104,10 @@ export interface RailState {
   readonly byTrustId: Map<string, string>;
   /** Short-notice schedules by uid, newest first. */
   readonly shortNotice: Map<string, readonly VstpSchedule[]>;
+  /** The published timetable for the days that matter now. Replaced whole when a newer one loads. */
+  timetable: readonly TimetableDay[];
+  /** Calls of timetable trips that no place could be found for. */
+  unplacedCalls: number;
   /** Every running train as of the last delta. */
   readonly told: Map<string, Told>;
   /** What has changed since the last delta. */
@@ -128,6 +135,8 @@ export function createRailState(reference: RailReference): RailState {
     byRun: new Map(),
     byTrustId: new Map(),
     shortNotice: new Map(),
+    timetable: [],
+    unplacedCalls: 0,
     told: new Map(),
     changed: { trains: new Set(), berths: new Set(), bits: new Set() },
     sequence: 0,
@@ -171,6 +180,7 @@ export function addTrain(state: RailState, id: string, headcode: string, at: num
     lateReason: null,
     cancelReason: null,
     trustId: null,
+    candidates: null,
     trust: { cancelled: false, terminated: false, tiploc: null, at: null, minutesLate: null },
     seen: null,
     shown: [],
@@ -250,6 +260,16 @@ function belongs(state: RailState, train: Train, area: string, at: number): bool
   return places.size === 0 || train.trust.tiploc === null ? null : places.has(train.trust.tiploc);
 }
 
+/** Whether the route, after the last place the train was seen, calls at somewhere in the area. */
+function continuesInto(state: RailState, train: Train, area: string): boolean {
+  if (train.seen === null) return false;
+  const { tiploc } = train.seen;
+  const here = train.calls.findLastIndex((call) => call.tiploc === tiploc);
+  if (here < 0) return false;
+  const places = state.reference.tiplocsIn(area);
+  return train.calls.slice(here + 1).some((call) => places.has(call.tiploc));
+}
+
 /** Known only from train describers: no schedule and no TRUST activation. */
 const isUnbooked = (train: Train): boolean => train.calls.length === 0 && train.trustId === null;
 
@@ -270,7 +290,10 @@ export function findByHeadcode(state: RailState, headcode: string, area: string,
   if (fits.length === 1) return fits[0]!;
   if (fits.length > 1) {
     const nearby = fits.filter((train) => train.shownAt !== null && Math.abs(at - train.shownAt) <= FRINGE_WINDOW_MS);
-    return nearby.length === 1 ? nearby[0]! : null;
+    if (nearby.length === 1) return nearby[0]!;
+    // Several trains of one headcode were just seen close by: the one whose route goes on into this area has just arrived.
+    const going = nearby.filter((train) => continuesInto(state, train, area));
+    return going.length === 1 ? going[0]! : null;
   }
   if (possible.length > 0) return possible.length === 1 ? possible[0]! : null;
   return unbooked.length === 1 ? unbooked[0]! : null;

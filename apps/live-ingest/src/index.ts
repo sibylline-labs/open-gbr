@@ -1,6 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hera, HeraError } from "@sibylline-labs/hera";
 import { createEngineHost, isEnabled, type EngineHostEnv } from "./host.ts";
+import { TimetableGateway, type TimetableBucket } from "./timetable-gateway.ts";
+
+export { TimetableGateway };
+
+declare global {
+  namespace Cloudflare {
+    // Types `ctx.exports`, through which the engine's container is handed the timetable gateway.
+    interface GlobalProps {
+      mainModule: typeof import("./index.ts");
+    }
+  }
+}
 
 const SERVICE = "open-gbr-live-ingest";
 /** The marketplace gives one consumer group per product, and two engines would each get half of it. */
@@ -15,12 +27,16 @@ export interface LiveIngestEnv extends EngineHostEnv {
   readonly RDM_KAFKA_TRUST?: string;
   /** @pragma:key srn:secret:open-gbr-live-ingest/NROD_STOMP */
   readonly NROD_STOMP?: string;
+  /** The published timetable, read only. The engine reaches it through `TimetableGateway`. */
+  readonly TIMETABLE_R2?: TimetableBucket;
   readonly ENGINE: DurableObjectNamespace<LiveEngine>;
 }
 
 /** Exists only because a container has to belong to a Durable Object. It stores nothing. */
 export class LiveEngine extends DurableObject<LiveIngestEnv> {
-  private readonly host = createEngineHost(this.ctx.container!, this.env);
+  private readonly host = createEngineHost(this.ctx.container!, this.env, {
+    ...(this.env.TIMETABLE_R2 && { timetable: () => this.ctx.exports.TimetableGateway({}) }),
+  });
 
   override fetch(request: Request): Promise<Response> {
     return this.host.fetch(request);

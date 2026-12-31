@@ -21,6 +21,7 @@ import {
   type Train,
 } from "./state.ts";
 import type { RailReference } from "./reference.ts";
+import { callsOf, tripsAt, type TimetableDay, type TimetableMatch } from "./timetable.ts";
 import { clockNear } from "./time.ts";
 
 /** Swaps in newer reference files. Every train is sent again, since its place and its names may have changed. */
@@ -88,14 +89,77 @@ function carryReports(held: readonly Call[], booked: readonly DarwinCall[]): rea
 }
 
 /** Gives a train the short-notice schedule made for its run. Darwin's says more, so where there is one it stands. */
-function planShortNotice(state: RailState, train: Train): void {
+function planShortNotice(state: RailState, train: Train): boolean {
   const { rid, uid, runDate } = train;
-  if (rid !== null || uid === null || runDate === null) return;
+  if (rid !== null || uid === null || runDate === null) return false;
   const schedule = state.shortNotice.get(uid)?.find((candidate) => runsOn(candidate, runDate));
-  if (!schedule) return;
+  if (!schedule) return false;
   train.operator = schedule.operator;
   train.isPassenger = schedule.isPassenger;
   train.calls = carryReports(train.calls, callsOn(schedule, runDate));
+  return true;
+}
+
+/** Gives a train the route the published timetable has for it. Darwin and short-notice schedules say more, so they stand. */
+function planTimetable(state: RailState, train: Train, match: TimetableMatch): boolean {
+  if (train.rid !== null) return false;
+  const { calls, unplaced } = callsOf(match, state.reference);
+  if (calls.length < 2) return false;
+  state.unplacedCalls += unplaced;
+  train.operator = match.trip.toc;
+  train.isPassenger = true;
+  train.calls = carryReports(train.calls, calls);
+  train.candidates = null;
+  return true;
+}
+
+/** By the uid and run date that activation names, which finds every train whose uid the timetable kept. */
+function planFromRun(state: RailState, train: Train): void {
+  const { uid, runDate } = train;
+  if (planShortNotice(state, train) || uid === null || runDate === null) return;
+  const trip = state.timetable.find((day) => day.date === runDate)?.trips.get(uid);
+  if (trip) planTimetable(state, train, { date: runDate, trip });
+}
+
+/**
+ * By where TRUST says the train was and when it was booked to be there, for a train the timetable has under another uid
+ * or that was activated before this engine started. One report is often shared by several trains, so candidates are
+ * kept and narrowed by each report until one is left. Nothing is applied while more than one fits.
+ */
+function planFromReport(state: RailState, train: Train, movement: TrustMessage & { readonly type: "movement" }): void {
+  if (train.rid !== null || train.calls.length > 0 || movement.plannedAt === null || state.timetable.length === 0) return;
+  const crs = state.reference.place(state.reference.tiplocOfStanox(movement.stanox) ?? "").crs;
+  if (crs === null) return;
+  let fits = tripsAt(state.timetable, crs, movement.plannedAt);
+  const held = train.candidates;
+  if (held !== null) {
+    const still = fits.filter((fit) => held.some((candidate) => candidate.trip === fit.trip && candidate.date === fit.date));
+    if (still.length > 0) fits = still;
+  }
+  // The last two characters of a TRUST train id are the day of the month it runs on.
+  const sameDay = fits.filter(({ date }) => date.slice(8) === movement.trainId.slice(8, 10));
+  if (sameDay.length > 0) fits = sameDay;
+  train.candidates = fits.length === 0 ? null : fits;
+  const [only] = fits;
+  if (fits.length !== 1 || !only || !planTimetable(state, train, only)) return;
+  if (train.uid !== null) return;
+  // The uid may be an alias that the timetable kept for an identical train, which is still the same service.
+  const run = runKey(only.trip.uid, only.date);
+  const known = state.trains.get(state.byRun.get(run) ?? "");
+  train.uid = only.trip.uid;
+  train.runDate = only.date;
+  if (known && known !== train) mergeTrain(state, known, train);
+  state.byRun.set(run, train.id);
+}
+
+/** Swaps in a newer timetable and plans again every train that has no better schedule. */
+export function applyTimetable(state: RailState, days: readonly TimetableDay[]): void {
+  state.timetable = days;
+  for (const train of state.trains.values()) {
+    if (train.rid !== null) continue;
+    planFromRun(state, train);
+    state.changed.trains.add(train.id);
+  }
 }
 
 /** Marks off the call a movement belongs to. Places share a STANOX with their sidings, so that is what is compared. */
@@ -139,11 +203,17 @@ export function applyTrust(state: RailState, message: TrustMessage): void {
     train.trust.tiploc ??= message.originStanox && state.reference.tiplocOfStanox(message.originStanox);
     state.byRun.set(run, train.id);
     state.byTrustId.set(message.trainId, train.id);
-    planShortNotice(state, train);
+    planFromRun(state, train);
     touch(state, train, message.sentAt);
     return;
   }
-  const train = state.trains.get(state.byTrustId.get(message.trainId) ?? "");
+  let train = state.trains.get(state.byTrustId.get(message.trainId) ?? "");
+  if (!train && message.type === "movement") {
+    // Activated before this engine started, so the first report is the first it has heard of the train.
+    train = addTrain(state, `trust:${message.trainId}`, message.trainId.slice(2, 6), message.sentAt);
+    train.trustId = message.trainId;
+    state.byTrustId.set(message.trainId, train.id);
+  }
   if (!train) {
     state.unmatched++;
     return;
@@ -161,7 +231,10 @@ export function applyTrust(state: RailState, message: TrustMessage): void {
       train.trust.at = message.at;
       train.trust.tiploc = state.reference.tiplocOfStanox(message.stanox) ?? train.trust.tiploc;
       sight(state, train, train.trust.tiploc, message.at);
-      if (train.rid === null) reportCall(state, train, message);
+      if (train.rid === null) {
+        planFromReport(state, train, message);
+        reportCall(state, train, message);
+      }
       train.trust.minutesLate = message.variationMinutes;
       train.trust.terminated = message.terminated;
       if (message.terminated) train.finished = true;
