@@ -92,7 +92,7 @@ export function mutateVirtualRepo(mutation: BoundaryMutationId): VirtualRepo {
       return {
         ...OPEN_GBR_VIRTUAL_REPO,
         "apps/web/pragma.ts": OPEN_GBR_VIRTUAL_REPO["apps/web/pragma.ts"]!.replace(
-          "srn:door:open-gbr-gateway/api",
+          "srn:door:open-gbr-gateway/internal",
           "srn:door:open-gbr-tis/issue",
         ),
       };

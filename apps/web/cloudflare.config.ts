@@ -10,7 +10,7 @@ export default defineConfig({
     workersDev: false,
     previewUrls: false,
     env: {
-      GATEWAY: bindings.worker({ worker: "open-gbr-gateway" }),
+      GATEWAY: bindings.worker({ worker: "open-gbr-gateway", exportName: "InternalGatewayEntrypoint" }),
     },
   },
 });

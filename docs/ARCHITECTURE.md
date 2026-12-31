@@ -89,6 +89,7 @@ flowchart LR
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
     srn_door_open_gbr_darwin_ingest_poll[/"open-gbr-darwin-ingest/poll (cron)"/]:::door
     srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (binding · open)"/]:::door
+    srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (binding · open)"/]:::door
     srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
     srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
@@ -143,7 +144,7 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
   srn_svc_open_gbr_tis -->|"https: settlement#reserved, ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_lennon
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
-  srn_svc_open_gbr_web -->|"binding: session#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_api
+  srn_svc_open_gbr_web -->|"binding: session#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_internal
 ```
 
 ---

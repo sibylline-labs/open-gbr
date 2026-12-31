@@ -2,6 +2,7 @@
 import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
 
 export interface WebEnv {
+  /** The gateway's `InternalGatewayEntrypoint`. Its public door serves other sites, and refuses this one. */
   readonly GATEWAY?: Fetcher;
 }
 
@@ -23,7 +24,7 @@ const MAX_BODY_BYTES = 65_536;
 
 function createBoundGatewayClient(gateway: Fetcher) {
   return defineClient({
-    to: "srn:door:open-gbr-gateway/api",
+    to: "srn:door:open-gbr-gateway/internal",
     in: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
     calls: {
       async forward(call: RawGatewayProxyCall): Promise<GatewayProxyReply> {
