@@ -65,6 +65,7 @@ export interface TopologyWorkerHandle {
   getQueueProducer(
     bindingName: string,
   ): ReturnType<Miniflare["getQueueProducer"]>;
+  getR2Bucket(bindingName: string): ReturnType<Miniflare["getR2Bucket"]>;
 }
 
 export interface TopologyHandle {
@@ -538,6 +539,7 @@ export async function startTopology(options: StartTopologyOptions): Promise<Topo
         mf.getDurableObjectNamespace(bindingName, built.workerName),
       getQueueProducer: (bindingName: string) =>
         mf.getQueueProducer(bindingName, built.workerName),
+      getR2Bucket: (bindingName: string) => mf.getR2Bucket(bindingName, built.workerName),
     };
     handlesByName.set(built.workerName, handle);
     return handle;

@@ -643,4 +643,55 @@ describe("5-Worker workerd/Miniflare unmocked topology E2E", () => {
       await topology.dispose();
     }
   }, 45_000);
+  // admits: integration: real workerd R2 binding, gzip shard decode and gateway RPC must serve a published-timetable board with no invented delay when no live feed answers.
+  test("serves a published-timetable board read from the darwin-ingest R2 binding", async () => {
+    const topology = await startTopology({
+      workers: [
+        {
+          appDir: "apps/gateway",
+          secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" },
+        },
+        { appDir: "apps/darwin-ingest", queueConsumerMaxBatchTimeout: 0 },
+      ],
+    });
+    try {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" })
+          .formatToParts(new Date())
+          .map(({ type, value }) => [type, value]),
+      );
+      const today = `${parts["year"]}-${parts["month"]}-${parts["day"]}`;
+      const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+      const bucket = await topology.worker("open-gbr-darwin-ingest").getR2Bucket("TIMETABLE_R2");
+      await bucket.put(
+        "timetable/manifest.json",
+        JSON.stringify({
+          schemaVersion: 1,
+          feedVersion: "E2E.ZIP",
+          builtAt: `${yesterday}T00:00:00.000Z`,
+          validFrom: yesterday,
+          validTo: today,
+          horizonDays: 2,
+          stationCount: 1,
+          tripCount: 1,
+          shardedStations: [],
+        }),
+      );
+      // Active on day 1 of the horizon (today), leaving at 23:59 so it is always still ahead.
+      const trip = ["E00001", "GW", 0, (1n << 1n).toString(36), [["PAD", 1439, 1439, "7", 1, 0], ["RDG", 1439, 1439, null, 0, 1]]];
+      await bucket.put("timetable/s/PAD.json.gz", Bun.gzipSync(Buffer.from(JSON.stringify([trip]), "utf8")));
+
+      const response = await topology.worker("open-gbr-gateway").fetch("/v1/stations/PAD/departures?rows=5");
+      expect(response.status).toBe(200);
+      const { data } = (await response.json()) as {
+        data: { source: string; crs: string; services: { serviceId: string; platform: string | null; delay: unknown; expectedDeparture: string | null }[] };
+      };
+      expect(data.source).toBe("published-timetable");
+      expect(data.services).toEqual([
+        expect.objectContaining({ serviceId: "E00001", platform: "7", delay: null, expectedDeparture: null }),
+      ]);
+    } finally {
+      await topology.dispose();
+    }
+  }, 45_000);
 });
