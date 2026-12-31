@@ -5,6 +5,8 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
+/** `UI_PHONE=1` runs the journey on a touch phone, for filming. */
+const START = process.env.UI_PHONE ? { width: 390, height: 844 } : { width: 1280, height: 840 };
 const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
 const TIMEOUT_MS = 90_000;
 const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -18,17 +20,20 @@ const site = () => `http://localhost:${new URL(topology.url).port}`;
 const main = (page: Page) => page.getByRole("main");
 const press = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true }).click();
 
+const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
+
 /** Everything wrong with the page at each width and in each skin, keyed so one assertion reports them all. */
 async function sweep(page: Page): Promise<Record<string, unknown>> {
+  // Filming skips the sweeps: resizing the page between frames changes what the next frame shows.
+  if (process.env.UI_FRAMES) return ALL_CLEAN;
   const found: Record<string, unknown> = {};
   for (const [width, height] of Object.entries(WIDTHS)) {
     await page.setViewportSize({ width: Number(width), height });
     found[width] = await defectsBySkin(page);
   }
-  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.setViewportSize(START);
   return found;
 }
-const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
 
 /** From the results to the checkout, where a guest meets no sign-in. */
 async function toCheckout(page: Page, T: (typeof DICTIONARIES)[Locale]): Promise<void> {
@@ -52,7 +57,7 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
   test(
     `a guest's ticket moves into the account once, shows on a fresh device, and the account's passkey signs the next purchase, in ${locale}`,
     async () => {
-      const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" });
+      const context = await browser!.newContext({ viewport: START, hasTouch: Boolean(process.env.UI_PHONE), reducedMotion: "reduce" });
       await dismissBackfill(context);
       await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
       context.setDefaultTimeout(10_000);

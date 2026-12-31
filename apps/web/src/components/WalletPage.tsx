@@ -161,7 +161,7 @@ export function WalletPage() {
     if (hasTickets && !isOffline && navigator.onLine) void keepWalletPageOffline();
   }, [hasTickets, isOffline]);
   return (
-    <Page title={t(locale, "nav.tickets")} lead={t(locale, "wallet.lead")}>
+    <Page title={t(locale, "nav.tickets")} lead={t(locale, signedIn ? "wallet.leadAccount" : "wallet.lead")}>
       {tickets?.length === 0 && (
         <Card>
           <p className="text-body text-ink">{t(locale, "wallet.empty")}</p>
@@ -171,13 +171,15 @@ export function WalletPage() {
         </Card>
       )}
       {vaultError !== null && vaultError !== undefined && (
-        <Problem locale={locale} error={vaultError}>
-          <p>{t(locale, "wallet.vaultUnavailable")}</p>
-        </Problem>
+        <div className="mb-6">
+          <Problem locale={locale} error={vaultError}>
+            <p>{t(locale, "wallet.vaultUnavailable")}</p>
+          </Problem>
+        </div>
       )}
       {signedIn && <SaveTickets locale={locale} />}
       {!signedIn && hasTickets && (
-        <Card>
+        <Card className="mb-6">
           <p className="text-row text-ink-2">{t(locale, "wallet.signInPrompt")}</p>
           <Link to="/account" className={buttonVariants({ className: "mt-4" })}>
             {t(locale, "wallet.signInLink")}

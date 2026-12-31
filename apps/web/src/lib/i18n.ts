@@ -323,6 +323,8 @@ const EN_GB = {
   "walls.notice": "Read the full notice on GitHub",
   "wallet.empty": "You have no tickets yet. Buy a test ticket and it will appear here.",
   "wallet.clear": "Remove all tickets",
+  "wallet.leadAccount":
+    "Test tickets saved in your account and on this device. They open without a signal, but no station barrier accepts them.",
   "wallet.saveHeading": "Keep your tickets on every device",
   "wallet.saveNote": "Tickets on this device that are not in your account yet: {count}. Save them and they will be on any device you sign in on.",
   "wallet.save": "Save my tickets",
@@ -932,6 +934,8 @@ const CY_GB: Record<TranslationKey, string> = {
   "walls.notice": "Darllen yr hysbysiad llawn ar GitHub",
   "wallet.empty": "Nid oes gennych docynnau eto. Prynwch docyn prawf a bydd yn ymddangos yma.",
   "wallet.clear": "Dileu pob tocyn",
+  "wallet.leadAccount":
+    "Tocynnau prawf wedi\u2019u cadw yn eich cyfrif ac ar y ddyfais hon. Maent yn agor heb signal, ond nid oes rhwystr gorsaf yn eu derbyn.",
   "wallet.saveHeading": "Cadwch eich tocynnau ar bob dyfais",
   "wallet.saveNote": "Tocynnau ar y ddyfais hon nad ydynt yn eich cyfrif eto: {count}. Cadwch nhw a byddant ar unrhyw ddyfais y byddwch yn mewngofnodi arni.",
   "wallet.save": "Cadw fy nhocynnau",

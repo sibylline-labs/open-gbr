@@ -26,7 +26,7 @@ export function SaveTickets({ locale }: { readonly locale: Locale }) {
   };
   if (unsaved === 0 && !state.done) return null;
   return (
-    <Card>
+    <Card className="mb-6">
       <div className="grid justify-items-start gap-4">
         <h2 className="type-h3 text-ink">{t(locale, "wallet.saveHeading")}</h2>
         {unsaved > 0 && <p className="text-row text-ink-2">{t(locale, "wallet.saveNote", { count: unsaved })}</p>}
