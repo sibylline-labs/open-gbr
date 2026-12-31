@@ -88,6 +88,16 @@ Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_
 
 ---
 
+## Bring Your Own Frontend / Skin
+
+Built a UK rail UI, map, or redesign? You do not need to wait for hosted API keys to plug it in:
+
+* **Wire into our live backend via PR (fastest today)** — open a PR to [`sibylline-labs/open-gbr`](https://github.com/sibylline-labs/open-gbr) with your frontend or skin, or open an [issue](https://github.com/sibylline-labs/open-gbr/issues) with your repo, contact details, and origin. We will review it and wire it straight into the live backend: 2,632 GB stations, `RSPS5045` fares, £0-fee Condition 19 split-tickets, live Network Rail trains and signalling, Delay Repay, `RSPS3001` Aztec / Apple Wallet / Google Wallet test eTickets, and `/mcp`.
+* **Point your local prototype right now** — run `bun install --frozen-lockfile && bun run dev` to boot the local journey, fares, and split-ticket API on `http://localhost:8788/v1/*` with zero API keys (see **[`docs/API.md`](docs/API.md#try-the-local-journey--split-ticket-api-bun-run-dev)** for endpoints and `curl` examples).
+* **Governed hosted API access (coming next)** — we intentionally do not expose wildcard CORS (`*`) or anonymous unauthenticated public APIs. Self-serve access for external frontends — verified builder identity and contact, an exact-origin allowlist, and an agent-friendly OIDC / OAuth 2.1 + [Mandate](https://docs.sibylline.group/mandate/) flow — is being scoped next.
+
+---
+
 ## Built With & Contribute
 
 * **[Hera](https://docs.sibylline.group/hera/)** ([GitHub](https://github.com/sibylline-labs/hera)) — Effect v4 LTS runtime for Cloudflare Workers, SQLite Durable Objects & deterministic simulation
