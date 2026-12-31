@@ -35,15 +35,16 @@ const ok = (value: unknown) => async () => ({ ok: true, value });
 const down = async () => ({ ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" });
 
 /** The gateway's own side of the site, over a passenger with one passkey and one purchase to approve. */
-async function site(over: { readonly settings?: object; readonly importTickets?: unknown; readonly settleCheckout?: unknown } = {}) {
+async function site(over: { readonly settings?: object; readonly tis?: Parameters<typeof makeRealTisHarness>[0]; readonly importTickets?: unknown; readonly settleCheckout?: unknown } = {}) {
   const passkey = await createSoftAuthenticator(SITE);
-  const { tis, issueCalls } = makeRealTisHarness();
+  const { tis, issueCalls } = makeRealTisHarness(over.tis);
   const spent: unknown[] = [];
   const env = {
     SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
     ...PINS,
     SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
     TIS: tis,
+    DARWIN: {},
     ACCOUNTS: {
       account: ok({ userId: PASSENGER, email: null, passkeys: [] }),
       passkeySigners: ok([{ id: "one", label: "Phone", rpId: SITE.rpId, publicKey: passkey.publicKeyJwk }]),
@@ -116,7 +117,7 @@ describe("approving a purchase", () => {
 
   // admits: algorithmic: the order of the checks decides whether our own fault costs a passenger their purchase.
   test("spends nothing when this site is not set up for it", async () => {
-    for (const settings of [{ PASSKEY_RP_ID: "" }, { PASSKEY_ORIGIN: " " }, { TIS: undefined }]) {
+    for (const settings of [{ PASSKEY_RP_ID: "" }, { PASSKEY_ORIGIN: " " }, { TIS: undefined }, { DARWIN: undefined }, { SESSION_SIGNING_KEY: "" }]) {
       const { passkey, approve, spent } = await site({ settings });
       expect((await approve(await passkey.signRootProof(terms()))).status).toBe(503);
       expect(spent).toHaveLength(0);
@@ -125,9 +126,9 @@ describe("approving a purchase", () => {
 
   // admits: integration: the ticket exists by the time these fail, and an error here would hide it from whoever bought it.
   test("hands over a ticket that it could not keep", async () => {
-    const { passkey, approve, issueCalls } = await site({ importTickets: down, settleCheckout: down });
+    const { passkey, approve, issueCalls } = await site({ importTickets: down, settleCheckout: down, tis: { loseReplies: 1, failFulfil: true } });
     const { status, body } = await approve(await passkey.signRootProof(terms()));
-    expect([status, body.data.saved, issueCalls.length]).toEqual([200, false, 1]);
+    expect([status, body.data.saved, issueCalls.length]).toEqual([200, false, 2]);
     expect(fromSaved(body.data.ticket)?.payloadHex).toHaveLength(233);
   });
 });

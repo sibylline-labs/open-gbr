@@ -597,21 +597,21 @@ export interface QuotedTicket {
 }
 
 /**
- * Verifies a passkey-signed `@sibylline-labs/mandate` proof, mints `srn:obj:tis/mandate#verified`,
- * invokes `TisEntrypoint.issue()` and `TisEntrypoint.fulfilEticket()` over Cloudflare `WorkerEntrypoint`
- * RPC (`rpcBoundary`) writing into `TisLedger` SQLite DO, and returns the real `RSPS3001` Type 06
- * barcode + `RSPS3030` fulfilment metadata alongside live Delay Repay status.
+ * Verifies a passkey-signed `@sibylline-labs/mandate` proof, mints `srn:obj:tis/mandate#verified` and
+ * invokes `TisEntrypoint.issue()` over Cloudflare `WorkerEntrypoint` RPC (`rpcBoundary`), writing into
+ * the `TisLedger` SQLite DO. The ticket exists from then on, and the reply holds its `RSPS3001` Type 06
+ * barcode. The ledger keeps one sale per proof, so the same call again returns the same ticket.
  *
  * Fail-closed guarantee: any cryptographic, expiry, attenuation, route, or spend-cap failure
  * returns HTTP 403 (`MandateVerificationError`) BEFORE the `tis` client is ever built.
  */
-export const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
+export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   door: BookingDoor,
   quote: QuotedTicket,
   presented: PresentedMandate,
   options: BookTicketOptions = {},
 ) {
-  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, names, travelClass, ticketCode } = quote;
+  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode } = quote;
   const crsRoute = formatCrsRoute(from, to);
   // Fail-closed cryptographic gate: executes BEFORE any access to the `tis` client.
   // Clock (`now`) and RP/origin pins come strictly from server-side options, never the request body.
@@ -676,6 +676,19 @@ export const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
       allowedDestinationCrs: to,
     },
   });
+
+  return { verified, attestation, crsRoute, issued, tis };
+});
+
+/** Sells a ticket and draws it: `RSPS3030` fulfilment metadata alongside live Delay Repay status. */
+const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
+  door: BookingDoor,
+  quote: QuotedTicket,
+  presented: PresentedMandate,
+  options: BookTicketOptions,
+) {
+  const { from, to, legs, couponType, scheme, departureTime, names, travelClass } = quote;
+  const { verified, attestation, crsRoute, issued, tis } = yield* sellQuoted(door, quote, presented, options);
 
   const primaryTicketType = legs[0]?.ticketType ?? "SVR";
   const fulfilled = yield* tis.fulfilEticket({

@@ -15,9 +15,18 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
-import { CrsCode, formatGbp, mintPence, normalizeRailcardCode, type Pence, RailcardQuerySchema } from "@open-gbr/rail-core";
+import {
+  CrsCode,
+  formatGbp,
+  mintPence,
+  normalizeRailcardCode,
+  type Pence,
+  RailcardQuerySchema,
+  TEST_UNACCREDITED_WATERMARK_BANNER,
+} from "@open-gbr/rail-core";
 import type { Presented, SavedTicket, UserId } from "../../accounts/src/contract.ts";
 import { type CheckoutOrder, type ClientId, IntentId, RedirectUri } from "../../clients/src/contract.ts";
+import type { IssuedTicketPayload } from "../../tis/src/contract.ts";
 import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
 import { type AccountsEnv, count, presentedSession } from "./accounts.ts";
 import {
@@ -26,11 +35,10 @@ import {
   claimDelayRepay,
   ClockTime,
   DelayRepayClaim,
-  issueQuoted,
-  type IssuedTicketResponse,
   lateService,
   queryCorridorSplit,
   readJsonBody,
+  sellQuoted,
   tisUnavailable,
   TravelDate,
   verifyEticketWithTis,
@@ -38,12 +46,14 @@ import {
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { log } from "./log.ts";
-import { buildDelayRepayScope, buildRailTicketScope, checkCeremonyProof } from "./mandate.ts";
+import { buildDelayRepayScope, buildRailTicketScope, checkCeremonyProof, gatewaySigningKey } from "./mandate.ts";
 import { type OAuthEnv, oauthSite } from "./oauth.ts";
 
 const SERVICE = "open-gbr-gateway";
 const MAX_BODY_BYTES = 65_536;
 const AGAIN = Schedule.exponential("100 millis");
+/** For a call that does its work once however often it is made, and whose reply may be all that was lost. */
+const UNLESS_REFUSED = { times: 2, schedule: AGAIN, while: ({ httpStatus }: { readonly httpStatus: number }) => httpStatus >= 500 };
 
 /** Where an app asks. The page's own routes are below it, and only the web Worker reaches those. */
 export const CHECKOUT_PATH = "/v1/checkout/intents";
@@ -202,12 +212,12 @@ interface CeremonyDoor {
 type CeremonyOptions = Omit<BookTicketOptions, "httpRequest" | "rawBody">;
 
 /** The ticket with the notes that the wallet page reads: one adult, in no particular seat. */
-function ticketRow(order: Order<"ticket">, farePence: Pence, { eticket, fareDisplay }: IssuedTicketResponse, at: Date): SavedTicket {
+function ticketRow(order: Order<"ticket">, farePence: Pence, { utn, barcode }: IssuedTicketPayload, at: Date): SavedTicket {
   const { from, to, date, departs, arrives, railcard, legs } = order;
   const notes = {
     corridorLabel: `${from} -> ${to}`,
-    fareDisplay,
-    watermark: eticket.watermarkBanner ?? eticket.unaccreditedTestWatermark,
+    fareDisplay: formatGbp(farePence),
+    watermark: TEST_UNACCREDITED_WATERMARK_BANNER,
     savedAtIso: at.toISOString(),
     trip: {
       from,
@@ -229,8 +239,8 @@ function ticketRow(order: Order<"ticket">, farePence: Pence, { eticket, fareDisp
     },
   } satisfies Omit<WalletTicket, "utn" | "payloadHex">;
   return {
-    utn: eticket.utn,
-    barcode233: eticket.barcode233,
+    utn,
+    barcode233: barcode.payload,
     originCrs: from,
     destCrs: to,
     travelDate: date,
@@ -253,14 +263,16 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
   if (order.kind === "delay_repay") {
     const { kind, utn, barcode233, leg, serviceId } = order;
     const [from, to] = [yield* HeraSchema.decode(CrsCode, order.from), yield* HeraSchema.decode(CrsCode, order.to)];
-    const paid = yield* claimDelayRepay(booking, { barcode233, from, to, leg, serviceId, mandate }, options);
+    const paid = yield* claimDelayRepay(booking, { barcode233, from, to, leg, serviceId, mandate }, options).pipe(
+      Effect.retry(UNLESS_REFUSED),
+    );
     const { eligible, duplicate, refundDisplay, cumulativePaidDisplay } = paid;
     return { kind, utn, eligible, duplicate, refundDisplay, cumulativePaidDisplay } satisfies CheckoutReceipt;
   }
   const legs = yield* Effect.forEach(order.legs, (leg) =>
     Effect.map(mintPence(leg.farePence), (farePence) => ({ ...leg, farePence, fareDisplay: formatGbp(farePence) })),
   );
-  const issued = yield* issueQuoted(
+  const { issued } = yield* sellQuoted(
     booking,
     {
       from: yield* HeraSchema.decode(CrsCode, order.from),
@@ -275,10 +287,10 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
     },
     mandate,
     options,
-  );
+  ).pipe(Effect.retry(UNLESS_REFUSED));
   const ticket = ticketRow(order, maxPence, issued, new Date());
   const saved = yield* clients.accounts.importTickets({ presented: session, import: { tickets: [ticket] } }).pipe(
-    Effect.retry({ times: 2, schedule: AGAIN, while: ({ httpStatus }) => httpStatus >= 500 }),
+    Effect.retry(UNLESS_REFUSED),
     Effect.as(true),
     Effect.catch(({ code }) => Effect.as(log.warn("gateway.checkout_unsaved", { step: "vault", code }), false)),
   );
@@ -295,9 +307,11 @@ const approve = Hera.fn("Gateway.approveCheckout")(function* (
     readonly options: CeremonyOptions;
   },
 ) {
-  const { accounts, registry, tis } = door.clients;
+  const { accounts, darwin, registry, tis } = door.clients;
   if (options.expectedRpId === undefined || options.expectedOrigin === undefined) return yield* CheckoutCodes.make("ceremony_unset");
   if (tis === undefined) return yield* tisUnavailable();
+  if (darwin === undefined) return yield* HeraError.serviceUnavailable("Delay Repay claims are not configured");
+  yield* gatewaySigningKey(door.env.SESSION_SIGNING_KEY);
   const { userId: passenger } = yield* accounts.account(session);
   const signers = yield* accounts.passkeySigners(session);
 

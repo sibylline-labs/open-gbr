@@ -14,6 +14,9 @@ export interface RealTisHarness {
 
 export function makeRealTisHarness(options?: {
   readonly failIssue?: boolean;
+  /** Loses the reply to this many sales, each of which the ledger has kept. */
+  readonly loseReplies?: number;
+  readonly failFulfil?: boolean;
 }): RealTisHarness {
   const doHarness = HeraTest.makeTestTenantDoHarness(TisLedger, {
     orgId: OPEN_GBR_DEFAULT_ORG_ID,
@@ -39,19 +42,22 @@ export function makeRealTisHarness(options?: {
   const issueCalls: Array<unknown> = [];
   const fulfilCalls: Array<unknown> = [];
 
+  let toLose = options?.loseReplies ?? 0;
   const tis: TisBinding = {
-    issue(orgId, request, meta) {
+    async issue(orgId, request, meta) {
       issueCalls.push({ orgId, request });
       if (options?.failIssue) {
-        return Promise.resolve({
+        return {
           ok: false as const,
           status: 503 as const,
           code: "tis_unavailable" as const,
           error: "tis_unavailable" as const,
           message: "Simulated TIS outage",
-        });
+        };
       }
-      return realEntrypoint.issue(orgId, request, meta);
+      const reply = await realEntrypoint.issue(orgId, request, meta);
+      if (toLose-- > 0) throw new Error("Network connection lost.");
+      return reply;
     },
     delayRepay(orgId, request, meta) {
       return realEntrypoint.delayRepay(orgId, request, meta);
@@ -61,6 +67,7 @@ export function makeRealTisHarness(options?: {
     },
     fulfilEticket(request, meta) {
       fulfilCalls.push(request);
+      if (options?.failFulfil) return Promise.reject(new Error("Network connection lost."));
       return realEntrypoint.fulfilEticket(request, meta);
     },
     verifyEticket(barcode233, meta) {

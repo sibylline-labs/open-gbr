@@ -392,22 +392,28 @@ export const checkCeremonyProof = Hera.fn("Gateway.checkCeremonyProof")(function
   if (root.request.scopes.length !== 1 || root.request.scopes[0] !== scope) return yield* failMandate("not_covered", "scope");
 });
 
+/** The key this gateway signs with, or why it cannot. */
+export const gatewaySigningKey = (key: string | undefined): Effect.Effect<string, HeraError> =>
+  typeof key === "string" && key.trim().length >= MIN_SIGNING_KEY_BYTES
+    ? Effect.succeed(key)
+    : Effect.fail(
+        new HeraError({
+          code: "secret_unconfigured",
+          httpStatus: 503,
+          publicMessage: "Gateway signing key is not configured",
+        }),
+      );
+
 /**
  * Computes a WebCrypto HMAC-SHA256 gateway attestation over a verified Mandate using
  * `SESSION_SIGNING_KEY` so `apps/tis` can bind the forwarded `srn:obj:tis/mandate#verified`.
  */
 export function signGatewayAttestation(
-  sessionSigningKey: string | undefined,
+  configuredKey: string | undefined,
   verified: VerifiedMandate,
 ): Effect.Effect<string, HeraError> {
   return Effect.gen(function* () {
-    if (typeof sessionSigningKey !== "string" || sessionSigningKey.trim().length < MIN_SIGNING_KEY_BYTES) {
-      return yield* new HeraError({
-        code: "secret_unconfigured",
-        httpStatus: 503,
-        publicMessage: "Gateway signing key is not configured",
-      });
-    }
+    const sessionSigningKey = yield* gatewaySigningKey(configuredKey);
     const encoder = new TextEncoder();
     const payload = `${verified.chainDigest}:${verified.crsRoute}:${verified.farePence}:${verified.maxPence}:${verified.exp}`;
     return yield* Effect.tryPromise({
