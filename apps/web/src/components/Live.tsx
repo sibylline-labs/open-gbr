@@ -84,6 +84,7 @@ export function Live({ search }: { readonly search: LiveSearch }) {
                   chosen={current ?? null}
                   isFollowed={isFollowed}
                   area={area}
+                  scope={mapScope}
                   onScope={setMapScope}
                   onTrain={open}
                   onStation={(station) => go({ view: "board", station })}
