@@ -166,7 +166,7 @@ flowchart LR
 * **`InternalGatewayEntrypoint`** serves the whole API. Only the web Worker's service binding reaches it, and `pragma lint` holds it to that one caller.
 * **`fetch()`** is what a public hostname serves, to apps other people build. It drops cookies, and refuses every request without a valid access token with a `401`. Only `/oauth/token` and the discovery documents need no token.
 
-A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: rail data, live trains, and the account number, email address and saved tickets of a passenger who agreed. The one table of them is `READS` in [`public.ts`](../apps/gateway/src/public.ts). No write or `/mcp` route is reachable from this door.
+A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: rail data, live trains, and the account number, email address and saved tickets of a passenger who agreed. The one table of them is `READS` in [`public.ts`](../apps/gateway/src/public.ts). One write is reachable, `POST /v1/checkout/intents`, and it [issues nothing](#buying-through-another-app). The ticket routes refuse every token, and `/mcp` is not here.
 
 **What a token has to be.** [`access.ts`](../apps/gateway/src/access.ts) checks the ES256 signature against the clients Worker's published keys, then the issuer, audience, type and times. That is not enough: the app must also be active. The gateway asks the clients Worker, and remembers the answer for 4.5 seconds in each isolate, so a suspended app is refused within 5 seconds. A request that names an origin must name one the token's own app registered.
 
@@ -309,6 +309,38 @@ bunx cf workers secrets update OAUTH_JWT_SIGNING_KEY --worker open-gbr-clients -
 ```
 
 For `cf dev`, put a key of that form in the gitignored `apps/clients/.dev.vars`. Without one, `/oauth/token` answers 503.
+
+### Buying through another app
+
+An app can ask a passenger to buy a ticket or claim Delay Repay. It never sets the price, and never sees the passkey. [`docs/API.md`](API.md#buying-through-another-app-v1checkoutintents) says how an app uses it. `CheckoutIntentDO` holds one purchase, named `intent:<ulid>`: the app, the passenger, the priced order, the most it can move in whole pence, and the address to go back to.
+
+```mermaid
+sequenceDiagram
+  participant A as Browser app
+  participant W as open-gbr-web
+  participant G as open-gbr-gateway
+  participant C as open-gbr-clients
+  participant T as open-gbr-tis
+  A->>G: /v1/checkout/intents (token with checkout:intent)
+  G->>G: price it from journey or darwin
+  G->>C: openCheckout
+  C-->>A: a link to /ceremony
+  A->>W: the passenger follows it and signs in
+  W->>W: passkey signs this purchase, this amount
+  W->>G: the session and the proof
+  G->>C: spendCheckout
+  G->>G: whose passkey, which purchase, how much, which site
+  G->>T: issue, then keep the ticket in the vault
+  W-->>A: /ceremony/return redirects with intent and utn
+```
+
+* **Spent, then checked, then issued.** `open` becomes `spent` in one transaction, so one of any number of submissions goes on. A proof that is refused has still used the purchase up. What is not the passenger's doing (a missing setting or binding, a session that is over, an app that was suspended) is checked before that and costs nothing.
+* **Four checks beside the signature.** `verifyMandate` holds a proof to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN`, and takes any key. `checkCeremonyProof` adds that the key is a passkey on this passenger's account, that the proof names this purchase, that it covers exactly this route and amount, and that nobody else was delegated it. With either setting blank, nothing is approved and the answer is 503.
+* **What was shown is what is issued.** The legs and the fare are kept when the purchase is opened. The planner is not asked again.
+* **No oracle.** A purchase of someone else's and one that never was give the same `404`.
+* **The page never holds the way back.** `/ceremony/return` reads it from the purchase and answers a `302`. It leads to the app only once the purchase is `settled`, and only while the app is active and still registers the address.
+* **A ticket is not lost.** If the vault does not take it, the reply hands it to the page, which keeps it on the device and offers it to the vault again.
+* **Gone in a day.** The object empties itself 24 hours after the purchase runs out. The ticket stays in the vault and the money in the ledger.
 
 ---
 

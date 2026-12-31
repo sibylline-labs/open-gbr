@@ -119,7 +119,7 @@ How an app registered at [`/developers`](https://opengbr.sibylline.group/develop
 | `live:read` | `/v1/live/snapshot`, `/v1/live/areas/:areaId`, `/v1/live/trains/:id` | yes | yes |
 | `account:read` | `GET /v1/account`: `{ userId, email }` and nothing else | no | yes |
 | `tickets:read` | `GET /v1/account/tickets`: the saved tickets, barcodes included | no | yes |
-| `checkout:intent` | no route | no | yes |
+| `checkout:intent` | `POST /v1/checkout/intents`: [asks the passenger to buy something](#buying-through-another-app-v1checkoutintents) | no | yes |
 
 An app that names no scope gets `rail:read live:read`.
 
@@ -140,6 +140,33 @@ curl https://api.opengbr.sibylline.group/oauth/token \
 A code lasts 60 seconds. An access token lasts 5 minutes. A refresh token lasts 30 days, and each `grant_type=refresh_token` request answers a new one. Codes and refresh tokens work once. Using one again ends the whole grant, so two tabs must not refresh with the same token.
 
 **Refusals** from `/oauth/token` are `{ error, error_description }` with the names in RFC 6749, and `slow_down` (429) or `temporarily_unavailable` (503). The API itself answers RFC 7807 problems: `unauthenticated` and `invalid_client` (401), `insufficient_scope`, `origin_not_allowed`, `contact_unverified` and `client_suspended` (403).
+
+## Buying Through Another App (`/v1/checkout/intents`)
+
+An app cannot buy or claim by itself. `POST /v1/tickets/issue` and `POST /v1/tickets/delay-repay` answer every access token with `403 ceremony_required`, with a Mandate or without. The app opens a purchase, sends its visitor to the link in the answer, and gets them back with a reference:
+
+```bash
+curl https://api.opengbr.sibylline.group/v1/checkout/intents \
+  -H "authorization: Bearer $ACCESS_TOKEN" -H "content-type: application/json" \
+  -d '{"kind":"ticket","redirectUri":"https://app.example/bought","from":"PAD","to":"CDF","date":"2027-01-12","departAfter":"09:00"}'
+```
+
+```json
+{ "data": { "intentId": "01…", "ceremonyUrl": "https://opengbr.sibylline.group/ceremony?intent=01…", "expiresAt": "2027-01-04T09:10:00.000Z", "maxPence": 11200 } }
+```
+
+| `kind` | Send | Sells |
+|---|---|---|
+| `ticket` | `redirectUri`, `from`, `to`, `date`, and `departAfter` and `railcard` if wanted | one single ticket for one adult: the first train from `departAfter`, or without it the cheapest of the day's first few |
+| `delay_repay` | `redirectUri`, `barcode233`, `from`, `to`, `leg`, `serviceId`, as for `/v1/tickets/delay-repay` | a claim on that ticket for that train, for at most the fare |
+
+* **The price is ours.** It comes from the journey planner, or for a claim from the ticket and Darwin. `farePence`, or anything else that is not in the table, is ignored.
+* **`redirectUri`** is one the app registered, exactly.
+* **The passenger decides.** The page shows the route, each split ticket, the exact amount, and the app's name with the address they go back to. Only the passenger whose token opened the purchase can see it, signed in, and they approve it with a passkey on their account.
+* **Ten minutes, once.** A purchase that is submitted is used up, even if its passkey proof is refused. Open another.
+* **Afterwards** the browser goes to `redirectUri` with `intent` and `utn` added. `utn` is the ticket's reference, or for a claim the reference of the ticket it was made on. Treat both as a hint from the browser: with `tickets:read`, `GET /v1/account/tickets` says what the passenger really holds.
+
+**Refusals:** `redirect_not_registered` (422), `insufficient_scope` (403), `app_not_active` (409), and the planner's own `not_found` when no train or fare fits.
 
 ---
 
