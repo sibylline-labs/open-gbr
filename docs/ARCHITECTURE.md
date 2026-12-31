@@ -166,8 +166,11 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN with `INSERT OR IGNORE`, so sending the same tickets again adds nothing. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet shows both lists.
 * **Passkey signers.** `passkeySigners` returns the public key (a P-256 JWK), id and label of each passkey made for the configured site, and never a counter. The page asks the device to sign a Mandate with one of them. The gateway holds every Mandate to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` (set once, in `apps/accounts/passkey-site.ts`) in place of trusting the proof's own domain. A blank value, as on a local Worker, pins nothing.
 * **Kept in the EU.** Every account object is created in Cloudflare's EU jurisdiction.
+* **Travel preferences.** The vault keeps Railcards (one per code from `YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM`, `DIS`, at most one default), up to 10 commutes (one per route), the Passenger Assist profile and a Delay Repay preference (`dr15` or `dr30`, auto-claim, payout `original_method`, `bank_transfer` or `rail_voucher`). The accounts Worker bundles nothing from `rail-core`, so a test holds its Railcard list equal to `rail-core`'s.
+* **Assist is health data.** `saveAssistProfile` is refused with `consent_required` unless `assist_profile` consent is the latest consent event, and recording its withdrawal deletes the profile in the same transaction.
+* **Export.** `exportAccount` reads the account, consents, Railcards, commutes, assist profile, Delay Repay preference and tickets in one transaction, for the passenger to keep. It holds no passkey key and no session hash.
 * **Consent is append-only.** SQLite triggers abort any `UPDATE`, `DELETE` or `REPLACE` on `consent_events`.
-* **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has.
+* **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has. The vault holds nothing the ledger needs: the anonymised LENNON entries in `open-gbr-tis` are never touched.
 * **Nothing half made stays.** An identity and the vault behind it are written one after the other. A minute later each checks the other, so a call that died in between leaves nothing behind.
 
 ### From the browser to the vault
@@ -180,8 +183,9 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 | `open-gbr-accounts` | the SHA-256 | |
 
 * **The page never sees the bearer.** The web Worker answers a sign-in with a body of its own, `{ "signedIn": true }`, never with the gateway's.
-* **Same site only.** A `POST` whose `Origin` is not the site's own is refused, so no other site can sign a visitor in to an account it controls.
+* **Same site only.** A `POST`, `PUT` or `DELETE` whose `Origin` is not the site's own is refused, so no other site can sign a visitor in to an account it controls.
 * **The vault decides.** Only a sign-in sets the cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
+* **Erasure and export at the edge.** `DELETE /api/account` drops the cookie only when the gateway agreed, so a refused deletion (`reauth_required`) leaves the passenger signed in. `GET /api/account/export` is served as a download, `open-gbr-account-export.json`, holding the vault's data with no envelope.
 * **Counted at the edge.** Sign-in routes allow 30 tries a minute for each route from one network, and 10 emailed codes. A network is an IPv4 address or an IPv6 /64. Without the limiter the routes refuse. The numbers are in `apps/gateway/cloudflare.config.ts`.
 * **Only what works is offered.** `/account` asks which ways in are set up, so email appears once a sender and a pepper are.
 

@@ -22,7 +22,7 @@ For the human-first overview, see [`README.md`](../README.md).
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
-| `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
+| `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
 
 ---
@@ -43,9 +43,23 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `POST /v1/auth/sign-out` | bearer | `{ signedOut: true }` |
 | `GET /v1/account` | bearer | `{ userId, email, passkeys }` |
 | `POST /v1/account/passkeys/start` & `/finish` | bearer, signed in within 15 minutes | as `register`, then `{ enrolled: true }` |
+| `GET /v1/account/railcards` | bearer | `[{ code, label, expiresOn, isDefault }]` |
+| `PUT /v1/account/railcards` | bearer, `{ code, label?, expiresOn?, isDefault }` | the saved list. `code` is `YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM` or `DIS`. One card is kept per code, so saving a code again replaces it, and saving one as the default makes the rest not |
+| `DELETE /v1/account/railcards/{code}` | bearer | the saved list |
+| `GET /v1/account/commutes` | bearer | `[{ id, originCrs, destCrs, label }]` |
+| `PUT /v1/account/commutes` | bearer, `{ originCrs, destCrs, label? }` | the saved list. One route is kept once and renamed when sent again; at most 10 (`too_many_commutes`, 409) |
+| `DELETE /v1/account/commutes/{id}` | bearer | the saved list |
+| `GET /v1/account/assist-profile` | bearer | `{ wheelchair, rampNeeded, visualAid, hearingAid, notes }`, or `null` |
+| `PUT /v1/account/assist-profile` | bearer, the same fields (`notes` up to 500 characters) | the profile. Health data: `409 consent_required` unless `assist_profile` consent is granted, and withdrawing that consent deletes the profile |
+| `GET /v1/account/delay-repay` | bearer | `{ scheme, autoClaim, payout }`, or `null` |
+| `PUT /v1/account/delay-repay` | bearer, `{ scheme: "dr15" \| "dr30", autoClaim, payout: "original_method" \| "bank_transfer" \| "rail_voucher" }` | the preference |
+| `GET /v1/account/consents` | bearer | the consent events, oldest first |
+| `POST /v1/account/consents` | bearer, `{ purpose: "terms" \| "privacy" \| "marketing" \| "assist_profile", action: "granted" \| "withdrawn", documentVersion }` | the event added. The ledger is append-only |
+| `GET /v1/account/export` | bearer | the UK GDPR copy: `{ exportedAt, account, consents, railcards, commutes, assistProfile, delayRepay, tickets }`. It holds no passkey key and no session. The site serves it as a download at `/api/account/export` |
+| `DELETE /v1/account` | bearer, signed in within 15 minutes (`403 reauth_required` otherwise) | `{ erasing: true }`. Every session ends, the email address and passkeys are freed and the vault is deleted, consent ledger included. Anonymised ledger entries in `open-gbr-tis` are untouched |
 
 * **Sessions.** The gateway answers one as `{ userId, credential, expiresAt }` and takes the credential back as `Authorization: Bearer`. A browser never sees it: the site serves the same paths under `/api/` in place of `/v1/`, and keeps the credential in an `HttpOnly` cookie. There, a sign-in answers `{ "signedIn": true }`, and `GET /api/account` answers `{ "account": null }` to a visitor who is not signed in.
-* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `already_linked` (409), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
+* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `already_linked`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
 
 ---
 
