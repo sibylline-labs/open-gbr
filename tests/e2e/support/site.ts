@@ -10,7 +10,7 @@ type Settings = Readonly<Record<string, string>>;
 
 /** `vars` go to both Workers that say who issues tokens, and `secrets` to the clients Worker. */
 export function siteWorkers({ vars = {}, secrets = {} }: { readonly vars?: Settings; readonly secrets?: Settings } = {}): TopologyWorkerInput[] {
-  const local = { HERA_LOCAL_WORKERD: "1", PASSKEY_ORIGIN: "http://localhost:3000", ACCOUNTS_ALLOW_DEV_OTP: "true" };
+  const local = { HERA_LOCAL_WORKERD: "1", EMAIL_FROM: "", PASSKEY_ORIGIN: "http://localhost:3000", ACCOUNTS_ALLOW_DEV_OTP: "true" };
   return [
     { appDir: "apps/web" },
     { appDir: "apps/gateway", vars, secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b", OPERATOR_ADMIN_TOKEN: OPERATOR_TOKEN } },

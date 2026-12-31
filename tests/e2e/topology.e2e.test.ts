@@ -199,6 +199,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
           appDir: "apps/accounts",
           vars: {
             HERA_LOCAL_WORKERD: "1",
+            EMAIL_FROM: "",
             PASSKEY_RP_ID: PASSKEY_SITE.rpId,
             PASSKEY_ORIGIN: PASSKEY_SITE.origin,
             ACCOUNTS_ALLOW_DEV_OTP: "true",

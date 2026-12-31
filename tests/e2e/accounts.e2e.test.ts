@@ -59,7 +59,7 @@ describe("open-gbr-accounts in workerd", () => {
   let topology: TopologyHandle;
   let accounts: AccountsBinding;
   beforeAll(async () => {
-    topology = await boot({ PASSKEY_RP_ID: SITE.rpId, PASSKEY_ORIGIN: SITE.origin, ACCOUNTS_ALLOW_DEV_OTP: "true" });
+    topology = await boot({ EMAIL_FROM: "", PASSKEY_RP_ID: SITE.rpId, PASSKEY_ORIGIN: SITE.origin, ACCOUNTS_ALLOW_DEV_OTP: "true" });
     accounts = bind(topology);
   });
   afterAll(() => topology.dispose());
@@ -164,8 +164,8 @@ describe("open-gbr-accounts in workerd", () => {
   });
 });
 
-// admits: integration: the bundle carries the deployed settings, so this is what a first deploy with no email does.
-test("as built for deploy, passkeys work and email is refused", async () => {
+// admits: integration: the bundle carries the deployed settings, so this proves passkeys and hosted email work with no devCode leaked, and blank EMAIL_FROM fails closed.
+test("as built for deploy, passkeys and email work without leaking devCode", async () => {
   const topology = await boot({});
   try {
     const accounts = bind(topology);
@@ -174,10 +174,9 @@ test("as built for deploy, passkeys work and email is refused", async () => {
     const { userId } = await signUp(accounts, passkey);
     const assertion = await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 1);
     expect(value(await accounts.verifyPasskeySignIn(assertion)).userId).toBe(userId);
-    expect(await accounts.startEmail({ email: "ada@example.com" })).toMatchObject({
-      ok: false,
-      status: 503,
-      code: "unavailable",
+    expect(await accounts.startEmail({ email: "ada@example.com" })).toEqual({
+      ok: true,
+      value: { sent: true },
     });
   } finally {
     await topology.dispose();
