@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DAY, HOUR, MINUTE, SITE, type World, makeWorld } from "./support/world.ts";
+import { DAY, HOUR, MINUTE, SECOND, SITE, type World, makeWorld } from "./support/world.ts";
 import { type SoftPasskey, softPasskey } from "./support/passkey.ts";
 import { type SignedIn, presentBearer } from "../src/contract.ts";
 
@@ -90,9 +90,8 @@ describe("an emailed code", () => {
     const world = makeWorld();
     await mailedCode(world);
     const [address = ""] = world.stored();
-    world.pass(HOUR);
-    await world.ring(address);
-    await Bun.sleep(1);
+    expect(address).toStartWith("email:");
+    await world.settle(HOUR);
     expect(world.stored()).toEqual([]);
   });
 });
@@ -153,19 +152,42 @@ describe("a passkey", () => {
     expect((await world.accounts.account(claim)).ok).toBe(true);
   });
 
-  // admits: integration: an id claimed for an account that is gone could never be used again, by anyone.
-  test("is free again when the vault refuses it after its id was claimed", async () => {
+  // admits: integration: a claim and the vault write behind it are in two objects, so a call that dies between them would hold the passkey for good.
+  test.each(["addPasskey", "openWithNewPasskey"])("is free again a minute after %s was lost", async (lost) => {
     const world = makeWorld();
+    const { accounts } = world;
     const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
     const passkey = await softPasskey(SITE);
-    const claim = await presented(ada);
-    world.onCall(async (_object, method) => {
-      if (method !== "addPasskey") return;
-      world.onCall(() => undefined);
-      await world.accounts.deleteAccount(claim);
+    world.onCall((_object, method) => {
+      if (method === lost) throw new Error("no answer");
     });
-    expect((await enrol(world, ada, passkey)).ok).toBe(false);
+    if (lost === "addPasskey") expect((await enrol(world, ada, passkey)).ok).toBe(false);
+    else {
+      const { challenge } = value(await accounts.startPasskeyRegister());
+      expect((await accounts.finishPasskeyRegister(await passkey.register(challenge))).ok).toBe(false);
+    }
+    world.onCall(() => undefined);
+    await world.settle(MINUTE);
     expect(await enrol(world, ben, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+  });
+
+  // admits: integration: two enrolments of one passkey share its claim, so the one that loses must not let go of it.
+  test("still signs in after a second enrolment of it was refused", async () => {
+    const world = makeWorld();
+    const ada = await signIn(world);
+    const passkey = await softPasskey(SITE);
+    let first = true;
+    let inner: Awaited<ReturnType<typeof enrol>> | undefined;
+    world.onCall(async (_object, method) => {
+      if (method !== "addPasskey" || !first) return;
+      first = false;
+      inner = await enrol(world, ada, passkey);
+    });
+    const outer = await enrol(world, ada, passkey);
+    expect([inner?.ok, outer.ok]).toEqual([true, false]);
+    await world.settle(MINUTE);
+    const { challenge } = value(await world.accounts.startPasskeySignIn());
+    expect((await world.accounts.verifyPasskeySignIn(await passkey.assert(challenge, 1))).ok).toBe(true);
   });
 });
 
@@ -180,14 +202,13 @@ describe("erasure", () => {
     world.onCall((object, method) => {
       if (method === "release" && object.startsWith("passkey:")) throw new Error("no answer");
     });
-    expect(await world.accounts.deleteAccount(claim)).toEqual({ ok: true, value: { status: "erasing" } });
+    expect(await world.accounts.deleteAccount(claim)).toEqual({ ok: true, value: { erasing: true } });
     expect(await world.accounts.account(claim)).toMatchObject({ ok: false, status: 401 });
     expect(world.rows(vault, "SELECT status FROM vault")).toEqual([{ status: "erasing" }]);
 
     world.onCall(() => undefined);
-    world.pass((world.alarmAt(vault) ?? Number.NaN) - Date.UTC(2027, 0, 4, 9));
-    await world.ring(vault);
-    await Bun.sleep(1);
+    await world.settle(MINUTE);
+    await world.settle(MINUTE); // the identities it let go of delete their own storage
     expect(world.stored().filter((name) => name === vault || name.startsWith("passkey:"))).toEqual([]);
   });
 
@@ -200,12 +221,46 @@ describe("erasure", () => {
     world.onCall(async (_object, method) => {
       if (method !== "openWithEmail") return;
       world.onCall(() => undefined);
-      expect(await world.accounts.deleteAccount(claim)).toEqual({ ok: true, value: { status: "erased" } });
-      await Bun.sleep(1);
+      expect(await world.accounts.deleteAccount(claim)).toEqual({ ok: true, value: { erasing: true } });
+      await world.settle(SECOND);
     });
     expect(await world.accounts.verifyEmail({ email: EMAIL, code })).toMatchObject(REFUSED);
-    await Bun.sleep(1);
+    await world.settle(SECOND);
     expect(world.stored()).not.toContain(`user:${user.userId}`);
     expect((await signIn(world)).userId).not.toBe(user.userId);
+  });
+
+  // admits: integration: that sign-in can itself die before it notices, and then only the vault can.
+  test("wins even when that sign-in dies before it notices", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const claim = await presented(user);
+    const code = await mailedCode(world);
+    world.onCall(async (_object, method) => {
+      if (method !== "openWithEmail") return;
+      world.onCall((_name, next) => {
+        if (next === "owner") throw new Error("no answer");
+      });
+      await world.accounts.deleteAccount(claim);
+      await world.settle(SECOND);
+    });
+    expect((await world.accounts.verifyEmail({ email: EMAIL, code })).ok).toBe(false);
+    expect(world.stored()).toContain(`user:${user.userId}`);
+    world.onCall(() => undefined);
+    await world.settle(MINUTE);
+    expect(world.stored()).not.toContain(`user:${user.userId}`);
+  });
+
+  // admits: boundary-io: a purge drops the alarm before it deletes, so a delete that fails must be owed to the job that ran it.
+  test("is run again when the storage could not be deleted", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const vault = `user:${user.userId}`;
+    world.failNextDelete(vault);
+    await world.accounts.deleteAccount(await presented(user));
+    await world.settle(SECOND);
+    expect(world.stored()).toContain(vault);
+    await world.settle(MINUTE);
+    expect(world.stored()).not.toContain(vault);
   });
 });

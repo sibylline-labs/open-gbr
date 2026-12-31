@@ -67,7 +67,8 @@ export const startEmail = Hera.fn("accounts.startEmail")(function* (
 
 /**
  * An account erased between the claim and the open would come back to life here with nothing pointing at it. The address
- * is let go before the vault is emptied, so reading its owner again after the open catches that, and erases it.
+ * is let go before the vault is emptied, so reading its owner again after the open catches that, and erases it. If this
+ * call dies first, the vault finds out by itself.
  */
 export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
   env: AccountsEnv,
@@ -143,7 +144,8 @@ export const startPasskeyEnrolment = Hera.fn("accounts.startPasskeyEnrolment")(f
 
 /**
  * The vault checks the session and its room before the credential id is claimed, so a refused caller claims nothing. A
- * vault that refuses after the claim gives it back. One that did not answer may have stored the passkey, so it does not.
+ * claim the vault then refuses is left alone, since another enrolment may be using it: the identity lets go of it by
+ * itself when the vault turns out not to hold it.
  */
 export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")(function* (
   env: AccountsEnv,
@@ -159,7 +161,5 @@ export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")
   if (held.includes(passkey.id)) return yield* AccountsCodes.make("already_linked");
   const pointer = yield* identityOf(env, "passkey", passkey.id);
   if ((yield* pointer.claim({ userId })) !== userId) return yield* AccountsCodes.make("already_linked");
-  return yield* own
-    .addPasskey({ hash, passkey })
-    .pipe(Effect.tapError((error) => (error.httpStatus < 500 ? pointer.release({ userId }) : Effect.void)));
+  return yield* own.addPasskey({ hash, passkey });
 });

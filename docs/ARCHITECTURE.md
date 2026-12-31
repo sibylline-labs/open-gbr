@@ -155,11 +155,12 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 
 * **Two ways in.** A passkey can create an account and sign in to it with no email address. A 6-digit emailed code does both too.
 * **Spent before opened.** A code or challenge is marked used before a session is written, so a copied proof opens at most one session.
-* **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use.
+* **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
 * **Same answer for every address.** Asking for a code never says whether the address has an account. Five codes an hour go to one address.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
-* **Consent is append-only.** SQLite triggers abort any `UPDATE` or `DELETE` on `consent_events`.
-* **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, then deletes the vault, the consent ledger included. An alarm completes an erasure that was interrupted.
+* **Consent is append-only.** SQLite triggers abort any `UPDATE`, `DELETE` or `REPLACE` on `consent_events`.
+* **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has.
+* **Nothing half made stays.** An identity and the vault behind it are written one after the other. A minute later each checks the other, so a call that died in between leaves nothing behind.
 
 A fork that serves another domain sets `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` in `apps/accounts/cloudflare.config.ts`. A passkey works only on the domain it was made for.
 

@@ -3,7 +3,8 @@
  * to it.
  *
  * Invariants:
- *  - The first claimant keeps the identity until that same account is erased.
+ *  - The first claimant keeps the identity until that same account is erased. A minute after a claim the vault is asked
+ *    whether it holds this identity, and a claim it knows nothing of is let go.
  *  - A code is stored as a peppered hash. At most one is `pending`, and the right guess spends it in the same
  *    transaction, so one code answers one sign-in.
  *  - The rows are the hourly cap: each goes an hour after it was issued, so their count is the codes sent in that hour.
@@ -21,7 +22,7 @@ import { AccountsCodes, UserId } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
 import { CODES } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
-import { identityKey } from "./namer.ts";
+import { CONFIRM_AFTER_MS, identityKey, vault } from "./namer.ts";
 import { answer, answerBare } from "./rpc.ts";
 import { drawCode, hashCode, usablePepper } from "./secrets.ts";
 
@@ -59,25 +60,25 @@ const Base = KeyedDurableObject.configure<AccountsEnv>({
 });
 
 export class IdentityDO extends Base {
-  static readonly jobs = { prune: (now: number, self: IdentityDO) => self.#prune(now) };
+  static readonly jobs = {
+    confirm: (_now: number, self: IdentityDO): Effect.Effect<null, unknown> => self.#confirm(),
+    prune: (now: number, self: IdentityDO) => self.#prune(now),
+  };
   declare readonly jobs: HeraJobScheduler<HeraJobNames<typeof IdentityDO>>;
 
   /** The user this identity belongs to, or null. */
   owner(meta?: HeraRpcInvokeMeta) {
     return answerBare(
       "identity.owner",
-      () =>
-        this.isInitialized()
-          ? Effect.map(this.db.query<{ user_id: string }>("SELECT user_id FROM owner WHERE id = 1"), ([row]) =>
-              row === undefined ? null : HeraSchema.decodeSync(UserId, row.user_id),
-            )
-          : Effect.succeed(null),
+      () => (this.isInitialized() ? this.#owner() : Effect.succeed(null)),
       meta,
     );
   }
 
   /** Gives the identity to `userId` if nobody holds it, and answers its holder. */
   claim(input: typeof ByUser.Encoded, meta?: HeraRpcInvokeMeta) {
+    const { jobs } = this;
+    const confirmAt = this.now() + CONFIRM_AFTER_MS;
     return answer(
       "identity.claim",
       ByUser,
@@ -85,7 +86,11 @@ export class IdentityDO extends Base {
       ({ userId }) =>
         this.db.transactSync((tx) =>
           tx.gen(function* () {
-            yield* tx.exec("INSERT INTO owner (id, user_id) VALUES (1, ?) ON CONFLICT (id) DO NOTHING", [userId]);
+            const claimed = yield* tx.query(
+              "INSERT INTO owner (id, user_id) VALUES (1, ?) ON CONFLICT (id) DO NOTHING RETURNING id",
+              [userId],
+            );
+            if (claimed.length > 0) yield* jobs.schedule("confirm", confirmAt);
             const [row] = yield* tx.query<{ user_id: string }>("SELECT user_id FROM owner WHERE id = 1");
             return HeraSchema.decodeSync(UserId, row?.user_id);
           }),
@@ -101,13 +106,7 @@ export class IdentityDO extends Base {
       ByUser,
       input,
       ({ userId }) =>
-        Effect.gen({ self: this }, function* () {
-          if (this.isInitialized()) {
-            yield* this.db.exec("DELETE FROM owner WHERE id = 1 AND user_id = ?", [userId]);
-            yield* this.#eraseIfEmpty();
-          }
-          return { released: true as const };
-        }),
+        Effect.as(this.isInitialized() ? this.#release(userId) : Effect.void, { released: true as const }),
       meta,
     );
   }
@@ -139,6 +138,35 @@ export class IdentityDO extends Base {
     return Effect.flatMap(this.#isEmpty(), (empty) =>
       empty ? Effect.void : Effect.fail(HeraError.conflict("The identity is in use again")),
     );
+  }
+
+  #owner() {
+    return Effect.map(this.db.query<{ user_id: string }>("SELECT user_id FROM owner WHERE id = 1"), ([row]) =>
+      row === undefined ? null : HeraSchema.decodeSync(UserId, row.user_id),
+    );
+  }
+
+  /** The `prune` job deletes the storage. A purge resets its object, so one made in a call can lose the call's answer. */
+  #release(userId: UserId) {
+    const { jobs } = this;
+    const now = this.now();
+    return this.db.transactSync((tx) =>
+      tx.gen(function* () {
+        yield* tx.exec("DELETE FROM owner WHERE id = 1 AND user_id = ?", [userId]);
+        yield* jobs.schedule("prune", now + CONFIRM_AFTER_MS);
+      }),
+    );
+  }
+
+  /** A vault that does not answer fails the job, which is then run again. */
+  #confirm(): Effect.Effect<null, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const userId = yield* this.#owner();
+      if (userId !== null && !(yield* vault(this.env, userId).holds({ identity: this.key }))) {
+        yield* this.#release(userId);
+      }
+      return null;
+    });
   }
 
   #isEmpty() {

@@ -6,7 +6,8 @@ import type { AccountsEnv } from "../../src/env.ts";
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { AccountsEntrypoint, CeremonyDO, IdentityDO, PassengerVaultDO } = await import("../../src/index.ts");
 
-export const MINUTE = 60_000;
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
@@ -25,7 +26,7 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
   const mail: { to: string; subject: string }[] = [];
   const mailer = { down: false };
   const clocks: ((at: number) => void)[] = [];
-  const objects = new Map<string, { live: () => Live; sql: SqlStorage; alarmAt: () => number | null }>();
+  const objects = new Map<string, { live: () => Live; sql: SqlStorage; storage: DurableObjectStorage; alarmAt: () => number | null }>();
 
   function open(Class: ObjectClass, name: string) {
     const held = objects.get(name);
@@ -42,6 +43,7 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
     const made = {
       live: () => (live ??= new Class(harness.state, env)) as Live,
       sql: harness.state.storage.sql,
+      storage: harness.state.storage,
       alarmAt: () => harness.getScheduledAlarm(),
     };
     objects.set(name, made);
@@ -107,8 +109,24 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
         .filter(([, { sql }]) => sql.exec("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").toArray().length > 0)
         .map(([name]) => name),
     rows: (name: string, query: string) => objects.get(name)?.sql.exec(query).toArray() ?? [],
-    alarmAt: (name: string) => objects.get(name)?.alarmAt() ?? null,
-    ring: (name: string) => objects.get(name)?.live().alarm(),
+    failNextDelete(name: string) {
+      const storage = objects.get(name)?.storage;
+      if (storage === undefined) throw new Error(`no object ${name}`);
+      const { deleteAll } = storage;
+      storage.deleteAll = async () => {
+        storage.deleteAll = deleteAll;
+        throw new Error("storage is down");
+      };
+    },
+    /** Moves every clock, then fires the alarms that are due. */
+    async settle(ms: number) {
+      this.pass(ms);
+      for (const { alarmAt, live } of objects.values()) {
+        if ((alarmAt() ?? Number.POSITIVE_INFINITY) > now) continue;
+        await live().alarm();
+        await Bun.sleep(1); // a purge resets its object on the next macrotask
+      }
+    },
   };
 }
 export type World = ReturnType<typeof makeWorld>;

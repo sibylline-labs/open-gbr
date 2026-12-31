@@ -7,10 +7,10 @@
  *    ended fails on its next call.
  *  - A vault nobody signed in to answers `unauthenticated` and stores nothing.
  *  - An `erasing` vault has no session and opens none, and its `erase` job is owed until the storage is gone.
+ *  - A minute after it is made, a vault that none of its own identities points to erases itself.
  */
 import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import {
-  type HeraJobNames,
   type HeraJobScheduler,
   type HeraKeyedSyncTx,
   KeyedDurableObject,
@@ -30,7 +30,7 @@ import {
 import { type AccountsEnv, SERVICE } from "./env.ts";
 import { VAULTS } from "./lifecycle.ts";
 import { errorName, log } from "./log.ts";
-import { identity, vaultKey } from "./namer.ts";
+import { CONFIRM_AFTER_MS, identity, identityName, vaultKey } from "./namer.ts";
 import { relyingParty, verifyAssertion } from "./passkeys.ts";
 import { answer } from "./rpc.ts";
 import { VAULT_MIGRATIONS } from "./vault-schema.ts";
@@ -41,9 +41,12 @@ const SESSIONS_PER_USER = 20;
 const PASSKEYS_PER_USER = 10;
 /** How recent a sign-in must be to add a passkey or delete the account, so an old stolen bearer can do neither. */
 const FRESH_MS = 15 * 60 * 1000;
-/** When the alarm takes over an erasure that its own request did not finish. */
+/** How soon an erasure deletes the storage: long enough for its own answer to leave first. */
+const ERASE_AFTER_MS = 1000;
+/** When a step of an erasure that failed is run again. */
 const ERASE_RETRY_MS = 30 * 1000;
 
+const ByIdentity = HeraSchema.closedStruct({ identity: Schema.String });
 const ByHash = HeraSchema.closedStruct({ hash: CredentialHash });
 const NewPasskey = HeraSchema.closedStruct({
   id: Schema.String,
@@ -58,6 +61,7 @@ const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion:
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
 
 type Tx = HeraKeyedSyncTx<UserId>;
+type Jobs = HeraJobScheduler<"confirm" | "erase">;
 type ConsentRow = {
   seq: number;
   purpose: string;
@@ -77,11 +81,15 @@ const consentEvent = (row: ConsentRow): ConsentEvent => ({
 });
 
 /** Stores a session's hash, dropping dead ones and the oldest beyond the cap. Creates the account on the first. */
-const openSession = (tx: Tx, hash: string, now: number) =>
+const openSession = (tx: Tx, jobs: Jobs, hash: string, now: number) =>
   tx.gen(function* () {
     const [held] = yield* tx.query<{ status: string }>("SELECT status FROM vault WHERE id = 1");
-    if (held === undefined) yield* VAULTS.insert(tx, { id: 1, status: "active", created_at: now });
-    else if (held.status !== "active") return yield* AccountsCodes.make("sign_in_refused");
+    if (held === undefined) {
+      yield* VAULTS.insert(tx, { id: 1, status: "active", created_at: now });
+      yield* jobs.schedule("confirm", now + CONFIRM_AFTER_MS);
+    } else if (held.status !== "active") {
+      return yield* AccountsCodes.make("sign_in_refused");
+    }
     const expiresAt = now + SESSION_TTL_MS;
     yield* tx.exec("DELETE FROM sessions WHERE expires_at <= ?", [now]);
     yield* tx.exec("INSERT INTO sessions (hash, created_at, expires_at) VALUES (?, ?, ?)", [hash, now, expiresAt]);
@@ -90,6 +98,14 @@ const openSession = (tx: Tx, hash: string, now: number) =>
       [SESSIONS_PER_USER],
     );
     return { expiresAt };
+  });
+
+/** From here no session opens, and the `erase` job is owed. */
+const beginErasure = (tx: Tx, jobs: Jobs, retryAt: number) =>
+  tx.gen(function* () {
+    yield* VAULTS.transition(tx, 1, { from: ["active"], to: "erasing" });
+    yield* tx.exec("DELETE FROM sessions");
+    yield* jobs.schedule("erase", retryAt);
   });
 
 const passkeyIds = (tx: Tx) =>
@@ -111,17 +127,19 @@ const Base = KeyedDurableObject.configure<AccountsEnv, UserId>({
 
 export class PassengerVaultDO extends Base {
   static readonly jobs = {
-    erase: (_now: number, self: PassengerVaultDO) => Effect.as(self.#finishErasure(), null),
+    confirm: (_now: number, self: PassengerVaultDO): Effect.Effect<null, unknown> => Effect.as(self.#confirm(), null),
+    erase: (_now: number, self: PassengerVaultDO): Effect.Effect<null, unknown> => Effect.as(self.#finishErasure(), null),
   };
-  declare readonly jobs: HeraJobScheduler<HeraJobNames<typeof PassengerVaultDO>>;
+  declare readonly jobs: Jobs;
 
   /** Opens a session for a proven address. */
   openWithEmail(input: typeof WithEmail.Encoded, meta?: HeraRpcInvokeMeta) {
+    const { jobs } = this;
     const now = this.now();
     return answer("vault.openWithEmail", WithEmail, input, ({ hash, email }) =>
       this.db.transactSync((tx) =>
         tx.gen(function* () {
-          const session = yield* openSession(tx, hash, now);
+          const session = yield* openSession(tx, jobs, hash, now);
           yield* tx.exec("INSERT INTO identities (kind, subject) VALUES ('email', ?) ON CONFLICT DO NOTHING", [email]);
           return session;
         }),
@@ -130,11 +148,12 @@ export class PassengerVaultDO extends Base {
 
   /** Opens the first session of an account made with a passkey. */
   openWithNewPasskey(input: typeof WithNewPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
+    const { jobs } = this;
     const now = this.now();
     return answer("vault.openWithNewPasskey", WithNewPasskey, input, ({ hash, passkey }) =>
       this.db.transactSync((tx) =>
         tx.gen(function* () {
-          const session = yield* openSession(tx, hash, now);
+          const session = yield* openSession(tx, jobs, hash, now);
           yield* insertPasskey(tx, passkey, now);
           return session;
         }),
@@ -160,6 +179,7 @@ export class PassengerVaultDO extends Base {
           publicKey: new Uint8Array(stored.public_key),
           counter: stored.counter,
         });
+        const { jobs } = this;
         const now = this.now();
         return yield* this.db.transactSync((tx) =>
           tx.gen(function* () {
@@ -168,7 +188,7 @@ export class PassengerVaultDO extends Base {
               [counter, assertion.id, stored.counter],
             );
             if (moved.length === 0) return yield* refused;
-            return yield* openSession(tx, hash, now);
+            return yield* openSession(tx, jobs, hash, now);
           }),
         );
       }), meta);
@@ -253,43 +273,72 @@ export class PassengerVaultDO extends Base {
   }
 
   /**
-   * Ends every session, then releases the identities and deletes the storage. Past the first transaction the erasure is
-   * owed: a step that fails here is run again by the alarm.
+   * Ends every session and lets go of the identities, so the address and passkeys are free when this answers. The `erase`
+   * job deletes the storage a moment later: a purge resets its object, so one made here could lose this answer. The job is
+   * owed from the first transaction, whatever fails after it.
    */
   erase(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
     const { jobs } = this;
-    const retryAt = this.now() + ERASE_RETRY_MS;
+    const now = this.now();
     return answer("vault.erase", ByHash, input, ({ hash }) =>
       Effect.gen({ self: this }, function* () {
-        yield* this.#authed(hash, (tx) =>
-          tx.gen(function* () {
-            yield* VAULTS.transition(tx, 1, { from: ["active"], to: "erasing" });
-            yield* tx.exec("DELETE FROM sessions");
-            yield* jobs.schedule("erase", retryAt);
-          }), FRESH_MS);
-        return yield* this.#finishErasure().pipe(
-          Effect.as({ status: "erased" as const }),
-          Effect.catch((error) =>
-            Effect.as(log.warn("accounts.erasure_deferred", { error_name: errorName(error) }), {
-              status: "erasing" as const,
-            }),
-          ),
+        yield* this.#authed(hash, (tx) => beginErasure(tx, jobs, now + ERASE_RETRY_MS), FRESH_MS);
+        yield* this.#releaseIdentities().pipe(
+          Effect.andThen(jobs.schedule("erase", now + ERASE_AFTER_MS)),
+          Effect.catch((error) => log.warn("accounts.erasure_deferred", { error_name: errorName(error) })),
         );
+        return { erasing: true as const };
       }), meta);
   }
 
+  /** Whether this account is the one that `identity`, an object's name, should point to. */
+  holds(input: typeof ByIdentity.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.holds", ByIdentity, input, ({ identity: name }) =>
+      Effect.gen({ self: this }, function* () {
+        if (!this.isInitialized()) return false;
+        const held = yield* this.#identities();
+        const names = yield* Effect.promise(() =>
+          Promise.all(held.map(({ kind, subject }) => identityName(kind, subject))),
+        );
+        return names.includes(name);
+      }), meta);
+  }
+
+  #identities() {
+    return this.db.query<{ kind: "email" | "passkey"; subject: string }>(
+      "SELECT kind, subject FROM identities WHERE kind = 'email' UNION ALL SELECT 'passkey', id FROM passkeys",
+    );
+  }
+
+  /** An account brought back by a sign-in that overlapped its erasure has no identity pointing to it. */
+  #confirm(): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      for (const { kind, subject } of yield* this.#identities()) {
+        const pointer = yield* Effect.promise(() => identity(this.env, kind, subject));
+        if ((yield* pointer.owner()) === this.key) return;
+      }
+      const { jobs } = this;
+      const retryAt = this.now() + ERASE_RETRY_MS;
+      yield* this.db.transactSync((tx) => beginErasure(tx, jobs, retryAt));
+      yield* this.#finishErasure();
+    });
+  }
+
   /** Each step can be repeated: a release matches the owner, and the rows it reads go last. */
-  #finishErasure() {
+  #finishErasure(): Effect.Effect<void, unknown> {
+    return Effect.andThen(
+      this.#releaseIdentities(),
+      Effect.tryPromise({ try: () => this.purgeStorage(), catch: (error) => error }),
+    );
+  }
+
+  #releaseIdentities(): Effect.Effect<void, unknown> {
     return Effect.gen({ self: this }, function* () {
       const userId = this.key;
-      const held = yield* this.db.query<{ kind: "email" | "passkey"; subject: string }>(
-        "SELECT kind, subject FROM identities WHERE kind = 'email' UNION ALL SELECT 'passkey', id FROM passkeys",
-      );
-      for (const { kind, subject } of held) {
+      for (const { kind, subject } of yield* this.#identities()) {
         const pointer = yield* Effect.promise(() => identity(this.env, kind, subject));
         yield* pointer.release({ userId });
       }
-      yield* Effect.tryPromise({ try: () => this.purgeStorage(), catch: (error) => error });
     });
   }
 

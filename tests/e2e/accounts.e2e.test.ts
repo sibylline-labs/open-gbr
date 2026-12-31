@@ -143,7 +143,8 @@ describe("open-gbr-accounts in workerd", () => {
     const change = { purpose: "terms", action: "granted", documentVersion: "2026-12" } as const;
     expect(value(await accounts.recordConsent({ presented: claim, change }))).toMatchObject({ ...change, seq: 1 });
     const vault = `user:${user.userId}`;
-    for (const sql of ["UPDATE consent_events SET action = 'withdrawn'", "DELETE FROM consent_events"]) {
+    const replace = "INSERT OR REPLACE INTO consent_events VALUES (1, 'terms', 'withdrawn', '2026-12', 0)";
+    for (const sql of ["UPDATE consent_events SET action = 'withdrawn'", "DELETE FROM consent_events", replace]) {
       await expect(query(topology, "PassengerVaultDO", vault, sql)).rejects.toThrow("append-only");
     }
     expect(value(await accounts.consents(claim))).toHaveLength(1);
@@ -161,11 +162,15 @@ describe("open-gbr-accounts in workerd", () => {
     const change = { purpose: "privacy", action: "granted", documentVersion: "2026-12" } as const;
     value(await accounts.recordConsent({ presented: claim, change }));
 
-    expect(value(await accounts.deleteAccount(claim))).toEqual({ status: "erased" });
-    expect(await tables(topology, "PassengerVaultDO", `user:${user.userId}`)).toEqual([]);
-    expect(await tables(topology, "IdentityDO", `passkey:${await digest(passkey.id)}`)).toEqual([]);
-    const address = `email:${await digest(email)}`;
-    expect(await query(topology, "IdentityDO", address, "SELECT * FROM owner")).toEqual([]);
+    expect(value(await accounts.deleteAccount(claim))).toEqual({ erasing: true });
+    for (const name of [`passkey:${await digest(passkey.id)}`, `email:${await digest(email)}`]) {
+      expect(await query(topology, "IdentityDO", name, "SELECT * FROM owner")).toEqual([]);
+    }
+    const vault = `user:${user.userId}`;
+    for (let waited = 0; waited < 50 && (await tables(topology, "PassengerVaultDO", vault)).length > 0; waited += 1) {
+      await Bun.sleep(100);
+    }
+    expect(await tables(topology, "PassengerVaultDO", vault)).toEqual([]);
 
     expect(await accounts.account(claim)).toMatchObject({ ok: false, status: 401 });
     const assertion = await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 1);

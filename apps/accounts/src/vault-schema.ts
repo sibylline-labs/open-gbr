@@ -1,4 +1,7 @@
-/** The tables of one passenger's vault. Triggers make `consent_events` append-only, whatever code writes to it. */
+/**
+ * The tables of one passenger's vault. Triggers make `consent_events` append-only. The one on INSERT is for
+ * `INSERT OR REPLACE`, which removes the old row without running the DELETE trigger.
+ */
 import type { HeraMigration } from "@sibylline-labs/hera/durable-object";
 
 export const VAULT_MIGRATIONS: readonly HeraMigration[] = [
@@ -78,6 +81,7 @@ export const VAULT_MIGRATIONS: readonly HeraMigration[] = [
         at INTEGER NOT NULL
       )`,
       "CREATE TRIGGER consent_events_no_update BEFORE UPDATE ON consent_events BEGIN SELECT RAISE(ABORT, 'consent_events is append-only'); END",
+      "CREATE TRIGGER consent_events_no_replace BEFORE INSERT ON consent_events WHEN EXISTS (SELECT 1 FROM consent_events WHERE seq = NEW.seq) BEGIN SELECT RAISE(ABORT, 'consent_events is append-only'); END",
       "CREATE TRIGGER consent_events_no_delete BEFORE DELETE ON consent_events BEGIN SELECT RAISE(ABORT, 'consent_events is append-only'); END",
     ],
   },

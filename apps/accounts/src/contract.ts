@@ -117,9 +117,9 @@ export interface ConsentEvent extends ConsentChange {
   readonly at: string;
 }
 
-/** `erasing`: every session has ended and the rest finishes by itself. */
+/** Every session has ended. The rest is deleted within moments, and tried again until it is. */
 export interface AccountDeletion {
-  readonly status: "erased" | "erasing";
+  readonly erasing: true;
 }
 
 export const AccountsCodes = HeraError.codes("open_gbr", {
@@ -157,6 +157,6 @@ export interface AccountsBinding {
   account: Rpc<typeof Presented.Encoded, Account>;
   recordConsent: Rpc<typeof ConsentRecord.Encoded, ConsentEvent>;
   consents: Rpc<typeof Presented.Encoded, readonly ConsentEvent[]>;
-  /** Needs a recent sign-in. Releases every email and passkey, then deletes the vault. */
+  /** Needs a recent sign-in. Frees every email and passkey, and deletes the vault. */
   deleteAccount: Rpc<typeof Presented.Encoded, AccountDeletion>;
 }
