@@ -11,6 +11,7 @@ import {
   AssistSave,
   CommuteRemoval,
   CommuteSave,
+  Consented,
   ConsentRecord,
   DelayRepaySave,
   EmailStart,
@@ -80,6 +81,14 @@ export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements
   account(input: Input<"account">, meta?: HeraRpcInvokeMeta) {
     return answer("account", Presented, input, (body) =>
       passenger(this.env, (door) => door.account(body)), meta);
+  }
+  consentedAccount(input: Input<"consentedAccount">, meta?: HeraRpcInvokeMeta) {
+    return answer("consentedAccount", Consented, input, (body) =>
+      passenger(this.env, (door) => door.consentedAccount(body)), meta);
+  }
+  consentedTickets(input: Input<"consentedTickets">, meta?: HeraRpcInvokeMeta) {
+    return answer("consentedTickets", Consented, input, (body) =>
+      passenger(this.env, (door) => door.consentedTickets(body)), meta);
   }
   recordConsent(input: Input<"recordConsent">, meta?: HeraRpcInvokeMeta) {
     return answer("recordConsent", ConsentRecord, input, (body) =>

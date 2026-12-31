@@ -9,16 +9,21 @@ import {
   type ByBuilder,
   type ClientRef,
   ClientsCodes,
+  type ConsentDecision,
+  type ConsentRequest,
   type ContactProof,
   type GithubProof,
   isLoopback,
   type OriginQuery,
   type OriginStanding,
+  type TokenRequest,
 } from "./contract.ts";
 import * as developers from "./developers.ts";
 import type { ClientsEnv } from "./env.ts";
 import { type GithubApp, githubApp } from "./github.ts";
 import { registeredClient, registeredOrigin } from "./namer.ts";
+import * as oauth from "./oauth.ts";
+import { type PlatformKeySets, platformKeySets } from "./proof.ts";
 
 const findClient = Hera.fn("Clients.client")(function* (env: ClientsEnv, { clientId }: ClientRef) {
   const app = yield* registeredClient(env, clientId).standing({});
@@ -37,7 +42,12 @@ const findOrigin = Hera.fn("Clients.originStanding")(function* (env: ClientsEnv,
   return unknown;
 });
 
-const operations = (env: ClientsEnv, mailer: SendEmail | undefined, github: GithubApp | null) => ({
+const operations = (
+  env: ClientsEnv,
+  mailer: SendEmail | undefined,
+  github: GithubApp | null,
+  keySets: PlatformKeySets,
+) => ({
   client: (ref: ClientRef) => findClient(env, ref),
   originStanding: (query: OriginQuery) => findOrigin(env, query),
   builderPortal: (body: typeof ByBuilder.Type) => developers.builderPortal(env, github, body),
@@ -50,15 +60,19 @@ const operations = (env: ClientsEnv, mailer: SendEmail | undefined, github: Gith
   verifyContact: (body: typeof ContactProof.Type) => developers.verifyContact(env, body),
   deleteApp: (body: typeof ByApp.Type) => developers.deleteApp(env, body),
   closeBuilder: (body: typeof ByBuilder.Type) => developers.closeBuilder(env, body),
+  consentView: (body: typeof ConsentRequest.Type) => oauth.consentView(env, body),
+  decideConsent: (body: typeof ConsentDecision.Type) => oauth.decideConsent(env, body),
+  exchangeToken: (body: typeof TokenRequest.Type) => oauth.exchangeToken(env, keySets, body),
+  signingKeys: () => oauth.signingKeys(env),
   suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).suspend({}),
   reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).reinstate({}),
 });
 
 const clients = Hera.createWorker<ClientsEnv>()(
   service,
-  { registry: ({ env, clients: { mail, github } }) => Effect.succeed(operations(env, mail, github)) },
+  { registry: ({ env, clients: { mail, github, keySets } }) => Effect.succeed(operations(env, mail, github, keySets)) },
   {
-    clients: { mail: (env: ClientsEnv) => env.EMAIL, github: githubApp },
+    clients: { mail: (env: ClientsEnv) => env.EMAIL, github: githubApp, keySets: () => platformKeySets },
     singleTenant: { because: "The tenant is an app, checked by its own object against the builder the gateway names. There is no org." },
   },
 );

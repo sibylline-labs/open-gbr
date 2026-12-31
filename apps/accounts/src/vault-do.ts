@@ -5,6 +5,7 @@
  *  - The passenger is the object's own name. No door takes a user id.
  *  - A door checks the credential's hash in the transaction that does the work, and caches nothing, so a session that
  *    ended fails on its next call.
+ *  - Two reads take no credential: what an app sees once the passenger has agreed. They need only a live account.
  *  - A vault nobody signed in to answers `unauthenticated` and stores nothing.
  *  - An `erasing` vault has no session and opens none, and its `erase` job is owed until the storage is gone.
  *  - A minute after it is made, a vault that none of its own identities points to erases itself.
@@ -25,6 +26,8 @@ import {
   AccountsCodes,
   AssistProfile,
   CommuteInput,
+  type ConsentedAccount,
+  type ConsentedTicket,
   ConsentChange,
   type ConsentEvent,
   CredentialHash,
@@ -59,6 +62,7 @@ const RELEASE_LIMIT_MS = 5000;
 /** When a step of an erasure that failed is run again. */
 const ERASE_RETRY_MS = 30 * 1000;
 
+const Nothing = HeraSchema.closedStruct({});
 const ByIdentity = HeraSchema.closedStruct({ identity: Schema.String });
 const ByHash = HeraSchema.closedStruct({ hash: CredentialHash });
 const NewPasskey = HeraSchema.closedStruct({
@@ -127,6 +131,12 @@ function signerKey(cose: Uint8Array<ArrayBuffer>): PasskeySigner["publicKey"] | 
   if (!(x instanceof Uint8Array) || !(y instanceof Uint8Array)) return null;
   return { kty: "EC", crv: "P-256", x: base64Url(x), y: base64Url(y) };
 }
+
+const savedTickets = (tx: Tx) =>
+  tx.gen(function* () {
+    return (yield* tx.query<TicketRow>("SELECT * FROM saved_tickets ORDER BY travel_date DESC, utn")).map(ticketOf);
+  });
+
 type Jobs = HeraJobScheduler<"confirm" | "erase">;
 type ConsentRow = {
   seq: number;
@@ -315,15 +325,37 @@ export class PassengerVaultDO extends Base {
         }), FRESH_MS), meta);
   }
 
-  /** Every saved ticket, the latest journey first. */
-  tickets(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
-    return answer("vault.tickets", ByHash, input, ({ hash }) =>
-      this.#authed(hash, (tx) =>
+  /** What an app the passenger agreed to may see of the account. */
+  consentedAccount(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
+    const userId = this.key;
+    return answer("vault.consentedAccount", Nothing, input, () =>
+      this.#consented((tx) =>
         tx.gen(function* () {
-          const rows = yield* tx.query<TicketRow>("SELECT * FROM saved_tickets ORDER BY travel_date DESC, utn");
-          return rows.map(ticketOf);
+          const { email } = yield* accountOf(tx, userId);
+          return { userId, email } satisfies ConsentedAccount;
         }),
       ), meta);
+  }
+
+  consentedTickets(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.consentedTickets", Nothing, input, () =>
+      this.#consented((tx) =>
+        tx.gen(function* () {
+          return (yield* savedTickets(tx)).map(({ utn, barcode233, originCrs, destCrs, travelDate, farePence }): ConsentedTicket => ({
+            utn,
+            barcode233,
+            originCrs,
+            destCrs,
+            travelDate,
+            farePence,
+          }));
+        }),
+      ), meta);
+  }
+
+  /** Every saved ticket, the latest journey first. */
+  tickets(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.tickets", ByHash, input, ({ hash }) => this.#authed(hash, savedTickets), meta);
   }
 
   /**
@@ -453,7 +485,7 @@ export class PassengerVaultDO extends Base {
     return answer("vault.exportAccount", ByHash, input, ({ hash }) =>
       this.#authed(hash, (tx) =>
         tx.gen(function* () {
-          const tickets = yield* tx.query<TicketRow>("SELECT * FROM saved_tickets ORDER BY travel_date DESC, utn");
+          const tickets = yield* savedTickets(tx);
           const consents = yield* tx.query<ConsentRow>("SELECT * FROM consent_events ORDER BY seq");
           return {
             exportedAt: new Date(now).toISOString(),
@@ -463,7 +495,7 @@ export class PassengerVaultDO extends Base {
             commutes: yield* profile.commutes(tx),
             assistProfile: yield* profile.assistProfile(tx),
             delayRepay: yield* profile.delayRepay(tx),
-            tickets: tickets.map(ticketOf),
+            tickets,
           } satisfies AccountExport;
         }),
       ), meta);
@@ -538,6 +570,18 @@ export class PassengerVaultDO extends Base {
         yield* pointer.release({ userId });
       }
     });
+  }
+
+  /** Runs `body` for an app the passenger agreed to. The account has only to exist: the gateway has checked the token. */
+  #consented<A, E>(body: (tx: Tx) => SyncEffect<A, E>) {
+    if (!this.isInitialized()) return Effect.fail(AccountsCodes.make("unauthenticated"));
+    return this.db.transactSync((tx) =>
+      tx.gen(function* () {
+        const [vault] = yield* tx.query<{ status: string }>("SELECT status FROM vault WHERE id = 1");
+        if (vault?.status !== "active") return yield* AccountsCodes.make("unauthenticated");
+        return yield* body(tx);
+      }),
+    );
   }
 
   /** Runs `body` for the live session behind `hash`, signed in within `freshMs`. A use extends it, at most once a day. */

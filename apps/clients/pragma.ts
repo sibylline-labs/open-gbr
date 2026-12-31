@@ -29,6 +29,7 @@ export default defineService("open-gbr-clients", {
   },
   keys: [
     defineKey({ name: "OTP_PEPPER", category: "auth", custody: ["secret"] }),
+    defineKey({ name: "OAUTH_JWT_SIGNING_KEY", category: "signing", custody: ["secret"] }),
     defineKey({ name: "GITHUB_OAUTH_CLIENT_ID", category: "auth" }),
     defineKey({ name: "GITHUB_OAUTH_CLIENT_SECRET", category: "auth", custody: ["secret"] }),
   ],
@@ -47,5 +48,6 @@ export default defineService("open-gbr-clients", {
   clients: {
     mail: defineClient({ to: "srn:res:cloudflare/email", via: "https" }),
     github: defineClient({ to: "srn:res:github/oauth", via: "https" }),
+    keySets: defineClient({ to: "srn:res:workload-oidc/jwks", via: "https" }),
   },
 });

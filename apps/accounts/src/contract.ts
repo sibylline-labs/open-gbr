@@ -4,6 +4,8 @@
  * Invariants:
  *  - A bearer is `gbr_<user id>_<secret>`. The gateway hashes it, and only the hash crosses the RPC.
  *  - The user id inside a bearer is a claim. It picks the vault, and that vault checks the hash.
+ *  - Two reads take a user id and no session: what a passenger let an app see. The gateway takes the id from an access
+ *    token it has checked, and asks only when the token has the scope.
  *  - Every input is closed and bounded, and every refusal text is fixed and names no value.
  */
 import { sha256Hex } from "@sibylline-labs/hera/core";
@@ -257,6 +259,17 @@ export interface AccountDeletion {
   readonly erasing: true;
 }
 
+/** The passenger an app's access token speaks for. */
+export const Consented = HeraSchema.closedStruct({ userId: UserId });
+
+/** What an app sees of an account: no passkey, and nothing of its sessions. */
+export interface ConsentedAccount {
+  readonly userId: UserId;
+  readonly email: string | null;
+}
+/** A ticket as an app sees it. `meta` stays here: it is whatever a browser wrote, and nothing vouches for it. */
+export type ConsentedTicket = Omit<SavedTicket, "meta">;
+
 export const AccountsCodes = HeraError.codes("open_gbr", {
   unauthenticated: { status: 401, publicMessage: "Sign in again" },
   sign_in_refused: { status: 401, publicMessage: "That sign-in did not work. Start again" },
@@ -296,6 +309,8 @@ export interface AccountsBinding {
   finishPasskeyEnrolment: Rpc<typeof PasskeyEnrolment.Encoded, { readonly enrolled: true }>;
   signOut: Rpc<typeof Presented.Encoded, { readonly signedOut: true }>;
   account: Rpc<typeof Presented.Encoded, Account>;
+  consentedAccount: Rpc<typeof Consented.Encoded, ConsentedAccount>;
+  consentedTickets: Rpc<typeof Consented.Encoded, readonly ConsentedTicket[]>;
   recordConsent: Rpc<typeof ConsentRecord.Encoded, ConsentEvent>;
   consents: Rpc<typeof Presented.Encoded, readonly ConsentEvent[]>;
   tickets: Rpc<typeof Presented.Encoded, readonly SavedTicket[]>;

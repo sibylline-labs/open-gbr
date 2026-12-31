@@ -6,7 +6,9 @@
  *  - A contact code is spent in the transaction that makes its app active, and belongs to the address it was sent to.
  *  - A retired app holds its status and nothing else, and no app is ever registered under its id again.
  *  - A closed builder registers nothing more. A GitHub account belongs to one builder until that builder lets go.
- *  - What other objects have to be told is owed as the `settle` job, from the same transaction as the change.
+ *  - A passenger who lets an app act for them is written down by the app before the grant exists. Retiring the app owes the
+ *    end of all those grants.
+ *  - What other objects have to be told is owed as a job, from the same transaction as the change.
  */
 import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import { constantTimeEqual } from "@sibylline-labs/hera/core";
@@ -29,11 +31,12 @@ import {
   ClientsCodes,
   type ClientStanding,
   type ClientStatus,
+  Nothing,
 } from "./contract.ts";
 import { type ClientsEnv, SERVICE } from "./env.ts";
 import { APPS } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
-import { githubAccount, registeredClient, registeredOrigin, registryKey } from "./namer.ts";
+import { githubAccount, grantsOf, registeredClient, registeredOrigin, registryKey } from "./namer.ts";
 import { answer } from "./rpc.ts";
 import { REGISTRY_MIGRATIONS } from "./schema.ts";
 
@@ -53,9 +56,11 @@ const GITHUB_TRUST_MS = 30 * DAY;
 const PLACE_KEPT_MS = MINUTE;
 /** The apps an origin offers to be asked about. All but a moment's leavings are active, so the first one settles it. */
 const APPS_PER_ORIGIN_READ = 10;
+/** The passengers whose grants one run of the job ends. */
+const HOLDERS_PER_RUN = 50;
 
-const Nothing = HeraSchema.closedStruct({});
 const ByOwner = HeraSchema.closedStruct({ owner: UserId });
+const ByPassenger = HeraSchema.closedStruct({ passenger: UserId });
 const ByClient = HeraSchema.closedStruct({ clientId: ClientId });
 const ById = HeraSchema.closedStruct({ id: Schema.String });
 const Details = HeraSchema.closedStruct({ owner: UserId, details: AppDetails });
@@ -150,6 +155,7 @@ const Base = KeyedDurableObject.configure<ClientsEnv>({
 export class ClientRegistryDO extends Base {
   static readonly jobs = {
     settle: (_now: number, self: ClientRegistryDO): Effect.Effect<null, unknown> => Effect.as(self.#settle(), null),
+    revoke: (now: number, self: ClientRegistryDO): Effect.Effect<number | null, unknown> => self.#revoke(now),
   };
   declare readonly jobs: HeraJobScheduler<HeraJobNames<typeof ClientRegistryDO>>;
 
@@ -158,6 +164,31 @@ export class ClientRegistryDO extends Base {
   /** The app this object is named for, retired ones included, or null. Asking stores nothing. */
   standing(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
     return answer("registry.standing", Nothing, input, () => this.#standing(), meta);
+  }
+
+  /** What signing in to this app is checked against, or null when it is unknown or retired. For this Worker only. */
+  credentials(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("registry.credentials", Nothing, input, () =>
+      this.isInitialized()
+        ? Effect.map(this.db.transactSync(appIn), (app) =>
+            app === null || app === "retired" ? null : { status: app.status, details: app.details },
+          )
+        : Effect.succeed(null), meta);
+  }
+
+  /** Writes down a passenger who is about to let this app act for them. Only an active app may be let. */
+  addHolder(input: typeof ByPassenger.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("registry.addHolder", ByPassenger, input, ({ passenger }) =>
+      this.#initialized(
+        this.db.transactSync((tx) =>
+          tx.gen(function* () {
+            const app = yield* appIn(tx);
+            if (app === null || app === "retired" || app.status !== "active") return yield* ClientsCodes.make("app_not_active");
+            yield* tx.exec("INSERT OR IGNORE INTO grant_holders (user_id) VALUES (?)", [passenger]);
+            return { added: true as const };
+          }),
+        ),
+      ), meta);
   }
 
   register(input: typeof Details.Encoded, meta?: HeraRpcInvokeMeta) {
@@ -282,6 +313,7 @@ export class ClientRegistryDO extends Base {
             set: { owner_user_id: null, details_json: null, contact_verified_at: null, created_at: null },
           });
           yield* jobs.schedule("settle", now);
+          yield* jobs.schedule("revoke", now);
           return retired;
         }),
       );
@@ -624,6 +656,19 @@ export class ClientRegistryDO extends Base {
     });
   }
 
+  /** Ends the grants of a retired app, some at a time. A passenger is struck off once their grants are gone. */
+  #revoke(now: number): Effect.Effect<number | null, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const clientId = ClientId.make(this.#name());
+      const holders = yield* this.db.query<{ user_id: string }>("SELECT user_id FROM grant_holders LIMIT ?", [HOLDERS_PER_RUN]);
+      for (const { user_id } of holders) {
+        yield* grantsOf(this.env, UserId.make(user_id)).forget({ clientId });
+        yield* this.db.exec("DELETE FROM grant_holders WHERE user_id = ?", [user_id]);
+      }
+      return holders.length === HOLDERS_PER_RUN ? now : null;
+    });
+  }
+
   #settleBuilder(): Effect.Effect<void, unknown> {
     return Effect.gen({ self: this }, function* () {
       const owner = UserId.make(this.#name());
@@ -632,6 +677,8 @@ export class ClientRegistryDO extends Base {
         yield* this.db.exec("DELETE FROM github_releases WHERE github_id = ?", [id]);
       }
       if ((yield* this.db.query("SELECT 1 FROM builder")).length === 0) return;
+      // The same account, as a passenger of other people's apps.
+      yield* grantsOf(this.env, owner).close({});
       for (const { client_id } of yield* this.db.query<{ client_id: string }>("SELECT client_id FROM builder_apps")) {
         const clientId = ClientId.make(client_id);
         yield* registeredClient(this.env, clientId).retire({ owner, evenUnknown: true });
@@ -644,6 +691,8 @@ export class ClientRegistryDO extends Base {
 export type AppMethods = Pick<
   ClientRegistryDO,
   | "standing"
+  | "credentials"
+  | "addHolder"
   | "register"
   | "read"
   | "update"

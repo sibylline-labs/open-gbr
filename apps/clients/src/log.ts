@@ -7,11 +7,14 @@ import { SERVICE } from "./env.ts";
 export const log = createHeraLogger({
   service: SERVICE,
   events: [
+    "clients.assertion_reused",
     "clients.code_limited",
     "clients.code_locked",
     "clients.defect",
     "clients.email_failed",
     "clients.github_failed",
+    "clients.grant_reused",
+    "clients.key_set_failed",
     "clients.misconfigured",
   ],
 });
