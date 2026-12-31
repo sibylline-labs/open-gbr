@@ -16,6 +16,7 @@ export const NAV_ROUTES: readonly NavRoute[] = [
   { href: "/tickets", labelKey: "nav.tickets" },
   { href: "/proofs", labelKey: "nav.proofs", quiet: true },
   { href: "/architecture", labelKey: "nav.architecture", quiet: true },
+  { href: "/cost-of-ownership", labelKey: "nav.costOfOwnership", quiet: true },
   { href: "/docs", labelKey: "nav.docs", quiet: true },
 ];
 
