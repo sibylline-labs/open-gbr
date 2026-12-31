@@ -109,6 +109,21 @@ bun test test/live-map.test.ts test/live-signals.test.ts   # the live map and be
 * Every journey in it opens its page with `watched(context)` and ends with `leave(context)`, so the page is checked after each tap and key press. A new journey does the same. See [the page checks](https://github.com/sibylline-labs/ui#page-checks).
 * The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.
 
+### Bring Your Own Frontend / Skin
+
+If you have built a UK rail interface mockup, journey planner, or alternate skin, there are three paths to connect it to Open GBR:
+
+* **Wire into the live backend via PR (fastest today):**
+  * Open a PR to [`sibylline-labs/open-gbr`](https://github.com/sibylline-labs/open-gbr) adding your skin (under `apps/web`, see [Change the Passenger UI](#change-the-passenger-ui-appsweb)) or standalone frontend, **or** open an [issue](https://github.com/sibylline-labs/open-gbr/issues) with your repo URL, contact details, and origin.
+  * Once reviewed, we wire it straight into our live backend: 2,632 GB stations, `RSPS5045` fares, £0-fee Condition 19 split-tickets, live Network Rail trains and signalling, Delay Repay, `RSPS3001` Aztec / Apple Wallet / Google Wallet test eTickets, and `/mcp`.
+* **Point your local prototype right now:**
+  * Run `bun install --frozen-lockfile && bun run dev` to boot the local journey, fares, and split-ticket API on `http://localhost:8788/v1/*` with zero API keys or Cloudflare account.
+  * See **[`docs/API.md`](docs/API.md)** for route schemas, response shapes, and `curl` examples (plus live train feeds when you add free credentials).
+  * Note: any UI merged into this repo must preserve integer-pence money (`Pence`), `FeedStatus` live/stale/simulated provenance labels, and `TEST / UNACCREDITED ISSUER` barcode watermarks.
+* **Governed hosted API access (coming next):**
+  * We intentionally do not open wildcard CORS (`*`) or unauthenticated anonymous public APIs against the hosted stack.
+  * Proper self-serve external frontend access — verified builder identity and contact, an exact-origin allowlist, and an agent-friendly OIDC / OAuth 2.1 + [Mandate](https://docs.sibylline.group/mandate/) flow — is being scoped next.
+
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 
 Out of the box, `apps/journey` runs on an authentic 3-corridor seed pack (`packages/rail-core/src/seed/`) and `apps/darwin-ingest` serves sample departure boards for every station, with a fixed London Paddington (`PAD`) board covering every Delay Repay band. To test against live National Rail trains across Great Britain:
