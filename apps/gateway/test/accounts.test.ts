@@ -95,4 +95,36 @@ describe("passenger sign-in routes", () => {
     ]);
     expect(JSON.stringify(calls)).not.toContain("sss");
   });
+
+  // admits: boundary-io: these routes hand a stranger's text to the vault, so each must refuse without a bearer and forward only a decoded body.
+  test("serves tickets and signers to a bearer only, and imports a decoded batch", async () => {
+    const { ask, calls } = gateway({ allow: 5 });
+    for (const [path, method] of [
+      ["/v1/account/tickets", "GET"],
+      ["/v1/account/signers", "GET"],
+      ["/v1/account/tickets/import", "POST"],
+    ] as const) {
+      const refused = await ask(path, { method, body: method === "POST" ? { tickets: [] } : undefined });
+      expect(refused.status).toBe(401);
+    }
+    expect(calls).toEqual([]);
+    expect((await ask("/v1/account/tickets", { method: "GET", bearer: BEARER })).status).toBe(200);
+    expect((await ask("/v1/account/signers", { method: "GET", bearer: BEARER })).status).toBe(200);
+    const ticket = {
+      utn: "ABCDEFGH123",
+      barcode233: "A".repeat(233),
+      originCrs: "PAD",
+      destCrs: "CDF",
+      travelDate: "2027-01-12",
+      farePence: 4520,
+      meta: "{}",
+    };
+    expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [ticket] } })).status).toBe(200);
+    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets"]);
+    expect(calls[2]![1]).toMatchObject({ import: { tickets: [ticket] }, presented: { userId: "01JGBR00000000000000000000" } });
+    for (const bad of [{ tickets: [{ ...ticket, farePence: 45.5 }] }, { tickets: [{ ...ticket, utn: "x" }] }, { tickets: [ticket], extra: 1 }]) {
+      expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: bad })).status).toBe(400);
+    }
+    expect(calls).toHaveLength(3);
+  });
 });

@@ -18,6 +18,7 @@ import { t, type Locale } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
+import { SaveTickets } from "./SaveTickets.tsx";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
@@ -374,6 +375,7 @@ export function AccountPage() {
           </Status>
         )}
         {account === null && <SignedOut locale={locale} onSignedIn={() => change(null)} />}
+        {account && <SaveTickets locale={locale} />}
         {account && <SignedIn locale={locale} account={account} onOver={change} />}
       </div>
     </Page>

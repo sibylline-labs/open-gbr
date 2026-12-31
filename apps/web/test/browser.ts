@@ -45,13 +45,21 @@ export const launchBrowser = (): Promise<Browser | null> =>
       return null;
     });
 
-export function startWebTopology(): Promise<TopologyHandle> {
+/** `pinned` holds every Mandate to `localhost`, so the page must be opened there: an address given as an IP is not a site. */
+export function startWebTopology({ pinned = false } = {}): Promise<TopologyHandle> {
   const port = freePort();
   return startTopology({
     port,
     workers: [
       { appDir: "apps/web" },
-      { appDir: "apps/gateway", secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" } },
+      {
+        appDir: "apps/gateway",
+        // The built Worker holds Mandates to the hosted site unless told otherwise.
+        vars: pinned
+          ? { PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: `http://localhost:${port}` }
+          : { PASSKEY_RP_ID: "", PASSKEY_ORIGIN: "" },
+        secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" },
+      },
       { appDir: "apps/journey" },
       { appDir: "apps/darwin-ingest" },
       {

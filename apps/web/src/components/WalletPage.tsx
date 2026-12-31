@@ -13,6 +13,7 @@ import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
+import { SaveTickets } from "./SaveTickets.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Sheet } from "@/components/ui/sheet";
@@ -154,18 +155,34 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
 }
 
 export function WalletPage() {
-  const { locale, tickets, clearTickets, isOffline } = useApp();
+  const { locale, tickets, clearTickets, isOffline, signedIn, vaultError } = useApp();
   const hasTickets = tickets !== null && tickets.length > 0;
   useEffect(() => {
     if (hasTickets && !isOffline && navigator.onLine) void keepWalletPageOffline();
   }, [hasTickets, isOffline]);
   return (
-    <Page title={t(locale, "nav.tickets")} lead={t(locale, "wallet.lead")}>
+    <Page title={t(locale, "nav.tickets")} lead={t(locale, signedIn ? "wallet.leadAccount" : "wallet.lead")}>
       {tickets?.length === 0 && (
         <Card>
           <p className="text-body text-ink">{t(locale, "wallet.empty")}</p>
           <Link to="/" className={buttonVariants({ variant: "primary", className: "mt-5" })}>
             {t(locale, "missing.cta")}
+          </Link>
+        </Card>
+      )}
+      {vaultError !== null && vaultError !== undefined && (
+        <div className="mb-6">
+          <Problem locale={locale} error={vaultError}>
+            <p>{t(locale, "wallet.vaultUnavailable")}</p>
+          </Problem>
+        </div>
+      )}
+      {signedIn && <SaveTickets locale={locale} />}
+      {!signedIn && hasTickets && (
+        <Card className="mb-6">
+          <p className="text-row text-ink-2">{t(locale, "wallet.signInPrompt")}</p>
+          <Link to="/account" className={buttonVariants({ className: "mt-4" })}>
+            {t(locale, "wallet.signInLink")}
           </Link>
         </Card>
       )}
@@ -176,10 +193,12 @@ export function WalletPage() {
               <TicketCard key={ticket.utn} locale={locale} ticket={ticket} />
             ))}
           </ul>
-          <Button variant="danger" onClick={clearTickets} className="mt-6">
-            <Trash2 aria-hidden="true" />
-            {t(locale, "wallet.clear")}
-          </Button>
+          {!signedIn && (
+            <Button variant="danger" onClick={clearTickets} className="mt-6">
+              <Trash2 aria-hidden="true" />
+              {t(locale, "wallet.clear")}
+            </Button>
+          )}
         </>
       )}
     </Page>

@@ -106,6 +106,39 @@ function makeEnv(tis: TisBinding, signingKey = TEST_SIGNING_KEY, journey?: Journ
 }
 
 describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", () => {
+  // admits: integration: the env-to-pin-to-verifier path; a proof for another relying party must be refused before TIS in a deployed Worker, which passes no options.
+  test("holds a Mandate to the Worker's PASSKEY_RP_ID and PASSKEY_ORIGIN", async () => {
+    const tisHarness = makeRealTisHarness();
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const issue = async (site: { readonly rpId: string; readonly origin: string }) => {
+      const auth = await createSoftAuthenticator(site);
+      const proof = await auth.signRootProof({
+        request_id: `req_pin_${site.rpId}`,
+        iat: FIXED_NOW - 10,
+        exp: FIXED_NOW + 600,
+        max_depth: 1,
+        max_uses: 1,
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(10000) })],
+        principal: { _tag: "member", member_id: "passenger_uk_1" },
+      });
+      return fetchGateway(
+        new Request("https://gateway.test/v1/tickets/issue", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ from: "PAD", to: "CDF", date: "2027-01-12", mandate: proof }),
+        }),
+        { ...makeEnv(tisHarness.tis), PASSKEY_RP_ID: RP_ID, PASSKEY_ORIGIN: ORIGIN },
+      );
+    };
+    const other = await issue({ rpId: "evil.example", origin: "https://evil.example" });
+    expect(other.status).toBeGreaterThanOrEqual(400);
+    expect(tisHarness.issueCalls).toHaveLength(0);
+    expect((await issue({ rpId: RP_ID, origin: "https://evil.example" })).status).toBeGreaterThanOrEqual(400);
+    expect(tisHarness.issueCalls).toHaveLength(0);
+    expect((await issue({ rpId: RP_ID, origin: ORIGIN })).status).toBe(200);
+    expect(tisHarness.issueCalls).toHaveLength(1);
+  });
+
   // admits: integration: exercises real WebAuthn ES256 verification, Hera verifier minting, JourneyEntrypoint quote lookup, TisEntrypoint.issue + fulfilEticket RPCs writing into SQLite TisLedger DO, and real RSPS3001/RSPS3030 outputs.
   test("mints srn:obj:tis/mandate#verified, persists to TisLedger DO via TisEntrypoint RPC, and returns real RSPS3001/RSPS3030", async () => {
     const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });

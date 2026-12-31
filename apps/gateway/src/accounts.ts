@@ -17,10 +17,13 @@ import {
   PasskeyAssertion,
   PasskeyRegistration,
   presentBearer,
+  TicketImport,
 } from "../../accounts/src/contract.ts";
 
 const SERVICE = "open-gbr-gateway";
 const MAX_BODY_BYTES = 65_536;
+/** Twelve tickets, each with a barcode and the trip it was bought for. */
+const MAX_IMPORT_BYTES = 262_144;
 const LIMIT_PERIOD_SECONDS = 60;
 
 /** @pragma:obj srn:obj:accounts/session#presented (entry) */
@@ -152,6 +155,30 @@ export function makeAccountsRoutes(getEnv: () => AccountsEnv) {
         Effect.flatMap(presented(request), (claim) =>
           accounts.finishPasskeyEnrolment({ presented: claim, registration: body }),
         ),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.tickets",
+      path: "/v1/account/tickets",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.tickets(claim)),
+    }),
+    Hera.publicRoute({
+      ...post,
+      maxBodyBytes: MAX_IMPORT_BYTES,
+      name: "Gateway.importTickets",
+      path: "/v1/account/tickets/import",
+      body: TicketImport,
+      handler: ({ request, body }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.importTickets({ presented: claim, import: body })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.passkeySigners",
+      path: "/v1/account/signers",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.passkeySigners(claim)),
     }),
   ]);
   return (request: Request): Promise<Response> =>

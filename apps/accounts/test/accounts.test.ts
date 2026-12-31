@@ -319,3 +319,94 @@ describe("erasure", () => {
     expect(world.stored()).not.toContain(vault);
   });
 });
+
+const ticket = (utn: string, over: Record<string, unknown> = {}) => ({
+  utn,
+  barcode233: "A".repeat(233),
+  originCrs: "PAD",
+  destCrs: "CDF",
+  travelDate: "2027-01-12",
+  farePence: 4520,
+  meta: JSON.stringify({ corridorLabel: "Paddington to Cardiff" }),
+  ...over,
+});
+
+const numbered = (n: number) => `TKT${String(n).padStart(8, "0")}`;
+
+describe("saved tickets", () => {
+  // admits: integration: the same UTN twice must leave one row; only an executed double insert shows it.
+  test("are kept once however often they are sent", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    const batch = { presented: claim, import: { tickets: [ticket("ABCDEFGH123"), ticket("ABCDEFGH124")] } };
+    expect(await world.accounts.importTickets(batch)).toEqual({ ok: true, value: { added: 2, total: 2 } });
+    expect(await world.accounts.importTickets(batch)).toEqual({ ok: true, value: { added: 0, total: 2 } });
+    const listed = value(await world.accounts.tickets(claim));
+    expect(listed.map(({ utn }) => utn).toSorted()).toEqual(["ABCDEFGH123", "ABCDEFGH124"]);
+    expect(listed[0]).toMatchObject({ originCrs: "PAD", farePence: 4520 });
+  });
+
+  // admits: integration: `#authed` must wrap the new RPCs, and a signed-out session must store nothing.
+  test("need a live session to be read or kept", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const claim = await presented(user);
+    await world.accounts.signOut(claim);
+    expect(await world.accounts.tickets(claim)).toMatchObject({ ok: false, code: "unauthenticated" });
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [ticket("ABCDEFGH123")] } })).toMatchObject({
+      ok: false,
+      code: "unauthenticated",
+    });
+    expect(world.rows(`user:${user.userId}`, "SELECT utn FROM saved_tickets")).toEqual([]);
+  });
+
+  // admits: boundary-io: the closed schema at the RPC boundary guards stored money and the key.
+  test("refuse a short UTN, fractional pence and meta that is not an object", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    for (const bad of [ticket("SHORT"), ticket("ABCDEFGH123", { farePence: 45.5 }), ticket("ABCDEFGH123", { farePence: -1 })]) {
+      expect((await world.accounts.importTickets({ presented: claim, import: { tickets: [bad] } })).ok).toBe(false);
+    }
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [ticket("ABCDEFGH123", { meta: "[1]" })] } })).toMatchObject({
+      ok: false,
+      code: "ticket_refused",
+    });
+    expect(value(await world.accounts.tickets(claim))).toEqual([]);
+  });
+
+  // admits: integration: the cap is counted in the same transaction as the insert.
+  test("stop at the per-account cap without keeping part of a batch", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    for (let from = 0; from < 192; from += 12) {
+      const tickets = Array.from({ length: 12 }, (_, i) => ticket(numbered(from + i)));
+      expect(value(await world.accounts.importTickets({ presented: claim, import: { tickets } })).total).toBe(from + 12);
+    }
+    const over = Array.from({ length: 12 }, (_, i) => ticket(numbered(1000 + i)));
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: over } })).toMatchObject({ ok: false, code: "too_many_tickets" });
+    expect(value(await world.accounts.tickets(claim))).toHaveLength(192);
+  });
+});
+
+describe("passkey signers", () => {
+  // admits: boundary-io: a stored COSE key must come back as the P-256 JWK the Mandate verifies against.
+  test("list the public key of each passkey made for this site", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const passkey = await softPasskey(SITE);
+    expect(await enrol(world, user, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+    const [signer] = value(await world.accounts.passkeySigners(await presented(user)));
+    expect(signer).toMatchObject({ id: passkey.id, rpId: SITE.rpId, publicKey: { kty: "EC", crv: "P-256" } });
+    expect(signer?.publicKey.x).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(JSON.stringify(signer)).not.toContain("counter");
+  });
+
+  // admits: integration: a passkey stored for another relying party must not be offered as a signer here.
+  test("leave out a passkey made for another site", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    expect(await enrol(world, user, await softPasskey(SITE))).toMatchObject({ ok: true });
+    world.rows(`user:${user.userId}`, "UPDATE passkeys SET rp_id = 'other.example'");
+    expect(value(await world.accounts.passkeySigners(await presented(user)))).toEqual([]);
+  });
+});

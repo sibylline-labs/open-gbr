@@ -9,6 +9,7 @@
  *  - An `erasing` vault has no session and opens none, and its `erase` job is owed until the storage is gone.
  *  - A minute after it is made, a vault that none of its own identities points to erases itself.
  */
+import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import {
   type HeraJobScheduler,
@@ -25,6 +26,9 @@ import {
   type ConsentEvent,
   CredentialHash,
   PasskeyAssertion,
+  type PasskeySigner,
+  SavedTicket,
+  TICKETS_PER_USER,
   type UserId,
 } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
@@ -62,7 +66,53 @@ const WithNewPasskey = HeraSchema.closedStruct({ hash: CredentialHash, passkey: 
 const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion: PasskeyAssertion });
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
 
+const WithTickets = HeraSchema.closedStruct({ hash: CredentialHash, tickets: Schema.Array(SavedTicket) });
+
 type Tx = HeraKeyedSyncTx<UserId>;
+type TicketRow = {
+  utn: string;
+  barcode233: string;
+  origin_crs: string;
+  dest_crs: string;
+  travel_date: string;
+  fare_pence: number;
+  meta_json: string;
+};
+
+const ticketOf = (row: TicketRow): SavedTicket => ({
+  utn: row.utn,
+  barcode233: row.barcode233,
+  originCrs: row.origin_crs,
+  destCrs: row.dest_crs,
+  travelDate: row.travel_date,
+  farePence: row.fare_pence,
+  meta: row.meta_json,
+});
+
+/** Whether `text` is a JSON object, which is all the vault asks of what the browser wrote. */
+const isJsonObject = (text: string): boolean => {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+};
+
+const base64Url = (bytes: Uint8Array): string => {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+};
+
+/** The P-256 public key of a stored COSE key, or null when it is not an ES256 key. */
+function signerKey(cose: Uint8Array<ArrayBuffer>): PasskeySigner["publicKey"] | null {
+  const key = decodeCredentialPublicKey(cose) as Map<number, unknown>;
+  const [x, y] = [key.get(-2), key.get(-3)];
+  if (key.get(1) !== 2 || key.get(3) !== -7 || key.get(-1) !== 1) return null;
+  if (!(x instanceof Uint8Array) || !(y instanceof Uint8Array)) return null;
+  return { kty: "EC", crv: "P-256", x: base64Url(x), y: base64Url(y) };
+}
 type Jobs = HeraJobScheduler<"confirm" | "erase">;
 type ConsentRow = {
   seq: number;
@@ -249,6 +299,66 @@ export class PassengerVaultDO extends Base {
           yield* insertPasskey(tx, passkey, now);
           return { enrolled: true as const };
         }), FRESH_MS), meta);
+  }
+
+  /** Every saved ticket, the latest journey first. */
+  tickets(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.tickets", ByHash, input, ({ hash }) =>
+      this.#authed(hash, (tx) =>
+        tx.gen(function* () {
+          const rows = yield* tx.query<TicketRow>("SELECT * FROM saved_tickets ORDER BY travel_date DESC, utn");
+          return rows.map(ticketOf);
+        }),
+      ), meta);
+  }
+
+  /**
+   * Keeps tickets the vault does not hold. A UTN already held is left as it was, so sending the same tickets again adds
+   * nothing. The count and the inserts share one transaction, so two imports cannot both pass the cap.
+   */
+  saveTickets(input: typeof WithTickets.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.saveTickets", WithTickets, input, ({ hash, tickets }) =>
+      this.#authed(hash, (tx) =>
+        tx.gen(function* () {
+          if (!tickets.every(({ meta: written }) => isJsonObject(written))) {
+            return yield* AccountsCodes.make("ticket_refused");
+          }
+          const held = new Set((yield* tx.query<{ utn: string }>("SELECT utn FROM saved_tickets")).map(({ utn }) => utn));
+          const fresh = [...new Map(tickets.map((ticket) => [ticket.utn, ticket])).values()].filter(
+            ({ utn }) => !held.has(utn),
+          );
+          if (held.size + fresh.length > TICKETS_PER_USER) return yield* AccountsCodes.make("too_many_tickets");
+          for (const t of fresh) {
+            yield* tx.exec(
+              "INSERT OR IGNORE INTO saved_tickets (utn, barcode233, origin_crs, dest_crs, travel_date, fare_pence, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              [t.utn, t.barcode233, t.originCrs, t.destCrs, t.travelDate, t.farePence, t.meta],
+            );
+          }
+          return { added: fresh.length, total: held.size + fresh.length };
+        }),
+      ), meta);
+  }
+
+  /** The public keys of the passkeys made for this site. A passkey made for another one cannot sign here. */
+  passkeySigners(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.passkeySigners", ByHash, input, ({ hash }) =>
+      Effect.gen({ self: this }, function* () {
+        const rp = yield* relyingParty(this.env);
+        return yield* this.#authed(hash, (tx) =>
+          tx.gen(function* () {
+            const rows = yield* tx.query<{ id: string; label: string; rp_id: string; public_key: ArrayBuffer }>(
+              "SELECT id, label, rp_id, public_key FROM passkeys WHERE rp_id = ? ORDER BY created_at, id",
+              [rp.rpId],
+            );
+            const signers: PasskeySigner[] = [];
+            for (const { id, label, rp_id, public_key } of rows) {
+              const publicKey = signerKey(new Uint8Array(public_key));
+              if (publicKey !== null) signers.push({ id, label, rpId: rp_id, publicKey });
+            }
+            return signers;
+          }),
+        );
+      }), meta);
   }
 
   recordConsent(input: typeof WithConsent.Encoded, meta?: HeraRpcInvokeMeta) {

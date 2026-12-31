@@ -291,7 +291,7 @@ export interface PasskeySite {
 
 /** Refuses to deploy accounts whose passkeys would not work on the site, or that would hand out sign-in codes. */
 export function checkPasskeySite({ rpId, origin, devCodes, domains }: PasskeySite): void {
-  const fix = "Set PASSKEY_RP_ID and PASSKEY_ORIGIN in apps/accounts/cloudflare.config.ts to the site's domain.";
+  const fix = "Set PASSKEY_RP_ID and PASSKEY_ORIGIN in apps/accounts/passkey-site.ts to the site's domain.";
   const host = domains.find((domain) => origin === `https://${domain}`);
   if (host === undefined) throw new Error(`PASSKEY_ORIGIN ${origin} is not where the web Worker is served. ${fix}`);
   if (host !== rpId && !host.endsWith(`.${rpId}`)) throw new Error(`PASSKEY_RP_ID ${rpId} does not cover ${host}. ${fix}`);

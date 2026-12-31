@@ -132,6 +132,7 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
         { appDir: "apps/web" },
         {
           appDir: "apps/gateway",
+          vars: { PASSKEY_RP_ID: RP_ID, PASSKEY_ORIGIN: ORIGIN },
           secrets: {
             SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b",
             GOOGLE_WALLET_ISSUER_ID: "3388000000012345678",
