@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { makeKey, nowSeconds, read, s256, type TestKey } from "../../apps/clients/test/support/keys.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { serviceDriver } from "./support/drivers.ts";
-import { activated, type Ask, eventually, signedIn, siteWorkers } from "./support/site.ts";
+import { activated, type Ask, eventually, newcomer, signedIn, siteWorkers } from "./support/site.ts";
 
 const ISSUER = "https://rail.example";
 const API = "https://api.rail.example";
@@ -53,7 +53,7 @@ describe("signing in to apps, in workerd", () => {
   afterAll(() => topology.dispose());
 
   const api = async (path: string, init: RequestInit = {}): Promise<Reply> => {
-    const reply = await topology.route("open-gbr-gateway", path, init);
+    const reply = await topology.route("open-gbr-gateway", path, { ...init, headers: { ...newcomer(), ...(init.headers as Form) } });
     return { status: reply.status, headers: reply.headers, body: await reply.json() };
   };
   const token = (form: Form, origin?: string) =>

@@ -21,6 +21,8 @@ describe("the gateway's public door in workerd", () => {
         await driverFrom(GOVERNED, `${root}apps/gateway/test/support/governed-gateway.ts`, {
           CLIENTS: { type: "worker", worker: "registered-clients", exportName: "ClientsEntrypoint" },
           JOURNEY: { type: "worker", worker: "open-gbr-journey", exportName: "JourneyEntrypoint" },
+          PUBLIC_LIMIT: { type: "rate-limit", namespace: "1", simple: { limit: 1000, period: 60 } },
+          APP_LIMIT: { type: "rate-limit", namespace: "2", simple: { limit: 1000, period: 60 } },
         }),
       ],
     });
@@ -45,6 +47,8 @@ describe("the gateway's public door in workerd", () => {
         ["health", "/healthz", {}, "GET"],
         ["mcp", "/mcp", {}, "POST"],
         ["discovery", "/.well-known/jwks.json", {}, "GET"],
+        ["document", "/openapi.json", {}, "GET"],
+        ["operator", "/v1/operator/clients/01JGBR0000000000000000000A/suspend", {}, "POST"],
         ["preflight", "/v1/stations", { "access-control-request-method": "GET" }, "OPTIONS"],
       ] as const) {
         const reply = await ask("open-gbr-gateway", path, { ...headers, origin }, method);
@@ -52,7 +56,7 @@ describe("the gateway's public door in workerd", () => {
         expect({ name, allowed: reply.allowed, vary: reply.headers.get("vary") }).toEqual({ name, allowed: null, vary: "Origin" });
       }
     }
-    expect(seen).toEqual({ bare: 401, cookie: 401, token: 401, write: 401, health: 401, mcp: 401, discovery: 503, preflight: 403 });
+    expect(seen).toEqual({ bare: 401, cookie: 401, token: 401, write: 401, health: 401, mcp: 401, discovery: 503, document: 200, operator: 401, preflight: 403 });
   });
 
   // admits: integration: only the real edge cache shows one origin's header reaching another.
