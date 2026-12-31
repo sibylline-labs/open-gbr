@@ -43,6 +43,8 @@ const PASSKEYS_PER_USER = 10;
 const FRESH_MS = 15 * 60 * 1000;
 /** How soon an erasure deletes the storage: long enough for its own answer to leave first. */
 const ERASE_AFTER_MS = 1000;
+/** How long an erasure's caller waits for the identities. The `erase` job lets go of any that did not answer. */
+const RELEASE_LIMIT_MS = 5000;
 /** When a step of an erasure that failed is run again. */
 const ERASE_RETRY_MS = 30 * 1000;
 
@@ -284,6 +286,7 @@ export class PassengerVaultDO extends Base {
       Effect.gen({ self: this }, function* () {
         yield* this.#authed(hash, (tx) => beginErasure(tx, jobs, now + ERASE_RETRY_MS), FRESH_MS);
         yield* this.#releaseIdentities().pipe(
+          Effect.timeout(RELEASE_LIMIT_MS),
           Effect.andThen(jobs.schedule("erase", now + ERASE_AFTER_MS)),
           Effect.catch((error) => log.warn("accounts.erasure_deferred", { error_name: errorName(error) })),
         );

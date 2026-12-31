@@ -191,6 +191,61 @@ describe("a passkey", () => {
   });
 });
 
+describe("a claim older than its account", () => {
+  const consent = { purpose: "terms", action: "granted", documentVersion: "2026-12" } as const;
+
+  // admits: algorithmic: the check that clears dead claims is timed from a claim, and one timed from an earlier claim deletes a live account.
+  test("does not cost a passenger who retries as the check falls due", async () => {
+    const world = makeWorld();
+    const code = await mailedCode(world);
+    world.onCall((_object, method) => {
+      if (method === "openWithEmail") throw new Error("no answer");
+    });
+    expect((await world.accounts.verifyEmail({ email: EMAIL, code })).ok).toBe(false);
+    world.onCall(() => undefined);
+    world.pass(MINUTE - SECOND);
+    const again = await mailedCode(world);
+    world.onCall(async (_object, method) => {
+      if (method !== "openWithEmail") return;
+      world.onCall(() => undefined);
+      await world.settle(SECOND);
+    });
+    const claim = await presented(value(await world.accounts.verifyEmail({ email: EMAIL, code: again })));
+    value(await world.accounts.recordConsent({ presented: claim, change: consent }));
+    for (let minute = 0; minute < 3; minute += 1) await world.settle(MINUTE);
+    expect(value(await world.accounts.consents(claim))).toHaveLength(1);
+  });
+
+  // admits: integration: the vault answers for the moment it was asked, and the passenger may be on the way in by then.
+  test("is not let go when its passenger comes back while the vault is answering", async () => {
+    const world = makeWorld();
+    const lost = await mailedCode(world);
+    world.onCall((_object, method) => {
+      if (method === "openWithEmail") throw new Error("no answer");
+    });
+    expect((await world.accounts.verifyEmail({ email: EMAIL, code: lost })).ok).toBe(false);
+    world.onCall(() => undefined);
+    const code = await mailedCode(world);
+
+    const claimed = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<void>();
+    let retry: ReturnType<World["accounts"]["verifyEmail"]> | undefined;
+    world.onCall(async (_object, method) => {
+      if (method === "holds" && retry === undefined) {
+        retry = world.accounts.verifyEmail({ email: EMAIL, code });
+        await claimed.promise;
+      }
+      if (method === "openWithEmail") {
+        claimed.resolve();
+        await answered.promise;
+      }
+    });
+    await world.settle(MINUTE);
+    answered.resolve();
+    expect(await retry).toMatchObject({ ok: true });
+  });
+});
+
 describe("erasure", () => {
   // admits: integration: the vault and its pointers are different objects, so a failure between them must be finished later.
   test("is finished by the alarm when a pointer could not be released", async () => {

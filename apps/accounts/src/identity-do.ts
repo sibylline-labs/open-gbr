@@ -3,8 +3,9 @@
  * to it.
  *
  * Invariants:
- *  - The first claimant keeps the identity until that same account is erased. A minute after a claim the vault is asked
- *    whether it holds this identity, and a claim it knows nothing of is let go.
+ *  - The first claimant keeps the identity until that same account is erased. The vault is asked whether it holds
+ *    this identity, and a claim it knows nothing of is let go. Only a claim that has stood for a minute is asked about,
+ *    and it is let go only if nobody claimed again while the vault was answering. `claimed_at` tells claims apart.
  *  - A code is stored as a peppered hash. At most one is `pending`, and the right guess spends it in the same
  *    transaction, so one code answers one sign-in.
  *  - The rows are the hourly cap: each goes an hour after it was issued, so their count is the codes sent in that hour.
@@ -35,6 +36,7 @@ const ByUser = HeraSchema.closedStruct({ userId: UserId });
 const RedeemInput = HeraSchema.closedStruct({ code: Schema.String });
 const WithdrawInput = HeraSchema.closedStruct({ id: Schema.String });
 
+type OwnerRow = { user_id: string; claimed_at: number };
 type CodeRow = { id: string; code_hash: string; guesses: number; expires_at: number };
 
 const Base = KeyedDurableObject.configure<AccountsEnv>({
@@ -45,7 +47,7 @@ const Base = KeyedDurableObject.configure<AccountsEnv>({
       version: 1,
       name: "identity",
       sql: [
-        "CREATE TABLE owner (id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1), user_id TEXT NOT NULL)",
+        "CREATE TABLE owner (id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1), user_id TEXT NOT NULL, claimed_at INTEGER NOT NULL)",
         `CREATE TABLE email_codes (
           id TEXT NOT NULL PRIMARY KEY,
           code_hash TEXT NOT NULL,
@@ -61,7 +63,7 @@ const Base = KeyedDurableObject.configure<AccountsEnv>({
 
 export class IdentityDO extends Base {
   static readonly jobs = {
-    confirm: (_now: number, self: IdentityDO): Effect.Effect<null, unknown> => self.#confirm(),
+    confirm: (now: number, self: IdentityDO): Effect.Effect<number | null, unknown> => self.#confirm(now),
     prune: (now: number, self: IdentityDO) => self.#prune(now),
   };
   declare readonly jobs: HeraJobScheduler<HeraJobNames<typeof IdentityDO>>;
@@ -70,7 +72,10 @@ export class IdentityDO extends Base {
   owner(meta?: HeraRpcInvokeMeta) {
     return answerBare(
       "identity.owner",
-      () => (this.isInitialized() ? this.#owner() : Effect.succeed(null)),
+      () =>
+        this.isInitialized()
+          ? Effect.map(this.#claim(), (held) => held?.userId ?? null)
+          : Effect.succeed(null),
       meta,
     );
   }
@@ -78,7 +83,7 @@ export class IdentityDO extends Base {
   /** Gives the identity to `userId` if nobody holds it, and answers its holder. */
   claim(input: typeof ByUser.Encoded, meta?: HeraRpcInvokeMeta) {
     const { jobs } = this;
-    const confirmAt = this.now() + CONFIRM_AFTER_MS;
+    const now = this.now();
     return answer(
       "identity.claim",
       ByUser,
@@ -86,13 +91,15 @@ export class IdentityDO extends Base {
       ({ userId }) =>
         this.db.transactSync((tx) =>
           tx.gen(function* () {
-            const claimed = yield* tx.query(
-              "INSERT INTO owner (id, user_id) VALUES (1, ?) ON CONFLICT (id) DO NOTHING RETURNING id",
-              [userId],
-            );
-            if (claimed.length > 0) yield* jobs.schedule("confirm", confirmAt);
-            const [row] = yield* tx.query<{ user_id: string }>("SELECT user_id FROM owner WHERE id = 1");
-            return HeraSchema.decodeSync(UserId, row?.user_id);
+            const [held] = yield* tx.query<OwnerRow>("SELECT user_id, claimed_at FROM owner WHERE id = 1");
+            if (held === undefined) {
+              yield* tx.exec("INSERT INTO owner (id, user_id, claimed_at) VALUES (1, ?, ?)", [userId, now]);
+              yield* jobs.schedule("confirm", now + CONFIRM_AFTER_MS);
+              return userId;
+            }
+            // Whoever claims is about to use the answer, so a check that is due waits for them.
+            yield* tx.exec("UPDATE owner SET claimed_at = ? WHERE id = 1", [Math.max(now, held.claimed_at + 1)]);
+            return HeraSchema.decodeSync(UserId, held.user_id);
           }),
         ),
       meta,
@@ -140,9 +147,11 @@ export class IdentityDO extends Base {
     );
   }
 
-  #owner() {
-    return Effect.map(this.db.query<{ user_id: string }>("SELECT user_id FROM owner WHERE id = 1"), ([row]) =>
-      row === undefined ? null : HeraSchema.decodeSync(UserId, row.user_id),
+  #claim() {
+    return Effect.map(this.db.query<OwnerRow>("SELECT user_id, claimed_at FROM owner WHERE id = 1"), ([row]) =>
+      row === undefined
+        ? null
+        : { userId: HeraSchema.decodeSync(UserId, row.user_id), claimedAt: row.claimed_at },
     );
   }
 
@@ -158,13 +167,20 @@ export class IdentityDO extends Base {
     );
   }
 
-  /** A vault that does not answer fails the job, which is then run again. */
-  #confirm(): Effect.Effect<null, unknown> {
+  /** Answers when to look again, or null when done. A vault that does not answer fails the job, which is then run again. */
+  #confirm(now: number): Effect.Effect<number | null, unknown> {
     return Effect.gen({ self: this }, function* () {
-      const userId = yield* this.#owner();
-      if (userId !== null && !(yield* vault(this.env, userId).holds({ identity: this.key }))) {
-        yield* this.#release(userId);
+      const asked = yield* this.#claim();
+      if (asked === null) return null;
+      const due = asked.claimedAt + CONFIRM_AFTER_MS;
+      if (due > now) return due;
+      if (yield* vault(this.env, asked.userId).holds({ identity: this.key })) return null;
+      const current = yield* this.#claim();
+      if (current === null) return null;
+      if (current.claimedAt !== asked.claimedAt || current.userId !== asked.userId) {
+        return current.claimedAt + CONFIRM_AFTER_MS;
       }
+      yield* this.#release(asked.userId);
       return null;
     });
   }
