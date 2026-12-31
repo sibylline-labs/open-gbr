@@ -521,6 +521,10 @@ describe("journey worker", () => {
       partyTotalPence: 14950 * 2 + 7475,
     });
     expect(peak.get("SOR-00000")).toMatchObject({ kind: "return", partyTotalPence: 29900 * 2 + 14950 });
+    const carded = await get("/v1/journeys/search?date=2027-01-12&limit=1&from=PAD&to=CDF&time=08:00&railcard=TSU");
+    expect(await carded.json()).toMatchObject({
+      journeys: [{ groupPricing: { totalPence: 8590, undiscountedPartyTotalPence: 12910, railcardApplied: true, railcardExclusion: null } }],
+    });
     const midday = await ticketOptions("from=PAD&to=CDF&time=10:00");
     expect(midday.get("SSS-00000")).toMatchObject({ validForDeparture: true, partyTotalPence: 6020 });
 

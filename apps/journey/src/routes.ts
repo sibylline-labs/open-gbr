@@ -393,6 +393,7 @@ const evaluateDatasetJourneys = heraFn("Journey.evaluateDatasetJourneys")(functi
       const inLse = isLseRegion(fromGb) && isLseRegion(toGb);
       groupPricing = yield* computeGroupPricing({
         passengers: input.passengers,
+        railcardResults: split.legs.map((leg) => leg.railcard),
         splitUnitPence: split.splitPence,
         throughUnitPence: split.throughPence,
         splitUndiscountedUnitPence: splitUndiscounted,

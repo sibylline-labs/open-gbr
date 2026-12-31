@@ -29,12 +29,15 @@ const KEYBOARD_OPEN = { width: 375, height: 420 } as const;
 /** Within the modelled timetable whatever day the suite runs. */
 const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=2&children=1&railcard=2TR`;
+/** A weekday peak train in the seed timetable, with a Railcard that First Class walk-up fares refuse. */
+const PEAK_WITH_RAILCARD = "/results?from=PAD&to=CDF&date=2027-01-12&time=08:00&adults=1&children=0&railcard=TSU&type=single";
 const PATHS = [
   ...NAV_ROUTES.map((route) => route.href),
   "/live?station=PAD",
   "/live?view=signals",
   "/live?view=signals&area=R1",
   `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
+  PEAK_WITH_RAILCARD,
   `/checkout?${SEARCH}&type=single`,
   "/no-such-page",
 ];
@@ -302,6 +305,43 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  for (const locale of ["en-GB", "cy-GB"] as const) {
+    // admits: integration: the fare a passenger sees and the name a screen reader says are built from the planner, the Railcard rules and the page together.
+    test(
+      `a Railcard's saving, its refusals and a missing Advance quota are each said plainly in ${locale}`,
+      async () => {
+        const copy = DICTIONARIES[locale];
+        const { page, context } = await openPage(PEAK_WITH_RAILCARD, VIEWPORTS[2], locale);
+        const first = main(page).getByRole("listitem").filter({ has: page.getByRole("table") });
+        const button = (name: string) => first.getByRole("button", { name });
+        const without = (amount: string) => copy["results.withoutRailcard"].replace("{amount}", amount);
+
+        const split = button(without("£129.10"));
+        expect(await split.locator("del").innerText()).toBe("£129.10");
+        expect(await split.innerText()).toContain("£85.90");
+        const anytime = button(without("£149.50"));
+        expect(await anytime.locator("del").innerText()).toBe("£149.50");
+        expect(await anytime.innerText()).toContain("£99.55");
+        const firstClass = button(copy["results.noRailcardDiscount"]);
+        expect(await firstClass.innerText()).toContain("£209.30");
+        expect(await firstClass.locator("del").count()).toBe(0);
+
+        const row = (band: "fare.advance" | "fare.offPeak") =>
+          first.getByRole("row").filter({ has: page.getByRole("rowheader", { name: copy[band], exact: true }) }).getByRole("cell");
+        expect(await row("fare.advance").allInnerTexts()).toEqual([copy["results.needsQuota"], copy["results.needsQuota"]]);
+        expect(await row("fare.offPeak").allInnerTexts()).toEqual([copy["results.notSold"], copy["results.notSold"]]);
+
+        const summary = page.getByRole("complementary", { name: copy["summary.heading"] });
+        expect(await summary.innerText()).toContain(copy["railcard.TSU"]);
+        expect(await summary.innerText()).not.toContain("TSU");
+        await row("fare.advance").first().getByRole("link").click();
+        await page.waitForURL("**/architecture#six-walls");
+        await leave(context);
+      },
+      TIMEOUT_MS,
+    );
+  }
 
   // admits: integration: search, planner, fares, Mandate, ticketing ledger, wallet storage, file rendering and Delay Repay only join up in a browser over all five Workers.
   test(
