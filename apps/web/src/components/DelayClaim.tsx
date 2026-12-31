@@ -57,7 +57,8 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
       {isReturn && <h3 className="text-row font-semibold text-ink">{t(locale, leg === "outward" ? "results.outward" : "results.inward")}</h3>}
       {isPending && <Status tone="busy">{t(locale, "live.loading")}</Status>}
       {error && <Problem locale={locale} error={error} />}
-      {data && !data.live && <p className="text-ui text-ink-2">{t(locale, "claim.sample")}</p>}
+      {data?.source === "fixture" && <p className="text-ui text-ink-2">{t(locale, "claim.sample")}</p>}
+      {data?.source === "published-timetable" && <p className="text-ui text-ink-2">{t(locale, "claim.published")}</p>}
       {data && late.length === 0 && <p>{t(locale, "claim.noDelays")}</p>}
       {late.length > 0 && (
         <ul className="grid list-none divide-y divide-hairline border-t border-hairline p-0">

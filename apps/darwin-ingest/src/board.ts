@@ -13,6 +13,9 @@ const DAY_MINUTES = 1440;
 const HALF_DAY_MINUTES = 720;
 const ATTRIBUTION = "Powered by National Rail Enquiries";
 const FIXTURE_ATTRIBUTION = "Offline fixture: invented services, not live train times";
+export const FUSED_ATTRIBUTION =
+  "Published National Rail timetable with live Network Rail train movements (Network Rail Open Data)";
+export const PUBLISHED_ATTRIBUTION = "Published National Rail timetable: scheduled times, no live running information";
 
 /** Minutes after midnight for `HH:MM`, or `HH:MM*` where Darwin marks the time uncertain. */
 function clockMinutes(text: string | null | undefined): number | null {
@@ -85,10 +88,15 @@ function toService(service: LdbwsService, to: string | undefined): DepartureServ
 }
 
 /** Turns an LDBWS reply into the public board shape. */
-export function toDepartureBoard(raw: LdbwsBoard, source: FeedSource, to?: string): DepartureBoard {
+export function toDepartureBoard(
+  raw: LdbwsBoard,
+  source: FeedSource,
+  to?: string,
+  attribution: string = source === "fixture" ? FIXTURE_ATTRIBUTION : ATTRIBUTION,
+): DepartureBoard {
   return {
     source,
-    attribution: source === "live" ? ATTRIBUTION : FIXTURE_ATTRIBUTION,
+    attribution,
     generatedAt: raw.generatedAt,
     crs: raw.crs,
     stationName: raw.locationName,

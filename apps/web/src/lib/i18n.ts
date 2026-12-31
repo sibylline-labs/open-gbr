@@ -256,6 +256,7 @@ const EN_GB = {
   "live.none": "No direct trains are due.",
   "live.sourceLive": "Live from National Rail",
   "live.sourceSample": "Sample trains, not live",
+  "live.sourcePublished": "Published timetable, live running unavailable",
   "live.calculator": "Delay Repay calculator",
   "live.calculatorNote": "Enter what you paid. The board shows what each delay would pay back.",
   "live.fare": "Fare one way, in pounds",
@@ -443,6 +444,8 @@ const EN_GB = {
   "claim.lead":
     "Were you held up? Choose the late train you were on. We check the delay ourselves, so there is no form.",
   "claim.sample": "These are sample trains with invented delays, so you can try a claim.",
+  "claim.published":
+    "These are real scheduled trains. Live running is unavailable right now, so no delays can be shown.",
   "claim.noDelays": "No direct train on this route is late enough to pay back right now.",
   "claim.button": "Claim {amount} for the {time}",
   "claim.paid": "Paid {amount}. This ticket has now paid back {total}.",
@@ -791,6 +794,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "live.none": "Nid oes trenau uniongyrchol i ddod.",
   "live.sourceLive": "Yn fyw gan National Rail",
   "live.sourceSample": "Trenau sampl, nid byw",
+  "live.sourcePublished": "Amserlen gyhoeddedig, dim rhedeg byw ar gael",
   "live.calculator": "Cyfrifiannell iawndal am oedi",
   "live.calculatorNote":
     "Rhowch yr hyn a daloch. Mae\u2019r bwrdd yn dangos beth fyddai pob oedi\u2019n ei dalu\u2019n ôl.",
@@ -986,6 +990,8 @@ const CY_GB: Record<TranslationKey, string> = {
   "claim.heading": "Iawndal am oedi",
   "claim.lead":
     "A gawsoch eich dal yn ôl? Dewiswch y trên hwyr yr oeddech arno. Rydym yn gwirio\u2019r oedi ein hunain, felly nid oes ffurflen.",
+  "claim.published":
+    "Trenau gwirioneddol wedi\u2019u hamserlennu yw\u2019r rhain. Nid yw rhedeg byw ar gael ar hyn o bryd, felly ni ellir dangos oediadau.",
   "claim.sample":
     "Trenau sampl gydag oediadau dychmygol yw\u2019r rhain, er mwyn i chi roi cynnig ar hawliad.",
   "claim.noDelays":

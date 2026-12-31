@@ -30,7 +30,7 @@ const londonClock = new Intl.DateTimeFormat("en-CA", {
   hourCycle: "h23",
 });
 
-function londonNow(epochMs: number) {
+export function londonNow(epochMs: number) {
   const parts = Object.fromEntries(londonClock.formatToParts(epochMs).map(({ type, value }) => [type, value]));
   return {
     date: toIsoDate(`${parts["year"]}-${parts["month"]}-${parts["day"]}`)!,
@@ -38,7 +38,7 @@ function londonNow(epochMs: number) {
   };
 }
 
-function clock(minutes: number): string {
+export function clock(minutes: number): string {
   const ofDay = minutes % 1440;
   return `${String(Math.floor(ofDay / 60)).padStart(2, "0")}:${String(ofDay % 60).padStart(2, "0")}`;
 }

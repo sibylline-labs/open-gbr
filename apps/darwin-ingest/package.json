@@ -7,6 +7,7 @@
     "./contract": "./src/contract.ts"
   },
   "dependencies": {
+    "@open-gbr/live-rail": "workspace:*",
     "@open-gbr/rail-core": "workspace:*"
   }
 }
