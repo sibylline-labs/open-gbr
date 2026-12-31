@@ -12,7 +12,8 @@
  *   - `POST /v1/tickets/issue`
  *   - `POST /v1/tickets/delay-repay`
  *   - `POST /v1/tickets/google-wallet`
- *   - `/v1/auth/*` and `/v1/account*`, in `account.ts`, which holds the session cookie
+ *   - `/v1/auth/*`, `/v1/account*` and `/v1/oauth/*`, in `account.ts`, which holds the session cookie
+ *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
  *
  * Fail-closed rules:
  * - When `env.GATEWAY` is bound, upstream status codes and RFC 7807 `problem+json`
@@ -57,6 +58,7 @@ import {
   type FareBand,
 } from "../lib/corridors.ts";
 import { GITHUB_CALLBACK_PATH, handleAccount, handleGithubReturn, isAccountRoute } from "./account.ts";
+import { handleOAuth, isOAuthPath } from "./oauth.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 
 export type { WebEnv };
@@ -783,7 +785,7 @@ export interface WebFetchHandler {
 }
 
 /**
- * Routes `/healthz` and `/api/*` through the governed BFF gateway seam and falls through
+ * Routes `/healthz`, `/api/*` and the sign-in addresses for other apps through the governed BFF gateway seam and falls through
  * to TanStack Start SSR for HTML/asset requests, attaching strict security headers on every response.
  */
 export function createWebFetchHandler(
@@ -800,7 +802,9 @@ export function createWebFetchHandler(
       const response =
         url.pathname === "/healthz" || url.pathname === "/mcp" || url.pathname.startsWith("/api/")
           ? await handleApiRequest(request, env)
-          : await ssrFetch(request);
+          : isOAuthPath(url.pathname)
+            ? await handleOAuth(request, env, url)
+            : await ssrFetch(request);
       return withSecurityHeaders(response);
     },
   };

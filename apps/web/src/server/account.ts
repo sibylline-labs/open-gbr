@@ -1,5 +1,5 @@
 /**
- * Everything a browser does with a session, over the gateway's `/v1/auth/*`, `/v1/account*` and `/v1/developers*` routes.
+ * Everything a browser does with a session, over the gateway's `/v1/auth/*`, `/v1/account*`, `/v1/developers*` and `/v1/oauth/*` routes.
  *
  * Invariants:
  *  - The bearer lives in one cookie that scripts cannot read. No reply holds it: a sign-in is answered with a body
@@ -50,6 +50,8 @@ const ROUTES: Readonly<Record<string, Route>> = {
   "/api/developers/github": { methods: { DELETE: "uses" } },
   "/api/developers/github/start": { methods: { POST: "uses" } },
   "/api/developers/apps": { methods: { POST: "uses" } },
+  "/api/oauth/consent": { methods: { POST: "uses" } },
+  "/api/oauth/decision": { methods: { POST: "uses" } },
 };
 
 /** Routes that name one thing in the address: a saved Railcard or commute, or an app. Only the shapes the gateway takes get through. */

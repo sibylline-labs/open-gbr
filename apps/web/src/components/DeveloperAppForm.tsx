@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import type { AppDetails } from "../../../clients/src/contract.ts";
 import { type AppDraft, draftOf, type DraftErrors, EMPTY_DRAFT, readDraft } from "../lib/developers.ts";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
+import { SITE_ORIGIN } from "../lib/page-head.ts";
 import { Problem } from "./Problem.tsx";
 import type { useAction } from "./use-action.ts";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,7 @@ export function DeveloperAppForm({ locale, details, contactEmail = "", action, o
   /** The label and what a field needs, in the reader's language. */
   const field = (name: keyof AppDraft, label: TranslationKey, note: TranslationKey) => ({
     label: t(locale, label),
-    description: t(locale, note),
+    description: t(locale, note, { issuer: SITE_ORIGIN }),
     error: errors[name] && t(locale, errors[name]),
     className: "w-full",
   });
@@ -113,6 +114,9 @@ export function DeveloperAppForm({ locale, details, contactEmail = "", action, o
               </Field>
               <Field {...field("subject", "developers.subject", "developers.subjectNote")}>
                 <Input {...typed("subject")} maxLength={255} />
+              </Field>
+              <Field {...field("audience", "developers.audience", "developers.audienceNote")}>
+                <Input {...typed("audience")} maxLength={255} />
               </Field>
             </>
           )}

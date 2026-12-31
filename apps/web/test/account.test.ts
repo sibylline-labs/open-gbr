@@ -208,3 +208,48 @@ describe("coming back from GitHub", () => {
     expect([nobody.to, nobody.seen]).toEqual(["/developers?github=signed-out", []]);
   });
 });
+
+describe("the addresses other apps' sign-in uses here", () => {
+  const packed = (query: string) => Buffer.from(query).toString("base64url");
+
+  // admits: boundary-io: what an app sends is attacker-chosen text that goes into an address, and must arrive byte for byte.
+  test("carry an app's request to the consent page unread, and never leave this site", async () => {
+    const { ask, seen } = site(outage);
+    const long = `state=${"x".repeat(7000)}`;
+    for (const [query, request] of [
+      ["client_id=a&state=a+b%20c&redirect_uri=https%3A%2F%2Fapp.example", packed("client_id=a&state=a+b%20c&redirect_uri=https%3A%2F%2Fapp.example")],
+      ["redirect_uri=//evil.example&a=1&a=2", packed("redirect_uri=//evil.example&a=1&a=2")],
+      ["", ""],
+      [long, ""],
+    ] as const) {
+      const reply = await ask(`/oauth/authorize?${query}`, { method: "GET" });
+      expect([reply.status, reply.headers.get("location"), reply.headers.get("cache-control")]).toEqual([302, `/oauth/consent?request=${request}`, "no-store"]);
+    }
+    expect((await ask("/oauth/authorize")).status).toBe(405);
+    expect(seen).toEqual([]);
+  });
+
+  // admits: boundary-io: the session cookie must reach the consent routes as a bearer, and the public documents not at all.
+  test("ask the gateway with the session for a consent, and without it for discovery", async () => {
+    const { ask, seen } = site(() => Response.json({ data: { kind: "ask" } }));
+    expect((await ask("/api/oauth/decision", { origin: "https://app.example", cookie: COOKIE })).status).toBe(403);
+    expect((await ask("/api/oauth/consent")).status).toBe(401);
+    expect((await ask("/api/oauth/consent", { method: "GET", cookie: COOKIE })).status).toBe(405);
+    for (const [path, method] of [
+      ["/api/oauth/consent", "POST"],
+      ["/api/oauth/decision", "POST"],
+      ["/.well-known/oauth-authorization-server", "GET"],
+      ["/.well-known/openid-configuration", "GET"],
+      ["/.well-known/jwks.json", "GET"],
+    ] as const) {
+      expect((await ask(path, { method, cookie: COOKIE })).status).toBe(200);
+    }
+    expect(seen.map(({ url, headers }) => [new URL(url).pathname, headers.get("authorization")])).toEqual([
+      ["/v1/oauth/consent", `Bearer ${BEARER}`],
+      ["/v1/oauth/decision", `Bearer ${BEARER}`],
+      ["/.well-known/oauth-authorization-server", null],
+      ["/.well-known/openid-configuration", null],
+      ["/.well-known/jwks.json", null],
+    ]);
+  });
+});

@@ -4,13 +4,10 @@ import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import type { SkinName } from "../src/lib/sibylline-skin-names.ts";
-import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, shownCode, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
-const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
-const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
 const X = "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU";
 const Y = "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0";
 const KEY = { kty: "EC", crv: "P-256", x: X, y: Y, kid: "first" };
@@ -24,22 +21,6 @@ const button = (page: Page, name: string) => main(page).getByRole("button", { na
 const press = (page: Page, name: string) => button(page, name).click();
 const said = (page: Page, words: string) => main(page).getByText(words, { exact: true }).first().waitFor();
 const field = (page: Page, name: string) => main(page).getByRole("textbox", { name, exact: true });
-
-async function defectsByWidth(page: Page): Promise<Record<string, Record<SkinName, string[]>>> {
-  const found: Record<string, Record<SkinName, string[]>> = {};
-  for (const [width, height] of Object.entries(WIDTHS)) {
-    await page.setViewportSize({ width: Number(width), height });
-    found[width] = await defectsBySkin(page);
-  }
-  await page.setViewportSize({ width: 375, height: 812 });
-  return found;
-}
-
-/** Reads the 6-digit code that a development server shows beside the field. */
-async function shownCode(page: Page, locale: Locale): Promise<string> {
-  const note = main(page).getByText(DICTIONARIES[locale]["account.codeNoteDev"].split("{code}")[0]!);
-  return /\d{6}/.exec(await note.innerText())![0];
-}
 
 /** The page, signed in by the emailed code it offers itself. */
 async function open(email: string, locale: Locale = "en-GB"): Promise<{ context: BrowserContext; page: Page; noise: string[] }> {
@@ -75,6 +56,10 @@ test("a form with a private key, or a wrong address, says so and yields nothing 
   for (const bad of ["https://a.example/#x", "https://a.example/*", "http://a.example/cb", "javascript:alert(1)"]) {
     expect({ bad, read: list("https://a.example", bad) }).toEqual({ bad, read: { errors: { redirectUris: "developers.redirectsNeeded" } } });
   }
+  const platform = { ...draft, mode: "bff", proof: "oidc", jwksUri: "https://idp.example/keys", issuer: "https://idp.example", subject: "app" } as const;
+  expect(readDraft(platform)).toMatchObject({ details: { auth: expect.not.objectContaining({ audience: expect.anything() }) } });
+  expect(readDraft({ ...platform, audience: " https://vercel.com/team " })).toMatchObject({ details: { auth: { audience: "https://vercel.com/team" } } });
+  expect(readDraft({ ...platform, audience: "two words" })).toEqual({ errors: { audience: "developers.audienceNeeded" } });
   expect(readDraft({ ...draft, mode: "bff", key: JSON.stringify({ ...KEY, d: "secret" }) })).toEqual({ errors: { key: "developers.keyPrivate" } });
 });
 
