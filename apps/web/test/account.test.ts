@@ -171,3 +171,40 @@ describe("the profile, the export and the deletion", () => {
     ]);
   });
 });
+
+/** Where a builder who comes back from GitHub is sent, and what the gateway was asked. */
+const trip = async (query: string, answer: () => Response, cookie = COOKIE) => {
+  const { ask, seen } = site(answer);
+  const reply = await ask(`/api/developers/github/callback${query}`, { method: "GET", origin: "", cookie });
+  expect([reply.status, reply.headers.get("cache-control"), reply.headers.getSetCookie()]).toEqual([303, "no-store", []]);
+  return { to: reply.headers.get("location"), seen };
+};
+
+describe("coming back from GitHub", () => {
+  const state = "s".repeat(43);
+
+  // admits: boundary-io: GitHub's redirect is the one session route with no Origin to check, and what it says goes into an address.
+  test("hands the code on once for the session's builder, and always lands on the page", async () => {
+    const good = `?code=abc&state=${state}`;
+    const linked = await trip(good, () => Response.json({ data: { login: "octocat" } }));
+    expect(linked.to).toBe("/developers?github=linked");
+    const [sent] = linked.seen;
+    expect([sent!.method, new URL(sent!.url).pathname, sent!.headers.get("authorization")]).toEqual(["POST", "/v1/developers/github/finish", `Bearer ${BEARER}`]);
+    expect(await sent!.json()).toEqual({ code: "abc", state });
+
+    for (const [query, answer, to] of [
+      [good, () => problem(422, "github_refused"), "refused"],
+      [good, () => problem(400, "invalid_request_body"), "refused"],
+      [good, () => problem(409, "github_in_use"), "in-use"],
+      [good, over, "signed-out"],
+      [good, outage, "unavailable"],
+      [good, () => problem(500, "//evil.example"), "unavailable"],
+      ["?error=access_denied&state=x", outage, "cancelled"],
+      ["", outage, "refused"],
+    ] as const) {
+      expect((await trip(query, answer)).to).toBe(`/developers?github=${to}`);
+    }
+    const nobody = await trip(good, outage, "other=1");
+    expect([nobody.to, nobody.seen]).toEqual(["/developers?github=signed-out", []]);
+  });
+});

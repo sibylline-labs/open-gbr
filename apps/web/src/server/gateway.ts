@@ -56,7 +56,7 @@ import {
   resolveCorridorPreset,
   type FareBand,
 } from "../lib/corridors.ts";
-import { handleAccount, isAccountRoute } from "./account.ts";
+import { GITHUB_CALLBACK_PATH, handleAccount, handleGithubReturn, isAccountRoute } from "./account.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 
 export type { WebEnv };
@@ -697,6 +697,10 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
 
   if (url.pathname === "/mcp") {
     return handleMcpProxy(request, env);
+  }
+
+  if (url.pathname === GITHUB_CALLBACK_PATH) {
+    return handleGithubReturn(request, env, url);
   }
 
   if (isAccountRoute(url.pathname)) {

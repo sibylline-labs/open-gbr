@@ -1,4 +1,4 @@
-/** What the browser tests share: a browser, the six Workers behind the site, and the checks every page has to pass. */
+/** What the browser tests share: a browser, the Workers behind the site, and the checks every page has to pass. */
 import { expect } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -45,8 +45,10 @@ export const launchBrowser = (): Promise<Browser | null> =>
       return null;
     });
 
+const PEPPER = "open-gbr-ui-otp-pepper-0123456789abc";
+
 /** `pinned` holds every Mandate to `localhost`, so the page must be opened there: an address given as an IP is not a site. */
-export function startWebTopology({ pinned = false } = {}): Promise<TopologyHandle> {
+export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinned?: boolean; clientSecrets?: Record<string, string> } = {}): Promise<TopologyHandle> {
   const port = freePort();
   return startTopology({
     port,
@@ -76,7 +78,16 @@ export function startWebTopology({ pinned = false } = {}): Promise<TopologyHandl
           PASSKEY_ORIGIN: `http://localhost:${port}`,
           ACCOUNTS_ALLOW_DEV_OTP: "true",
         },
-        secrets: { OTP_PEPPER: "open-gbr-ui-otp-pepper-0123456789abc" },
+        secrets: { OTP_PEPPER: PEPPER },
+      },
+      {
+        appDir: "apps/clients",
+        vars: {
+          HERA_LOCAL_WORKERD: "1",
+          PASSKEY_ORIGIN: `http://localhost:${port}`,
+          ACCOUNTS_ALLOW_DEV_OTP: "true",
+        },
+        secrets: { OTP_PEPPER: PEPPER, ...clientSecrets },
       },
     ],
   });

@@ -37,7 +37,7 @@ export const liveClient = defineClient({
 export interface GatewayBindings {
   /** Account routes answer 503 without it; every other route is unaffected. */
   readonly ACCOUNTS?: AccountsBinding;
-  /** Without it no other site may read a reply. */
+  /** Without it no other site may read a reply, and `/developers` and account deletion answer 503. */
   readonly CLIENTS?: ClientsBinding;
   readonly DARWIN?: DarwinBoardBinding;
   readonly JOURNEY?: JourneyBinding;
@@ -62,7 +62,7 @@ export const clients = {
         if (env.CLIENTS === undefined) throw new Error("CLIENTS is not bound");
         return env.CLIENTS;
       },
-      { service: "clients", codes: [ClientsCodes] },
+      { service: "clients", codes: [ClientsCodes], propagate: true },
     ),
   darwin: (env: GatewayBindings): HeraRpcClient<DarwinBoardBinding> | undefined =>
     env.DARWIN && Hera.rpcClient(env.DARWIN, { service: "darwin" }),

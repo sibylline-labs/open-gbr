@@ -6,6 +6,7 @@ import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
+import { isDevelopersPath, makeDevelopersRoutes } from "./developers.ts";
 import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
 import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
 import { isLivePath, makeLiveRoutes } from "./live.ts";
@@ -113,6 +114,7 @@ function route(
   if (pathname.startsWith("/v1/stations/")) return makeDepartureRoutes(clients)(request, requestId);
   if (isLivePath(pathname)) return makeLiveRoutes(() => clients.live)(request, requestId);
   if (isAccountsPath(pathname)) return makeAccountsRoutes(door)(request, requestId);
+  if (isDevelopersPath(pathname)) return makeDevelopersRoutes(door)(request, requestId);
   if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
   if (pathname === "/mcp") return makeMcpHandler(door, pinned(env, options))(request, requestId);

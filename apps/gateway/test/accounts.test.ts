@@ -1,15 +1,23 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import type { AccountsBinding } from "../../accounts/src/contract.ts";
+import type { ClientsBinding } from "../../clients/src/contract.ts";
 
 // Loaded after the preload has registered its stub: static imports would resolve first.
 const { clientNetwork, makeAccountsRoutes } = await import("../src/accounts.ts");
 const { clients } = await import("../src/clients.ts");
+const { isDevelopersPath, makeDevelopersRoutes } = await import("../src/developers.ts");
 
 const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
-/** The routes over a limiter that admits `allow` calls to each key, and an accounts Worker that notes what it is sent. */
-function gateway({ allow = 1, limited = true } = {}) {
+const USER = "01JGBR00000000000000000000";
+const DOWN = { ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" };
+
+/**
+ * The routes over a limiter that admits `allow` calls to each key, and Workers that note what they are sent. `down` says
+ * which calls get no answer.
+ */
+function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false } = {}) {
   const calls: unknown[][] = [];
   const keys: string[] = [];
   const limiter = {
@@ -18,16 +26,24 @@ function gateway({ allow = 1, limited = true } = {}) {
       return { success: keys.filter((seen) => seen === key).length <= allow };
     },
   };
-  const accounts = new Proxy({} as AccountsBinding, {
-    get: (_target, method) => async (...args: unknown[]) => {
-      calls.push([method, ...args]);
-      return { ok: true, value: { sent: true } };
-    },
-  });
-  const route = makeAccountsRoutes({
+  const worker = <Binding extends object>() =>
+    new Proxy({} as Binding, {
+      get: (_target, method) => async (...args: unknown[]) => {
+        calls.push([method, ...args]);
+        if (down(String(method), calls.filter(([seen]) => seen === method).length)) return DOWN;
+        return { ok: true, value: method === "account" ? { userId: USER } : { sent: true } };
+      },
+    });
+  const door = {
     env: limited ? { SIGN_IN_LIMIT: limiter, EMAIL_LIMIT: limiter } : {},
-    clients: { accounts: clients.accounts({ ACCOUNTS: accounts }) },
-  });
+    clients: {
+      accounts: clients.accounts({ ACCOUNTS: worker<AccountsBinding>() }),
+      registry: clients.registry({ CLIENTS: worker<ClientsBinding>() }),
+    },
+  };
+  const [accountsRoutes, developersRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door)];
+  const route = (request: Request) =>
+    (isDevelopersPath(new URL(request.url).pathname) ? developersRoutes : accountsRoutes)(request);
   const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {
@@ -42,6 +58,15 @@ function gateway({ allow = 1, limited = true } = {}) {
     );
   return { ask, calls, keys };
 }
+
+const erase = (down: (method: string, calls: number) => boolean) => {
+  const door = gateway({ down });
+  return door.ask("/v1/account", { method: "DELETE", bearer: BEARER }).then(({ status }) => ({
+    status,
+    asked: door.calls.map(([method]) => method),
+    closed: door.calls.at(-1)![1],
+  }));
+};
 
 describe("passenger sign-in routes", () => {
   // admits: algorithmic: one home holds 2^64 IPv6 addresses, so the prefix arithmetic decides whether the limit limits anyone.
@@ -167,7 +192,10 @@ describe("passenger sign-in routes", () => {
       "delayRepay",
       "saveDelayRepay",
       "recordConsent",
+      "account",
+      "builderPortal",
       "deleteAccount",
+      "closeBuilder",
     ]);
     expect(calls[3]![1]).toMatchObject({ code: "YNG" });
     for (const [path, body] of [
@@ -178,6 +206,59 @@ describe("passenger sign-in routes", () => {
       expect((await ask(path, { method: "PUT", bearer: BEARER, body })).status).toBe(400);
     }
     expect((await ask("/v1/account/railcards/XXX", { method: "DELETE", bearer: BEARER })).status).toBe(400);
-    expect(calls).toHaveLength(routes.length);
+    expect(calls).toHaveLength(routes.length + 3);
+  });
+
+  // admits: integration: two Workers and an order between them; an account deleted with its apps still up can never come back for them.
+  test("deletes an account only when its apps can go too", async () => {
+    expect(await erase((method) => method === "builderPortal")).toMatchObject({ status: 503, asked: ["account", "builderPortal"] });
+    expect((await erase((method) => method === "deleteAccount")).asked).not.toContain("closeBuilder");
+    expect(await erase((method, calls) => method === "closeBuilder" && calls < 3)).toMatchObject({
+      status: 200,
+      closed: { builder: USER },
+    });
+  });
+});
+
+describe("developer routes", () => {
+  const APP = "01JGBR0000000000000000000A";
+  const app = { mode: "spa", name: "A", contactEmail: "ops@app.example", origins: ["https://app.example"], redirectUris: ["https://app.example/cb"] };
+
+  // admits: integration: the builder is whoever the accounts Worker says, and a route that took one from its caller would hand over any app.
+  test("act for the session's own user, and for nobody without one", async () => {
+    const { ask, calls } = gateway({ allow: 99 });
+    const routes = [
+      ["/v1/developers", "GET", undefined, "builderPortal", {}],
+      ["/v1/developers/github/start", "POST", undefined, "startGithubLink", {}],
+      ["/v1/developers/github/finish", "POST", { code: "c", state: "s".repeat(43) }, "finishGithubLink", { code: "c" }],
+      ["/v1/developers/github", "DELETE", undefined, "unlinkGithub", {}],
+      ["/v1/developers/apps", "POST", app, "registerApp", { app }],
+      [`/v1/developers/apps/${APP}`, "PUT", app, "updateApp", { clientId: APP, app }],
+      [`/v1/developers/apps/${APP}`, "DELETE", undefined, "deleteApp", { clientId: APP }],
+      [`/v1/developers/apps/${APP}/contact/start`, "POST", undefined, "startContact", { clientId: APP }],
+      [`/v1/developers/apps/${APP}/contact/verify`, "POST", { code: "123456" }, "verifyContact", { clientId: APP, code: "123456" }],
+    ] as const;
+    for (const [path, method, body] of routes) expect((await ask(path, { method, body })).status).toBe(401);
+    expect(calls).toEqual([]);
+    for (const [path, method, body, called, sent] of routes) {
+      expect({ path, status: (await ask(path, { method, bearer: BEARER, body })).status }).toEqual({ path, status: 200 });
+      expect(calls.at(-1)!.slice(0, 2)).toMatchObject([called, { builder: USER, ...sent }]);
+    }
+    const asked = calls.length;
+    expect((await ask("/v1/developers/apps", { bearer: BEARER, body: { ...app, builder: APP } })).status).toBe(400);
+    expect(calls).toHaveLength(asked);
+  });
+
+  // admits: boundary-io: a path that names an app would give each app its own allowance, and mail goes out on one of these.
+  test("are counted by network, whichever app they name", async () => {
+    const { ask, calls } = gateway();
+    const start = (id: string) => ask(`/v1/developers/apps/${id}/contact/start`, { bearer: BEARER, ip: "203.0.113.9" });
+    expect((await start(APP)).status).toBe(200);
+    const asked = calls.length;
+    expect((await start(USER)).status).toBe(429);
+    expect(calls).toHaveLength(asked);
+    const unlimited = gateway({ limited: false });
+    expect((await unlimited.ask("/v1/developers/apps", { bearer: BEARER, body: app })).status).toBe(503);
+    expect(unlimited.calls).toEqual([]);
   });
 });
