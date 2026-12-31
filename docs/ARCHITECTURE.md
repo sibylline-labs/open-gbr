@@ -92,7 +92,7 @@ flowchart LR
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
     srn_door_open_gbr_darwin_ingest_poll[/"open-gbr-darwin-ingest/poll (cron)"/]:::door
     srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (public · open)"/]:::door
-    srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (public · open)"/]:::door
+    srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (binding · open)"/]:::door
     srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
     srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door

@@ -1,7 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
-import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
@@ -87,29 +86,6 @@ export interface GatewayEnv extends AccountsEnv, GatewayBindings {
 
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export type RawJourneyQuery = unknown;
-
-export const internalDoor = defineDoor({
-  door: "srn:door:open-gbr-gateway/internal",
-  accepts: [
-    "srn:obj:journey/query#raw",
-    "srn:obj:tis/mandate#presented",
-    "srn:obj:darwin/board-query#raw",
-    "srn:obj:live/scope-query#raw",
-    "srn:obj:accounts/session#presented",
-  ],
-  open: {
-    because:
-      "only the web Worker's binding reaches it, for public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, mandate submission entrypoint, and passenger sign-in, whose account routes check a session",
-  },
-});
-
-export const apiDoor = defineDoor({
-  door: "srn:door:open-gbr-gateway/api",
-  accepts: ["srn:obj:clients/app#presented", "srn:obj:journey/query#raw", "srn:obj:darwin/board-query#raw"],
-  open: {
-    because: "it refuses every caller without a token, and a token reads only public timetable, fare and departure data",
-  },
-});
 
 /** The relying party and origin a Mandate is held to: the Worker's own settings, unless the caller names them. */
 function pinned(env: GatewayEnv, options: MandateOptions) {

@@ -21,11 +21,17 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:accounts/session#presented",
       ],
       allowedCallers: ["open-gbr-web"],
+      open: {
+        because: "a visitor searches, books with a signed Mandate and signs in without a session, and account routes check one",
+      },
     }),
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",
       exposure: "public",
       accepts: ["srn:obj:clients/app#presented", "srn:obj:journey/query#raw", "srn:obj:darwin/board-query#raw"],
+      open: {
+        because: "it refuses every caller without a token, and a token reads only public timetable, fare and departure data",
+      },
     }),
   },
   clients: {
