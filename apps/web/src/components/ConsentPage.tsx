@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
@@ -23,7 +24,12 @@ function Refused({ locale, reason, back }: { readonly locale: Locale } & Omit<Ex
     <Card className="grid max-w-copy justify-items-start gap-5">
       <Status tone="bad">{t(locale, "consent.refused")}</Status>
       <p className="text-row text-ink-2">{t(locale, `consent.refused.${reason}`)}</p>
-      {back !== null && (
+      {/* An app that is not established gives no address that is safe to offer. */}
+      {back === null ? (
+        <Link to="/" className={buttonVariants()}>
+          {t(locale, "consent.home")}
+        </Link>
+      ) : (
         <a href={back} className={buttonVariants()}>
           {t(locale, "consent.back")}
         </a>
@@ -56,7 +62,7 @@ function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: As
   return (
     <Card render={<section aria-labelledby="ask-heading" />} className="grid max-w-copy gap-5">
       <div className="grid gap-1">
-        <h2 id="ask-heading" ref={heading} tabIndex={-1} className="type-h3 wrap-anywhere text-ink">
+        <h2 id="ask-heading" ref={heading} tabIndex={-1} className="type-h3 wrap-anywhere text-ink outline-none">
           {t(locale, "consent.asks", { name })}
         </h2>
         {account.email !== null && (
@@ -107,6 +113,8 @@ export function ConsentPage({ request }: { readonly request: string }) {
     } catch (reason) {
       if (!isOver(reason)) throw reason;
       await change(true);
+      // The buttons were at the foot of a long card, and what happened is said at the top.
+      window.scrollTo(0, 0);
     }
   };
   const error = account === undefined ? accountError : signedIn && view === undefined ? viewError : null;
