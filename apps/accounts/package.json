@@ -1,0 +1,9 @@
+{
+  "name": "@open-gbr/accounts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.1"
+  }
+}

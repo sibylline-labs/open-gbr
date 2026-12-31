@@ -29,6 +29,8 @@ The passenger app has eight pages: [search](https://opengbr.sibylline.group/), `
 
 Open GBR runs as six small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
 
+A seventh Worker, [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts), holds passkey and email sign-in and one private vault per passenger. It is built and tested here, and is not yet connected to the site.
+
 For engineers: see **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** (workspace layout, `pragma.ts` inspection, and raw Mermaid topology) and **[`docs/API.md`](docs/API.md)** (HTTP routes, `/mcp` tool schemas, `curl` examples, `RSPS3001`/`RSPS3030` codec specs, and live National Rail setup).
 
 ---
@@ -68,8 +70,8 @@ Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22
 ```bash
 bun install --frozen-lockfile
 bun run --cwd apps/web dev    # open the passenger app & proof labs (sample corridors, no ticketing)
-bun run build:workers         # build all 6 Workers via cf build (needs Docker)
-bun run test:e2e              # boot 5 Workers + SQLite DO + Queue in real workerd, and check every page's link-preview tags
+bun run build:workers         # build all 7 Workers via cf build (needs Docker)
+bun run test:e2e              # boot 5 Workers + SQLite DO + Queue in real workerd, check every page's link-preview tags, and sign a passenger up, in and out
 bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
 bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
 ```

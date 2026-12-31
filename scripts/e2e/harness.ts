@@ -53,6 +53,8 @@ export interface StartTopologyOptions {
   readonly outboundService?: OutboundHandler;
   readonly queueConsumerMaxBatchTimeout?: number;
   readonly expectRuntimeFailures?: ExpectedRuntimeFailures;
+  /** Test-only Workers, such as one that holds a service binding to a Worker with no HTTP surface. Reach one by `route`. */
+  readonly drivers?: readonly WorkerOptions[];
 }
 
 export interface TopologyWorkerHandle {
@@ -73,6 +75,8 @@ export interface TopologyHandle {
   readonly miniflare: Miniflare;
   fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
   worker(name?: string): TopologyWorkerHandle;
+  /** Sends a request to one of `drivers` by its Worker name. */
+  route(name: string, input: string, init?: RequestInit): Promise<Response>;
   tailEvents(): readonly TailEvent[];
   waitForTail(
     predicate: (events: readonly TailEvent[]) => boolean,
@@ -514,6 +518,7 @@ export async function startTopology(options: StartTopologyOptions): Promise<Topo
       : {}),
     workers: [
       ...workerOptions,
+      ...(options.drivers ?? []),
       runtimeTailWorker((events) => {
         tailEvents.push(...events);
         lastTailArrival = Date.now();
@@ -561,6 +566,7 @@ export async function startTopology(options: StartTopologyOptions): Promise<Topo
       }
       return found;
     },
+    route: (name, reqInput, init) => dispatchHttp(readyOrigin, reqInput, init, name),
     tailEvents: () => tailEvents,
     waitForTail: async (predicate, timeoutMs = 10_000) => {
       const deadline = Date.now() + timeoutMs;

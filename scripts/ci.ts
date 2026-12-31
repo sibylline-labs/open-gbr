@@ -112,6 +112,7 @@ const GATES = {
   test: (ctx) => run(ctx, [process.execPath, "test", "apps", "packages"]),
   "e2e-topology": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/topology.e2e.test.ts"]),
   "e2e-web-meta": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/web-meta.e2e.test.ts"]),
+  "e2e-accounts": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/accounts.e2e.test.ts"]),
   "threat-sim": (ctx) => run(ctx, [process.execPath, "scripts/threat-sim.ts"]),
   "live-container": runLiveContainerGate,
 } satisfies Record<string, (ctx: Context) => Promise<GateOutput>>;
@@ -119,7 +120,7 @@ const GATES = {
 export type CiGateName = keyof typeof GATES;
 export const ALL_CI_GATES = Object.keys(GATES) as readonly CiGateName[];
 /** Heavy or build-dependent gates run one at a time in order after the parallel light gates. */
-const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "threat-sim", "live-container"];
+const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "e2e-accounts", "threat-sim", "live-container"];
 
 export type ParsedCiArgs =
   | { readonly ok: true; readonly mode: "all" | "only" | "skip"; readonly gates: readonly CiGateName[] }

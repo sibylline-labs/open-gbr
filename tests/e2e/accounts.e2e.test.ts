@@ -1,0 +1,201 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { AccountsBinding } from "../../apps/accounts/src/contract.ts";
+import { presentBearer } from "../../apps/accounts/src/contract.ts";
+import { type SoftPasskey, softPasskey } from "../../apps/accounts/test/support/passkey.ts";
+import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+
+const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
+const REFUSED = { ok: false, status: 401, code: "sign_in_refused" };
+const DRIVER = "accounts-driver";
+
+/** Stands where the gateway will: a Worker whose service binding names the entrypoint. It forwards one call. */
+const DRIVER_SCRIPT = `export default {
+  async fetch(request, env) {
+    const { method, args } = await request.json();
+    return Response.json(await env.ACCOUNTS[method](...args));
+  },
+};`;
+
+function boot(vars: Readonly<Record<string, string>>): Promise<TopologyHandle> {
+  return startTopology({
+    workers: [
+      {
+        appDir: "apps/accounts",
+        vars: { HERA_LOCAL_WORKERD: "1", ...vars },
+        secrets: { OTP_PEPPER: "open-gbr-e2e-otp-pepper-0123456789" },
+      },
+    ],
+    drivers: [
+      {
+        config: {
+          name: DRIVER,
+          compatibilityDate: "2026-07-01",
+          manifest: { mainModule: "driver.js", modules: { "driver.js": { type: "esm", contents: DRIVER_SCRIPT } } },
+          env: { ACCOUNTS: { type: "worker", worker: "open-gbr-accounts", exportName: "AccountsEntrypoint" } },
+        },
+      },
+    ],
+  });
+}
+
+const bind = (topology: TopologyHandle): AccountsBinding =>
+  new Proxy({} as AccountsBinding, {
+    get:
+      (_target, method) =>
+      async (...args: unknown[]) => {
+        const response = await topology.route(DRIVER, "/", { method: "POST", body: JSON.stringify({ method, args }) });
+        return response.json();
+      },
+  });
+
+function value<A>(result: { readonly ok: true; readonly value: A } | { readonly ok: false; readonly code: string }): A {
+  if (!result.ok) throw new Error(`refused: ${result.code}`);
+  return result.value;
+}
+
+/** Runs SQL inside one object's own storage. */
+const query = async ({ miniflare }: TopologyHandle, className: string, name: string, sql: string) =>
+  (await miniflare.unsafeGetDurableObjectStorage("open-gbr-accounts", className, { name })).exec(sql);
+
+/** What an object holds, but for the marker Miniflare adds when it looks. */
+const tables = (topology: TopologyHandle, className: string, name: string) =>
+  query(topology, className, name, "SELECT name FROM sqlite_master WHERE name NOT GLOB '__miniflare*'");
+
+const digest = async (text: string): Promise<string> =>
+  Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("hex");
+
+const signUp = async (accounts: AccountsBinding, passkey: SoftPasskey) => {
+  const { challenge } = value(await accounts.startPasskeyRegister());
+  return value(await accounts.finishPasskeyRegister(await passkey.register(challenge)));
+};
+
+const statuses = (results: readonly { readonly ok: boolean }[]) => results.map(({ ok }) => ok).toSorted();
+
+describe("open-gbr-accounts in workerd", () => {
+  let topology: TopologyHandle;
+  let accounts: AccountsBinding;
+  beforeAll(async () => {
+    topology = await boot({ PASSKEY_RP_ID: SITE.rpId, PASSKEY_ORIGIN: SITE.origin, ACCOUNTS_ALLOW_DEV_OTP: "true" });
+    accounts = bind(topology);
+  });
+  afterAll(() => topology.dispose());
+
+  const sessions = async (userId: string) =>
+    query(topology, "PassengerVaultDO", `user:${userId}`, "SELECT * FROM sessions");
+  const devCode = async (email: string): Promise<string> =>
+    value(await accounts.startEmail({ email })).devCode ?? "no dev code";
+
+  // admits: integration: the Worker has no public surface, and a default handler that answered would be one.
+  test("answers no HTTP request", async () => {
+    expect((await topology.worker().fetch("/healthz")).status).toBe(404);
+  });
+
+  // admits: integration: sign-up crosses the service binding, three objects and the WebAuthn library, and a challenge that works twice is a second session for whoever copied it.
+  test("signs a passenger up and in with a passkey, once per challenge", async () => {
+    const passkey = await softPasskey(SITE);
+    const registration = await passkey.register(value(await accounts.startPasskeyRegister()).challenge);
+    const { userId, credential } = value(await accounts.finishPasskeyRegister(registration));
+    expect(await accounts.finishPasskeyRegister(registration)).toMatchObject(REFUSED);
+    expect(await sessions(userId)).toHaveLength(1);
+
+    // A synced passkey always counts 0, so only the spent challenge stops a replay.
+    const assertion = await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 0);
+    const answers = await Promise.all([1, 2, 3].map(() => accounts.verifyPasskeySignIn(assertion)));
+    expect(statuses(answers)).toEqual([false, false, true]);
+    expect(await accounts.verifyPasskeySignIn(assertion)).toMatchObject(REFUSED);
+    const held = await sessions(userId);
+    expect(held).toHaveLength(2);
+
+    // Only the hash of a bearer is stored.
+    expect(held.map(({ hash }) => hash)).toContain(await digest(credential));
+    expect(JSON.stringify(held)).not.toContain(credential.slice(-43));
+    const claim = (await presentBearer(credential))!;
+    expect(value(await accounts.account(claim))).toMatchObject({ userId, email: null, passkeys: [{ id: passkey.id }] });
+    expect(value(await accounts.signOut(claim))).toEqual({ signedOut: true });
+    expect(await accounts.account(claim)).toMatchObject({ ok: false, status: 401, code: "unauthenticated" });
+  });
+
+  // admits: integration: two requests with the right code race through real objects, and only the spend decides.
+  test("opens one session for an emailed code, and answers a known and an unknown address alike", async () => {
+    const email = "grace@example.com";
+    const code = await devCode(email);
+    const answers = await Promise.all([1, 2, 3].map(() => accounts.verifyEmail({ email, code })));
+    expect(statuses(answers)).toEqual([false, false, true]);
+    expect(await accounts.verifyEmail({ email, code })).toMatchObject(REFUSED);
+    const { userId } = value(answers.find(({ ok }) => ok)!);
+    expect(await sessions(userId)).toHaveLength(1);
+    const codes = await query(topology, "IdentityDO", `email:${await digest(email)}`, "SELECT * FROM email_codes");
+    expect(JSON.stringify(codes)).not.toContain(`"${code}"`);
+
+    const [known, unknown] = [await accounts.startEmail({ email }), await accounts.startEmail({ email: "new@example.com" })];
+    const shape = { sent: true, devCode: expect.stringMatching(/^\d{6}$/) } as const;
+    expect(value(known)).toEqual(shape);
+    expect(value(unknown)).toEqual(shape);
+    // The same person reaches the same account whatever case or spacing they type.
+    const again = value(await accounts.verifyEmail({ email: " Grace@Example.com ", code: value(known).devCode! }));
+    expect(again.userId).toBe(userId);
+  });
+
+  // admits: boundary-io: the ledger is append-only by SQLite trigger, which only a real write can show.
+  test("aborts any change to a recorded consent", async () => {
+    const user = await signUp(accounts, await softPasskey(SITE));
+    const claim = (await presentBearer(user.credential))!;
+    const change = { purpose: "terms", action: "granted", documentVersion: "2026-12" } as const;
+    expect(value(await accounts.recordConsent({ presented: claim, change }))).toMatchObject({ ...change, seq: 1 });
+    const vault = `user:${user.userId}`;
+    const replace = "INSERT OR REPLACE INTO consent_events VALUES (1, 'terms', 'withdrawn', '2026-12', 0)";
+    for (const sql of ["UPDATE consent_events SET action = 'withdrawn'", "DELETE FROM consent_events", replace]) {
+      await expect(query(topology, "PassengerVaultDO", vault, sql)).rejects.toThrow("append-only");
+    }
+    expect(value(await accounts.consents(claim))).toHaveLength(1);
+  });
+
+  // admits: integration: an account is spread over a vault and one object per email and passkey, and all of them must go, the append-only ledger too.
+  test("erases an account, its pointers and its consent ledger", async () => {
+    const email = "ada@example.com";
+    const user = value(await accounts.verifyEmail({ email, code: await devCode(email) }));
+    const claim = (await presentBearer(user.credential))!;
+    const passkey = await softPasskey(SITE);
+    const { challenge } = value(await accounts.startPasskeyEnrolment(claim));
+    const enrolled = { presented: claim, registration: await passkey.register(challenge) };
+    expect(value(await accounts.finishPasskeyEnrolment(enrolled))).toEqual({ enrolled: true });
+    const change = { purpose: "privacy", action: "granted", documentVersion: "2026-12" } as const;
+    value(await accounts.recordConsent({ presented: claim, change }));
+
+    expect(value(await accounts.deleteAccount(claim))).toEqual({ erasing: true });
+    for (const name of [`passkey:${await digest(passkey.id)}`, `email:${await digest(email)}`]) {
+      expect(await query(topology, "IdentityDO", name, "SELECT * FROM owner")).toEqual([]);
+    }
+    const vault = `user:${user.userId}`;
+    for (let waited = 0; waited < 50 && (await tables(topology, "PassengerVaultDO", vault)).length > 0; waited += 1) {
+      await Bun.sleep(100);
+    }
+    expect(await tables(topology, "PassengerVaultDO", vault)).toEqual([]);
+
+    expect(await accounts.account(claim)).toMatchObject({ ok: false, status: 401 });
+    const assertion = await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 1);
+    expect(await accounts.verifyPasskeySignIn(assertion)).toMatchObject(REFUSED);
+    const next = value(await accounts.verifyEmail({ email, code: await devCode(email) }));
+    expect(next.userId).not.toBe(user.userId);
+  });
+});
+
+// admits: integration: the bundle carries the deployed settings, so this is what a first deploy with no email does.
+test("as built for deploy, passkeys work and email is refused", async () => {
+  const topology = await boot({});
+  try {
+    const accounts = bind(topology);
+    const live = { origin: "https://opengbr.sibylline.group", rpId: "opengbr.sibylline.group" };
+    const passkey = await softPasskey(live);
+    const { userId } = await signUp(accounts, passkey);
+    const assertion = await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 1);
+    expect(value(await accounts.verifyPasskeySignIn(assertion)).userId).toBe(userId);
+    expect(await accounts.startEmail({ email: "ada@example.com" })).toMatchObject({
+      ok: false,
+      status: 503,
+      code: "unavailable",
+    });
+  } finally {
+    await topology.dispose();
+  }
+});
