@@ -1,4 +1,5 @@
 import type { LiveTrain } from "@open-gbr/live-rail";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import { BANDS, bandOf, byDelay, delayText, type Band, type TrainFilter } from "../lib/live-trains.ts";
 import { operatorName } from "../lib/operators.ts";
@@ -40,6 +41,35 @@ export const TrainButton = ({ locale, train, isChosen = false, onChoose }: Train
     <span className="col-span-2 col-start-2 text-micro text-ink-2">{routeText(train, locale)}</span>
   </button>
 );
+
+/** The list's rows, with a fade over the last of them while more lie below, so that a row cut off by the edge reads as the list going on. */
+function ScrollingList({ children }: { readonly children: ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [isMore, setIsMore] = useState(false);
+  const measure = (): void => {
+    const el = list.current;
+    if (el) setIsMore(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+  };
+  useEffect(measure);
+  return (
+    <div className="relative">
+      <ul
+        ref={list}
+        onScroll={measure}
+        className="grid max-h-96 list-none content-start divide-y divide-hairline overflow-y-auto border-y border-hairline-strong p-0 lg:max-h-[26rem]"
+      >
+        {children}
+      </ul>
+      {isMore && (
+        <div
+          aria-hidden="true"
+          data-scroll-fade=""
+          className="pointer-events-none absolute inset-x-0 bottom-px h-12 bg-linear-to-t from-ground to-transparent"
+        />
+      )}
+    </div>
+  );
+}
 
 export interface LiveTrainsProps {
   readonly locale: Locale;
@@ -97,13 +127,13 @@ export function LiveTrains({ locale, trains, matching, isPart, filter, onFilter,
       </p>
       {isPart && <p className="text-micro text-ink-3">{t(locale, "trains.part")}</p>}
       {shown.length > 0 && (
-        <ul className="grid max-h-96 list-none content-start divide-y divide-hairline overflow-y-auto border-y border-hairline-strong p-0 lg:max-h-[26rem]">
+        <ScrollingList>
           {shown.map((train) => (
             <li key={train.id}>
               <TrainButton locale={locale} train={train} isChosen={train.id === chosen} onChoose={onChoose} />
             </li>
           ))}
-        </ul>
+        </ScrollingList>
       )}
     </section>
   );

@@ -9,7 +9,7 @@ import {
   DrawerTitle,
 } from "@ui-sdk/react/drawer";
 import { X } from "lucide-react";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { parsePounds } from "../lib/departures.ts";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
@@ -36,6 +36,21 @@ function watchWidth(onChange: () => void): () => void {
   return () => query.removeEventListener("change", onChange);
 }
 const useIsWide = (): boolean => useSyncExternalStore(watchWidth, () => matchMedia(WIDE).matches, () => true);
+
+/** How far down the site header reaches, so that a panel beside the page starts under it and leaves its controls clear. */
+function useMastheadHeight(): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const masthead = document.querySelector<HTMLElement>(".site-masthead");
+    if (!masthead) return undefined;
+    const measure = (): void => setHeight(masthead.offsetHeight);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(masthead);
+    return () => watch.disconnect();
+  }, []);
+  return height;
+}
 
 const clock = (at: number): string => londonNow(new Date(at)).time;
 
@@ -100,7 +115,7 @@ function Calls({ locale, train }: { readonly locale: Locale; readonly train: Liv
                     </span>
                   )}
                 </th>
-                <td className="px-3 py-2 font-mono text-ink-2">{typeof booked === "number" ? clock(booked) : ""}</td>
+                <td className="px-3 py-2 text-ink-2">{typeof booked === "number" ? clock(booked) : ""}</td>
                 <td className="py-2 text-right whitespace-nowrap text-ink-2">{now(call)}</td>
               </tr>
             );
@@ -223,6 +238,7 @@ export interface LiveTrainPanelProps {
 /** One train, in a panel beside the map or the berth diagram. Either stays in use, so a passenger can watch the train they are reading about. */
 export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFollow, onChoose, isOnMap, onMap, onSignals, onClose }: LiveTrainPanelProps) {
   const isWide = useIsWide();
+  const top = useMastheadHeight();
   const only = named.length === 1 ? named[0]! : null;
   const { data, error, isPending } = useTrainDetail(live, id);
   // The picture is newer than the detail, which is read less often.
@@ -236,11 +252,12 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
     <Drawer open={name !== null} onOpenChange={(open) => !open && onClose()} side={isWide ? "right" : "bottom"} modal={false}>
       <DrawerContent
         data-train-panel=""
+        style={isWide ? { marginTop: top, height: `calc(100dvh - ${top}px)` } : {}}
         className={cn(
           "m-0 flex max-w-none flex-col overflow-hidden border-hairline-strong bg-ground p-0 text-ink shadow-lift",
           isWide
             ? // As wide as the list beside the map, so it covers that and never the map.
-              "h-dvh max-h-none w-94 border-l"
+              "max-h-none w-94 border-l"
             : "h-[min(55dvh,var(--available-height,100dvh))] w-full rounded-t-lg border-t",
         )}
       >

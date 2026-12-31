@@ -81,7 +81,10 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
           <ul aria-label={t(locale, "map.key")} className="flex list-none flex-wrap gap-x-5 gap-y-2 p-0">
             {BANDS.map((band) => (
               <li key={band} className="flex items-center gap-2 text-ui text-ink">
-                <TrainMark band={band} />
+                {/* The map is drawn in the night colours, so the key is too, or its marks would not be the ones on the map. */}
+                <span className="reg-night grid size-6 shrink-0 place-items-center rounded-sm border border-hairline-strong bg-panel">
+                  <TrainMark band={band} />
+                </span>
                 {t(locale, TRAIN_MARKS[band].labelKey)}
               </li>
             ))}

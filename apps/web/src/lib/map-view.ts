@@ -42,11 +42,31 @@ const EASE_MS = 350;
 /** Further than this and the train was somewhere else all along, so it is moved at once. */
 const LARGEST_EASE_METRES = 20_000;
 const REPORT_MS = 1_000;
+/** How far from the edge of the part of the map in view the pointer to a train beyond it stands. */
+const POINTER_INSET = 28;
+/** Station names are not drawn below this zoom, apart from the hubs'. */
+const STOP_NAME_ZOOM = 10.5;
+const HUB_NAME_ZOOM = 6.5;
+
+interface Box {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+const overlaps = (a: Box, b: Box): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+/** The size the map draws station names at, which is what `byZoom(6, 11, 12, 14)` says. */
+const nameSize = (zoom: number): number => 11 + Math.min(1, Math.max(0, (zoom - 6) / 6)) * 3;
 
 export interface MapReport {
   /** The station nearest the middle of the map, or `null` while the map shows too much for that to mean anything. */
   readonly near: string | null;
   readonly trains: number;
+  /** Every train the map can place, in view or not. */
+  readonly placed: number;
+  /** Whether the chosen train is on the part of the map that shows, or `null` when none is chosen or it cannot be placed. */
+  readonly chosen: "in-view" | "off-view" | null;
   /** What the map shows. */
   readonly view: Bounds;
 }
@@ -78,6 +98,10 @@ export interface MapView {
   readonly restyle: () => void;
   readonly zoomBy: (steps: number) => void;
   readonly showAll: () => void;
+  /** Moves the map to the chosen train. */
+  readonly showChosen: () => void;
+  /** Moves the map to where every train it can place is. */
+  readonly showTrains: () => void;
 }
 
 const COLOURS = ["sunken", "panel", "hairline-strong", "control-line", "ink", "ink-2", "ok", "warn", "danger", "focus"] as const;
@@ -153,12 +177,13 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
       "text-field": ["get", "name"] as ExpressionSpecification,
       "text-font": font,
       "text-size": byZoom(6, 11, 12, 14),
-      "text-anchor": "left" as const,
-      "text-offset": [0.7, 0] as [number, number],
+      // Above the line and to the right of the station, because the railway runs through a name set on it and strikes it out.
+      "text-anchor": "bottom-left" as const,
+      "text-offset": [1.2, -0.9] as [number, number],
       "text-max-width": 9,
       "text-justify": "left" as const,
     },
-    paint: { "text-color": colour["ink-2"], "text-halo-color": colour.panel, "text-halo-width": 1.5 },
+    paint: { "text-color": colour["ink-2"], "text-halo-color": colour.panel, "text-halo-width": 3, "text-halo-blur": 0.5 },
   };
   return {
     version: 8,
@@ -223,11 +248,11 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
         id: "area-names",
         source: "areas",
         minzoom: AREA_LABEL_ZOOM,
-        layout: { ...label.layout, "text-offset": [0.8, 1.7], "text-size": 12, "text-padding": 0 },
+        layout: { ...label.layout, "text-anchor": "top-left" as const, "text-offset": [0.8, 0.9], "text-size": 12, "text-padding": 0 },
         paint: { ...label.paint, "text-color": colour.ink },
       },
-      { ...label, id: "stop-names", minzoom: 10.5, filter: ["!", ["get", "isHub"]] },
-      { ...label, id: "hub-names", minzoom: 6.5, filter: ["get", "isHub"], paint: { ...label.paint, "text-color": colour.ink } },
+      { ...label, id: "stop-names", minzoom: STOP_NAME_ZOOM, filter: ["!", ["get", "isHub"]] },
+      { ...label, id: "hub-names", minzoom: HUB_NAME_ZOOM, filter: ["get", "isHub"], paint: { ...label.paint, "text-color": colour.ink } },
     ],
   };
 }
@@ -291,6 +316,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
   const isStill = matchMedia("(prefers-reduced-motion: reduce)");
   const pen = canvas.getContext("2d")!;
   const shapes = new Map(Object.entries(TRAIN_MARKS).map(([band, { path }]) => [band as Band, new Path2D(path)]));
+  const stations = getGbStations().map(({ crs, lon, lat, isHub }) => ({ lon, lat, isHub, name: stationName(crs, locale) }));
   let trains = new Map<string, Drawn>();
   let chosen: string | null = null;
   let isFollowed = false;
@@ -313,6 +339,41 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     }
   };
 
+  /** What is left of the picture once the train's panel is over it. */
+  const clearOf = (): { readonly right: number; readonly bottom: number } => {
+    const cover = coverOf(container);
+    return { right: container.clientWidth - cover.right, bottom: container.clientHeight - cover.bottom };
+  };
+  const isOff = (place: Position): boolean => {
+    const { x, y } = map.project(place as [number, number]);
+    const { right, bottom } = clearOf();
+    return x < 0 || y < 0 || x > right || y > bottom;
+  };
+  const bring = (target: Drawn): void =>
+    void map.easeTo({
+      center: target.place as [number, number],
+      zoom: Math.max(map.getZoom(), FOLLOW_ZOOM),
+      padding: coverOf(container),
+      duration: travel(MOVE_MS),
+      essential: true,
+    });
+
+  /** Where the names of the stations in view are, as the map's own labels will have placed them. */
+  const nameBoxes = (zoom: number): Box[] => {
+    if (zoom < HUB_NAME_ZOOM) return [];
+    const view = map.getBounds();
+    const size = nameSize(zoom);
+    const boxes: Box[] = [];
+    for (const { lon, lat, isHub, name } of stations) {
+      if ((!isHub && zoom < STOP_NAME_ZOOM) || !view.contains([lon, lat])) continue;
+      const { x, y } = map.project([lon, lat]);
+      const length = name.length * 0.56 * size;
+      const lines = Math.ceil(length / (9 * size));
+      boxes.push({ left: x + 1.2 * size, right: x + 1.2 * size + Math.min(length, 9 * size), top: y - 0.9 * size - lines * 1.2 * size, bottom: y - 0.9 * size });
+    }
+    return boxes;
+  };
+
   const paint = (): void => {
     const { clientWidth: width, clientHeight: height } = container;
     const ratio = window.devicePixelRatio;
@@ -329,6 +390,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     pen.font = `600 12px ${theme.mono}`;
     pen.textAlign = "center";
     const taken: { readonly x: number; readonly y: number }[] = [];
+    const names = nameBoxes(zoom);
 
     const draw = (drawn: Drawn, isChosen: boolean): void => {
       const { x, y } = map.project(drawn.place as [number, number]);
@@ -351,8 +413,11 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
         pen.stroke();
       }
       if (!isChosen && (zoom < LABEL_ZOOM || taken.some((other) => Math.abs(other.x - x) < 36 && Math.abs(other.y - y) < 16))) return;
-      taken.push({ x, y });
       const top = y + size + (isChosen ? 20 : 14);
+      // A train's number never goes over a station's name. The ringed train's does, so that it can always be read.
+      const tag = pen.measureText(drawn.train.headcode).width;
+      if (!isChosen && names.some((name) => overlaps(name, { left: x - tag / 2, right: x + tag / 2, top: top - 12, bottom: top + 3 }))) return;
+      taken.push({ x, y });
       pen.strokeStyle = edge;
       pen.lineWidth = 4;
       pen.strokeText(drawn.train.headcode, x, top);
@@ -364,6 +429,32 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     if (ringed) taken.push(map.project(ringed.place as [number, number]));
     for (const drawn of trains.values()) if (drawn !== ringed) draw(drawn, false);
     if (ringed) draw(ringed, true);
+    if (ringed && isOff(ringed.place)) {
+      // The train is beyond the edge: a pointer at the edge, towards it, with its number.
+      const at = map.project(ringed.place as [number, number]);
+      const { right, bottom } = clearOf();
+      const [px, py] = [Math.min(Math.max(at.x, POINTER_INSET), right - POINTER_INSET), Math.min(Math.max(at.y, POINTER_INSET), bottom - POINTER_INSET)];
+      pen.save();
+      pen.translate(px, py);
+      pen.rotate(Math.atan2(at.y - py, at.x - px));
+      pen.beginPath();
+      pen.moveTo(13, 0);
+      pen.lineTo(-8, -10);
+      pen.lineTo(-8, 10);
+      pen.closePath();
+      pen.strokeStyle = edge;
+      pen.lineWidth = 3;
+      pen.stroke();
+      pen.fillStyle = theme.colour.focus;
+      pen.fill();
+      pen.restore();
+      const labelY = py < POINTER_INSET + 20 ? py + 28 : py - 18;
+      pen.strokeStyle = edge;
+      pen.lineWidth = 4;
+      pen.strokeText(ringed.train.headcode, px, labelY);
+      pen.fillStyle = theme.colour.ink;
+      pen.fillText(ringed.train.headcode, px, labelY);
+    }
   };
 
   const report = (time: number): void => {
@@ -376,8 +467,11 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       const distance = metresBetween([lng, lat], [station.lon, station.lat]);
       if (distance < least) [near, least] = [station.crs, distance];
     }
+    const ringed = chosen === null ? undefined : trains.get(chosen);
     onReport({
       near,
+      placed: trains.size,
+      chosen: ringed ? (isOff(ringed.place) ? "off-view" : "in-view") : null,
       trains: [...trains.values()].filter(({ place }) => bounds.contains(place as [number, number])).length,
       view: { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() },
     });
@@ -470,6 +564,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     },
     setChosen: (id, followed) => {
       isArriving = followed && (id !== chosen || !isFollowed);
+      lastReport = 0;
       chosen = id;
       isFollowed = followed;
       // The map ignores new settings for a gesture that is already on.
@@ -479,6 +574,22 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     restyle: () => {
       theme = readTheme(container);
       map.setStyle(styleOf(theme, railMap, locale));
+    },
+    showChosen: () => {
+      const target = chosen === null ? undefined : trains.get(chosen);
+      if (target) bring(target);
+    },
+    showTrains: () => {
+      const places = [...trains.values()].map(({ place }) => place);
+      if (places.length === 0) return;
+      const [lons, lats] = [places.map(([lon]) => lon), places.map(([, lat]) => lat)];
+      const cover = coverOf(container);
+      map.fitBounds([Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)], {
+        padding: { top: 60, left: 60, right: 60 + cover.right, bottom: 60 + cover.bottom },
+        maxZoom: FOLLOW_ZOOM,
+        duration: travel(MOVE_MS),
+        essential: true,
+      });
     },
     zoomBy: (steps) => void map.easeTo({ zoom: map.getZoom() + steps, duration: travel(ZOOM_MS), essential: true }),
     showAll: () => {

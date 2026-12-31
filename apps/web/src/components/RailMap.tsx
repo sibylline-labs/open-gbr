@@ -93,11 +93,17 @@ export function RailMap(props: RailMapProps) {
 
   const near = report?.near ? areaOf(report.near) : null;
   const control = "bg-panel";
+  const headcode = trains.find(({ id }) => id === chosen)?.headcode;
+  const isChosenOff = report?.chosen === "off-view" && headcode !== undefined;
+  const isEmpty = !isChosenOff && report !== null && report.trains === 0 && report.placed > 0;
   return (
     <div className="grid gap-2">
       <LiveFrame chosen={view ? chosen : null}>
-        <div ref={holder} className="size-full" />
-        <canvas ref={overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" />
+        {/* The zoom buttons have a column of their own, so that no name of a station runs under them and shows as a scrap. */}
+        <div className="absolute inset-y-0 right-14 left-0">
+          <div ref={holder} className="size-full" />
+          <canvas ref={overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" />
+        </div>
         {!view && (
           <div className="absolute inset-0 grid place-items-center p-6">
             {isFailed ? (
@@ -107,8 +113,24 @@ export function RailMap(props: RailMapProps) {
             )}
           </div>
         )}
-        {view && (
-          <div className="absolute top-3 right-3 grid gap-2">
+        {(isChosenOff || isEmpty) && (
+          <div data-map-off="" role="status" className="absolute top-3 right-16 left-3 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-hairline-strong bg-panel py-1.5 pr-1.5 pl-3 text-ui text-ink shadow-sm">
+            <span>{isChosenOff ? t(locale, "map.offChosen", { headcode }) : t(locale, "map.offMatches")}</span>
+            <Button
+              size="sm"
+              onClick={() => {
+                latest.current.onGrab();
+                if (isChosenOff) view?.showChosen();
+                else view?.showTrains();
+              }}
+            >
+              {t(locale, isChosenOff ? "map.showIt" : "map.showThem")}
+            </Button>
+          </div>
+        )}
+        <div className="absolute inset-y-0 right-0 grid w-14 content-start gap-2 border-l border-hairline-strong bg-panel p-1.5">
+          {view && (
+            <>
             <Button size="icon" className={control} aria-label={t(locale, "map.zoomIn")} onClick={() => view.zoomBy(1)}>
               <Plus aria-hidden="true" />
             </Button>
@@ -126,8 +148,9 @@ export function RailMap(props: RailMapProps) {
             >
               <Maximize aria-hidden="true" />
             </Button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </LiveFrame>
       {report && (
         <p data-map-report className="text-ui text-ink-2 tabular-nums">
