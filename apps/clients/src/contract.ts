@@ -93,7 +93,9 @@ export const AppAuth = Schema.Union([
   }),
 ]);
 
-const about = { name: text("[^\\p{Cc}]*\\S[^\\p{Cc}]*", 64), contactEmail: EmailAddress };
+/** Read by passengers beside this site's own words, so it cannot start a line or turn the words after it around. */
+const APP_NAME_CHAR = "[^\\p{Cc}\\p{Zl}\\p{Zp}\\p{Bidi_Control}]";
+const about = { name: text(`(?=.*\\S)${APP_NAME_CHAR}+`, 64), contactEmail: EmailAddress };
 
 /** What a builder says of an app. */
 export const AppDetails = Schema.Union([
