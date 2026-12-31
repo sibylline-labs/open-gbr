@@ -52,7 +52,7 @@ describe("the gateway's public door in workerd", () => {
         expect({ name, allowed: reply.allowed, vary: reply.headers.get("vary") }).toEqual({ name, allowed: null, vary: "Origin" });
       }
     }
-    expect(seen).toEqual({ bare: 401, cookie: 401, token: 401, write: 401, health: 401, mcp: 401, discovery: 404, preflight: 403 });
+    expect(seen).toEqual({ bare: 401, cookie: 401, token: 401, write: 401, health: 401, mcp: 401, discovery: 503, preflight: 403 });
   });
 
   // admits: integration: only the real edge cache shows one origin's header reaching another.

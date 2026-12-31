@@ -3,18 +3,11 @@ import type { AccountsBinding } from "../../apps/accounts/src/contract.ts";
 import { presentBearer } from "../../apps/accounts/src/contract.ts";
 import { type SoftPasskey, softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+import { serviceDriver } from "./support/drivers.ts";
 
 const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
 const REFUSED = { ok: false, status: 401, code: "sign_in_refused" };
 const DRIVER = "accounts-driver";
-
-/** Stands where the gateway will: a Worker whose service binding names the entrypoint. It forwards one call. */
-const DRIVER_SCRIPT = `export default {
-  async fetch(request, env) {
-    const { method, args } = await request.json();
-    return Response.json(await env.ACCOUNTS[method](...args));
-  },
-};`;
 
 function boot(vars: Readonly<Record<string, string>>): Promise<TopologyHandle> {
   return startTopology({
@@ -25,16 +18,7 @@ function boot(vars: Readonly<Record<string, string>>): Promise<TopologyHandle> {
         secrets: { OTP_PEPPER: "open-gbr-e2e-otp-pepper-0123456789" },
       },
     ],
-    drivers: [
-      {
-        config: {
-          name: DRIVER,
-          compatibilityDate: "2026-07-01",
-          manifest: { mainModule: "driver.js", modules: { "driver.js": { type: "esm", contents: DRIVER_SCRIPT } } },
-          env: { ACCOUNTS: { type: "worker", worker: "open-gbr-accounts", exportName: "AccountsEntrypoint" } },
-        },
-      },
-    ],
+    drivers: [serviceDriver(DRIVER, { worker: "open-gbr-accounts", exportName: "AccountsEntrypoint" })],
   });
 }
 

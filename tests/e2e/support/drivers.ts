@@ -29,6 +29,19 @@ export const insideGateway = (topology: TopologyHandle) => ({
   fetch: (path: string, init?: RequestInit) => topology.route(INTERNAL_GATEWAY, path, init),
 });
 
+/** Calls one method of another Worker's entrypoint, named with its arguments in the posted JSON. */
+export const serviceDriver = (name: string, service: { readonly worker: string; readonly exportName: string }): WorkerOptions =>
+  worker(
+    name,
+    `export default {
+  async fetch(request, env) {
+    const { method, args } = await request.json();
+    return Response.json(await env.SERVICE[method](...args));
+  },
+};`,
+    { SERVICE: { type: "worker", ...service } },
+  );
+
 /** Bundles a Worker written in TypeScript from its source file. */
 export async function driverFrom(name: string, entry: string, env: Env = {}): Promise<WorkerOptions> {
   const built = await Bun.build({ entrypoints: [entry], target: "browser", format: "esm", external: ["cloudflare:*", "node:*"] });
