@@ -31,6 +31,9 @@ const ROUTES: Readonly<Record<string, { readonly method: "GET" | "POST"; readonl
   "/api/account": { method: "GET", session: "uses" },
   "/api/account/passkeys/start": { method: "POST", session: "uses" },
   "/api/account/passkeys/finish": { method: "POST", session: "uses" },
+  "/api/account/tickets": { method: "GET", session: "uses" },
+  "/api/account/tickets/import": { method: "POST", session: "uses" },
+  "/api/account/signers": { method: "GET", session: "uses" },
 };
 
 export const isAccountRoute = (pathname: string): boolean => Object.hasOwn(ROUTES, pathname);
@@ -101,7 +104,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
   if (usesSession && bearer === null) {
     if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
     // Being signed out is an answer to "who am I", not a failure.
-    return reply(method === "GET" ? Response.json({ account: null }) : signedOut());
+    return reply(url.pathname === "/api/account" ? Response.json({ account: null }) : signedOut());
   }
   if (!env.GATEWAY) {
     return reply(gatewayUnbound("Gateway binding required for accounts", `${url.pathname} requires the open-gbr-gateway service binding`));
@@ -123,7 +126,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
 
   if (usesSession && (await isOver(upstream))) {
     if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
-    return reply(method === "GET" ? Response.json({ account: null }) : upstream);
+    return reply(url.pathname === "/api/account" ? Response.json({ account: null }) : upstream);
   }
   if (!upstream.ok) return reply(upstream);
   if (session === "starts") {

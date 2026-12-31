@@ -1,6 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { setSkin } from "@/lib/sibylline-skin";
 import { isSkinName } from "@/lib/sibylline-skin-names";
+import { accountQuery, importTickets, vaultTicketsQuery } from "../lib/account.ts";
 import type { Locale } from "../lib/i18n.ts";
 import {
   clearOfflineTickets,
@@ -9,6 +11,7 @@ import {
   saveOfflineTicket,
   type WalletTicket,
 } from "../lib/pwa-wallet.ts";
+import { fromSaved, mergeTickets, toSaved, unsavedBatches } from "../lib/vault-tickets.ts";
 
 const LOCALE_KEY = "open-gbr:locale:v1";
 
@@ -33,8 +36,16 @@ function saveLocale(locale: Locale): void {
 export interface AppState {
   readonly locale: Locale;
   readonly setLocale: (next: Locale) => void;
-  /** Newest first. `null` until the device's storage has been read. */
+  /** Newest first: this device's tickets, and a signed-in passenger's saved ones. `null` until the device's storage has been read. */
   readonly tickets: readonly WalletTicket[] | null;
+  /** Whether a passenger is signed in. `false` until that is known. */
+  readonly signedIn: boolean;
+  /** How many of this device's tickets the account does not hold yet. Zero while signed out. */
+  readonly unsaved: number;
+  /** Keeps this device's tickets in the account. Resolves when they are there, rejects with the refusal. */
+  readonly saveToAccount: () => Promise<void>;
+  /** The account's tickets could not be read. The device's own still show. */
+  readonly vaultError: unknown;
   readonly saveTicket: (ticket: WalletTicket) => Promise<void>;
   readonly clearTickets: () => Promise<void>;
   readonly isOffline: boolean;
@@ -58,6 +69,40 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const [tickets, setTickets] = useState<readonly WalletTicket[] | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+  const queryClient = useQueryClient();
+  const { data: account } = useQuery(accountQuery);
+  const signedIn = account !== undefined && account !== null;
+  const { data: saved, error: vaultError } = useQuery({ ...vaultTicketsQuery, enabled: signedIn });
+  const vaultTickets = useMemo(
+    () => (saved ?? []).flatMap((row) => fromSaved(row) ?? []),
+    [saved],
+  );
+  const batches = useMemo(
+    () => (saved === undefined || tickets === null ? [] : unsavedBatches(tickets, new Set(saved.map(({ utn }) => utn)))),
+    [saved, tickets],
+  );
+  const unsaved = batches.reduce((count, batch) => count + batch.length, 0);
+  const saveToAccount = useCallback(async () => {
+    try {
+      for (const batch of batches) await importTickets(batch);
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey });
+    }
+  }, [batches, queryClient]);
+
+  // A new device keeps the newest of the account's tickets for when there is no signal. Never while the device holds
+  // one the account does not, since the device keeps only twelve.
+  useEffect(() => {
+    if (tickets === null || !signedIn || saved === undefined || unsaved > 0) return;
+    const held = new Set(tickets.map(({ utn }) => utn));
+    const missing = vaultTickets.filter(({ utn }) => !held.has(utn)).slice(0, 12 - Math.min(12, tickets.length));
+    if (missing.length === 0) return;
+    void (async () => {
+      let latest: readonly WalletTicket[] = tickets;
+      for (const ticket of missing) latest = await saveOfflineTicket(ticket);
+      setTickets(latest);
+    })();
+  }, [tickets, signedIn, saved, unsaved, vaultTickets]);
 
   useEffect(() => {
     registerPwaServiceWorker();
@@ -89,15 +134,30 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
         setLocaleState(next);
         saveLocale(next);
       },
-      tickets,
-      saveTicket: async (ticket) => setTickets(await saveOfflineTicket(ticket)),
+      tickets: tickets === null ? null : mergeTickets(tickets, signedIn ? vaultTickets : []),
+      signedIn,
+      unsaved,
+      saveToAccount,
+      vaultError: signedIn ? vaultError : null,
+      saveTicket: async (ticket) => {
+        setTickets(await saveOfflineTicket(ticket));
+        // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
+        // wallet offers to save it.
+        const row = signedIn ? toSaved(ticket) : null;
+        if (row !== null) {
+          await importTickets([row]).then(
+            () => queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }),
+            () => undefined,
+          );
+        }
+      },
       clearTickets: async () => {
         await clearOfflineTickets();
         setTickets([]);
       },
       isOffline,
     }),
-    [locale, tickets, isOffline],
+    [locale, tickets, isOffline, signedIn, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }

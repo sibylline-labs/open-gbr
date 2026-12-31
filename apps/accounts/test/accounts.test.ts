@@ -331,6 +331,8 @@ const ticket = (utn: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const numbered = (n: number) => `TKT${String(n).padStart(8, "0")}`;
+
 describe("saved tickets", () => {
   // admits: integration: the same UTN twice must leave one row; only an executed double insert shows it.
   test("are kept once however often they are sent", async () => {
@@ -376,12 +378,11 @@ describe("saved tickets", () => {
   test("stop at the per-account cap without keeping part of a batch", async () => {
     const world = makeWorld();
     const claim = await presented(await signIn(world));
-    const utn = (n: number) => `TKT${String(n).padStart(8, "0")}`;
     for (let from = 0; from < 192; from += 12) {
-      const tickets = Array.from({ length: 12 }, (_, i) => ticket(utn(from + i)));
+      const tickets = Array.from({ length: 12 }, (_, i) => ticket(numbered(from + i)));
       expect(value(await world.accounts.importTickets({ presented: claim, import: { tickets } })).total).toBe(from + 12);
     }
-    const over = Array.from({ length: 12 }, (_, i) => ticket(utn(1000 + i)));
+    const over = Array.from({ length: 12 }, (_, i) => ticket(numbered(1000 + i)));
     expect(await world.accounts.importTickets({ presented: claim, import: { tickets: over } })).toMatchObject({ ok: false, code: "too_many_tickets" });
     expect(value(await world.accounts.tickets(claim))).toHaveLength(192);
   });

@@ -1,11 +1,12 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Fingerprint, Ticket } from "lucide-react";
+import { Fingerprint, KeyRound, Ticket } from "lucide-react";
 import { useState } from "react";
 import { buyTickets, type SeatPreferences } from "../lib/booking.ts";
 import { t } from "../lib/i18n.ts";
 import { toPlannable, type JourneySearch } from "../lib/journey-search.ts";
 import { selectFare, useJourneys } from "../lib/journeys.ts";
 import type { SignerKind } from "../lib/mandate-signer.ts";
+import { useVaultSigner } from "../lib/use-vault-signer.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
 import { JourneySummary } from "./JourneySummary.tsx";
@@ -23,7 +24,8 @@ const NO_PREFERENCE: SeatPreferences = { quiet: false, table: false, window: fal
 
 /** Buys what the address names, at the price the planner gives now. The address never carries a price. */
 export function Checkout({ search }: { readonly search: JourneySearch }) {
-  const { locale, saveTicket } = useApp();
+  const { locale, saveTicket, signedIn } = useApp();
+  const hasVaultPasskey = useVaultSigner(signedIn);
   const nameOf = (crs: string) => stationName(crs, locale);
   const navigate = useNavigate();
   const plan = toPlannable(search);
@@ -103,7 +105,16 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
             <div className="mt-4">
               <JourneySummary locale={locale} search={plan} outward={outward} inward={inward} nameOf={nameOf}>
                 {refusal !== null && <Problem locale={locale} error={refusal} />}
-                <Button variant="primary" size="lg" disabled={buying} onClick={() => buy("test")}>
+                {hasVaultPasskey && (
+                  <>
+                    <Button variant="primary" size="lg" disabled={buying} onClick={() => buy("vault")}>
+                      <KeyRound aria-hidden="true" />
+                      {t(locale, "checkout.vault")}
+                    </Button>
+                    <p className="text-ui text-ink-2">{t(locale, "checkout.vaultNote")}</p>
+                  </>
+                )}
+                <Button variant={hasVaultPasskey ? "secondary" : "primary"} size="lg" disabled={buying} onClick={() => buy("test")}>
                   <Ticket aria-hidden="true" />
                   {t(locale, "checkout.test")}
                 </Button>

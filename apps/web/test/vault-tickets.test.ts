@@ -1,0 +1,63 @@
+import { describe, expect, test } from "bun:test";
+import { pence } from "@open-gbr/rail-core";
+import type { StoredTrip, WalletTicket } from "../src/lib/pwa-wallet.ts";
+import { fromSaved, IMPORT_BATCH, mergeTickets, toSaved, unsavedBatches } from "../src/lib/vault-tickets.ts";
+
+const trip: StoredTrip = {
+  from: "PAD",
+  to: "CDF",
+  date: "2027-01-12",
+  departure: "10:00",
+  arrival: "12:05",
+  farePence: pence(4520),
+  ticketCode: "SOS",
+  ticketName: "Anytime Single",
+  travelClass: "standard",
+  couponType: "single",
+  adults: 1,
+  children: 0,
+  passengerName: "Ada",
+  seats: { quiet: true, table: false, window: false, power: false },
+  signer: "vault",
+};
+const ticket = (utn: string, savedAtIso = "2027-01-01T10:00:00.000Z"): WalletTicket => ({
+  utn,
+  corridorLabel: "PAD -> CDF",
+  fareDisplay: "£45.20",
+  watermark: "TEST",
+  payloadHex: "ab".repeat(116),
+  savedAtIso,
+  trip,
+});
+
+describe("moving a ticket between the wallet and the vault", () => {
+  // admits: algorithmic: the vault stores columns and a notes string, so every wallet field must come back through them.
+  test("keeps every field through a round trip", () => {
+    const original = ticket("ABCDEFGH123");
+    const row = toSaved(original)!;
+    expect(row).toMatchObject({ utn: "ABCDEFGH123", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520 });
+    expect(fromSaved(row)).toEqual(original);
+  });
+
+  // admits: algorithmic: a ticket the vault cannot hold must be left out, not sent to be refused with the rest of its batch.
+  test("leaves out a specimen and a ticket whose number is not a UTN", () => {
+    const { trip: _trip, ...specimen } = ticket("ABCDEFGH123");
+    expect(toSaved(specimen)).toBeNull();
+    expect(toSaved(ticket("short"))).toBeNull();
+    expect(fromSaved({ ...toSaved(ticket("ABCDEFGH123"))!, meta: "not json" })).toBeNull();
+  });
+
+  // admits: algorithmic: batches and the merge decide what is sent and what is shown.
+  test("batches only what the vault lacks, and shows each ticket once, newest first", () => {
+    const device = Array.from({ length: 14 }, (_, i) => ticket(`TKT${String(i).padStart(8, "0")}`));
+    const batches = unsavedBatches(device, new Set(["TKT00000000"]));
+    expect(batches.map((batch) => batch.length)).toEqual([IMPORT_BATCH, 1]);
+    expect(batches.flat().some(({ utn }) => utn === "TKT00000000")).toBe(false);
+    const merged = mergeTickets([ticket("AAAAAAAAAA1", "2027-01-02T00:00:00.000Z")], [
+      ticket("AAAAAAAAAA1", "2027-01-05T00:00:00.000Z"),
+      ticket("BBBBBBBBBB2", "2027-01-03T00:00:00.000Z"),
+    ]);
+    expect(merged.map(({ utn }) => utn)).toEqual(["BBBBBBBBBB2", "AAAAAAAAAA1"]);
+    expect(merged[1]?.savedAtIso).toBe("2027-01-02T00:00:00.000Z");
+  });
+});

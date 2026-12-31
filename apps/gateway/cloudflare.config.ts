@@ -1,8 +1,9 @@
 import { bindings, defineConfig } from "cf/config";
-import { hostedSite, localSite } from "../accounts/passkey-site.ts";
+import { hostedSite } from "../accounts/passkey-site.ts";
 
 export default defineConfig(({ mode }) => {
-  const site = mode === "development" || mode === "test" ? localSite : hostedSite;
+  /** A local Worker is reached by any address, so it holds no Mandate to one. A blank value is no pin. */
+  const site = mode === "development" || mode === "test" ? { PASSKEY_RP_ID: "", PASSKEY_ORIGIN: "" } : hostedSite;
   return {
     worker: {
       name: "open-gbr-gateway",

@@ -22,8 +22,11 @@ import {
   type P256PublicJwk,
 } from "@sibylline-labs/mandate";
 import type { Pence } from "@open-gbr/rail-core";
+import { ApiError } from "./api.ts";
+import { fetchSigners } from "./account.ts";
 
-export type SignerKind = "test" | "passkey";
+/** `vault` is a passkey on the passenger's account, made for this site. */
+export type SignerKind = "test" | "passkey" | "vault";
 
 const LIFETIME_SECONDS = 600;
 /** Allows for a device clock a little ahead of the server's. */
@@ -163,6 +166,40 @@ async function signWithPasskey(challenge: string): Promise<Signed> {
   };
 }
 
+/**
+ * Signs with a passkey from the passenger's account. Only a passkey made for this site's own domain is asked for, and
+ * the assertion must come from one of them: the gateway holds the proof to the same domain and origin.
+ */
+async function signWithVault(challenge: string): Promise<Signed> {
+  const rpId = window.location.hostname;
+  const here = (await fetchSigners()).filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
+  if (here.length === 0) throw new ApiError(0, "no_vault_passkey", "No passkey on this account works on this site");
+  const assertion = (await navigator.credentials.get({
+    publicKey: {
+      rpId,
+      challenge: base64UrlDecode(challenge)!,
+      userVerification: "required",
+      allowCredentials: here.flatMap(({ id }) => {
+        const bytes = base64UrlDecode(id);
+        return bytes === null ? [] : [{ type: "public-key" as const, id: bytes }];
+      }),
+    },
+  })) as PublicKeyCredential | null;
+  const signer = here.find(({ id }) => id === assertion?.id);
+  if (!assertion || !signer) throw new ApiError(0, "passkey_unused", "No passkey was used");
+  const response = assertion.response as AuthenticatorAssertionResponse;
+  return {
+    publicKey: signer.publicKey,
+    webauthn: {
+      rpId,
+      credentialId: assertion.id,
+      authenticatorData: encode(response.authenticatorData),
+      clientDataJSON: encode(response.clientDataJSON),
+      signature: encode(response.signature),
+    },
+  };
+}
+
 export async function signMandate(
   kind: SignerKind,
   scope: string,
@@ -179,7 +216,8 @@ export async function signMandate(
     principal: { _tag: "member" as const, member_id: "open_gbr_passenger" },
   };
   const challenge = await rootRequestDigest(request);
-  const { publicKey, webauthn } = await (kind === "passkey" ? signWithPasskey : signWithTestKey)(challenge);
+  const sign = { test: signWithTestKey, passkey: signWithPasskey, vault: signWithVault }[kind];
+  const { publicKey, webauthn } = await sign(challenge);
   return {
     version: MANDATE_OFFLINE_PROOF_VERSION,
     root: { request, public_key_jwk: publicKey, webauthn },

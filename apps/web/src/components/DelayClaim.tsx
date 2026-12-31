@@ -4,7 +4,9 @@ import { claimDelayRepay } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { useBoard } from "../lib/departures.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { useVaultSigner } from "../lib/use-vault-signer.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
+import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -20,6 +22,8 @@ interface LegClaimProps {
 
 function LegClaim({ locale, ticket, leg }: LegClaimProps) {
   const { trip } = ticket;
+  const { signedIn } = useApp();
+  const hasVaultPasskey = useVaultSigner(signedIn);
   const isReturn = trip.couponType === "return";
   const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
   // Half of a return, rounded up as the ledger rounds it.
@@ -39,7 +43,7 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     setRefusal(null);
     setOutcome(null);
     try {
-      const receipt = await claimDelayRepay(ticket, leg, row.serviceId);
+      const receipt = await claimDelayRepay(ticket, leg, row.serviceId, hasVaultPasskey ? "vault" : trip.signer);
       setOutcome(
         receipt.duplicate
           ? t(locale, "claim.duplicate", { amount: receipt.refundDisplay })

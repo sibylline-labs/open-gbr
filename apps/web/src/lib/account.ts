@@ -1,7 +1,16 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
-import type { Account, EmailStarted, PasskeyCreation, PasskeyRequest, SignInMethods } from "../../../accounts/src/contract.ts";
+import type {
+  Account,
+  EmailStarted,
+  PasskeyCreation,
+  PasskeyRequest,
+  PasskeySigner,
+  SavedTicket,
+  SignInMethods,
+  TicketsImported,
+} from "../../../accounts/src/contract.ts";
 import { ApiError, callApi, postApi } from "./api.ts";
 
 const ES256 = -7;
@@ -115,3 +124,19 @@ export async function addPasskey(name: string, label: string): Promise<void> {
 }
 
 export const signOut = () => postApi("/api/auth/sign-out", {});
+
+/** The tickets the vault holds. Only a signed-in passenger has any to read. */
+export const vaultTicketsQuery = queryOptions({
+  queryKey: ["vault-tickets"],
+  queryFn: async () => (await callApi<readonly SavedTicket[]>("/api/account/tickets")).data,
+});
+
+/** Keeps tickets in the vault. One already there is left as it was, so a repeat adds nothing. */
+export const importTickets = async (tickets: readonly SavedTicket[]): Promise<TicketsImported> =>
+  (await postApi<TicketsImported>("/api/account/tickets/import", { tickets })).data;
+
+/** The passkeys on the account that can sign here. */
+export const fetchSigners = async (): Promise<readonly PasskeySigner[]> =>
+  (await callApi<readonly PasskeySigner[]>("/api/account/signers")).data;
+
+export const signersQuery = queryOptions({ queryKey: ["vault-signers"], queryFn: fetchSigners });

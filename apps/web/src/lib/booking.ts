@@ -117,10 +117,11 @@ export async function claimDelayRepay(
   ticket: WalletTicket & { readonly trip: StoredTrip },
   leg: "outward" | "return",
   serviceId: string,
+  signer: SignerKind = ticket.trip.signer,
 ): Promise<ClaimReceipt> {
   const { trip, utn, payloadHex } = ticket;
   const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
-  const mandate = await signMandate(trip.signer, claimScope(utn, trip.farePence), 1);
+  const mandate = await signMandate(signer, claimScope(utn, trip.farePence), 1);
   const { data } = await postApi<ClaimReceipt>("/api/tickets/delay-repay", {
     barcode233: payloadHex,
     from,
