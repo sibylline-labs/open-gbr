@@ -618,6 +618,24 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(summary.totalDebitPence).toBe(16800); // 11200p sale + 5600p Delay Repay
   });
 
+  // admits: boundary-io: the org id arrives over RPC from another Worker, so no type can say it is the one this deployment serves.
+  test("refuses a tenant it does not serve, and opens no ledger for it", async () => {
+    let opened = 0;
+    const TisLedgerNs = { jurisdiction: () => void opened++ } as unknown as TisEnv["TisLedger"];
+    const env: TisEnv = { TIS_ATTESTATION_KEY: "test-attestation-key", TisLedger: TisLedgerNs };
+    const stranger = HeraTest.SAMPLE_IDS.orgId;
+    const issue = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
+    const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+    const replies = await Promise.all([
+      issue.issue(stranger, {} as never),
+      issue.delayRepay(stranger, {} as never),
+      issue.exportNightlyLennon(stranger, {} as never),
+      repay.delayRepay(stranger, {} as never),
+    ]);
+    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([403, 403, 403, 403]);
+    expect(opened).toBe(0);
+  });
+
   // admits: boundary-io: pins fail-closed US jurisdiction enforcement vs explicit local workerd HERA_LOCAL_WORKERD="1" fallback.
   test("usNamespace falls back only on local workerd jurisdiction error when HERA_LOCAL_WORKERD is '1'", () => {
     const throwingNs = {

@@ -1,8 +1,9 @@
 import * as Schema from "effect/Schema";
-import { Hera, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
-import { rpcBoundary } from "@sibylline-labs/hera/v1";
-import { assessDelayRepay, BoardQuery, type DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
+import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
+import { assessDelayRepay, BoardQuery } from "@open-gbr/darwin-ingest/contract";
 import { CrsCode, mintPence } from "@open-gbr/rail-core";
+import type { GatewayClients } from "./clients.ts";
+import { serveAtEdge } from "./edge.ts";
 
 const DEFAULT_ROWS = 10;
 
@@ -23,13 +24,7 @@ const PreviewQuery = Schema.Struct({
 });
 
 /** Public departure-board and Delay Repay routes over the Darwin Worker's binding. */
-export function makeDepartureRoutes(getBinding: () => DarwinBoardBinding) {
-  const darwin = rpcBoundary(
-    { to: "srn:door:open-gbr-darwin-ingest/board", in: ["srn:obj:darwin/board-query#raw"] },
-    getBinding,
-    { service: "darwin" },
-  );
-
+export function makeDepartureRoutes({ darwin }: Pick<GatewayClients, "darwin">) {
   const readBoard = Hera.fn("Gateway.readBoard")(function* (
     crs: CrsCode,
     query: { readonly to?: CrsCode; readonly rows?: string },
@@ -39,6 +34,7 @@ export function makeDepartureRoutes(getBinding: () => DarwinBoardBinding) {
       ...(query.to === undefined ? {} : { to: query.to }),
       rows: Number(query.rows ?? DEFAULT_ROWS),
     });
+    if (darwin === undefined) return yield* HeraError.serviceUnavailable("Darwin departure binding is not configured");
     return yield* darwin.board(input);
   });
 
@@ -83,6 +79,5 @@ export function makeDepartureRoutes(getBinding: () => DarwinBoardBinding) {
   });
 
   const router = Hera.router([departures, delayRepay]);
-  return (request: Request): Promise<Response> =>
-    router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
+  return serveAtEdge(router);
 }

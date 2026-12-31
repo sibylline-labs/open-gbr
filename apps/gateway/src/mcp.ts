@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Hera, HeraError, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
-import { rpcBoundary } from "@sibylline-labs/hera/v1";
+import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
 import { assessDelayRepay, BoardQuery } from "@open-gbr/darwin-ingest/contract";
 import { AreaId, LIVE_PATHS, LiveQuery, readScope, scopeSearch, TrainId } from "@open-gbr/live-ingest/contract";
 import {
@@ -20,11 +19,14 @@ import {
   IssueTicketRequest,
   queryCorridorSplit,
   verifyEticketWithTis,
+  type BookingDoor,
   type BookTicketOptions,
 } from "./booking.ts";
+import type { GatewayClients } from "./clients.ts";
+import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
 import { getLiveJson } from "./live.ts";
-import { getJourneyJson, type McpUpstreamEnv } from "./mcp-upstream.ts";
+import { getJourneyJson } from "./mcp-upstream.ts";
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -269,7 +271,7 @@ function runToolEffect<A, E>(
  * Wires all 11 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  getEnv: () => McpUpstreamEnv,
+  door: BookingDoor & { readonly clients: Pick<GatewayClients, "live"> },
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const readDarwinBoard = Hera.fn("Gateway.Mcp.readDarwinBoard")(function* (input: {
@@ -277,15 +279,10 @@ export function makeMcpHandler(
     readonly to?: CrsCode;
     readonly rows?: number;
   }) {
-    const binding = getEnv().DARWIN;
-    if (binding === undefined) {
+    const { darwin } = door.clients;
+    if (darwin === undefined) {
       return yield* HeraError.serviceUnavailable("Darwin departure binding is not configured");
     }
-    const darwin = rpcBoundary(
-      { to: "srn:door:open-gbr-darwin-ingest/board", in: ["srn:obj:darwin/board-query#raw"] },
-      () => binding,
-      { service: "darwin" },
-    );
     const query = yield* HeraSchema.decode(BoardQuery, {
       crs: input.crs,
       ...(input.to === undefined ? {} : { to: input.to }),
@@ -314,7 +311,7 @@ export function makeMcpHandler(
           if (!decoded.ok) {
             return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
           }
-          return yield* runToolEffect(request, id, sessionId, queryCorridorSplit(getEnv, decoded.value));
+          return yield* runToolEffect(request, id, sessionId, queryCorridorSplit(door, decoded.value));
         }
 
         case "rail_live_departures": {
@@ -340,7 +337,7 @@ export function makeMcpHandler(
             request,
             id,
             sessionId,
-            bookTicketWithMandate(getEnv, decoded.value, {
+            bookTicketWithMandate(door, decoded.value, {
               ...options,
               httpRequest: request,
               rawBody,
@@ -361,7 +358,7 @@ export function makeMcpHandler(
             request,
             id,
             sessionId,
-            verifyEticketWithTis(getEnv, {
+            verifyEticketWithTis(door, {
               barcode233,
               ...(decoded.value.utn === undefined ? {} : { utn: decoded.value.utn }),
             }),
@@ -423,7 +420,7 @@ export function makeMcpHandler(
           const params = new URLSearchParams();
           if (decoded.value.q !== undefined) params.set("q", decoded.value.q);
           if (decoded.value.limit !== undefined) params.set("limit", String(decoded.value.limit));
-          return yield* runToolEffect(request, id, sessionId, getJourneyJson(getEnv, "/v1/stations", params));
+          return yield* runToolEffect(request, id, sessionId, getJourneyJson(door.clients, "/v1/stations", params));
         }
 
         case "rail_get_fares": {
@@ -436,7 +433,7 @@ export function makeMcpHandler(
           if (ticketType !== undefined) params.set("ticketType", ticketType);
           if (adults !== undefined) params.set("adults", String(adults));
           if (children !== undefined) params.set("children", String(children));
-          return yield* runToolEffect(request, id, sessionId, getJourneyJson(getEnv, "/v1/fares", params));
+          return yield* runToolEffect(request, id, sessionId, getJourneyJson(door.clients, "/v1/fares", params));
         }
 
         case "rail_live_trains": {
@@ -447,7 +444,7 @@ export function makeMcpHandler(
             id,
             sessionId,
             readScope(decoded.value).pipe(
-              Effect.flatMap((scope) => getLiveJson(() => getEnv().LIVE_INGEST, `${LIVE_PATHS.snapshot}${scopeSearch(scope)}`)),
+              Effect.flatMap((scope) => getLiveJson(() => door.clients.live, `${LIVE_PATHS.snapshot}${scopeSearch(scope)}`)),
             ),
           );
         }
@@ -459,7 +456,7 @@ export function makeMcpHandler(
             request,
             id,
             sessionId,
-            getLiveJson(() => getEnv().LIVE_INGEST, LIVE_PATHS.train.replace(":id", encodeURIComponent(decoded.value.train))),
+            getLiveJson(() => door.clients.live, LIVE_PATHS.train.replace(":id", encodeURIComponent(decoded.value.train))),
           );
         }
 
@@ -470,7 +467,7 @@ export function makeMcpHandler(
             request,
             id,
             sessionId,
-            getLiveJson(() => getEnv().LIVE_INGEST, LIVE_PATHS.area.replace(":areaId", decoded.value.areaId)),
+            getLiveJson(() => door.clients.live, LIVE_PATHS.area.replace(":areaId", decoded.value.areaId)),
           );
         }
 
@@ -482,7 +479,7 @@ export function makeMcpHandler(
             request,
             id,
             sessionId,
-            claimDelayRepay(getEnv, decoded.value, { ...options, httpRequest: request, rawBody }),
+            claimDelayRepay(door, decoded.value, { ...options, httpRequest: request, rawBody }),
           );
         }
 
@@ -495,7 +492,7 @@ export function makeMcpHandler(
   const readResource = (uri: string): Effect.Effect<unknown, unknown> | undefined => {
     switch (uri) {
       case "open-gbr://live/health":
-        return getLiveJson(() => getEnv().LIVE_INGEST, LIVE_PATHS.health);
+        return getLiveJson(() => door.clients.live, LIVE_PATHS.health);
       case "open-gbr://railcards":
         return Effect.succeed({
           railcards: RAILCARD_CODES.map((code) => {
@@ -513,16 +510,16 @@ export function makeMcpHandler(
           }),
         });
       case "open-gbr://capabilities": {
-        const env = getEnv();
+        const { journey, darwin, tis, live } = door.clients;
         return Effect.succeed({
           protocolVersion: MCP_PROTOCOL_VERSION,
           tools: MCP_TOOLS.map(({ name }) => name),
           resources: MCP_RESOURCES.map((resource) => resource.uri),
           backends: {
-            journey: env.JOURNEY !== undefined,
-            darwin: env.DARWIN !== undefined,
-            tis: env.TIS !== undefined,
-            liveIngest: env.LIVE_INGEST !== undefined,
+            journey: journey !== undefined,
+            darwin: darwin !== undefined,
+            tis: tis !== undefined,
+            liveIngest: live !== undefined,
           },
           mandateTools: ["rail_book_with_mandate", "rail_claim_delay_repay"],
         });
@@ -658,6 +655,5 @@ export function makeMcpHandler(
   });
 
   const router = Hera.router([postMcp, deleteMcp]);
-  return (request: Request): Promise<Response> =>
-    router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
+  return serveAtEdge(router);
 }

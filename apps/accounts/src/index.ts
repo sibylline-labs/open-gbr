@@ -18,9 +18,8 @@ import {
   TicketImportRequest,
 } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
-import { vault } from "./namer.ts";
+import { passenger } from "./passenger.ts";
 import { answer, answerBare } from "./rpc.ts";
-import * as signIn from "./sign-in.ts";
 
 export { CeremonyDO } from "./ceremony-do.ts";
 export { IdentityDO } from "./identity-do.ts";
@@ -36,67 +35,69 @@ type Input<K extends keyof AccountsBinding> = AccountsBinding[K] extends (
 /** `srn:door:open-gbr-accounts/passenger`. */
 export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements AccountsBinding {
   signInMethods(meta?: HeraRpcInvokeMeta) {
-    return answerBare("signInMethods", () => signIn.signInMethods(this.env), meta);
+    return answerBare("signInMethods", () => passenger(this.env, (door) => door.signInMethods()), meta);
   }
   startEmail(input: Input<"startEmail">, meta?: HeraRpcInvokeMeta) {
-    return answer("startEmail", EmailStart, input, (body) => signIn.startEmail(this.env, body), meta);
+    return answer("startEmail", EmailStart, input, (body) =>
+      passenger(this.env, (door) => door.startEmail(body)), meta);
   }
   verifyEmail(input: Input<"verifyEmail">, meta?: HeraRpcInvokeMeta) {
-    return answer("verifyEmail", EmailVerify, input, (body) => signIn.verifyEmail(this.env, body), meta);
+    return answer("verifyEmail", EmailVerify, input, (body) =>
+      passenger(this.env, (door) => door.verifyEmail(body)), meta);
   }
   startPasskeyRegister(meta?: HeraRpcInvokeMeta) {
-    return answerBare("startPasskeyRegister", () => signIn.startPasskeyRegister(this.env), meta);
+    return answerBare("startPasskeyRegister", () => passenger(this.env, (door) => door.startPasskeyRegister()), meta);
   }
   finishPasskeyRegister(input: Input<"finishPasskeyRegister">, meta?: HeraRpcInvokeMeta) {
     return answer("finishPasskeyRegister", PasskeyRegistration, input, (body) =>
-      signIn.finishPasskeyRegister(this.env, body), meta);
+      passenger(this.env, (door) => door.finishPasskeyRegister(body)), meta);
   }
   startPasskeySignIn(meta?: HeraRpcInvokeMeta) {
-    return answerBare("startPasskeySignIn", () => signIn.startPasskeySignIn(this.env), meta);
+    return answerBare("startPasskeySignIn", () => passenger(this.env, (door) => door.startPasskeySignIn()), meta);
   }
   verifyPasskeySignIn(input: Input<"verifyPasskeySignIn">, meta?: HeraRpcInvokeMeta) {
     return answer("verifyPasskeySignIn", PasskeyAssertion, input, (body) =>
-      signIn.verifyPasskeySignIn(this.env, body), meta);
+      passenger(this.env, (door) => door.verifyPasskeySignIn(body)), meta);
   }
   startPasskeyEnrolment(input: Input<"startPasskeyEnrolment">, meta?: HeraRpcInvokeMeta) {
-    return answer("startPasskeyEnrolment", Presented, input, (presented) =>
-      signIn.startPasskeyEnrolment(this.env, presented), meta);
+    return answer("startPasskeyEnrolment", Presented, input, (body) =>
+      passenger(this.env, (door) => door.startPasskeyEnrolment(body)), meta);
   }
   finishPasskeyEnrolment(input: Input<"finishPasskeyEnrolment">, meta?: HeraRpcInvokeMeta) {
     return answer("finishPasskeyEnrolment", PasskeyEnrolment, input, (body) =>
-      signIn.finishPasskeyEnrolment(this.env, body), meta);
+      passenger(this.env, (door) => door.finishPasskeyEnrolment(body)), meta);
   }
   signOut(input: Input<"signOut">, meta?: HeraRpcInvokeMeta) {
-    return answer("signOut", Presented, input, ({ userId, credentialHash: hash }) =>
-      vault(this.env, userId).signOut({ hash }), meta);
+    return answer("signOut", Presented, input, (body) =>
+      passenger(this.env, (door) => door.signOut(body)), meta);
   }
   account(input: Input<"account">, meta?: HeraRpcInvokeMeta) {
-    return answer("account", Presented, input, ({ userId, credentialHash: hash }) =>
-      vault(this.env, userId).account({ hash }), meta);
+    return answer("account", Presented, input, (body) =>
+      passenger(this.env, (door) => door.account(body)), meta);
   }
   recordConsent(input: Input<"recordConsent">, meta?: HeraRpcInvokeMeta) {
-    return answer("recordConsent", ConsentRecord, input, ({ presented, change }) =>
-      vault(this.env, presented.userId).recordConsent({ hash: presented.credentialHash, change }), meta);
+    return answer("recordConsent", ConsentRecord, input, (body) =>
+      passenger(this.env, (door) => door.recordConsent(body)), meta);
   }
   consents(input: Input<"consents">, meta?: HeraRpcInvokeMeta) {
-    return answer("consents", Presented, input, ({ userId, credentialHash: hash }) =>
-      vault(this.env, userId).consents({ hash }), meta);
+    return answer("consents", Presented, input, (body) =>
+      passenger(this.env, (door) => door.consents(body)), meta);
   }
   tickets(input: Input<"tickets">, meta?: HeraRpcInvokeMeta) {
-    return answer("tickets", Presented, input, ({ userId, credentialHash: hash }) =>
-      vault(this.env, userId).tickets({ hash }), meta);
+    return answer("tickets", Presented, input, (body) =>
+      passenger(this.env, (door) => door.tickets(body)), meta);
   }
   importTickets(input: Input<"importTickets">, meta?: HeraRpcInvokeMeta) {
-    return answer("importTickets", TicketImportRequest, input, ({ presented, import: batch }) =>
-      vault(this.env, presented.userId).saveTickets({ hash: presented.credentialHash, tickets: batch.tickets }), meta);
+    return answer("importTickets", TicketImportRequest, input, (body) =>
+      passenger(this.env, (door) => door.importTickets(body)), meta);
   }
   passkeySigners(input: Input<"passkeySigners">, meta?: HeraRpcInvokeMeta) {
-    return answer("passkeySigners", Presented, input, ({ userId, credentialHash: hash }) =>
-      vault(this.env, userId).passkeySigners({ hash }), meta);
+    return answer("passkeySigners", Presented, input, (body) =>
+      passenger(this.env, (door) => door.passkeySigners(body)), meta);
   }
   deleteAccount(input: Input<"deleteAccount">, meta?: HeraRpcInvokeMeta) {
-    return answer("deleteAccount", Presented, input, ({ userId, credentialHash: hash }) =>
-      vault(this.env, userId).erase({ hash }), meta);
+    return answer("deleteAccount", Presented, input, (body) =>
+      passenger(this.env, (door) => door.deleteAccount(body)), meta);
   }
 }
 

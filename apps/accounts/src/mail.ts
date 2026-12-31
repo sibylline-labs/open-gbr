@@ -10,9 +10,9 @@ export type CodeRoute =
   | { readonly via: "caller" };
 
 /** Null when email sign-in is off. A code goes back to its caller only where the caller is on this machine. */
-export function codeRoute(env: AccountsEnv): CodeRoute | null {
+export function codeRoute(env: AccountsEnv, mailer: SendEmail | undefined): CodeRoute | null {
   const from = setting(env.EMAIL_FROM);
-  if (from !== null) return env.EMAIL === undefined ? null : { via: "mail", mailer: env.EMAIL, from };
+  if (from !== null) return mailer === undefined ? null : { via: "mail", mailer, from };
   const origin = URL.parse(setting(env.PASSKEY_ORIGIN) ?? "");
   const local = origin !== null && LOOPBACK.has(origin.hostname);
   return setting(env.ACCOUNTS_ALLOW_DEV_OTP) === "true" && local ? { via: "caller" } : null;

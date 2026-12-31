@@ -1,5 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
+import * as Effect from "effect/Effect";
 import { Hera, HeraError } from "@sibylline-labs/hera";
+import service from "../pragma.ts";
+import { unreachable } from "./contract.ts";
 import { createEngineHost, isEnabled, type EngineHostEnv } from "./host.ts";
 import { TimetableGateway, type TimetableBucket } from "./timetable-gateway.ts";
 
@@ -14,7 +17,6 @@ declare global {
   }
 }
 
-const SERVICE = "open-gbr-live-ingest";
 /** The marketplace gives one consumer group per product, and two engines would each get half of it. */
 const ENGINE_NAME = "gb";
 
@@ -50,23 +52,36 @@ export class LiveEngine extends DurableObject<LiveIngestEnv> {
 /** Placed in western Europe, near both the feeds and the people watching. */
 const engineOf = (env: LiveIngestEnv) => env.ENGINE.getByName(ENGINE_NAME, { locationHint: "weur" });
 
+const live = Hera.createWorker<LiveIngestEnv>()(
+  service,
+  {
+    live: ({ env }, request: Request) =>
+      Effect.tryPromise({ try: () => engineOf(env).fetch(request), catch: unreachable }),
+  },
+  { singleTenant: { because: "One engine holds one picture of Great Britain, and every viewer sees the same one." } },
+);
+
 export default Hera.worker(
   {
     async fetch(request: Request, env: LiveIngestEnv): Promise<Response> {
       const { pathname } = new URL(request.url);
       if (pathname === "/healthz") {
         return Response.json(
-          { ok: true, service: SERVICE, enabled: isEnabled(env), engineBound: Boolean(env.ENGINE) },
+          { ok: true, service: service.name, enabled: isEnabled(env), engineBound: Boolean(env.ENGINE) },
           { headers: { "cache-control": "no-store" } },
         );
       }
       return pathname.startsWith("/v1/live/")
-        ? engineOf(env).fetch(request)
+        ? Hera.publicRoute({
+            name: "LiveIngest.live",
+            service: service.name,
+            handler: () => live.dispatch("live", { env, org: null }, request),
+          })(request)
         : HeraError.toResponse(HeraError.notFound());
     },
     async scheduled(_controller: ScheduledController, env: LiveIngestEnv): Promise<void> {
       await engineOf(env).keepAlive();
     },
   },
-  { service: SERVICE },
+  { service: service.name },
 );

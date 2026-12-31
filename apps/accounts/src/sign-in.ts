@@ -45,18 +45,19 @@ const signedIn = (userId: UserId, credential: string, expiresAt: number) => ({
 });
 
 /** What a sign-in page may offer. It names no setting. */
-export const signInMethods = (env: AccountsEnv) =>
+export const signInMethods = (env: AccountsEnv, mailer: SendEmail | undefined) =>
   Effect.succeed({
     passkey: setting(env.PASSKEY_RP_ID) !== null && setting(env.PASSKEY_ORIGIN) !== null,
-    email: codeRoute(env) !== null && usablePepper(env.OTP_PEPPER) !== null,
+    email: codeRoute(env, mailer) !== null && usablePepper(env.OTP_PEPPER) !== null,
   } satisfies SignInMethods);
 
 /** Sends a code. The answer is the same whether or not the address has an account. */
 export const startEmail = Hera.fn("accounts.startEmail")(function* (
   env: AccountsEnv,
+  mailer: SendEmail | undefined,
   { email }: typeof EmailStart.Type,
 ) {
-  const route = codeRoute(env);
+  const route = codeRoute(env, mailer);
   if (route === null) return yield* misconfigured("EMAIL_FROM");
   const address = yield* identityOf(env, "email", email);
   const { id, code } = yield* address.issueCode();

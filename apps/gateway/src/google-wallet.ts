@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Hera, HeraError, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
+import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
 import {
   buildRsps3030GoogleWalletPass,
   CrsCode,
@@ -12,13 +12,18 @@ import {
   ZERO_PENCE,
   type Rsps3030GoogleWalletPass,
 } from "@open-gbr/rail-core";
-import type { TisBinding } from "../../tis/src/contract.ts";
-import { ClockTime, makeTisRpcClient, readJsonBody, TravelDate } from "./booking.ts";
+import { ClockTime, readJsonBody, tisUnavailable, TravelDate } from "./booking.ts";
+import type { GatewayClients } from "./clients.ts";
+import { serveAtEdge } from "./edge.ts";
 
 export interface GoogleWalletEnv {
-  readonly TIS?: TisBinding;
   readonly GOOGLE_WALLET_ISSUER_ID?: string;
   readonly GOOGLE_WALLET_SERVICE_ACCOUNT_KEY?: string;
+}
+
+export interface GoogleWalletDoor {
+  readonly env: GoogleWalletEnv;
+  readonly clients: Pick<GatewayClients, "tis">;
 }
 
 /** Names of stations, operators and tickets. A caller writes these on a pass this gateway signs, so a full web or email address is refused. */
@@ -73,22 +78,17 @@ const misconfigured = () =>
  * The ticketing system verifies the barcode first, so an altered ticket never becomes a pass.
  */
 export const issueGoogleWalletPass = Hera.fn("Gateway.issueGoogleWalletPass")(function* (
-  env: GoogleWalletEnv,
+  { env, clients }: GoogleWalletDoor,
   request: GoogleWalletRequest,
   issuedAtSeconds: number,
 ) {
-  if (env.TIS === undefined) {
-    return yield* new HeraError({
-      code: "tis_unavailable",
-      httpStatus: 503,
-      publicMessage: "Ticket Issuing System binding is not configured",
-    });
-  }
+  const { tis } = clients;
+  if (tis === undefined) return yield* tisUnavailable();
   const issuerId = env.GOOGLE_WALLET_ISSUER_ID?.trim();
   const keyJson = env.GOOGLE_WALLET_SERVICE_ACCOUNT_KEY?.trim();
   const signing = issuerId && keyJson ? { issuerId, keyJson } : null;
 
-  const { payload, ...ticket } = yield* makeTisRpcClient(env.TIS).verifyEticket(request.barcode233);
+  const { payload, ...ticket } = yield* tis.verifyEticket(request.barcode233);
   const railcard = request.railcard === undefined ? null : normalizeRailcardCode(request.railcard);
   const restrictionCode = request.restrictionCode ?? payload.restrictionCode;
   const pass = yield* buildRsps3030GoogleWalletPass(
@@ -132,7 +132,7 @@ export const issueGoogleWalletPass = Hera.fn("Gateway.issueGoogleWalletPass")(fu
 
 export const GOOGLE_WALLET_PATH = "/v1/tickets/google-wallet";
 
-export function makeGoogleWalletRoutes(getEnv: () => GoogleWalletEnv) {
+export function makeGoogleWalletRoutes(door: GoogleWalletDoor) {
   const router = Hera.router([
     Hera.publicRoute({
       name: "Gateway.googleWalletPass",
@@ -143,10 +143,9 @@ export function makeGoogleWalletRoutes(getEnv: () => GoogleWalletEnv) {
         Effect.gen(function* () {
           const { parsed } = yield* readJsonBody(request);
           const decoded = yield* HeraSchema.decode(GoogleWalletRequest, parsed);
-          return yield* issueGoogleWalletPass(getEnv(), decoded, Math.floor(Date.now() / 1000));
+          return yield* issueGoogleWalletPass(door, decoded, Math.floor(Date.now() / 1000));
         }),
     }),
   ]);
-  return (request: Request): Promise<Response> =>
-    router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
+  return serveAtEdge(router);
 }

@@ -1,6 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import * as Effect from "effect/Effect";
 import {
   Hera,
+  type HeraCtxShape,
   type HeraRpcInvokeMeta,
   type HeraRpcResult,
   type HttpRpcReply,
@@ -8,6 +10,7 @@ import {
 } from "@sibylline-labs/hera";
 import { doorRouter } from "@sibylline-labs/hera/v1";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
+import service from "../pragma.ts";
 import { sourceForEnv, type JourneyEnv } from "./dataset.ts";
 import { journeyRoutes, makeJourneyRoutes } from "./routes.ts";
 
@@ -20,54 +23,51 @@ export const searchDoor = defineDoor({
 });
 
 const defaultRouter = doorRouter(searchDoor, journeyRoutes);
-
-const defaultHandleMethod = Hera.httpRpcMethod("handle", {
-  service: "open-gbr-journey",
-  router: Hera.router(journeyRoutes),
-});
-
 const routersByEnv = new WeakMap<JourneyEnv, ReturnType<typeof doorRouter>>();
-const rpcMethodsByEnv = new WeakMap<JourneyEnv, ReturnType<typeof Hera.httpRpcMethod>>();
-
-function hasLiveSnapshotBinding(env?: JourneyEnv): env is JourneyEnv {
-  return Boolean(env && (env.RDM_SNAPSHOT_R2 || env.RDM_SNAPSHOT_KV || env.TIMETABLE_R2));
-}
 
 function routerFor(env?: JourneyEnv) {
-  if (!hasLiveSnapshotBinding(env)) return defaultRouter;
+  if (!env || !(env.RDM_SNAPSHOT_R2 || env.RDM_SNAPSHOT_KV || env.TIMETABLE_R2)) return defaultRouter;
   const cached = routersByEnv.get(env);
   if (cached !== undefined) return cached;
-  const routes = [...makeJourneyRoutes(() => sourceForEnv(env)).routes];
-  const created = doorRouter(searchDoor, routes);
+  const created = doorRouter(searchDoor, [...makeJourneyRoutes(() => sourceForEnv(env)).routes]);
   routersByEnv.set(env, created);
   return created;
 }
 
-function rpcMethodFor(env?: JourneyEnv) {
-  if (!hasLiveSnapshotBinding(env)) return defaultHandleMethod;
-  const cached = rpcMethodsByEnv.get(env);
-  if (cached !== undefined) return cached;
-  const routes = [...makeJourneyRoutes(() => sourceForEnv(env)).routes];
-  const created = Hera.httpRpcMethod("handle", {
-    service: "open-gbr-journey",
-    router: Hera.router(routes),
-  });
-  rpcMethodsByEnv.set(env, created);
-  return created;
+interface SearchCall {
+  readonly request: Request;
+  readonly heraCtx: Pick<HeraCtxShape, "requestId">;
 }
+
+const journey = Hera.createWorker<JourneyEnv>()(
+  service,
+  {
+    search: ({ env }, { request, heraCtx }: SearchCall) => Effect.promise(() => routerFor(env)(request, { heraCtx })),
+  },
+  { singleTenant: { because: "The timetable and fares are public and the same for every caller." } },
+);
+
+const search = (env: JourneyEnv, call: SearchCall) => journey.dispatch("search", { env, org: null }, call);
 
 /** What the gateway's service binding calls; pair it with `Hera.httpRpcClient`. */
 export class JourneyEntrypoint extends WorkerEntrypoint<JourneyEnv> {
   handle(input: HttpRpcRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<HttpRpcReply>> {
-    return rpcMethodFor(this.env)(input, meta);
+    return Hera.httpRpcMethod("handle", {
+      service: service.name,
+      handler: (request, { heraCtx }) => search(this.env, { request, heraCtx }),
+    })(input, meta);
   }
 }
 
 export default Hera.worker(
   {
     fetch(request: Request, env: JourneyEnv, _ctx: { waitUntil(promise: Promise<unknown>): void }) {
-      return routerFor(env)(request);
+      return Hera.publicRoute({
+        name: "Journey.search",
+        service: service.name,
+        handler: ({ heraCtx }) => search(env, { request, heraCtx }),
+      })(request);
     },
   },
-  { service: "open-gbr-journey" },
+  { service: service.name },
 );

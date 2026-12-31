@@ -1,13 +1,14 @@
-import { Hera } from "@sibylline-labs/hera";
-import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
+import * as Effect from "effect/Effect";
+import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
-import type { TisBinding } from "../../tis/src/contract.ts";
+import service from "../pragma.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
+import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
-import { isJourneyPath, makeJourneyRoutes, type JourneyBinding } from "./journey.ts";
-import { isLivePath, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
+import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
+import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
 
 export {
@@ -33,7 +34,7 @@ export {
   queryCorridorSplit,
   verifyEticketWithTis,
   type BookingDelayRepayStatus,
-  type BookingEnv,
+  type BookingDoor,
   type BookTicketOptions,
   type FulfilledEticketResponse,
   type InspectedEticket,
@@ -45,7 +46,6 @@ export { clientNetwork, isAccountsPath, makeAccountsRoutes, type AccountsEnv } f
 export {
   isJourneyPath,
   JOURNEY_PATHS,
-  journeyClient,
   makeJourneyRoutes,
   type JourneyBinding,
 } from "./journey.ts";
@@ -54,10 +54,11 @@ export {
   GoogleWalletRequest,
   issueGoogleWalletPass,
   makeGoogleWalletRoutes,
+  type GoogleWalletDoor,
   type GoogleWalletEnv,
   type GoogleWalletResponse,
 } from "./google-wallet.ts";
-export { isLivePath, liveClient, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
+export { isLivePath, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
 export {
   makeMcpHandler,
   MCP_PROTOCOL_VERSION,
@@ -67,7 +68,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv {
+export interface GatewayEnv extends AccountsEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -80,11 +81,6 @@ export interface GatewayEnv extends AccountsEnv {
   /** With both set, a Mandate must be signed for this domain and this origin. Without them the proof's own domain stands. */
   readonly PASSKEY_RP_ID?: string;
   readonly PASSKEY_ORIGIN?: string;
-  readonly DARWIN: DarwinBoardBinding;
-  readonly JOURNEY: JourneyBinding;
-  readonly TIS: TisBinding;
-  /** Live routes answer 503 without it; every other route is unaffected. */
-  readonly LIVE_INGEST?: LiveIngestBinding;
 }
 
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
@@ -115,16 +111,45 @@ function pinned(env: GatewayEnv, options: Omit<BookTicketOptions, "httpRequest" 
   };
 }
 
+interface ApiCall {
+  readonly request: Request;
+  readonly requestId: HeraCtxShape["requestId"];
+}
+
+function route(
+  door: { readonly env: GatewayEnv; readonly clients: GatewayClients },
+  { request, requestId }: ApiCall,
+  options: Omit<BookTicketOptions, "httpRequest" | "rawBody">,
+): Response | Promise<Response> {
+  const { env, clients } = door;
+  const { pathname } = new URL(request.url);
+  if (isJourneyPath(pathname)) return makeJourneyRoutes(clients)(request, requestId);
+  if (pathname.startsWith("/v1/stations/")) return makeDepartureRoutes(clients)(request, requestId);
+  if (isLivePath(pathname)) return makeLiveRoutes(() => clients.live)(request, requestId);
+  if (isAccountsPath(pathname)) return makeAccountsRoutes(door)(request, requestId);
+  if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
+  if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
+  if (pathname === "/mcp") return makeMcpHandler(door, pinned(env, options))(request, requestId);
+  return Response.json(
+    { service: service.name, notice: "Open GBR reference gateway (DFTO 069/25). See NOTICE.md." },
+    { status: 404 },
+  );
+}
+
 /** Builds the gateway fetch handler with optional server-side Mandate RP/origin/clock configuration. */
 export function createGatewayFetch(
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
+  const gateway = Hera.createWorker<GatewayEnv>()(
+    service,
+    { api: (door, call: ApiCall) => Effect.promise(async () => route(door, call, options)) },
+    { clients: gatewayClients },
+  );
   return (request: Request, env: GatewayEnv): Response | Promise<Response> => {
-    const url = new URL(request.url);
-    if (url.pathname === "/healthz") {
+    if (new URL(request.url).pathname === "/healthz") {
       return Response.json({
         ok: true,
-        service: "open-gbr-gateway",
+        service: service.name,
         signingConfigured: Boolean(env.SESSION_SIGNING_KEY),
         darwinBound: Boolean(env.DARWIN),
         journeyBound: Boolean(env.JOURNEY),
@@ -133,34 +158,11 @@ export function createGatewayFetch(
         accountsBound: Boolean(env.ACCOUNTS),
       });
     }
-    if (isJourneyPath(url.pathname)) {
-      return makeJourneyRoutes(() => env.JOURNEY)(request);
-    }
-    if (url.pathname.startsWith("/v1/stations/")) {
-      return makeDepartureRoutes(() => env.DARWIN)(request);
-    }
-    if (isLivePath(url.pathname)) {
-      return makeLiveRoutes(() => env.LIVE_INGEST)(request);
-    }
-    if (isAccountsPath(url.pathname)) {
-      return makeAccountsRoutes(() => env)(request);
-    }
-    if (url.pathname === GOOGLE_WALLET_PATH) {
-      return makeGoogleWalletRoutes(() => env)(request);
-    }
-    if (isTicketPath(url.pathname)) {
-      return makeBookingRoutes(() => env, pinned(env, options))(request);
-    }
-    if (url.pathname === "/mcp") {
-      return makeMcpHandler(() => env, pinned(env, options))(request);
-    }
-    return Response.json(
-      {
-        service: "open-gbr-gateway",
-        notice: "Open GBR reference gateway (DFTO 069/25). See NOTICE.md.",
-      },
-      { status: 404 },
-    );
+    return Hera.publicRoute({
+      name: "Gateway.api",
+      service: service.name,
+      handler: ({ requestId }) => gateway.dispatch("api", { env, org: null }, { request, requestId }),
+    })(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
   };
 }
 
@@ -168,5 +170,5 @@ export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): R
   {
     fetch: createGatewayFetch(),
   },
-  { service: "open-gbr-gateway" },
+  { service: service.name },
 );
