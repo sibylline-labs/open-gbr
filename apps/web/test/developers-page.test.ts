@@ -1,0 +1,169 @@
+/** The developers page in real Chrome over the built Workers. See `ui-layout.test.ts` for what it needs to run. */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { BrowserContext, Page } from "playwright-core";
+import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
+import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import type { SkinName } from "../src/lib/sibylline-skin-names.ts";
+import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+
+const EN = DICTIONARIES["en-GB"];
+const TIMEOUT_MS = 60_000;
+const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
+const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
+const X = "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU";
+const Y = "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0";
+const KEY = { kty: "EC", crv: "P-256", x: X, y: Y, kid: "first" };
+
+const browser = await launchBrowser();
+let topology: TopologyHandle;
+
+const url = () => `http://localhost:${new URL(topology.url).port}/developers`;
+const main = (page: Page) => page.getByRole("main");
+const button = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true });
+const press = (page: Page, name: string) => button(page, name).click();
+const said = (page: Page, words: string) => main(page).getByText(words, { exact: true }).first().waitFor();
+const field = (page: Page, name: string) => main(page).getByRole("textbox", { name, exact: true });
+
+async function defectsByWidth(page: Page): Promise<Record<string, Record<SkinName, string[]>>> {
+  const found: Record<string, Record<SkinName, string[]>> = {};
+  for (const [width, height] of Object.entries(WIDTHS)) {
+    await page.setViewportSize({ width: Number(width), height });
+    found[width] = await defectsBySkin(page);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  return found;
+}
+
+/** Reads the 6-digit code that a development server shows beside the field. */
+async function shownCode(page: Page, locale: Locale): Promise<string> {
+  const note = main(page).getByText(DICTIONARIES[locale]["account.codeNoteDev"].split("{code}")[0]!);
+  return /\d{6}/.exec(await note.innerText())![0];
+}
+
+/** The page, signed in by the emailed code it offers itself. */
+async function open(email: string, locale: Locale = "en-GB"): Promise<{ context: BrowserContext; page: Page; noise: string[] }> {
+  const words = DICTIONARIES[locale];
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  await dismissBackfill(context);
+  await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+  context.setDefaultTimeout(8_000);
+  const page = await watched(context);
+  const noise = listen(page);
+  await page.goto(url(), { waitUntil: "networkidle" });
+  await field(page, words["account.email"]).fill(email);
+  await press(page, words["account.sendCode"]);
+  await field(page, words["account.code"]).fill(await shownCode(page, locale));
+  await press(page, words["account.useCode"]);
+  await said(page, words["developers.none"]);
+  return { context, page, noise };
+}
+
+// admits: algorithmic: a pasted key is parsed on the page, and a private one has to stop here and not on a server.
+test("a form with a private key, or a wrong address, says so and yields nothing to send", () => {
+  expect(readKey(JSON.stringify({ ...KEY, d: "secret", key_ops: ["sign"] }))).toBe("private");
+  expect(readKey(JSON.stringify({ ...KEY, key_ops: ["verify"], ext: true }))).toEqual(KEY as never);
+  for (const text of ["", "null", "[]", "{", JSON.stringify({ ...KEY, crv: "P-384" }), JSON.stringify({ kty: "RSA" })]) expect(readKey(text)).toBeNull();
+  const draft = { ...EMPTY_DRAFT, name: "A", contactEmail: "a@app.example" };
+  const list = (origins: string, redirectUris: string) => readDraft({ ...draft, origins, redirectUris });
+  expect(list(" https://a.example \n\nhttps://b.example:8443\n", "https://a.example/cb")).toMatchObject({
+    details: { origins: ["https://a.example", "https://b.example:8443"], redirectUris: ["https://a.example/cb"] },
+  });
+  for (const bad of ["", "https://a.example/", "https://*.example", "http://a.example", "a.example", "https://a.example\nhttps://a.example"]) {
+    expect({ bad, read: list(bad, "https://a.example/cb") }).toEqual({ bad, read: { errors: { origins: "developers.originsNeeded" } } });
+  }
+  for (const bad of ["https://a.example/#x", "https://a.example/*", "http://a.example/cb", "javascript:alert(1)"]) {
+    expect({ bad, read: list("https://a.example", bad) }).toEqual({ bad, read: { errors: { redirectUris: "developers.redirectsNeeded" } } });
+  }
+  expect(readDraft({ ...draft, mode: "bff", key: JSON.stringify({ ...KEY, d: "secret" }) })).toEqual({ errors: { key: "developers.keyPrivate" } });
+});
+
+describe.skipIf(browser === null)("the developers page in Chrome", () => {
+  beforeAll(async () => {
+    topology = await startWebTopology();
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await browser?.close();
+    await topology?.dispose();
+  }, TIMEOUT_MS);
+
+  // admits: integration: the forms, the code, the cards and the focus between them join up only on the page.
+  test(
+    "a builder registers a browser app, confirms it, changes it and deletes it",
+    async () => {
+      const { context, page, noise } = await open("ada@example.com");
+      await press(page, EN["developers.register"]);
+      for (const words of [EN["developers.nameNeeded"], EN["developers.originsNeeded"], EN["developers.redirectsNeeded"]]) await said(page, words);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+
+      await field(page, EN["developers.name"]).fill("Cheap Trains");
+      expect(await field(page, EN["developers.contact"]).inputValue()).toBe("ada@example.com");
+      await field(page, EN["developers.origins"]).fill("https://cheap-trains.example");
+      await field(page, EN["developers.redirects"]).fill("https://cheap-trains.example/signed-in");
+      await press(page, EN["developers.register"]);
+      await said(page, EN["developers.registered"]);
+      expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Cheap Trains");
+      expect(await field(page, EN["developers.name"]).inputValue()).toBe("");
+
+      await press(page, EN["developers.sendCode"]);
+      const code = await shownCode(page, "en-GB");
+      await field(page, EN["account.code"]).fill(code === "000000" ? "111111" : "000000");
+      await press(page, EN["developers.useCode"]);
+      await said(page, EN["refusal.contact_refused"]);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await field(page, EN["account.code"]).fill(code);
+      await press(page, EN["developers.useCode"]);
+      await said(page, EN["developers.active"]);
+
+      await press(page, "Change Cheap Trains");
+      await field(page, EN["developers.name"]).first().fill("Cheaper Trains");
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await press(page, EN["developers.save"]);
+      await said(page, EN["developers.saved"]);
+      await press(page, "Delete Cheaper Trains");
+      await said(page, "Delete Cheaper Trains for good?");
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await press(page, EN["developers.deleteYes"]);
+      await said(page, EN["developers.deleted"]);
+      await page.reload();
+      await said(page, EN["developers.none"]);
+      // The browser's own note of the wrong code.
+      expect(noise.filter((line) => !line.includes("422"))).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: Welsh runs longer, and the server app's fields and the GitHub card are states of their own.
+  test(
+    "a builder registers a server app in Welsh, and is asked for GitHub where it is needed",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const { context, page } = await open("bob@example.com", "cy-GB");
+      await main(page).getByRole("radio", { name: cy["developers.bff"], exact: true }).click();
+      await field(page, cy["developers.name"]).fill("Gweinydd");
+      await field(page, cy["developers.key"]).fill(JSON.stringify({ ...KEY, d: "secret" }));
+      await press(page, cy["developers.register"]);
+      await said(page, cy["developers.keyPrivate"]);
+      await field(page, cy["developers.key"]).fill(JSON.stringify(KEY));
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await press(page, cy["developers.register"]);
+      await said(page, cy["developers.pending_contact"]);
+      await main(page).getByRole("radio", { name: cy["developers.bff"], exact: true }).click();
+      await main(page).getByRole("radio", { name: cy["developers.proofOidc"], exact: true }).click();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+
+      const portal = (await (await page.request.get(`${url().replace("/developers", "/api/developers")}`)).json()) as { data: object };
+      for (const linked of [null, { login: "octocat", createdAt: "2011-01-25T18:44:36Z" }]) {
+        await page.unroute("**/api/developers");
+        await page.route("**/api/developers", (route) => route.fulfill({ json: { data: { ...portal.data, github: { required: true, linked } } } }));
+        await page.goto(`${url()}?github=${linked === null ? "refused" : "linked"}`, { waitUntil: "networkidle" });
+        await said(page, cy[linked === null ? "developers.back.refused" : "developers.back.linked"]);
+        expect(await button(page, cy["developers.register"]).count()).toBe(linked === null ? 0 : 1);
+        expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      }
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+});

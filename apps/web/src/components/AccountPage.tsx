@@ -166,7 +166,8 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
   );
 }
 
-function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly onSignedIn: () => Promise<unknown> }) {
+/** Every way to sign in or up here. */
+export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly onSignedIn: () => Promise<unknown> }) {
   const { data: methods, error } = useQuery(signInMethodsQuery);
   const signIn = useAction();
   const byEmail = useAction();
