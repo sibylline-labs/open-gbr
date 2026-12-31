@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
@@ -86,6 +87,21 @@ export interface GatewayEnv extends AccountsEnv, GatewayBindings {
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export type RawJourneyQuery = unknown;
 
+export const internalDoor = defineDoor({
+  door: "srn:door:open-gbr-gateway/internal",
+  accepts: [
+    "srn:obj:journey/query#raw",
+    "srn:obj:tis/mandate#presented",
+    "srn:obj:darwin/board-query#raw",
+    "srn:obj:live/scope-query#raw",
+    "srn:obj:accounts/session#presented",
+  ],
+  open: {
+    because:
+      "only the web Worker's binding reaches it, for public national rail timetable search, live departures, live train positions, wallet passes of sealed test tickets, MCP server, mandate submission entrypoint, and passenger sign-in, whose account routes check a session",
+  },
+});
+
 export const apiDoor = defineDoor({
   door: "srn:door:open-gbr-gateway/api",
   accepts: [
@@ -136,14 +152,20 @@ function route(
   );
 }
 
-/** Builds the gateway fetch handler with optional server-side Mandate RP/origin/clock configuration. */
+/**
+ * Builds the gateway fetch handler with optional server-side Mandate RP/origin/clock configuration. `entry` is the
+ * door the caller came in by.
+ */
 export function createGatewayFetch(
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
+  entry: "internal" | "api" = "internal",
 ) {
+  const answer = (door: Parameters<typeof route>[0], call: ApiCall) =>
+    Effect.promise(async () => route(door, call, options));
   const gateway = Hera.createWorker<GatewayEnv>()(
     service,
-    { api: (door, call: ApiCall) => Effect.promise(async () => route(door, call, options)) },
-    { clients: gatewayClients },
+    { internal: answer, api: answer },
+    { clients: gatewayClients, singleTenant: { because: "The rail is one tenant. A passenger is checked by the accounts Worker." } },
   );
   return (request: Request, env: GatewayEnv): Response | Promise<Response> => {
     if (new URL(request.url).pathname === "/healthz") {
@@ -161,14 +183,23 @@ export function createGatewayFetch(
     return Hera.publicRoute({
       name: "Gateway.api",
       service: service.name,
-      handler: ({ requestId }) => gateway.dispatch("api", { env, org: null }, { request, requestId }),
+      handler: ({ requestId }) => gateway.dispatch(entry, { env, org: null }, { request, requestId }),
     })(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
   };
 }
 
+const internalFetch = createGatewayFetch();
+
+/** `srn:door:open-gbr-gateway/internal`: the whole API, for the web Worker's service binding only. */
+export class InternalGatewayEntrypoint extends WorkerEntrypoint<GatewayEnv> {
+  override fetch(request: Request): Response | Promise<Response> {
+    return internalFetch(request, this.env);
+  }
+}
+
 export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): Response | Promise<Response> }>(
   {
-    fetch: createGatewayFetch(),
+    fetch: createGatewayFetch({}, "api"),
   },
   { service: service.name },
 );

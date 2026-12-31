@@ -2,7 +2,7 @@
  * BFF gateway seam and HTTP security guard for `open-gbr-web`.
  *
  * Talks strictly to `open-gbr-gateway` via Cloudflare Service Binding (`GATEWAY`)
- * over its real `/v1/*` routes:
+ * to its `InternalGatewayEntrypoint`, over its real `/v1/*` routes:
  *   - `GET  /v1/journeys/search`
  *   - `GET  /v1/fares`
  *   - `GET  /v1/stations`
@@ -68,7 +68,7 @@ export const appDoor = defineDoor({
 });
 
 export const gatewayClient = defineClient({
-  to: "srn:door:open-gbr-gateway/api",
+  to: "srn:door:open-gbr-gateway/internal",
   in: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
 });
 

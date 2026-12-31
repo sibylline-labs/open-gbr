@@ -12,8 +12,9 @@ export default defineService("open-gbr-web", {
   },
   clients: {
     gateway: defineClient({
-      to: "srn:door:open-gbr-gateway/api",
+      to: "srn:door:open-gbr-gateway/internal",
       via: "binding",
+      entrypoint: "InternalGatewayEntrypoint",
     }),
   },
 });

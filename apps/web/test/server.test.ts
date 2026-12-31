@@ -6,7 +6,7 @@ import type { TisBinding } from "../../tis/src/contract.ts";
 
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
-const { default: liveGateway } = await import("../../gateway/src/index.ts");
+const { InternalGatewayEntrypoint } = await import("../../gateway/src/index.ts");
 
 const mockCtx: WorkerWaitUntil = {
   waitUntil() {
@@ -21,18 +21,14 @@ function makeLiveGatewayBinding(seenPaths: string[]): Fetcher {
     JOURNEY: new JourneyEntrypoint({} as never, {} as never),
     TIS: undefined as unknown as TisBinding,
   };
-  const fetchGateway = liveGateway.fetch as (
-    req: Request,
-    env: GatewayEnv,
-    ctx: WorkerWaitUntil,
-  ) => Response | Promise<Response>;
+  const gateway = new InternalGatewayEntrypoint({} as never, gatewayEnv);
 
   return {
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = input instanceof Request ? input : new Request(String(input), init);
       const url = new URL(req.url);
       seenPaths.push(`${req.method} ${url.pathname}${url.search}`);
-      return fetchGateway(req, gatewayEnv, mockCtx);
+      return gateway.fetch(req);
     },
   } as unknown as Fetcher;
 }

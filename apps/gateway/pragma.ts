@@ -9,6 +9,19 @@ export default defineService("open-gbr-gateway", {
     defineKey({ name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", category: "signing" }),
   ],
   doors: {
+    internal: defineDoor({
+      door: "srn:door:open-gbr-gateway/internal",
+      exposure: "binding",
+      entrypoint: "InternalGatewayEntrypoint",
+      accepts: [
+        "srn:obj:journey/query#raw",
+        "srn:obj:darwin/board-query#raw",
+        "srn:obj:tis/mandate#presented",
+        "srn:obj:live/scope-query#raw",
+        "srn:obj:accounts/session#presented",
+      ],
+      allowedCallers: ["open-gbr-web"],
+    }),
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",
       exposure: "public",
