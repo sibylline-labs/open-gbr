@@ -83,7 +83,7 @@ async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Pr
   const signedUp = await ask("/api/auth/passkey/register/finish", await phone.register(creation.challenge));
   expect(signedUp.body).toEqual({ signedIn: true });
   expect(signedUp.set).toMatch(
-    /^__Host-open-gbr-session=gbr_\S+; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax$/,
+    /^__Host-open-gbr-session=gbr_\S+; Path=\/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax$/,
   );
   const session = cookie();
   const laptop = await softPasskey(PASSKEY_SITE);
@@ -99,7 +99,6 @@ async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Pr
   // A copy of the cookie is worth nothing once its session is gone from the vault.
   restore(session);
   expect((await ask("/api/account")).body).toEqual({ account: null });
-  restore(session);
   expect(await ask("/api/account/passkeys/start", {})).toMatchObject({ status: 401, body: { code: "unauthenticated" } });
 
   const { challenge } = (await ask("/api/auth/passkey/start", {})).body.data;
@@ -108,7 +107,7 @@ async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Pr
   expect(await ask("/api/auth/passkey/verify", assertion)).toMatchObject({ status: 401, body: { code: "sign_in_refused" } });
   expect((await ask("/api/account")).body.account.userId).toBe(account.userId);
 
-  const email = "ada@example.com";
+  const email = "grainne.o'brien@example.com";
   const { devCode } = (await ask("/api/auth/email/start", { email })).body.data;
   expect((await ask("/api/auth/email/verify", { email, code: devCode })).body).toEqual({ signedIn: true });
   expect((await ask("/api/account")).body.account).toMatchObject({ email, passkeys: [] });

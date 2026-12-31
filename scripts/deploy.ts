@@ -367,7 +367,9 @@ function ensureWorkerSecrets(
   }
 }
 
-function deployWorkers(accountId: string, options: DeployOptions): void {
+/** Builds every Worker and refuses what would fail or strand passengers, before Cloudflare is asked to change anything. */
+function buildAndCheck(): void {
+  checkSecretLengths(process.env);
   console.log(`==> Building all ${DEPLOY_ORDER.length} Workers via cf build (preflight)`);
   const appDirs = DEPLOY_ORDER.map((t) => t.appDir);
   buildAllWorkers(appDirs, ROOT);
@@ -376,7 +378,9 @@ function deployWorkers(accountId: string, options: DeployOptions): void {
   const site = readPasskeySite();
   checkPasskeySite(site);
   console.log(`  OK: passkeys are for ${site.origin}`);
+}
 
+function deployWorkers(accountId: string, options: DeployOptions): void {
   console.log(`==> Deploying ${DEPLOY_ORDER.length} Workers in topological order via GA cf deploy`);
   for (const target of DEPLOY_ORDER) {
     const appDir = resolve(ROOT, target.appDir);
@@ -765,7 +769,7 @@ async function main(): Promise<void> {
   }
 
   const accountId = validateAccountId(process.env.CLOUDFLARE_ACCOUNT_ID);
-  checkSecretLengths(process.env);
+  buildAndCheck();
   ensureQueues(accountId, options.dryRun);
   deployWorkers(accountId, options);
 

@@ -28,7 +28,7 @@ function site(answer: () => Response) {
 const outcome = async (path: string, answer: () => Response, method = "POST") => {
   const reply = await site(answer).ask(path, { method, cookie: COOKIE });
   const [set = "kept"] = reply.headers.getSetCookie();
-  return [reply.status, set === "kept" ? set : set.includes("Max-Age=0") ? "dropped" : "renewed"];
+  return [reply.status, set === "kept" ? set : set.includes("Max-Age=0") ? "dropped" : "set"];
 };
 const over = () => problem(401, "unauthenticated");
 const outage = () => problem(503, "unavailable");
@@ -41,7 +41,7 @@ describe("the session cookie", () => {
       const { ask, seen } = site(() => Response.json({ ...signedIn, data: signedIn }));
       const reply = await ask(path, { "cf-connecting-ip": "203.0.113.9", authorization: "Bearer other", cookie: COOKIE });
       expect(reply.headers.getSetCookie()).toEqual([
-        `${COOKIE}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`,
+        `${COOKIE}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax`,
       ]);
       expect(reply.headers.get("cache-control")).toBe("no-store");
       expect(await reply.json()).toEqual({ signedIn: true });
@@ -49,6 +49,10 @@ describe("the session cookie", () => {
       expect(seen[0]!.headers.get("cf-connecting-ip")).toBe("203.0.113.9");
       expect(seen[0]!.headers.get("authorization")).toBeNull();
       expect(seen[0]!.headers.get("cookie")).toBeNull();
+      // The session that the cookie held until now is ended, or nothing would point to it.
+      expect(seen.slice(1).map(({ url, headers }) => [new URL(url).pathname, headers.get("authorization")])).toEqual([
+        ["/v1/auth/sign-out", `Bearer ${BEARER}`],
+      ]);
     }
   });
 
@@ -63,16 +67,29 @@ describe("the session cookie", () => {
     expect(seen).toEqual([]);
   });
 
-  // admits: algorithmic: a 401 means three different things here, and dropping the cookie on the wrong one signs a passenger out or strands a live session.
-  test("goes when the session is over, and stays through a refusal or an outage", async () => {
-    expect(await outcome("/api/account", () => Response.json({ data: { email: null } }), "GET")).toEqual([200, "renewed"]);
-    expect(await outcome("/api/account", over, "GET")).toEqual([200, "dropped"]);
+  // admits: algorithmic: a 401 means three different things here, and a read that touched the cookie could undo a sign-in or a sign-out it raced.
+  test("changes hands only when a passenger signs in or out", async () => {
+    expect(await outcome("/api/account", () => Response.json({ data: { email: null } }), "GET")).toEqual([200, "kept"]);
+    expect(await outcome("/api/account", over, "GET")).toEqual([200, "kept"]);
+    expect(await outcome("/api/account", () => new Response("<html>"), "GET")).toEqual([502, "kept"]);
     expect(await outcome("/api/account", outage, "GET")).toEqual([503, "kept"]);
-    expect(await outcome("/api/account/passkeys/start", over)).toEqual([401, "dropped"]);
+    expect(await outcome("/api/account/passkeys/start", over)).toEqual([401, "kept"]);
     expect(await outcome("/api/account/passkeys/finish", () => problem(401, "sign_in_refused"))).toEqual([401, "kept"]);
     expect(await outcome("/api/auth/sign-out", () => Response.json({ data: { signedOut: true } }))).toEqual([200, "dropped"]);
     expect(await outcome("/api/auth/sign-out", over)).toEqual([200, "dropped"]);
     expect(await outcome("/api/auth/sign-out", outage)).toEqual([503, "kept"]);
+  });
+
+  // admits: boundary-io: the site answers on plain HTTP too, where a browser drops the cookie and has no passkeys.
+  test("is asked for over HTTPS only, except on a development server", async () => {
+    const worker = createWebFetchHandler(() => new Response("page"));
+    const visit = async (url: string) => {
+      const reply = await worker.fetch(new Request(url), {}, { waitUntil() {} });
+      return reply.headers.get("location") ?? reply.status;
+    };
+    expect(await visit("http://open-gbr.example/account?skin=gbr")).toBe("https://open-gbr.example/account?skin=gbr");
+    expect(await visit("https://open-gbr.example/account")).toBe(200);
+    expect(await visit("http://192.168.0.7:3000/account")).toBe(200);
   });
 
   // admits: boundary-io: the live routes pass every header on, so the session has to be taken out by name.

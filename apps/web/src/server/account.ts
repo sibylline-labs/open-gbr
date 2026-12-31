@@ -6,13 +6,14 @@
  *    written here, never with the gateway's.
  *  - `__Host-` makes a browser refuse the cookie with a `Domain` or without `Secure`, so no other host gets it.
  *  - A POST from another site is refused, so nobody can sign a visitor in to an account that is not theirs.
- *  - The cookie goes when the vault says the session is over, and only then. After an outage it can be tried again.
+ *  - Only a sign-in sets the cookie, and only a sign-out drops it. A read that did either could land after the session
+ *    had changed, and undo that. The vault says when a session is over, so a cookie that outlives one opens nothing.
  */
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 
 const COOKIE = "__Host-open-gbr-session";
-/** As long as the vault keeps an unused session. Each read of the account starts both again. */
-const COOKIE_SECONDS = 30 * 24 * 60 * 60;
+/** The longest a browser keeps one. The vault ends a session after 30 days without use, long before this. */
+const COOKIE_SECONDS = 400 * 24 * 60 * 60;
 const BEARER_RE = /^gbr_[0-9A-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
 /** What a route does to the session: nothing, start one, use one or end one. */
@@ -57,25 +58,31 @@ function reply(response: Response, setCookie?: string): Response {
 const signedOut = (): Response =>
   problemJson(401, "unauthenticated", "Unauthorized", "Sign in again");
 
-/** Whether a refusal says the session is over. A refused passkey is a 401 too, and ends nothing. */
+/** Whether a refusal says the session is over. A refused passkey is a 401 too, and means something else. */
 async function isOver(upstream: Response): Promise<boolean> {
   if (upstream.status !== 401) return false;
   const problem = (await upstream.clone().json().catch(() => null)) as { readonly code?: unknown } | null;
   return problem?.code === "unauthenticated";
 }
 
+/** The `data` of a gateway reply, or null when it cannot be read. */
+async function readData(upstream: Response): Promise<Readonly<Record<string, unknown>> | null> {
+  const body = (await upstream.json().catch(() => null)) as { readonly data?: Readonly<Record<string, unknown>> } | null;
+  return body?.data ?? null;
+}
+
+const unreadable = (): Response =>
+  reply(problemJson(502, "upstream_error", "Accounts unavailable", "The gateway's answer could not be read"));
+
 async function openSession(upstream: Response): Promise<Response> {
-  const body = (await upstream.json().catch(() => null)) as { readonly data?: { readonly credential?: unknown } } | null;
-  const credential = body?.data?.credential;
-  if (typeof credential !== "string" || !BEARER_RE.test(credential)) {
-    return reply(problemJson(502, "upstream_error", "Sign-in unavailable", "The gateway's answer could not be read"));
-  }
+  const credential = (await readData(upstream))?.credential;
+  if (typeof credential !== "string" || !BEARER_RE.test(credential)) return unreadable();
   return reply(Response.json({ signedIn: true }), keep(credential));
 }
 
-async function readAccount(upstream: Response, bearer: string): Promise<Response> {
-  const body = (await upstream.json().catch(() => null)) as { readonly data?: unknown } | null;
-  return reply(Response.json({ account: body?.data ?? null }), keep(bearer));
+async function readAccount(upstream: Response): Promise<Response> {
+  const account = await readData(upstream);
+  return account === null ? unreadable() : reply(Response.json({ account }));
 }
 
 export async function handleAccount(request: Request, env: WebEnv, url: URL): Promise<Response> {
@@ -105,21 +112,29 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
   const headers = new Headers({ accept: "application/json", "content-type": "application/json" });
   const address = request.headers.get("cf-connecting-ip");
   if (address !== null) headers.set("cf-connecting-ip", address);
-  if (usesSession) headers.set("authorization", `Bearer ${bearer}`);
+  const asPassenger = new Headers(headers);
+  asPassenger.set("authorization", `Bearer ${bearer}`);
   const upstream = await proxyToGateway(env.GATEWAY, {
     method,
     pathAndQuery: url.pathname.replace(/^\/api\//, "/v1/"),
-    headers,
+    headers: usesSession ? asPassenger : headers,
     body: body !== null && body.byteLength > 0 ? body : null,
   });
 
   if (usesSession && (await isOver(upstream))) {
     if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
-    return reply(method === "GET" ? Response.json({ account: null }) : upstream, DROP);
+    return reply(method === "GET" ? Response.json({ account: null }) : upstream);
   }
   if (!upstream.ok) return reply(upstream);
-  if (session === "starts") return openSession(upstream);
+  if (session === "starts") {
+    const opened = await openSession(upstream);
+    // The cookie is about to forget the session it held, so that one ends here. If this fails it runs out by itself.
+    if (opened.ok && bearer !== null) {
+      await proxyToGateway(env.GATEWAY, { method: "POST", pathAndQuery: "/v1/auth/sign-out", headers: asPassenger });
+    }
+    return opened;
+  }
   if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
-  if (url.pathname === "/api/account" && bearer !== null) return readAccount(upstream, bearer);
+  if (url.pathname === "/api/account") return readAccount(upstream);
   return reply(upstream);
 }

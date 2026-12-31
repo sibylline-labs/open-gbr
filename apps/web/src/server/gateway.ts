@@ -788,6 +788,11 @@ export function createWebFetchHandler(
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      // Browsers offer no passkeys and keep no `Secure` cookie on plain HTTP. A development server has a port.
+      if (url.protocol === "http:" && url.port === "" && url.hostname !== "localhost") {
+        url.protocol = "https:";
+        return Response.redirect(url.href, 308);
+      }
       const response =
         url.pathname === "/healthz" || url.pathname === "/mcp" || url.pathname.startsWith("/api/")
           ? await handleApiRequest(request, env)

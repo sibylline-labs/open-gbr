@@ -9,21 +9,24 @@ export interface ProblemProps {
   readonly children?: ReactNode;
 }
 
-/** A refusal in the reader's language where the dictionary has its code, else in the service's own words. */
-function reason(locale: Locale, error: unknown): string {
-  if (!(error instanceof ApiError)) return t(locale, "problem.generic");
-  const key = `refusal.${error.code}`;
-  return Object.hasOwn(DICTIONARIES[locale], key) ? t(locale, key as TranslationKey) : error.message;
+/** What to tell the reader about a refusal the dictionary has words for, or null. */
+function known(locale: Locale, error: unknown): string | null {
+  const key = error instanceof ApiError ? `refusal.${error.code}` : "";
+  return Object.hasOwn(DICTIONARIES[locale], key) ? t(locale, key as TranslationKey) : null;
 }
 
-/** Says what went wrong. */
+/** Says what went wrong: in the reader's language where there are words for it, else in the service's own. */
 export const Problem = ({ locale, error, children }: ProblemProps) => (
   <div role="alert" className="flex items-start gap-3 rounded-sm border border-danger bg-panel p-4 text-row text-ink">
     <CircleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-danger" />
     <div className="grid gap-2">
       <p>
-        <strong className="font-semibold">{t(locale, "problem.heading")}</strong>{" "}
-        {reason(locale, error)}
+        {known(locale, error) ?? (
+          <>
+            <strong className="font-semibold">{t(locale, "problem.heading")}</strong>{" "}
+            {error instanceof ApiError ? error.message : t(locale, "problem.generic")}
+          </>
+        )}
       </p>
       {children}
     </div>

@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fingerprint, KeyRound, LogOut, Mail, UserPlus } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import {
   accountQuery,
   addPasskey,
+  sessionChanged,
   signInMethodsQuery,
   signInWithPasskey,
   signOut,
@@ -38,37 +39,61 @@ function useAction() {
       setBusy(false);
     }
   };
-  return { busy, refusal, run };
+  return { busy, refusal, run, clear: () => setRefusal(null) };
 }
+
+/** An email address that breaks after its `@` or a dot, not in the middle of a word. */
+const Address = ({ email }: { readonly email: string }) => (
+  <span className="wrap-anywhere">
+    {email.split(/(?<=[@.])/).map((part, at) => (
+      <Fragment key={at}>
+        {part}
+        <wbr />
+      </Fragment>
+    ))}
+  </span>
+);
 
 interface EmailSignInProps {
   readonly locale: Locale;
   readonly action: ReturnType<typeof useAction>;
+  /** Something else on the page is under way. */
+  readonly blocked: boolean;
   readonly onSignedIn: () => Promise<unknown>;
 }
 
-function EmailSignIn({ locale, action: { busy, run }, onSignedIn }: EmailSignInProps) {
+function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, blocked, onSignedIn }: EmailSignInProps) {
+  const busy = working || blocked;
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState<{ readonly devCode?: string } | null>(null);
+  const [restarted, setRestarted] = useState(false);
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string>();
+  const [invalid, setInvalid] = useState<string>();
+  const wrongCode = refusal instanceof ApiError && refusal.code === "code_refused";
+  const badAddress = sent === null && refusal instanceof ApiError && refusal.status === 400;
+  const error = wrongCode ? t(locale, "refusal.code_refused") : badAddress ? t(locale, "account.emailNeeded") : invalid;
+  /** What was wrong was wrong with the last thing typed. */
+  const edited = () => {
+    setInvalid(undefined);
+    clear();
+  };
 
   const send = (event: FormEvent) => {
     event.preventDefault();
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      setError(t(locale, "account.emailNeeded"));
+      setInvalid(t(locale, "account.emailNeeded"));
       return;
     }
-    setError(undefined);
+    setInvalid(undefined);
     void run(async () => setSent(await startEmail(email)));
   };
   const verify = (event: FormEvent) => {
     event.preventDefault();
     if (!/^\d{6}$/.test(code)) {
-      setError(t(locale, "account.codeNeeded"));
+      setInvalid(t(locale, "account.codeNeeded"));
       return;
     }
-    setError(undefined);
+    setInvalid(undefined);
     void run(async () => {
       await verifyEmail(email, code);
       await onSignedIn();
@@ -76,8 +101,9 @@ function EmailSignIn({ locale, action: { busy, run }, onSignedIn }: EmailSignInP
   };
   const startOver = () => {
     setSent(null);
+    setRestarted(true);
     setCode("");
-    setError(undefined);
+    edited();
   };
 
   if (sent === null) {
@@ -89,8 +115,19 @@ function EmailSignIn({ locale, action: { busy, run }, onSignedIn }: EmailSignInP
           error={error}
           className="w-full"
         >
-          <Input type="email" autoComplete="email" maxLength={254} value={email} onChange={(e) => setEmail(e.currentTarget.value)} />
+          <Input
+            type="email"
+            autoFocus={restarted}
+            autoComplete="email"
+            maxLength={254}
+            value={email}
+            onChange={(e) => {
+              setEmail(e.currentTarget.value);
+              edited();
+            }}
+          />
         </Field>
+        {refusal !== null && !badAddress && <Problem locale={locale} error={refusal} />}
         <Button type="submit" disabled={busy}>
           <Mail aria-hidden="true" />
           {t(locale, "account.sendCode")}
@@ -100,9 +137,12 @@ function EmailSignIn({ locale, action: { busy, run }, onSignedIn }: EmailSignInP
   }
   return (
     <form noValidate onSubmit={verify} className="grid justify-items-start gap-4">
-      <Status live tone="good" className="wrap-anywhere">
-        {t(locale, "account.codeSent", { email: email.trim() })}
-      </Status>
+      <div role="status">
+        <Status tone="good">{t(locale, "account.codeSent")}</Status>
+        <p className="text-row text-ink">
+          <Address email={email.trim()} />
+        </p>
+      </div>
       <Field
         label={t(locale, "account.code")}
         description={
@@ -117,15 +157,19 @@ function EmailSignIn({ locale, action: { busy, run }, onSignedIn }: EmailSignInP
           autoComplete="one-time-code"
           maxLength={6}
           value={code}
-          onChange={(e) => setCode(e.currentTarget.value.replace(/\D/g, ""))}
+          onChange={(e) => {
+            setCode(e.currentTarget.value.replace(/\D/g, ""));
+            edited();
+          }}
           className="font-mono tabular-nums"
         />
       </Field>
+      {refusal !== null && !wrongCode && <Problem locale={locale} error={refusal} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy}>
           {t(locale, "account.useCode")}
         </Button>
-        <Button variant="ghost" disabled={busy} onClick={startOver}>
+        <Button disabled={busy} onClick={startOver}>
           {t(locale, "account.otherEmail")}
         </Button>
       </div>
@@ -136,8 +180,9 @@ function EmailSignIn({ locale, action: { busy, run }, onSignedIn }: EmailSignInP
 function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly onSignedIn: () => Promise<unknown> }) {
   const { data: methods, error } = useQuery(signInMethodsQuery);
   const signIn = useAction();
+  const byEmail = useAction();
   const signUp = useAction();
-  const busy = signIn.busy || signUp.busy;
+  const busy = signIn.busy || byEmail.busy || signUp.busy;
   const then = (action: () => Promise<unknown>) => async () => {
     await action();
     await onSignedIn();
@@ -160,7 +205,7 @@ function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly o
         {methods.email && (
           <section className="grid gap-4 border-t border-hairline pt-5">
             <h3 className="text-row font-semibold text-ink">{t(locale, "account.or")}</h3>
-            <EmailSignIn locale={locale} action={signIn} onSignedIn={onSignedIn} />
+            <EmailSignIn locale={locale} action={byEmail} blocked={signIn.busy || signUp.busy} onSignedIn={onSignedIn} />
           </section>
         )}
       </Card>
@@ -179,13 +224,17 @@ function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly o
   );
 }
 
+type Notice = "account.signedOut" | "refusal.unauthenticated";
+
 interface SignedInProps {
   readonly locale: Locale;
   readonly account: Account;
-  readonly onChange: () => Promise<unknown>;
+  /** The session is over: the passenger ended it, or it ended elsewhere. */
+  readonly onOver: (notice: Notice) => Promise<unknown>;
 }
 
-function SignedIn({ locale, account, onChange }: SignedInProps) {
+function SignedIn({ locale, account, onOver }: SignedInProps) {
+  const queryClient = useQueryClient();
   const adding = useAction();
   const leaving = useAction();
   const [label, setLabel] = useState("");
@@ -194,16 +243,22 @@ function SignedIn({ locale, account, onChange }: SignedInProps) {
     event.preventDefault();
     setAdded(false);
     void adding.run(async () => {
-      await addPasskey(account.email ?? "Open GBR", label.trim());
+      try {
+        await addPasskey(account.email ?? "Open GBR", label.trim());
+      } catch (reason) {
+        if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
+        await onOver("refusal.unauthenticated");
+        return;
+      }
       setLabel("");
       setAdded(true);
-      await onChange();
+      await queryClient.invalidateQueries({ queryKey: accountQuery.queryKey });
     });
   };
   const leave = () =>
     leaving.run(async () => {
       await signOut();
-      await onChange();
+      await onOver("account.signedOut");
     });
   const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
   const stale = adding.refusal instanceof ApiError && adding.refusal.code === "reauth_required";
@@ -215,7 +270,11 @@ function SignedIn({ locale, account, onChange }: SignedInProps) {
           <h2 tabIndex={-1} className="type-h3 text-ink">
             {t(locale, "account.signedIn")}
           </h2>
-          <p className="mt-1 text-row wrap-anywhere text-ink-2">{account.email ?? t(locale, "account.noEmail")}</p>
+          {account.email !== null && (
+            <p className="mt-1 text-row text-ink-2">
+              <Address email={account.email} />
+            </p>
+          )}
         </div>
         <section aria-labelledby="passkeys-heading" className="border-t border-hairline pt-5">
           <h3 id="passkeys-heading" className="text-row font-semibold text-ink">
@@ -226,11 +285,13 @@ function SignedIn({ locale, account, onChange }: SignedInProps) {
           ) : (
             <ul className="mt-2 grid list-none divide-y divide-hairline p-0">
               {account.passkeys.map(({ id, label: name, createdAt }) => (
-                <li key={id} className="flex items-center gap-3 py-2.5 text-row">
-                  <KeyRound aria-hidden="true" className="size-4 shrink-0 text-ink-3" />
-                  <span className="min-w-0 wrap-anywhere text-ink">{name}</span>
-                  <span className="ml-auto shrink-0 text-ui text-ink-2">
-                    {t(locale, "account.added", { date: dated.format(new Date(createdAt)) })}
+                <li key={id} className="flex items-start gap-3 py-2.5 text-row">
+                  <KeyRound aria-hidden="true" className="mt-1 size-4 shrink-0 text-ink-3" />
+                  <span className="grid min-w-0">
+                    <span className="wrap-anywhere text-ink">{name}</span>
+                    <span className="text-ui text-ink-2">
+                      {t(locale, "account.added", { date: dated.format(new Date(createdAt)) })}
+                    </span>
                   </span>
                 </li>
               ))}
@@ -278,28 +339,42 @@ function SignedIn({ locale, account, onChange }: SignedInProps) {
 export function AccountPage() {
   const { locale } = useApp();
   const queryClient = useQueryClient();
-  const { data: account, error } = useQuery(accountQuery);
+  const { data: account, error, refetch } = useQuery(accountQuery);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const content = useRef<HTMLDivElement>(null);
-  const acted = useRef(false);
+  const shown = useRef<boolean>(undefined);
   const signedIn = account === undefined ? undefined : account !== null;
 
-  // The button that was pressed goes away with its view, and the focus would go with it.
+  // The button that was pressed goes away with its view and the focus with it, so the new view's heading takes it.
   useEffect(() => {
-    if (acted.current) content.current?.querySelector("h2")?.focus();
-    acted.current = false;
+    if (signedIn === undefined) return;
+    const swapped = shown.current !== undefined && shown.current !== signedIn;
+    if (swapped && document.activeElement === document.body) content.current?.querySelector("h2")?.focus();
+    shown.current = signedIn;
   }, [signedIn]);
 
-  const refresh = () => {
-    acted.current = true;
-    return queryClient.fetchQuery(accountQuery);
+  const change = (next: Notice | null) => {
+    setNotice(next);
+    return sessionChanged(queryClient);
   };
   return (
-    <Page title={t(locale, "account.heading")} lead={t(locale, "account.lead")}>
+    <Page title={t(locale, "account.heading")} {...(signedIn ? {} : { lead: t(locale, "account.lead") })}>
       <div ref={content}>
-        {account === undefined && error && <Problem locale={locale} error={error} />}
+        {account === undefined && error && (
+          <Problem locale={locale} error={error}>
+            <Button size="sm" onClick={() => refetch()} className="justify-self-start">
+              {t(locale, "account.retry")}
+            </Button>
+          </Problem>
+        )}
         {account === undefined && !error && <Status tone="busy">{t(locale, "account.checking")}</Status>}
-        {account === null && <SignedOut locale={locale} onSignedIn={refresh} />}
-        {account && <SignedIn locale={locale} account={account} onChange={refresh} />}
+        {account === null && notice !== null && (
+          <Status live tone={notice === "account.signedOut" ? "good" : "ask"} className="mb-6">
+            {t(locale, notice)}
+          </Status>
+        )}
+        {account === null && <SignedOut locale={locale} onSignedIn={() => change(null)} />}
+        {account && <SignedIn locale={locale} account={account} onOver={change} />}
       </div>
     </Page>
   );

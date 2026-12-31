@@ -175,7 +175,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 
 * **The page never sees the bearer.** The web Worker answers a sign-in with a body of its own, `{ "signedIn": true }`, never with the gateway's.
 * **Same site only.** A `POST` whose `Origin` is not the site's own is refused, so no other site can sign a visitor in to an account it controls.
-* **The cookie follows the session.** It is renewed when the account is read and dropped when the vault says the session is over. An outage changes nothing, and a sign-out that did not reach the vault says so.
+* **The vault decides.** Only a sign-in sets the cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
 * **Counted at the edge.** Sign-in routes allow 30 tries a minute for each route from one network, and 10 emailed codes. A network is an IPv4 address or an IPv6 /64. Without the limiter the routes refuse. The numbers are in `apps/gateway/cloudflare.config.ts`.
 * **Only what works is offered.** `/account` asks which ways in are set up, so email appears once a sender and a pepper are.
 

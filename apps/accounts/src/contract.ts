@@ -26,7 +26,7 @@ export type UserId = typeof UserId.Type;
 export const EmailAddress = Schema.String.pipe(
   Schema.decode(SchemaTransformation.trim()),
   Schema.decode(SchemaTransformation.toLowerCase()),
-  Schema.decodeTo(text(/^[^\s@"'<>,;:]+@[^\s@"'<>,;:]+\.[a-z0-9-]{2,}$/, 254)),
+  Schema.decodeTo(text(/^[^\s@"<>,;:]+@[^\s@"'<>,;:]+\.[a-z0-9-]{2,}$/, 254)),
 );
 
 export const CredentialHash = text(/^[0-9a-f]{64}$/, 64);

@@ -143,13 +143,70 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       const field = page.getByLabel(cy["account.code"]);
       await field.fill(code === "000000" ? "111111" : "000000");
       await press(page, cy["account.useCode"]);
-      await main(page).getByRole("alert").filter({ hasText: cy["refusal.sign_in_refused"] }).waitFor();
+      await main(page).getByText(cy["refusal.code_refused"]).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await field.fill(code);
+      expect(await main(page).getByText(cy["refusal.code_refused"]).count()).toBe(0);
       await field.press("Enter");
       await main(page).getByText("ada@example.com").waitFor();
       await main(page).getByText(cy["account.noPasskeys"]).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a reply that was slow or lost arrives after the session has changed, and only a browser holds both the cookie and the page to it.
+  test(
+    "the page and the cookie agree when a read is slow, fails, or finds the session gone",
+    async () => {
+      const { context, page } = await open();
+      const signIn = async () => {
+        await page.getByLabel(EN["account.email"]).fill("slow@example.com");
+        await press(page, EN["account.sendCode"]);
+        const code = /\d{6}/.exec(await main(page).getByText(EN["account.codeNoteDev"].split("{code}")[0]!).innerText())![0];
+        await page.getByLabel(EN["account.code"]).fill(code);
+        await press(page, EN["account.useCode"]);
+      };
+      const held = async () => (await context.cookies()).some(({ name }) => name === SESSION);
+
+      // The sign-in works and the read after it does not. The page must not call that a failed sign-in.
+      await page.route("**/api/account", (route) => route.fulfill({ status: 401, json: { code: "accounts_unavailable" } }));
+      await signIn();
+      await main(page).getByRole("alert").filter({ hasText: EN["refusal.accounts_unavailable"] }).waitFor();
+      expect(await held()).toBe(true);
+      await page.unroute("**/api/account");
+      await press(page, EN["account.retry"]);
+      await heading(page, EN["account.signedIn"]).waitFor();
+
+      // A read sent before the sign-out answers after it.
+      const { promise: sent, resolve: onSent } = Promise.withResolvers<void>();
+      let reads = 0;
+      await page.route("**/api/account", async (route) => {
+        const reply = await route.fetch();
+        reads += 1;
+        if (reads === 1) {
+          onSent();
+          await Bun.sleep(1_000);
+        }
+        await route.fulfill({ response: reply }).catch(() => {});
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+      await sent;
+      await press(page, EN["account.signOut"]);
+      await main(page).getByText(EN["account.signedOut"]).waitFor();
+      await Bun.sleep(1_200);
+      expect(await heading(page, EN["account.signIn"]).count()).toBe(1);
+      expect(await held()).toBe(false);
+      await page.unroute("**/api/account");
+
+      // The session ends somewhere else while this page still shows it.
+      await signIn();
+      await heading(page, EN["account.signedIn"]).waitFor();
+      await context.clearCookies({ name: SESSION });
+      await press(page, EN["account.add"]);
+      await main(page).getByText(EN["refusal.unauthenticated"]).waitFor();
+      await heading(page, EN["account.signIn"]).waitFor();
       await leave(context);
     },
     TIMEOUT_MS,

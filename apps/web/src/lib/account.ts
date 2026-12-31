@@ -1,6 +1,6 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import type { Account, EmailStarted, PasskeyCreation, PasskeyRequest, SignInMethods } from "../../../accounts/src/contract.ts";
 import { ApiError, callApi, postApi } from "./api.ts";
 
@@ -12,6 +12,13 @@ export const accountQuery = queryOptions({
   staleTime: 0,
   queryFn: async () => (await callApi<{ readonly account: Account | null }>("/api/account")).data.account,
 });
+
+/**
+ * Asks again who is signed in, after that has changed. What was known goes first, with any read still on its way: a
+ * passkey prompt starts one by taking the focus, and it was sent before the change. It never fails, since the change
+ * itself worked: the query keeps the failure.
+ */
+export const sessionChanged = (client: QueryClient): Promise<void> => client.resetQueries({ queryKey: accountQuery.queryKey });
 
 export const signInMethodsQuery = queryOptions({
   queryKey: ["sign-in-methods"],
@@ -91,7 +98,15 @@ export async function signInWithPasskey(): Promise<void> {
 export const startEmail = async (email: string): Promise<EmailStarted> =>
   (await postApi<EmailStarted>("/api/auth/email/start", { email })).data;
 
-export const verifyEmail = (email: string, code: string) => postApi("/api/auth/email/verify", { email, code });
+export async function verifyEmail(email: string, code: string): Promise<void> {
+  try {
+    await postApi("/api/auth/email/verify", { email, code });
+  } catch (error) {
+    // Unlike a passkey's, this refusal can be put right by typing again.
+    if (error instanceof ApiError && error.code === "sign_in_refused") throw new ApiError(error.status, "code_refused", error.message);
+    throw error;
+  }
+}
 
 export async function addPasskey(name: string, label: string): Promise<void> {
   const { data: creation } = await postApi<PasskeyCreation>("/api/account/passkeys/start", {});
