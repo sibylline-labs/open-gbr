@@ -22,10 +22,13 @@ const DEFAULT_STATION = "PAD";
 
 function statusText(row: DepartureBoardRow, locale: Locale): { readonly text: string; readonly tone: string } {
   if (row.status === "cancelled") return { text: t(locale, "darwin.cancelled"), tone: "text-danger" };
-  if (row.delayMinutes === null) return { text: t(locale, "darwin.delayed"), tone: "text-warn" };
-  return row.delayMinutes > 0
-    ? { text: t(locale, "darwin.late", { minutes: row.delayMinutes }), tone: "text-warn" }
-    : { text: t(locale, "darwin.onTime"), tone: "text-ok" };
+  if (row.status === "scheduled") return { text: t(locale, "darwin.scheduled"), tone: "text-ink-2" };
+  if (row.status === "delayed") {
+    return row.delayMinutes !== null && row.delayMinutes > 0
+      ? { text: t(locale, "darwin.late", { minutes: row.delayMinutes }), tone: "text-warn" }
+      : { text: t(locale, "darwin.delayed"), tone: "text-warn" };
+  }
+  return { text: t(locale, "darwin.onTime"), tone: "text-ok" };
 }
 
 function Refund({ row, locale }: { readonly row: DepartureBoardRow; readonly locale: Locale }) {

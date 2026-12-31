@@ -15,27 +15,13 @@ import {
 } from "@ui-sdk/react/combobox";
 import { useFieldControl } from "@ui-sdk/react/field";
 import { Check, ChevronsUpDown, CircleX, X } from "lucide-react";
-import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/sibylline-cn";
 import { CONTROL, OPTION, OPTION_HINT, POPUP } from "@/lib/sibylline-control";
 import { matchOptions, optionText, type SearchOption } from "@/lib/sibylline-match";
+import { useSmallTouch } from "@/lib/sibylline-small-touch";
 import { Button } from "@/components/ui/button";
 import { FieldTitle } from "@/components/ui/field";
-
-/** A small touch screen, where a keyboard takes half the page and a list under the field has no room. */
-const SMALL_TOUCH = "(max-width: 640px) and (pointer: coarse)";
-
-const watchSmallTouch = (changed: () => void) => {
-  const query = matchMedia(SMALL_TOUCH);
-  query.addEventListener("change", changed);
-  return () => query.removeEventListener("change", changed);
-};
-const useSmallTouch = (): boolean =>
-  useSyncExternalStore(
-    watchSmallTouch,
-    () => matchMedia(SMALL_TOUCH).matches,
-    () => false,
-  );
 
 /** The corner of what can be seen, which iOS pans down the page when its keyboard opens. The picker hangs from it. */
 const SEEN_CORNER = { getBoundingClientRect: () => new DOMRect(0, window.visualViewport?.offsetTop ?? 0, 0, 0) };
@@ -194,7 +180,7 @@ export function Combobox<Value extends string>({
           />
           <ComboboxTrigger
             aria-label={toggleLabel}
-            className="absolute inset-y-0 right-0 grid w-11 cursor-pointer place-items-center rounded-sm text-ink-2 hover:text-ink data-disabled:cursor-not-allowed data-disabled:text-ink-3"
+            className="absolute inset-y-0 right-0 grid w-11 cursor-pointer place-items-center rounded-sm text-ink-2 hover:text-ink data-disabled:cursor-not-allowed data-disabled:text-ink-3 data-disabled:hover:text-ink-3"
           >
             <ChevronsUpDown aria-hidden="true" className="size-4" />
           </ComboboxTrigger>

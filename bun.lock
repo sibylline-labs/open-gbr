@@ -96,7 +96,7 @@
       },
       "devDependencies": {
         "@cloudflare/vite-plugin": "2.0.1",
-        "@sibylline-labs/ui": "0.3.0",
+        "@sibylline-labs/ui": "0.6.0",
         "@tailwindcss/vite": "4.1.18",
         "@types/react": "19.2.18",
         "@types/react-dom": "19.2.0",
@@ -468,7 +468,7 @@
 
     "@sibylline-labs/pragma": ["@sibylline-labs/pragma@2.0.0-alpha13", "", { "dependencies": { "effect": "4.2.1", "yaml": "2.9.1", "zod": "^3.23.0" }, "bin": { "pragma": "bin/pragma.ts", "pragma-v1": "bin/pragma.ts" } }, "sha512-ZhwQwTw5kWi+VyIlvVljhpz2Zcb5vh+JfyhXerPQVPmQ/cSbXq5h9IL2xbfSlqSaZ0iTiVatYPpxUbKjmuI+gA=="],
 
-    "@sibylline-labs/ui": ["@sibylline-labs/ui@0.3.0", "", { "dependencies": { "@ui-sdk/core": "0.1.0-beta.26", "@ui-sdk/react": "0.1.0-beta.26", "class-variance-authority": "0.7.1", "clsx": "2.1.1", "lucide-react": "1.38.0", "tailwind-merge": "3.7.3" }, "peerDependencies": { "playwright-core": ">=1.50.0", "react": ">=19", "react-dom": ">=19", "tailwindcss": "^4.1.0" }, "optionalPeers": ["playwright-core", "tailwindcss"] }, "sha512-bP78m0SztsAqYkJBTPv9r6quFZn7K910fB1uBjWFgP98IxC3bt2ULsM6FkBtYM9qhrXdU+pOymaxKWgWjW0kdw=="],
+    "@sibylline-labs/ui": ["@sibylline-labs/ui@0.6.0", "", { "dependencies": { "@ui-sdk/core": "0.1.0-beta.26", "@ui-sdk/react": "0.1.0-beta.26", "class-variance-authority": "0.7.1", "clsx": "2.1.1", "lucide-react": "1.38.0", "tailwind-merge": "3.7.3" }, "peerDependencies": { "@tanstack/react-table": "^9.3.0", "playwright-core": ">=1.50.0", "react": ">=19", "react-dom": ">=19", "tailwindcss": "^4.1.0" }, "optionalPeers": ["@tanstack/react-table", "playwright-core", "tailwindcss"] }, "sha512-NGO43cVHb5z+7ZNPkdwJEfB7sUAI+By5/DFrZt7QTDqTIHwuR/hAlK7DBSJIjppImzdF4ocyLADZc6lD3Sow6Q=="],
 
     "@simplewebauthn/server": ["@simplewebauthn/server@14.2.1", "", { "dependencies": { "@hexagon/base64": "^1.1.27", "@levischuck/tiny-cbor": "^0.2.2", "@peculiar/asn1-android": "^2.6.0", "@peculiar/asn1-ecc": "^2.6.1", "@peculiar/asn1-rsa": "^2.6.1", "@peculiar/asn1-schema": "^2.6.0", "@peculiar/asn1-x509": "^2.6.1", "@peculiar/asn1-x509-post-quantum": "^2.9.4", "@peculiar/x509": "^2.1.0", "reflect-metadata": "^0.2.2" } }, "sha512-SXV9oOVsVoS22waxI5QvOVjUSZ+n7BTIbbMkl2MoAJ2D+EoCLaTUOVm454wVScLDmu//H3SpNfvDWrwZfsM2eA=="],
 

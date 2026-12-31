@@ -1,8 +1,5 @@
-/** The one look of a field, shared by `Input`, `Textarea`, `Select` and `Combobox`. */
-
-/** 17px text on a phone, because iOS zooms the page into a field that is smaller than 16px. */
 export const CONTROL =
-  "w-full min-w-0 rounded-sm border-(length:--control-width) border-control-line bg-panel px-3 font-sans text-body text-ink transition-colors duration-(--time-press) ease-out placeholder:text-ink-3 placeholder:opacity-100 hover:border-ink aria-invalid:border-danger data-invalid:border-danger data-disabled:cursor-not-allowed data-disabled:border-hairline-strong data-disabled:bg-sunken data-disabled:text-ink-3 sm:text-row";
+  "w-full min-w-0 rounded-sm border-(length:--control-width) border-control-line bg-panel px-3 font-sans text-body text-ink transition-colors duration-(--time-press) ease-out placeholder:text-ink-3 placeholder:opacity-100 hover:border-ink aria-invalid:border-danger data-invalid:border-danger data-disabled:cursor-not-allowed data-disabled:border-hairline-strong data-disabled:hover:border-hairline-strong data-disabled:bg-sunken data-disabled:text-ink-3 sm:text-row";
 
 /** The list a field opens. Shown as a sheet it places itself, and is never taller than the room above the keyboard. */
 export const POPUP =
@@ -25,3 +22,10 @@ export interface Option<Value extends string = string> {
   readonly hint?: string;
   readonly disabled?: boolean;
 }
+
+/** A menu of actions or ticks, as wide as its longest line. */
+export const MENU_POPUP =
+  "z-50 m-0 grid max-h-[min(22rem,var(--available-height))] min-w-44 content-start overflow-y-auto overscroll-contain rounded-md border border-control-line bg-raised p-1 font-sans text-ink shadow-lift outline-none";
+
+export const MENU_ITEM =
+  "flex min-h-9 cursor-pointer items-center gap-2.5 rounded-xs px-2.5 text-ui text-ink outline-none select-none data-disabled:cursor-not-allowed data-disabled:text-ink-3 data-highlighted:bg-segment data-highlighted:text-segment-ink pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0";

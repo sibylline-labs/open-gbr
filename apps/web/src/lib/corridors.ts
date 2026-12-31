@@ -75,7 +75,7 @@ export interface DepartureBoardRow {
   readonly operator: string;
   readonly destinationName: string;
   readonly scheme: DelayRepayScheme;
-  readonly status: "on-time" | "delayed" | "cancelled";
+  readonly status: "on-time" | "delayed" | "cancelled" | "scheduled";
   readonly delayMinutes: number | null;
   readonly callingSummary: string;
   readonly delayRepay: DelayRepayResult | null;
@@ -552,11 +552,15 @@ export function mapGatewayDelayRepayPayload(
         : null;
     const delayMinutes = typeof delayObj?.minutes === "number" ? delayObj.minutes : null;
     const cancelled = svc.cancelled === true;
-    const status: "on-time" | "delayed" | "cancelled" = cancelled
+    const expected = typeof svc.expectedDeparture === "string" ? svc.expectedDeparture : null;
+    const isIndefiniteDelay = expected !== null && expected.toLowerCase() === "delayed";
+    const status: "on-time" | "delayed" | "cancelled" | "scheduled" = cancelled
       ? "cancelled"
-      : delayMinutes !== null && delayMinutes > 0
+      : (delayMinutes !== null && delayMinutes > 0) || isIndefiniteDelay
         ? "delayed"
-        : "on-time";
+        : delayMinutes === 0 || expected?.toLowerCase() === "on time"
+          ? "on-time"
+          : "scheduled";
     const repayRaw =
       typeof svc.delayRepay === "object" && svc.delayRepay !== null
         ? (svc.delayRepay as Record<string, unknown>)
@@ -583,12 +587,7 @@ export function mapGatewayDelayRepayPayload(
       serviceId: typeof svc.serviceId === "string" ? svc.serviceId : "SVC",
       scheduledTime:
         typeof svc.scheduledDeparture === "string" ? svc.scheduledDeparture : "--:--",
-      expectedTime:
-        typeof svc.expectedDeparture === "string"
-          ? svc.expectedDeparture
-          : cancelled
-            ? "Cancelled"
-            : "On time",
+      expectedTime: expected ?? (cancelled ? "Cancelled" : "Scheduled"),
       platform: typeof svc.platform === "string" && svc.platform.length > 0 ? svc.platform : "—",
       operator:
         typeof svc.operator === "string"

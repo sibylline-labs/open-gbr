@@ -36,8 +36,15 @@ export interface TrainOptionProps {
 
 function Running({ locale, row }: { readonly locale: Locale; readonly row: DepartureBoardRow }) {
   if (row.status === "cancelled") return <Status tone="bad">{t(locale, "darwin.cancelled")}</Status>;
+  if (row.status === "scheduled") return <Status tone="quiet">{t(locale, "darwin.scheduled")}</Status>;
   if (row.status === "delayed") {
-    return <Status tone="ask">{t(locale, "darwin.late", { minutes: row.delayMinutes ?? 0 })}</Status>;
+    return (
+      <Status tone="ask">
+        {row.delayMinutes !== null && row.delayMinutes > 0
+          ? t(locale, "darwin.late", { minutes: row.delayMinutes })
+          : t(locale, "darwin.delayed")}
+      </Status>
+    );
   }
   return <Status tone="good">{t(locale, "darwin.onTime")}</Status>;
 }
