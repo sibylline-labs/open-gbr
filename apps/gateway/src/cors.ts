@@ -4,12 +4,14 @@
  * Invariants:
  *  - `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app registered it.
  *  - It goes on last, after the edge cache and after every refusal, so no stored reply can hold one.
- *  - A registry that is missing, failing or slow to know an origin counts as not registered.
+ *  - A registry that is missing, failing or slow to know an origin counts as not registered. Its answer is held for a few
+ *    seconds (`access.ts`), a failure not at all.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AppOrigin } from "../../clients/src/contract.ts";
-import type { GatewayClients } from "./clients.ts";
+import type { HeraCacheInstance } from "@sibylline-labs/hera/core";
+import type { HeraError } from "@sibylline-labs/hera";
 
 /** Not exported as a value: `registeredOrigin` is the one place that makes one. */
 const RegisteredOrigin = AppOrigin.pipe(Schema.brand("RegisteredOrigin"));
@@ -17,13 +19,13 @@ export type RegisteredOrigin = typeof RegisteredOrigin.Type;
 
 // lift-candidate: exact-origin-cors — reflect an origin only after a registry knows it, on every exit
 export const registeredOrigin = (
-  registry: GatewayClients["registry"],
+  origins: HeraCacheInstance<string, boolean, HeraError>,
   request: Request,
 ): Effect.Effect<RegisteredOrigin | null> => {
   const origin = request.headers.get("origin");
   if (!Schema.is(AppOrigin)(origin)) return Effect.succeed(null);
-  return registry.originStanding({ origin }).pipe(
-    Effect.map(({ registered }) => (registered ? RegisteredOrigin.make(origin) : null)),
+  return origins.get(origin).pipe(
+    Effect.map((registered) => (registered ? RegisteredOrigin.make(origin) : null)),
     Effect.catchCause(() => Effect.succeed(null)),
   );
 };

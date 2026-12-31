@@ -346,6 +346,22 @@ describe("saved tickets", () => {
     expect(listed[0]).toMatchObject({ originCrs: "PAD", farePence: 4520 });
   });
 
+  // admits: integration: these two reads take no session, so what they leave out and when they stop is decided in the vault alone.
+  test("are shown to an app the passenger agreed to, without the browser's notes, until the account goes", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    const { userId } = claim;
+    value(await world.accounts.importTickets({ presented: claim, import: { tickets: [ticket("ABCDEFGH123")] } }));
+    const { meta: _, ...shown } = ticket("ABCDEFGH123");
+    expect(await world.accounts.consentedTickets({ userId })).toEqual({ ok: true, value: [shown] });
+    expect(await world.accounts.consentedAccount({ userId })).toEqual({ ok: true, value: { userId, email: EMAIL } });
+    const over = { ok: false, status: 401, code: "unauthenticated" };
+    expect(await world.accounts.consentedAccount({ userId: "01JGBR0000000000000000000Z" })).toMatchObject(over);
+    value(await world.accounts.deleteAccount(claim));
+    expect(await world.accounts.consentedTickets({ userId })).toMatchObject(over);
+    expect(await world.accounts.consentedAccount({ userId })).toMatchObject(over);
+  });
+
   // admits: integration: `#authed` must wrap the new RPCs, and a signed-out session must store nothing.
   test("need a live session to be read or kept", async () => {
     const world = makeWorld();

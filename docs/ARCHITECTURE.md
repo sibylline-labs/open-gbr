@@ -40,7 +40,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
-| `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the email and GitHub clients. See [Developer Apps](#developer-apps-appsclients) |
+| `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: board RPC door over Darwin `LDBWS` (`RDM_DARWIN_API_KEY`), else the published timetable in R2 with the `live-ingest` snapshot laid over it, plus the cron poller and `rail-events` queue producer/consumer |
 | `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
@@ -128,17 +128,19 @@ flowchart LR
     srn_res_rdg_service_tod[("rdg/service/tod")]:::res
     srn_res_rsp_service_lennon[("rsp/service/lennon")]:::res
     srn_res_rsp_service_signing[("rsp/service/signing")]:::res
+    srn_res_workload_oidc_jwks[("workload-oidc/jwks")]:::res
   end
   srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
-  srn_svc_open_gbr_accounts -->|"https: ∅ -> void"| srn_res_cloudflare_email
+  srn_svc_open_gbr_accounts -->|"https: ∅ -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_res_cloudflare_email
   srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_cloudflare_email
   srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_github_oauth
+  srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_workload_oidc_jwks
   srn_svc_open_gbr_darwin_ingest -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_darwin_ingest -->|"binding: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_tis_delay_repay
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
-  srn_svc_open_gbr_gateway -->|"binding: session#presented -> void"| srn_door_open_gbr_accounts_passenger
+  srn_svc_open_gbr_gateway -->|"binding: session#presented, access-token#verified -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_door_open_gbr_accounts_passenger
   srn_svc_open_gbr_gateway -->|"binding: app#presented -> void"| srn_door_open_gbr_clients_registry
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
@@ -162,9 +164,11 @@ flowchart LR
 `open-gbr-gateway` has two ways in, and neither can stand in for the other:
 
 * **`InternalGatewayEntrypoint`** serves the whole API. Only the web Worker's service binding reaches it, and `pragma lint` holds it to that one caller.
-* **`fetch()`** is what a public hostname serves, to apps other people build. It drops cookies, and refuses every request without a valid access token with a `401`. No token is issued yet, so today it refuses everyone. Discovery documents need no token, and answer `404` until they exist.
+* **`fetch()`** is what a public hostname serves, to apps other people build. It drops cookies, and refuses every request without a valid access token with a `401`. Only `/oauth/token` and the discovery documents need no token.
 
-A token will open four public reads: stations, fares, journey search and departures. No write, account or `/mcp` route is reachable from this door.
+A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: rail data, live trains, and the account number, email address and saved tickets of a passenger who agreed. The one table of them is `READS` in [`public.ts`](../apps/gateway/src/public.ts). No write or `/mcp` route is reachable from this door.
+
+**What a token has to be.** [`access.ts`](../apps/gateway/src/access.ts) checks the ES256 signature against the clients Worker's published keys, then the issuer, audience, type and times. That is not enough: the app must also be active. The gateway asks the clients Worker, and remembers the answer for 4.5 seconds in each isolate, so a suspended app is refused within 5 seconds. A request that names an origin must name one the token's own app registered.
 
 **Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. [`cors.ts`](../apps/gateway/src/cors.ts) is the one place that writes it, from a `RegisteredOrigin` that only a registry lookup can make. Two ast-grep rules, `no-wildcard-cors` and `no-unvalidated-origin-reflect`, fail CI on any other way of writing it. It goes on last, so refusals and faults follow the same rule.
 
@@ -250,7 +254,7 @@ stateDiagram-v2
 * **Exact origins.** An origin is `https://` and a host, with a port if it has one. A wildcard, a path or plain `http` is refused. A local Worker also takes `http://localhost` and `http://127.0.0.1`.
 * **No private key.** A key that arrives with its private half is refused and never repeated in the answer.
 * **Reachable before active.** An app works once its builder enters a 6-digit code sent to its contact address. A code lasts 5 minutes, takes 5 guesses and works once. One builder can send 10 an hour.
-* **The app's own object decides.** An `origin:` object only says which apps to ask. The gateway's answer comes from the app itself, so a suspended or deleted app stops at the next question, whatever an origin's list still says.
+* **The app's own object decides.** An `origin:` object only says which apps to ask. The gateway's answer comes from the app itself, so a suspended or deleted app stops at the gateway's next question, within 5 seconds, whatever an origin's list still says.
 * **Deleted at once, for good.** Deleting an app wipes its contact address, keys and addresses in the same transaction. The object keeps its id and the fact that it is retired, so the id is never used again and answers `401 invalid_client`.
 * **Apps go with the account.** Deleting an account at `/account` deletes its apps and lets go of its GitHub account.
 * **GitHub is optional.** With `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` set, a builder links a GitHub account before registering an app, and one GitHub account serves one builder. The link asks for no scope and keeps the account's number, name and opening date. The token is dropped once they are read. Without the pair, an account and a contact address are enough.
@@ -264,6 +268,47 @@ bunx cf workers secrets update GITHUB_OAUTH_CLIENT_SECRET --worker open-gbr-clie
 ```
 
 Contact codes need `EMAIL_FROM` in `apps/clients/cloudflare.config.ts` and an `OTP_PEPPER`, which `scripts/deploy.ts` makes when none is set. Without a sender, `startContact` answers 503 and no app becomes active. For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/clients/.dev.vars`. The local settings answer the code itself as `devCode`, on a loopback address only.
+
+### Signing in to an app
+
+The clients Worker is also the OAuth 2.1 authorization server. [`docs/API.md`](API.md#sign-in-for-other-apps-oauth) says how an app uses it. `OAuthGrantsDO` holds what has been handed out:
+
+| Named by | Holds |
+|---|---|
+| `user:<ulid>` | one passenger's grants, and the SHA-256 of their codes (60 seconds) and refresh tokens (30 days) |
+| `client:<ulid>` | the SHA-256 of the assertion ids one server app has used, while they could still pass |
+
+```mermaid
+sequenceDiagram
+  participant A as Browser app
+  participant W as open-gbr-web
+  participant G as open-gbr-gateway
+  participant C as open-gbr-clients
+  A->>W: /oauth/authorize (PKCE S256)
+  W->>W: consent page, signed in
+  W->>G: the passenger's session, allow
+  G->>C: the user id just read, the same request
+  C-->>A: redirect with a code
+  A->>G: /oauth/token (code, verifier, Origin)
+  G->>C: exchangeToken
+  C-->>A: access token (5 min), refresh token (30 days)
+  A->>G: /v1/journeys/search
+```
+
+* **Spent once, in one place.** A code, a refresh token or an assertion is marked used in the same transaction that answers it, so one of two requests that arrive together wins. Using a code or refresh token again deletes the grant and every token under it.
+* **Checked first, spent last.** Everything that can refuse a request, a missing signing key included, runs before its code is spent.
+* **The request is read again.** What is granted is read from the app's own request by the clients Worker, never from what the page sent. Until the app and its redirect address are established, a refusal has no address to go back to.
+* **A server app acts for nobody.** Its token has no `sub`, and holds `rail:read` and `live:read` at most.
+* **Gone with the app or the account.** An app writes down whose grant it is before the grant exists. Deleting the app ends them all, and so does deleting the passenger's account. An access token that is already out lasts 5 minutes at most.
+* **Outbound calls.** The only address fetched is the key set a server app registered. No redirect is followed, and the answer is capped and kept for 10 minutes.
+
+Tokens need `OAUTH_ISSUER` (the site's origin) and `API_ORIGIN` (the gateway's public address), both set in `apps/accounts/passkey-site.ts`, and `OAUTH_JWT_SIGNING_KEY` on the clients Worker. `scripts/deploy.ts` makes a key when none is set, and refuses settings that do not match the gateway's domain. The key is `v1:` and a PKCS#8 P-256 private key in hex. To change it with no token refused, set `v1:<old>,v2:<new>`, and drop `v1` five minutes later. The highest version signs, and all of them are published:
+
+```bash
+bunx cf workers secrets update OAUTH_JWT_SIGNING_KEY --worker open-gbr-clients --text:file ./signing-keys.txt
+```
+
+For `cf dev`, put a key of that form in the gitignored `apps/clients/.dev.vars`. Without one, `/oauth/token` answers 503.
 
 ---
 

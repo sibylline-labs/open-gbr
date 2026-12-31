@@ -8,6 +8,7 @@ import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
+import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
 function cachedChromiumShell(): string | undefined {
@@ -190,3 +191,23 @@ export async function defectsBySkin(page: Page): Promise<Record<SkinName, string
 }
 
 export const CLEAN: Record<SkinName, string[]> = { sibylline: [], gbr: [], govuk: [] };
+
+const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
+export const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
+
+/** The same at a phone's, a tablet's and a desk's width. It ends on the phone's. */
+export async function defectsByWidth(page: Page): Promise<Record<string, Record<SkinName, string[]>>> {
+  const found: Record<string, Record<SkinName, string[]>> = {};
+  for (const [width, height] of Object.entries(WIDTHS)) {
+    await page.setViewportSize({ width: Number(width), height });
+    found[width] = await defectsBySkin(page);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  return found;
+}
+
+/** Reads the 6-digit code that a development server shows beside the field. */
+export async function shownCode(page: Page, locale: Locale): Promise<string> {
+  const note = page.getByRole("main").getByText(DICTIONARIES[locale]["account.codeNoteDev"].split("{code}")[0]!);
+  return /\d{6}/.exec(await note.innerText())![0];
+}

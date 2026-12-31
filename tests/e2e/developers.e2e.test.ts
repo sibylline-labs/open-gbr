@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+import { activated, eventually, signedIn, siteWorkers } from "./support/site.ts";
 
-const SITE = "http://localhost:3000";
-const PEPPER = "open-gbr-e2e-otp-pepper-0123456789";
 const ORIGIN = "https://app.example";
 const OCTO = { id: 583231, login: "octocat", created_at: "2011-01-25T18:44:36Z" };
 
@@ -14,40 +13,8 @@ function github(request: Request): Response | undefined {
   return undefined;
 }
 
-const boot = (secrets: Readonly<Record<string, string>> = {}): Promise<TopologyHandle> => {
-  const local = { HERA_LOCAL_WORKERD: "1", PASSKEY_ORIGIN: SITE, ACCOUNTS_ALLOW_DEV_OTP: "true" };
-  return startTopology({
-    workers: [
-      { appDir: "apps/web" },
-      { appDir: "apps/gateway", secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" } },
-      { appDir: "apps/accounts", vars: { ...local, PASSKEY_RP_ID: "localhost" }, secrets: { OTP_PEPPER: PEPPER } },
-      { appDir: "apps/clients", vars: local, secrets: { OTP_PEPPER: PEPPER, ...secrets } },
-    ],
-    outboundService: github,
-  });
-};
-
-/** A signed-in browser on the site. It follows no redirect. */
-async function signedIn(topology: TopologyHandle, email: string) {
-  let cookie = "";
-  const origin = new URL(topology.url).origin;
-  const ask = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
-    const response = await fetch(`${origin}${path}`, {
-      method,
-      redirect: "manual",
-      headers: { origin, "content-type": "application/json", cookie },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const [set] = response.headers.getSetCookie();
-    if (set !== undefined) cookie = set.split(";")[0]!;
-    const text = await response.text();
-    return { status: response.status, to: response.headers.get("location"), body: (text === "" ? null : JSON.parse(text)) as any };
-  };
-  const { devCode } = (await ask("/api/auth/email/start", { email })).body.data;
-  expect((await ask("/api/auth/email/verify", { email, code: devCode })).status).toBe(200);
-  return ask;
-}
-type Ask = Awaited<ReturnType<typeof signedIn>>;
+const boot = (secrets: Readonly<Record<string, string>> = {}): Promise<TopologyHandle> =>
+  startTopology({ workers: siteWorkers({ secrets }), outboundService: github });
 
 const spa = { mode: "spa", name: "Cheap Trains", contactEmail: "ops@app.example", origins: [ORIGIN], redirectUris: [`${ORIGIN}/cb`] };
 
@@ -58,18 +25,6 @@ async function newKey(kid: string) {
   return { kty: "EC", crv: "P-256", x, y, kid };
 }
 
-/** Registers an app and confirms its contact address. */
-async function activated(ask: Ask, details: unknown): Promise<string> {
-  const { clientId, status } = (await ask("/api/developers/apps", details)).body.data;
-  expect(status).toBe("pending_contact");
-  const contact = `/api/developers/apps/${clientId}/contact`;
-  const { devCode } = (await ask(`${contact}/start`, {})).body.data;
-  const active = await ask(`${contact}/verify`, { code: devCode });
-  expect(active.body.data).toMatchObject({ clientId, status: "active" });
-  expect(await ask(`${contact}/verify`, { code: devCode })).toMatchObject({ status: 422, body: { code: "contact_refused" } });
-  return clientId;
-}
-
 /** What the public door says to a browser at `origin` before it sends a request. */
 const preflight = async (topology: TopologyHandle, origin: string) => {
   const reply = await topology.route("open-gbr-gateway", "/v1/stations", {
@@ -78,11 +33,6 @@ const preflight = async (topology: TopologyHandle, origin: string) => {
   });
   return reply.headers.get("access-control-allow-origin");
 };
-async function eventually(read: () => Promise<string | boolean | null>, wanted: string | boolean): Promise<void> {
-  for (let tries = 0; tries < 100 && (await read()) !== wanted; tries += 1) await Bun.sleep(50);
-  expect(await read()).toBe(wanted);
-}
-
 /** Every value the registry's object for `name` holds. */
 const held = async (topology: TopologyHandle, name: string): Promise<string> =>
   JSON.stringify(
@@ -111,7 +61,7 @@ describe("builders in workerd, without GitHub", () => {
 
     const moved = await ask(`/api/developers/apps/${clientId}`, { ...spa, contactEmail: "new@app.example" }, "PUT");
     expect(moved.body.data.status).toBe("pending_contact");
-    expect(await preflight(topology, ORIGIN)).toBeNull();
+    await eventually(() => preflight(topology, ORIGIN), null);
 
     expect((await ask(`/api/developers/apps/${clientId}`, undefined, "DELETE")).body.data).toEqual({ deleted: true });
     expect((await ask("/api/developers")).body.data.apps).toEqual([]);

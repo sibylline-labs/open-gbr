@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkDeployOrder, checkPasskeySite, checkSecretLengths } from "../../../scripts/deploy.ts";
+import { checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSigningKeys } from "../../../scripts/deploy.ts";
 
 describe("what a deploy refuses", () => {
   // admits: algorithmic: a passkey is bound to its domain for good, so a wrong pair of settings strands everyone who signs up.
@@ -31,5 +31,25 @@ describe("what a deploy refuses", () => {
     expect(() => checkSecretLengths({})).not.toThrow();
     expect(() => checkSecretLengths({ OTP_PEPPER: "x".repeat(32) })).not.toThrow();
     expect(() => checkSecretLengths({ OTP_PEPPER: "x".repeat(31) })).toThrow("OTP_PEPPER must be at least 32");
+  });
+
+  // admits: boundary-io: Node writes the key and WebCrypto reads it, and a value of another shape turns all sign-in off.
+  test("a signing key its Worker could not read", async () => {
+    const made = newSigningKeys();
+    expect(() => checkSecretLengths({ OAUTH_JWT_SIGNING_KEY: `${made},v2:${made.slice(3)}` })).not.toThrow();
+    for (const wrong of [made.slice(3), '{"kty":"EC"}', `${made},`]) {
+      expect(() => checkSecretLengths({ OAUTH_JWT_SIGNING_KEY: wrong })).toThrow("not in the form its Worker reads");
+    }
+    const key = await crypto.subtle.importKey("pkcs8", Buffer.from(made.slice(3), "hex"), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    expect(key.type).toBe("private");
+  });
+
+  // admits: algorithmic: tokens made out to one address and checked against another are all refused, with nothing said at deploy.
+  test("an API address the gateway is not served at", () => {
+    const api = "https://api.rail.example";
+    expect(() => checkApiOrigin([api, api], ["api.rail.example"])).not.toThrow();
+    expect(() => checkApiOrigin([api, api], ["api.other.example"])).toThrow("not where the gateway is served");
+    expect(() => checkApiOrigin([api, "https://api.other.example"], ["api.rail.example"])).toThrow("not where");
+    expect(() => checkApiOrigin([undefined, undefined], ["api.rail.example"])).toThrow("not where");
   });
 });

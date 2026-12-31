@@ -10,7 +10,7 @@ import type { LiveIngestBinding } from "./live.ts";
 
 export const accountsClient = defineClient({
   to: "srn:door:open-gbr-accounts/passenger",
-  in: ["srn:obj:accounts/session#presented"],
+  in: ["srn:obj:accounts/session#presented", "srn:obj:clients/access-token#verified"],
 });
 export const registryClient = defineClient({
   to: "srn:door:open-gbr-clients/registry",

@@ -1,5 +1,5 @@
 /**
- * `open-gbr-clients`: which apps may call the public API, who built them, and from which origins. It has one entrypoint,
+ * `open-gbr-clients`: which apps may call the public API, who built them, from which origins, and what passengers let them do. It has one entrypoint,
  * which only the gateway's service binding reaches, and answers 404 to any HTTP request.
  *
  * Every prototype method of an entrypoint is callable over its binding, so helpers are module functions.
@@ -13,9 +13,13 @@ import {
   ByBuilder,
   ClientRef,
   type ClientsBinding,
+  ConsentDecision,
+  ConsentRequest,
   ContactProof,
   GithubProof,
+  Nothing,
   OriginQuery,
+  TokenRequest,
 } from "./contract.ts";
 import { registry } from "./door.ts";
 import { type ClientsEnv, SERVICE } from "./env.ts";
@@ -64,6 +68,18 @@ export class ClientsEntrypoint extends WorkerEntrypoint<ClientsEnv> implements C
   }
   closeBuilder(input: Input<"closeBuilder">, meta?: HeraRpcInvokeMeta) {
     return answer("closeBuilder", ByBuilder, input, (body) => registry(this.env, (door) => door.closeBuilder(body)), meta);
+  }
+  consentView(input: Input<"consentView">, meta?: HeraRpcInvokeMeta) {
+    return answer("consentView", ConsentRequest, input, (body) => registry(this.env, (door) => door.consentView(body)), meta);
+  }
+  decideConsent(input: Input<"decideConsent">, meta?: HeraRpcInvokeMeta) {
+    return answer("decideConsent", ConsentDecision, input, (body) => registry(this.env, (door) => door.decideConsent(body)), meta);
+  }
+  exchangeToken(input: Input<"exchangeToken">, meta?: HeraRpcInvokeMeta) {
+    return answer("exchangeToken", TokenRequest, input, (body) => registry(this.env, (door) => door.exchangeToken(body)), meta);
+  }
+  signingKeys(input: Input<"signingKeys">, meta?: HeraRpcInvokeMeta) {
+    return answer("signingKeys", Nothing, input, () => registry(this.env, (door) => door.signingKeys()), meta);
   }
   suspendApp(input: Input<"suspendApp">, meta?: HeraRpcInvokeMeta) {
     return answer("suspendApp", ClientRef, input, (body) => registry(this.env, (door) => door.suspendApp(body)), meta);

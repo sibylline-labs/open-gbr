@@ -48,10 +48,12 @@ interface EmailSignInProps {
   readonly action: ReturnType<typeof useAction>;
   /** Something else on the page is under way. */
   readonly blocked: boolean;
+  /** Told whether a code is on its way, which makes entering it the next step. */
+  readonly onSent: (sent: boolean) => void;
   readonly onSignedIn: () => Promise<unknown>;
 }
 
-function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, blocked, onSignedIn }: EmailSignInProps) {
+function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, blocked, onSent, onSignedIn }: EmailSignInProps) {
   const busy = working || blocked;
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState<{ readonly devCode?: string } | null>(null);
@@ -74,7 +76,10 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
       return;
     }
     setInvalid(undefined);
-    void run(async () => setSent(await startEmail(email)));
+    void run(async () => {
+      setSent(await startEmail(email));
+      onSent(true);
+    });
   };
   const verify = (event: FormEvent) => {
     event.preventDefault();
@@ -90,6 +95,7 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
   };
   const startOver = () => {
     setSent(null);
+    onSent(false);
     setRestarted(true);
     setCode("");
     edited();
@@ -127,10 +133,9 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
   return (
     <form noValidate onSubmit={verify} className="grid justify-items-start gap-4">
       <div role="status">
-        <Status tone="good">{t(locale, "account.codeSent")}</Status>
-        <p className="text-row text-ink">
-          <Address email={email.trim()} />
-        </p>
+        <Status tone="good">
+          {t(locale, "account.codeSent")} <Address email={email.trim()} />
+        </Status>
       </div>
       <Field
         label={t(locale, "account.code")}
@@ -155,7 +160,7 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
       </Field>
       {refusal !== null && !wrongCode && <Problem locale={locale} error={refusal} />}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy}>
           {t(locale, "account.useCode")}
         </Button>
         <Button disabled={busy} onClick={startOver}>
@@ -172,6 +177,7 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
   const signIn = useAction();
   const byEmail = useAction();
   const signUp = useAction();
+  const [codeSent, setCodeSent] = useState(false);
   const busy = signIn.busy || byEmail.busy || signUp.busy;
   const then = (action: () => Promise<unknown>) => async () => {
     await action();
@@ -187,7 +193,7 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
         </h2>
         {signIn.refusal !== null && <Problem locale={locale} error={signIn.refusal} />}
         {methods.passkey && (
-          <Button variant="primary" size="lg" disabled={busy} onClick={() => signIn.run(then(signInWithPasskey))}>
+          <Button variant={codeSent ? "secondary" : "primary"} size="lg" disabled={busy} onClick={() => signIn.run(then(signInWithPasskey))}>
             <Fingerprint aria-hidden="true" />
             {t(locale, "account.signInPasskey")}
           </Button>
@@ -195,7 +201,13 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
         {methods.email && (
           <section className="grid gap-4 border-t border-hairline pt-5">
             <h3 className="text-row font-semibold text-ink">{t(locale, "account.or")}</h3>
-            <EmailSignIn locale={locale} action={byEmail} blocked={signIn.busy || signUp.busy} onSignedIn={onSignedIn} />
+            <EmailSignIn
+              locale={locale}
+              action={byEmail}
+              blocked={signIn.busy || signUp.busy}
+              onSent={setCodeSent}
+              onSignedIn={onSignedIn}
+            />
           </section>
         )}
       </Card>

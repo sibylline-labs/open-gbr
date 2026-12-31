@@ -6,6 +6,7 @@ import type {
   AssistSave,
   CommuteRemoval,
   CommuteSave,
+  Consented,
   ConsentRecord,
   DelayRepaySave,
   EmailStart,
@@ -34,6 +35,8 @@ const operations = (env: AccountsEnv, mailer: SendEmail | undefined) => ({
   finishPasskeyEnrolment: (body: typeof PasskeyEnrolment.Type) => signIn.finishPasskeyEnrolment(env, body),
   signOut: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).signOut({ hash }),
   account: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).account({ hash }),
+  consentedAccount: ({ userId }: typeof Consented.Type) => vault(env, userId).consentedAccount({}),
+  consentedTickets: ({ userId }: typeof Consented.Type) => vault(env, userId).consentedTickets({}),
   recordConsent: ({ presented, change }: typeof ConsentRecord.Type) =>
     vault(env, presented.userId).recordConsent({ hash: presented.credentialHash, change }),
   consents: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).consents({ hash }),

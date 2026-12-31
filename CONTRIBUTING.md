@@ -77,7 +77,7 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 bun install --frozen-lockfile
 bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (8 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
 bun run build:workers         # build & verify all 8 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
-bun run test:e2e              # boot all 8 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts and developer apps end to end
+bun run test:e2e              # boot all 8 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts, developer apps and their sign-in end to end
 CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 8 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
@@ -123,7 +123,7 @@ If you have built a UK rail interface mockup, journey planner, or alternate skin
   * Note: any UI merged into this repo must preserve integer-pence money (`Pence`), `FeedStatus` live/stale/simulated provenance labels, and `TEST / UNACCREDITED ISSUER` barcode watermarks.
 * **Register your app at [`/developers`](https://opengbr.sibylline.group/developers):**
   * We intentionally do not open wildcard CORS (`*`) or unauthenticated anonymous public APIs against the hosted stack.
-  * An app registers its exact origins or its public keys, and works once its builder confirms a contact address. A call also needs an access token, and no token is issued yet. See [Developer Apps](docs/ARCHITECTURE.md#developer-apps-appsclients).
+  * An app registers its exact origins or its public keys, and works once its builder confirms a contact address. It then gets access tokens by OAuth 2.1, with no shared secret. See [Sign-In for Other Apps](docs/API.md#sign-in-for-other-apps-oauth).
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 

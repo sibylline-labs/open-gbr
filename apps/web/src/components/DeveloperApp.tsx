@@ -54,7 +54,7 @@ function Facts({ locale, clientId, details }: { readonly locale: Locale; readonl
         </Fact>
       ) : (
         <Fact label={label("developers.platform")}>
-          <Lines of={[details.auth.issuer, details.auth.subject]} />
+          <Lines of={[details.auth.issuer, details.auth.subject, ...(details.auth.audience === undefined ? [] : [details.auth.audience])]} />
         </Fact>
       )}
     </dl>

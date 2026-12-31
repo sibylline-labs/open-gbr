@@ -1,4 +1,4 @@
-/** The tables of the registry's object. Each kind of object (see `namer.ts`) uses its own, and the rest stay empty. */
+/** The tables of the registry's and the grants' objects. Each kind of object (see `namer.ts`) uses its own, and the rest stay empty. */
 import { APPS } from "./lifecycle.ts";
 
 const single = "id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1)";
@@ -37,6 +37,36 @@ export const REGISTRY_MIGRATIONS = [
       "CREATE TABLE github_releases (github_id INTEGER NOT NULL PRIMARY KEY)",
       // github
       `CREATE TABLE github_owner (${single}, user_id TEXT NOT NULL)`,
+    ],
+  },
+  {
+    version: 2,
+    name: "grant_holders",
+    // client: the passengers who agreed to something, for as long as the app may have to be taken back from them.
+    sql: ["CREATE TABLE grant_holders (user_id TEXT NOT NULL PRIMARY KEY)"],
+  },
+] as const;
+
+export const GRANTS_MIGRATIONS = [
+  {
+    version: 1,
+    name: "grants",
+    sql: [
+      // user
+      `CREATE TABLE closed (${single}, at INTEGER NOT NULL)`,
+      "CREATE TABLE grants (id TEXT NOT NULL PRIMARY KEY, client_id TEXT NOT NULL, scopes TEXT NOT NULL, created_at INTEGER NOT NULL)",
+      // A code that was used names the grant that came of it, so that a second use can end it.
+      `CREATE TABLE codes (
+        hash TEXT NOT NULL PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL,
+        scopes TEXT NOT NULL, expires_at INTEGER NOT NULL, grant_id TEXT
+      )`,
+      `CREATE TABLE refresh_tokens (
+        hash TEXT NOT NULL PRIMARY KEY, grant_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        spent INTEGER NOT NULL CHECK (spent IN (0, 1))
+      )`,
+      "CREATE INDEX refresh_tokens_by_grant ON refresh_tokens (grant_id)",
+      // client
+      "CREATE TABLE assertions (jti TEXT NOT NULL PRIMARY KEY, expires_at INTEGER NOT NULL)",
     ],
   },
 ] as const;

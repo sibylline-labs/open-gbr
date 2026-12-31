@@ -1,16 +1,18 @@
 import { bindings, defineConfig } from "cf/config";
-import { hostedSite, localSite } from "../accounts/passkey-site.ts";
+import { hostedOAuth, hostedSite, localOAuth, localSite } from "../accounts/passkey-site.ts";
 
 /** A blank value turns off what needs it, with a 503. The site is set in `apps/accounts/passkey-site.ts`. */
 const hosted = {
   EMAIL_FROM: "",
   PASSKEY_ORIGIN: hostedSite.PASSKEY_ORIGIN,
+  ...hostedOAuth,
   ACCOUNTS_ALLOW_DEV_OTP: "",
   CLIENTS_ALLOW_LOOPBACK: "",
 };
 const local = {
   EMAIL_FROM: "",
   PASSKEY_ORIGIN: localSite.PASSKEY_ORIGIN,
+  ...localOAuth,
   ACCOUNTS_ALLOW_DEV_OTP: "true",
   CLIENTS_ALLOW_LOOPBACK: "true",
 };
@@ -37,6 +39,8 @@ export default defineConfig(({ mode }) => {
         EMAIL: bindings.sendEmail(),
         EMAIL_FROM: bindings.text(vars.EMAIL_FROM),
         PASSKEY_ORIGIN: bindings.text(vars.PASSKEY_ORIGIN),
+        OAUTH_ISSUER: bindings.text(vars.OAUTH_ISSUER),
+        API_ORIGIN: bindings.text(vars.API_ORIGIN),
         ACCOUNTS_ALLOW_DEV_OTP: bindings.text(vars.ACCOUNTS_ALLOW_DEV_OTP),
         CLIENTS_ALLOW_LOOPBACK: bindings.text(vars.CLIENTS_ALLOW_LOOPBACK),
       },

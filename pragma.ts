@@ -38,6 +38,13 @@ export const ClientApp = defineObject({
   states: { presented: "entry", active: "minted" },
 });
 
+/** What an app calls the public API with. Only the gateway makes one `verified`, by checking its signature. */
+export const AccessToken = defineObject({
+  id: "srn:obj:clients/access-token",
+  domain: "clients",
+  states: { presented: "entry", verified: "minted" },
+});
+
 export default defineEstate({
   name: "open-gbr",
   packs: [ArchPropertyPack, FinancePropertyPack],

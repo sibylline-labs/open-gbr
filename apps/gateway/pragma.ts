@@ -28,9 +28,15 @@ export default defineService("open-gbr-gateway", {
     api: defineDoor({
       door: "srn:door:open-gbr-gateway/api",
       exposure: "public",
-      accepts: ["srn:obj:clients/app#presented", "srn:obj:journey/query#raw", "srn:obj:darwin/board-query#raw"],
+      accepts: [
+        "srn:obj:clients/app#presented",
+        "srn:obj:clients/access-token#presented",
+        "srn:obj:journey/query#raw",
+        "srn:obj:darwin/board-query#raw",
+        "srn:obj:live/scope-query#raw",
+      ],
       open: {
-        because: "it refuses every caller without a token, and a token reads only public timetable, fare and departure data",
+        because: "an app has to be able to ask for its first token. Every read needs one, and opens only what its scopes name",
       },
     }),
   },

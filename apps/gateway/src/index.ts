@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
 import service from "../pragma.ts";
+import { authenticateToken } from "./access.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
@@ -11,7 +12,8 @@ import { GOOGLE_WALLET_PATH, makeGoogleWalletRoutes } from "./google-wallet.ts";
 import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
 import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
-import { answerPublic, type Authenticate, refuseEveryToken, serveInPublic } from "./public.ts";
+import { isConsentPath, isDiscoveryPath, makeConsentRoutes, makeDiscoveryRoutes, type OAuthEnv, tokenChallenge } from "./oauth.ts";
+import { answerPublic, type Authenticate, serveInPublic } from "./public.ts";
 
 export {
   buildDelayRepayScope,
@@ -70,7 +72,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv, GatewayBindings {
+export interface GatewayEnv extends AccountsEnv, OAuthEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -114,6 +116,9 @@ function route(
   if (pathname.startsWith("/v1/stations/")) return makeDepartureRoutes(clients)(request, requestId);
   if (isLivePath(pathname)) return makeLiveRoutes(() => clients.live)(request, requestId);
   if (isAccountsPath(pathname)) return makeAccountsRoutes(door)(request, requestId);
+  if (isConsentPath(pathname)) return makeConsentRoutes(door)(request, requestId);
+  // The site serves these too: a client that is given only the issuer looks for them there.
+  if (isDiscoveryPath(pathname)) return makeDiscoveryRoutes(door)(request, requestId);
   if (isDevelopersPath(pathname)) return makeDevelopersRoutes(door)(request, requestId);
   if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
@@ -138,7 +143,7 @@ const makeGateway = (options: MandateOptions, authenticate: Authenticate) =>
 
 /** The whole API, for the web Worker, with optional server-side Mandate RP/origin/clock configuration. */
 export function createGatewayFetch(options: MandateOptions = {}) {
-  const gateway = makeGateway(options, refuseEveryToken);
+  const gateway = makeGateway(options, authenticateToken);
   return (request: Request, env: GatewayEnv): Response | Promise<Response> => {
     if (new URL(request.url).pathname === "/healthz") {
       return Response.json({
@@ -164,7 +169,11 @@ export function createGatewayFetch(options: MandateOptions = {}) {
 /** What a public hostname serves. `authenticate` decides whose token is good. */
 export function createPublicFetch(authenticate: Authenticate) {
   const gateway = makeGateway({}, authenticate);
-  return serveInPublic<GatewayEnv>(service.name, (env, call) => gateway.dispatch("api", { env, org: null }, call));
+  return serveInPublic<GatewayEnv>({
+    service: service.name,
+    challenge: tokenChallenge,
+    answer: (env, call) => gateway.dispatch("api", { env, org: null }, call),
+  });
 }
 
 const internalFetch = createGatewayFetch();
@@ -176,5 +185,4 @@ export class InternalGatewayEntrypoint extends WorkerEntrypoint<GatewayEnv> {
   }
 }
 
-/** No token has been issued yet, so none is good. */
-export default Hera.worker({ fetch: createPublicFetch(refuseEveryToken) }, { service: service.name });
+export default Hera.worker({ fetch: createPublicFetch(authenticateToken) }, { service: service.name });

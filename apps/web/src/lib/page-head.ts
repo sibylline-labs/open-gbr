@@ -24,6 +24,7 @@ export type PageRoutePath =
   | "/tickets"
   | "/account"
   | "/developers"
+  | "/oauth/consent"
   | "/live"
   | "/proofs"
   | "/architecture"
@@ -170,6 +171,28 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
         { value: "All 2,632", label: "stations, fares & live rail" },
       ],
       footerNote: "Developer app registry",
+    },
+  },
+  "/oauth/consent": {
+    path: "/oauth/consent",
+    title: "Sign in to an app | Open GBR",
+    description:
+      "Another app is asking to use your Open GBR account. See what it asks for, then allow it or refuse.",
+    image: "/og/oauth-consent.png",
+    imageAlt:
+      "Open GBR Sign in to an app. You choose what an app may see. Each thing it asks for is listed, and nothing is shared until you allow it.",
+    card: {
+      badge: "Sign in to an app",
+      line1: "You choose",
+      line2Prefix: "what an ",
+      line2Emphasis: "app may see",
+      subtitle: "Each thing an app asks for is listed, and nothing is shared until you allow it",
+      stats: [
+        { value: "Allow", label: "or refuse, on this site" },
+        { value: "5 minutes", label: "life of an access token" },
+        { value: "OAuth 2.1", label: "with PKCE, no password" },
+      ],
+      footerNote: "Consent on Open GBR",
     },
   },
   "/live": {

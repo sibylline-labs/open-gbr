@@ -15,6 +15,16 @@ export interface ClientsEnv extends Record<string, unknown> {
    * @pragma:key srn:secret:open-gbr-clients/OTP_PEPPER
    */
   readonly OTP_PEPPER?: string;
+  /**
+   * The ES256 keys access tokens are signed with: `v1:<hex>`, or `v1:<hex>,v2:<hex>` while one replaces another. Each is
+   * a PKCS#8 private key. The highest version signs, and every version is published.
+   * @pragma:key srn:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY
+   */
+  readonly OAUTH_JWT_SIGNING_KEY?: string;
+  /** Who access tokens say they are from: the site's own origin. */
+  readonly OAUTH_ISSUER?: string;
+  /** The API access tokens are good for. */
+  readonly API_ORIGIN?: string;
   /** The address codes are sent from. */
   readonly EMAIL_FROM?: string;
   /** Where the site is served, and so where GitHub sends a builder back to. */

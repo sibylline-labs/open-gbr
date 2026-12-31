@@ -67,6 +67,7 @@ export interface AppDraft {
   readonly jwksUri: string;
   readonly issuer: string;
   readonly subject: string;
+  readonly audience: string;
 }
 export type DraftErrors = Readonly<Partial<Record<keyof AppDraft, TranslationKey>>>;
 
@@ -82,6 +83,7 @@ export const EMPTY_DRAFT: AppDraft = {
   jwksUri: "",
   issuer: "",
   subject: "",
+  audience: "",
 };
 
 export function draftOf(details: AppDetails): AppDraft {
@@ -92,7 +94,7 @@ export function draftOf(details: AppDetails): AppDraft {
   }
   const { auth } = details;
   if (auth.kind === "oidc") {
-    return { ...about, proof: "oidc", jwksUri: auth.jwksUri, issuer: auth.issuer, subject: auth.subject };
+    return { ...about, proof: "oidc", jwksUri: auth.jwksUri, issuer: auth.issuer, subject: auth.subject, audience: auth.audience ?? "" };
   }
   const [key = "", nextKey = ""] = auth.keys.map((held) => JSON.stringify(held, null, 2));
   return { ...about, key, nextKey };
@@ -115,6 +117,8 @@ const linesOf = (text: string): readonly string[] => text.split("\n").map((line)
 const isList = (lines: readonly string[], fits: (line: string) => boolean): boolean =>
   lines.length >= 1 && lines.length <= 5 && new Set(lines).size === lines.length && lines.every(fits);
 
+/** A claim's value that is compared whole. */
+const CLAIM = /^[\x21-\x7e]{1,255}$/;
 const MEMBER = /^[A-Za-z0-9_-]{43}$/;
 
 /** Reads a pasted key, and leaves behind the members nobody needs. A private one is refused here, so it is never sent. */
@@ -147,10 +151,18 @@ export function readDraft(draft: AppDraft): { readonly details: AppDetails } | {
     return done({ mode: "spa", ...about, origins, redirectUris });
   }
   if (draft.proof === "oidc") {
-    const auth = { kind: "oidc", jwksUri: draft.jwksUri.trim(), issuer: draft.issuer.trim(), subject: draft.subject.trim() } as const;
+    const audience = draft.audience.trim();
+    const auth = {
+      kind: "oidc",
+      jwksUri: draft.jwksUri.trim(),
+      issuer: draft.issuer.trim(),
+      subject: draft.subject.trim(),
+      ...(audience === "" ? {} : { audience }),
+    } as const;
     if (!isPublicUrl(auth.jwksUri)) errors.jwksUri = "developers.urlNeeded";
     if (!isPublicUrl(auth.issuer)) errors.issuer = "developers.urlNeeded";
-    if (!/^[\x21-\x7e]{1,255}$/.test(auth.subject)) errors.subject = "developers.subjectNeeded";
+    if (!CLAIM.test(auth.subject)) errors.subject = "developers.subjectNeeded";
+    if (audience !== "" && !CLAIM.test(audience)) errors.audience = "developers.audienceNeeded";
     return done({ mode: "bff", ...about, auth });
   }
   const keys: PublicJwk[] = [];
@@ -174,6 +186,7 @@ export function setupPrompt({ clientId, details }: BuilderApp): string {
           "2. Sign visitors in with the authorization code flow and PKCE (S256). The page has no secret, and must not be given one.",
           `   Use one of these redirect addresses exactly: ${details.redirectUris.join(", ")}`,
           `   The API answers a browser only from: ${details.origins.join(", ")}`,
+          "   Ask for the token with fetch from the page itself, because the token endpoint checks the page's origin.",
           "3. Keep tokens in memory. Refresh with the newest refresh token: each works once.",
         ]
       : details.auth.kind === "jwk"
@@ -181,11 +194,13 @@ export function setupPrompt({ clientId, details }: BuilderApp): string {
             "2. On my server, get a token with grant_type=client_credentials and private_key_jwt, signed with ES256.",
             `   The key id (kid) is ${details.auth.keys.map(({ kid }) => kid).join(" or ")}. Read the private key from a server secret.`,
             "   Never put it in browser code, in the repository or in this chat.",
+            `   In each assertion, iss and sub are the client_id, aud is ${SITE_ORIGIN}, exp is at most 5 minutes away, and jti is new.`,
             "3. Call the API from the server only, and reuse a token until it runs out.",
           ]
         : [
             "2. On my server, get a token with grant_type=client_credentials, and my platform's own OIDC token as the client assertion.",
-            `   Its iss must be ${details.auth.issuer} and its sub must be ${details.auth.subject}.`,
+            `   Its iss must be ${details.auth.issuer}, its sub ${details.auth.subject} and its aud ${details.auth.audience ?? SITE_ORIGIN}.`,
+            "   Send the client_id with it, because the token does not name this app.",
             "3. Call the API from the server only, and reuse a token until it runs out.",
           ];
   return [
@@ -195,7 +210,7 @@ export function setupPrompt({ clientId, details }: BuilderApp): string {
     `API: ${API_ORIGIN}`,
     `Discovery: ${API_ORIGIN}/.well-known/oauth-authorization-server`,
     "",
-    "1. Read the discovery document, and take every endpoint and scope from it. If it answers 404, stop and tell me: the API issues no tokens yet.",
+    "1. Read the discovery document, and take every endpoint and scope from it.",
     ...proof,
     "4. Send the token as `Authorization: Bearer <token>`. Money is in whole pence.",
     "5. On a 401, get one new token and try once more. On a 429, wait as long as Retry-After says. Never call the API in a render loop.",
