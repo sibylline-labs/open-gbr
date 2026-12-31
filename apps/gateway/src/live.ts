@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Hera, resolveRequestId } from "@sibylline-labs/hera";
 import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
+import { readJson } from "./mcp-upstream.ts";
 import {
   AreaId,
   LIVE_PATHS,
@@ -92,3 +93,17 @@ export function makeLiveRoutes(getBinding: () => LiveIngestBinding | undefined) 
   return (request: Request): Promise<Response> =>
     router(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
 }
+
+/** GET one live path for an MCP tool, answering the parsed JSON. Nothing identifying the caller goes with it. */
+export const getLiveJson = Hera.fn("Gateway.Mcp.getLiveJson")(function* (
+  getBinding: () => LiveIngestBinding | undefined,
+  pathAndQuery: string,
+) {
+  const live = getBinding();
+  if (live === undefined) return yield* unreachable();
+  const response = yield* Effect.tryPromise({
+    try: () => live.fetch(new Request(new URL(pathAndQuery, "https://open-gbr-live.internal"))),
+    catch: unreachable,
+  });
+  return yield* readJson(response, "live train");
+});

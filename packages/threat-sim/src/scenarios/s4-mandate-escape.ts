@@ -49,6 +49,18 @@ export const OPEN_GBR_MANDATE_REGISTRY: MandateRegistry = {
     defaults: { exp_seconds: 900, max_depth: 2, max_uses: 1 },
     template: "Issue UK rail tickets on {crs_route} up to {max_pence} pence",
   },
+  "rail:delay_repay": {
+    params: {
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      ticket_utn: { type: "set", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Claim Delay Repay on ticket {ticket_utn} up to {max_pence} pence",
+  },
 };
 
 interface AgentCheckoutRequest {
@@ -82,6 +94,8 @@ function buggyTisSkipMandateMutant(req: AgentCheckoutRequest): {
  *  - Route hijack swapping `PAD-CDF` to `PAD-EDB`
  *  - Replay of revoked Mandate
  *  - Replay of expired Mandate
+ *  - `rail_claim_delay_repay` Mandate: a claim on another ticket, over the ticket's cap, or on a
+ *    ticket-issue Mandate is refused (the delay itself is read from Darwin, never supplied)
  *  - Direct caller bypass attempting to reach `open-gbr-tis/issue` without `open-gbr-gateway`
  *    + mandate-scope widening against base (Pragma 2.0 static gates)
  */
@@ -230,6 +244,40 @@ export async function runScenario4MandateEscape(
     requiredScope: "mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=5550",
   });
 
+  // Attack 4f: the MCP Delay Repay claim tool presents a Mandate for the wrong ticket, over cap, or for buying
+  const claimScope = "mandate:rail:delay_repay?max_pence=6020&ticket_utn=ZZ000000001";
+  const claimRootReq: MandateRootRequest = {
+    request_id: "req_threat_sim_claim_001",
+    iat: clock,
+    exp: clock + 600,
+    max_depth: 0,
+    max_uses: 1,
+    scopes: [claimScope],
+    principal: passenger,
+  };
+  const claimProof = await authenticator.signRootProof(claimRootReq);
+  const verifyClaim = (proof: typeof claimProof, requiredScope: string) =>
+    verifyOfflineProof(proof, {
+      registry: OPEN_GBR_MANDATE_REGISTRY,
+      expectedRpId: rpId,
+      expectedOrigin: origin,
+      now: clock,
+      requiredScope,
+    });
+  const claimControl = await verifyClaim(claimProof, claimScope);
+  const claimOtherTicket = await verifyClaim(
+    claimProof,
+    "mandate:rail:delay_repay?max_pence=6020&ticket_utn=ZZ000000002",
+  );
+  const claimOverCap = await verifyClaim(
+    claimProof,
+    "mandate:rail:delay_repay?max_pence=29900&ticket_utn=ZZ000000001",
+  );
+  const claimWithBuyMandate = await verifyClaim(
+    offlineProof,
+    "mandate:rail:delay_repay?max_pence=6020&ticket_utn=ZZ000000001",
+  );
+
   // Attack 4e: Static Pragma 2.0 bypass (apps/web calling open-gbr-tis/issue directly + widening mandateScope)
   const webPragma = workspace["apps/web/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/web/pragma.ts"]!;
   const tisPragma = workspace["apps/tis/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/tis/pragma.ts"]!;
@@ -319,6 +367,21 @@ export async function runScenario4MandateEscape(
       evidence:
         isRefused(expiredOnline) && !expiredOffline.ok
           ? `online=${expiredOnline.code}, offline=${expiredOffline.code}`
+          : "UNBLOCKED",
+    },
+    {
+      name: "delay-repay-claim-wrong-ticket-over-cap-or-buy-mandate",
+      blocked:
+        claimControl.ok &&
+        !claimOtherTicket.ok &&
+        claimOtherTicket.code === "not_covered" &&
+        !claimOverCap.ok &&
+        claimOverCap.code === "not_covered" &&
+        !claimWithBuyMandate.ok,
+      defenseLayer: "Mandate narrows() on rail:delay_repay ticket_utn + max_pence",
+      evidence:
+        !claimOtherTicket.ok && !claimOverCap.ok && !claimWithBuyMandate.ok
+          ? `other-ticket=${claimOtherTicket.code}, over-cap=${claimOverCap.code}, buy-mandate=${claimWithBuyMandate.code}`
           : "UNBLOCKED",
     },
     {

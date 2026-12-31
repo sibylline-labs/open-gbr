@@ -22,7 +22,7 @@ For the human-first overview, see [`README.md`](../README.md).
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
-| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS` | Streamable HTTP MCP server (`2025-03-26`) for AI agents |
+| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
 
 ---
 
@@ -103,17 +103,31 @@ curl "http://localhost:8788/v1/journeys/search?from=KGX&to=DHM&date=2027-01-12&l
 
 ---
 
-## Streamable HTTP MCP Server (`/mcp` — 5 Tools + Mandate)
+## Streamable HTTP MCP Server (`/mcp` — 11 Tools, 3 Resources + Mandate)
 
-Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. All five tools enforce Effect `Schema` validation and exact integer pence:
+Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. Every tool validates its arguments with an Effect `Schema` (a bad argument is JSON-RPC `-32602`) and works in exact integer pence.
 
 | MCP Tool | Inputs | Behaviour |
 |---|---|---|
-| `rail_search_split_tickets` | `from`, `to`, `throughOnly?` | Finds the cheapest NRCoT Condition 19 £0-fee split-ticket itinerary |
+| `rail_search_split_tickets` | `from`, `to`, `date?`, `departAfter?`, `limit?`, `throughOnly?`, `adults?` (`1–9`), `children?` (`0–9`), `railcards?` (up to 9), `ticketType?` (`single`\|`return`\|`open_return`), `returnDate?`, `returnTime?` | Finds the cheapest NRCoT Condition 19 £0-fee split-ticket itinerary for the party and ticket type, as `GET /v1/journeys/search` does |
+| `rail_search_stations` | `q?`, `limit?` (`1–50`) | Station autocomplete and lookup over the GB station directory via `JOURNEY` |
+| `rail_get_fares` | `from`, `to`, `date?`, `departAt?`, `railcards?`, `ticketType?`, `adults?`, `children?` | Fare table for one pair with Railcard-discounted pence, the original struck-through pence, minimum-fare rules and restriction codes, as `GET /v1/fares` |
 | `rail_live_departures` | `crs`, `to?`, `rows?` (`1–20`) | Queries live or fixture Darwin departures via the `DARWIN` service binding |
+| `rail_live_trains` | one of `area?`, `bbox?`, `train?` (none = all of Great Britain) | Live train positions, delays, headcodes, operators and feed health via `LIVE_INGEST`; `503` without the binding |
+| `rail_live_train_detail` | `train` | One live train: calling points, berth, delay and reason, Delay Repay eligibility |
+| `rail_live_signals` | `areaId` | A signalling area's berth schematic, occupied berths, signal aspects and queuing trains |
 | `rail_book_with_mandate` | `from`, `to`, `farePence?`, `couponType?`, `scheme?`, `mandate` | Verifies a WebAuthn ES256 `@sibylline-labs/mandate` proof (`crs_route` + `max_pence`, offline `mandate-proof@1` or HTTP Edge PoP headers); fails closed `403` before `open-gbr-tis` on invalid, expired, wrong-route, or over-budget proofs |
 | `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
 | `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
+| `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg`, `serviceId`, `mandate` | Same settlement as `POST /v1/tickets/delay-repay`. The Mandate is scoped `rail:delay_repay` to the ticket's `ticket_utn` and capped by `max_pence`; the delay is read from Darwin. Any extra argument, such as a delay in minutes, is `-32602`. A missing, invalid, expired, other-ticket or over-cap Mandate is `403` before the ledger moves, and a repeated claim is reported as a `duplicate` and pays nothing more |
+
+Resources (`resources/list`, `resources/read`, all `application/json`):
+
+| URI | Contents |
+|---|---|
+| `open-gbr://live/health` | Health of the live feeds, from `LIVE_INGEST` |
+| `open-gbr://railcards` | Supported Railcard codes with discount rates and minimum-fare rules |
+| `open-gbr://capabilities` | The tool and resource names and which backends are bound |
 
 ---
 

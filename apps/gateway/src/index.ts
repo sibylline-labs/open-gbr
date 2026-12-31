@@ -56,7 +56,14 @@ export {
   type GoogleWalletResponse,
 } from "./google-wallet.ts";
 export { isLivePath, liveClient, makeLiveRoutes, type LiveIngestBinding } from "./live.ts";
-export { makeMcpHandler, MCP_PROTOCOL_VERSION, MCP_TOOLS, type McpToolDefinition } from "./mcp.ts";
+export {
+  makeMcpHandler,
+  MCP_PROTOCOL_VERSION,
+  MCP_RESOURCES,
+  MCP_TOOLS,
+  type McpResourceDefinition,
+  type McpToolDefinition,
+} from "./mcp.ts";
 
 export interface GatewayEnv {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */

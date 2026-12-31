@@ -3,15 +3,28 @@ import * as Schema from "effect/Schema";
 import { Hera, HeraError, HeraSchema, resolveRequestId } from "@sibylline-labs/hera";
 import { rpcBoundary } from "@sibylline-labs/hera/v1";
 import { assessDelayRepay, BoardQuery } from "@open-gbr/darwin-ingest/contract";
-import { CrsCode, formatGbp, mintPence, RailcardQuerySchema } from "@open-gbr/rail-core";
+import { AreaId, LIVE_PATHS, LiveQuery, readScope, scopeSearch, TrainId } from "@open-gbr/live-ingest/contract";
+import {
+  CrsCode,
+  formatGbp,
+  mintPence,
+  RAILCARD_CODES,
+  RAILCARD_RULES,
+  RailcardQuerySchema,
+} from "@open-gbr/rail-core";
 import {
   bookTicketWithMandate,
+  DEFAULT_TRAVEL_DATE,
+  claimDelayRepay,
+  DelayRepayClaim,
   IssueTicketRequest,
   queryCorridorSplit,
   verifyEticketWithTis,
-  type BookingEnv,
   type BookTicketOptions,
 } from "./booking.ts";
+import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
+import { getLiveJson } from "./live.ts";
+import { getJourneyJson, type McpUpstreamEnv } from "./mcp-upstream.ts";
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -21,6 +34,13 @@ const DEFAULT_DEPARTURE_ROWS = 10;
 const TravelDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
 const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
 
+const PassengerFields = {
+  adults: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
+  children: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
+  railcards: Schema.optionalKey(Schema.Array(RailcardQuerySchema).check(Schema.isBetweenLength(1, 9))),
+  ticketType: Schema.optionalKey(Schema.Literals(["single", "return", "open_return"])),
+} as const;
+
 const SearchSplitArgs = Schema.Struct({
   from: CrsCode,
   to: CrsCode,
@@ -29,6 +49,9 @@ const SearchSplitArgs = Schema.Struct({
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
   railcard: Schema.optionalKey(RailcardQuerySchema),
   throughOnly: Schema.optionalKey(Schema.Boolean),
+  ...PassengerFields,
+  returnDate: Schema.optionalKey(TravelDate),
+  returnTime: Schema.optionalKey(ClockTime),
 });
 
 const LiveDeparturesArgs = Schema.Struct({
@@ -36,6 +59,25 @@ const LiveDeparturesArgs = Schema.Struct({
   to: Schema.optionalKey(CrsCode),
   rows: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
 });
+
+const SearchStationsArgs = Schema.Struct({
+  q: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(60))),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
+});
+
+const GetFaresArgs = Schema.Struct({
+  from: CrsCode,
+  to: CrsCode,
+  date: Schema.optionalKey(TravelDate),
+  departAt: Schema.optionalKey(ClockTime),
+  ...PassengerFields,
+});
+
+const LiveDetailArgs = Schema.Struct({ train: TrainId });
+const LiveSignalsArgs = Schema.Struct({ areaId: AreaId });
+
+/** The delay is read from Darwin, so a caller who sends one, or any other stray key, is refused. */
+const CLAIM_KEYS: ReadonlySet<string> = new Set(Object.keys(DelayRepayClaim.fields));
 
 const InspectEticketArgs = Schema.Struct({
   utn: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9]{11}$/))),
@@ -52,116 +94,7 @@ const CheckDelayRepayArgs = Schema.Struct({
   scheme: Schema.optionalKey(Schema.Literals(["dr15", "dr30"])),
 });
 
-export interface McpToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: Readonly<Record<string, unknown>>;
-}
-
-export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
-  {
-    name: "rail_search_split_tickets",
-    description:
-      "Search UK rail corridors via open-gbr-journey (RSPS5045/5046/5047) and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        from: { type: "string", pattern: "^[A-Z]{3}$", description: "Origin 3-letter CRS code (e.g. PAD, KGX, EUS)" },
-        to: { type: "string", pattern: "^[A-Z]{3}$", description: "Destination 3-letter CRS code (e.g. CDF, BRI, EDB)" },
-        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Optional travel date (YYYY-MM-DD)" },
-        departAfter: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", description: "Optional earliest departure time (HH:MM)" },
-        limit: { type: "integer", minimum: 1, maximum: 20, description: "Optional maximum journeys to evaluate (1-20)" },
-        railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM)" },
-        throughOnly: { type: "boolean", description: "Restrict search to direct through-tickets only" },
-      },
-      required: ["from", "to"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "rail_live_departures",
-    description:
-      "Query live or fixture National Rail Darwin departure boards via the darwin-ingest service binding.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        crs: { type: "string", pattern: "^[A-Z]{3}$", description: "Departure station 3-letter CRS code" },
-        to: { type: "string", pattern: "^[A-Z]{3}$", description: "Optional destination station filter CRS code" },
-        rows: { type: "integer", minimum: 1, maximum: 20, description: "Number of departures to return (1-20)" },
-      },
-      required: ["crs"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "rail_book_with_mandate",
-    description:
-      "Verify a passkey-signed @sibylline-labs/mandate spend cap (rail:ticket_issue with max_pence & crs_route), issue and fulfil via open-gbr-tis TisEntrypoint RPC into TisLedger DO, and return a real RSPS3001 Type 06 + RSPS3030 eTicket with Delay Repay status. Fails closed (403) before touching TIS on invalid, expired, wrong-route, or over-budget mandates.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        from: { type: "string", pattern: "^[A-Z]{3}$", description: "Origin 3-letter CRS code" },
-        to: { type: "string", pattern: "^[A-Z]{3}$", description: "Destination 3-letter CRS code" },
-        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Optional travel date (YYYY-MM-DD)" },
-        departAfter: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", description: "Optional earliest departure time (HH:MM)" },
-        railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM)" },
-        farePence: {
-          type: "integer",
-          minimum: 0,
-          description: "Optional explicit integer fare in pence (defaults to cheapest split fare from open-gbr-journey)",
-        },
-        couponType: {
-          type: "string",
-          enum: ["single", "season", "outward", "return"],
-          description: "RSPS3001 coupon type (default: single)",
-        },
-        scheme: {
-          type: "string",
-          enum: ["dr15", "dr30"],
-          description: "Delay Repay scheme for live corridor assessment (default: dr15)",
-        },
-        mandate: {
-          type: "object",
-          description: "Passkey-signed @sibylline-labs/mandate mandate-proof@1 bundle",
-        },
-      },
-      required: ["from", "to"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "rail_inspect_eticket",
-    description:
-      "Cryptographically verify and decode a 233-character RSPS3001 v03-00 Type 06 eTicket barcode via open-gbr-tis TisEntrypoint.verifyEticket RPC, rejecting tampered payloads or live TOC issuer impersonation.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        utn: { type: "string", pattern: "^[A-Za-z0-9]{11}$", description: "Optional 11-character UTN to cross-check against the signed barcode" },
-        barcode: { type: "string", minLength: 233, maxLength: 300, description: "233-character RSPS3001 v03-00 Type 06 barcode string" },
-        payload: { type: "string", minLength: 233, maxLength: 300, description: "Alias for barcode (233-character RSPS3001 Type 06 barcode)" },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "rail_check_delay_repay",
-    description:
-      "Evaluate UK Delay Repay (DR15 or DR30) compensation in exact integer pence against live Darwin departures for a station and ticket fare.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        crs: { type: "string", pattern: "^[A-Z]{3}$", description: "Origin station 3-letter CRS code" },
-        farePence: { type: "integer", minimum: 0, description: "Single-leg fare in integer pence" },
-        to: { type: "string", pattern: "^[A-Z]{3}$", description: "Optional calling station CRS filter" },
-        rows: { type: "integer", minimum: 1, maximum: 20, description: "Number of services to inspect (1-20)" },
-        ticket: { type: "string", enum: ["single", "return"], description: "Single or return ticket (default: single)" },
-        scheme: { type: "string", enum: ["dr15", "dr30"], description: "Delay Repay scheme (default: dr15)" },
-      },
-      required: ["crs", "farePence"],
-      additionalProperties: false,
-    },
-  },
-];
+export { MCP_RESOURCES, MCP_TOOLS, type McpResourceDefinition, type McpToolDefinition } from "./mcp-catalog.ts";
 
 type JsonRpcId = string | number | null;
 
@@ -290,6 +223,17 @@ function extractErrorInfo(err: unknown): {
   };
 }
 
+function invalidArguments(request: Request, id: JsonRpcId, sessionId: string | undefined) {
+  return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
+}
+
+function decodeArgs<S extends Schema.Decoder<unknown>>(schema: S, args: unknown) {
+  return HeraSchema.decode(schema, args).pipe(
+    Effect.map((value) => ({ ok: true as const, value: value as S["Type"] })),
+    Effect.catch(() => Effect.succeed({ ok: false as const })),
+  );
+}
+
 function runToolEffect<A, E>(
   request: Request,
   id: JsonRpcId,
@@ -322,10 +266,10 @@ function runToolEffect<A, E>(
 
 /**
  * Streamable HTTP MCP server mounted at `/mcp` (`POST`, `GET` 405, `DELETE` 204).
- * Wires all 5 UK rail tools over Hera routes, service bindings, and Mandate verification.
+ * Wires all 11 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  getEnv: () => BookingEnv,
+  getEnv: () => McpUpstreamEnv,
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const readDarwinBoard = Hera.fn("Gateway.Mcp.readDarwinBoard")(function* (input: {
@@ -473,10 +417,120 @@ export function makeMcpHandler(
           );
         }
 
+        case "rail_search_stations": {
+          const decoded = yield* decodeArgs(SearchStationsArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          const params = new URLSearchParams();
+          if (decoded.value.q !== undefined) params.set("q", decoded.value.q);
+          if (decoded.value.limit !== undefined) params.set("limit", String(decoded.value.limit));
+          return yield* runToolEffect(request, id, sessionId, getJourneyJson(getEnv, "/v1/stations", params));
+        }
+
+        case "rail_get_fares": {
+          const decoded = yield* decodeArgs(GetFaresArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          const { from, to, date, departAt, railcards, ticketType, adults, children } = decoded.value;
+          const params = new URLSearchParams({ from, to, date: date ?? DEFAULT_TRAVEL_DATE });
+          if (departAt !== undefined) params.set("departAt", departAt);
+          if (railcards !== undefined) params.set("railcards", railcards.join(","));
+          if (ticketType !== undefined) params.set("ticketType", ticketType);
+          if (adults !== undefined) params.set("adults", String(adults));
+          if (children !== undefined) params.set("children", String(children));
+          return yield* runToolEffect(request, id, sessionId, getJourneyJson(getEnv, "/v1/fares", params));
+        }
+
+        case "rail_live_trains": {
+          const decoded = yield* decodeArgs(LiveQuery, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            readScope(decoded.value).pipe(
+              Effect.flatMap((scope) => getLiveJson(() => getEnv().LIVE_INGEST, `${LIVE_PATHS.snapshot}${scopeSearch(scope)}`)),
+            ),
+          );
+        }
+
+        case "rail_live_train_detail": {
+          const decoded = yield* decodeArgs(LiveDetailArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            getLiveJson(() => getEnv().LIVE_INGEST, LIVE_PATHS.train.replace(":id", encodeURIComponent(decoded.value.train))),
+          );
+        }
+
+        case "rail_live_signals": {
+          const decoded = yield* decodeArgs(LiveSignalsArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            getLiveJson(() => getEnv().LIVE_INGEST, LIVE_PATHS.area.replace(":areaId", decoded.value.areaId)),
+          );
+        }
+
+        case "rail_claim_delay_repay": {
+          const strayKey = isRecord(args) && Object.keys(args).some((key) => !CLAIM_KEYS.has(key));
+          const decoded = yield* decodeArgs(DelayRepayClaim, args);
+          if (strayKey || !decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            claimDelayRepay(getEnv, decoded.value, { ...options, httpRequest: request, rawBody }),
+          );
+        }
+
         default:
           return mcpResponse(request, jsonRpcError(id, -32602, "Unknown MCP tool"), 200, sessionId);
       }
     });
+
+  /** `undefined` for a URI this server does not publish. */
+  const readResource = (uri: string): Effect.Effect<unknown, unknown> | undefined => {
+    switch (uri) {
+      case "open-gbr://live/health":
+        return getLiveJson(() => getEnv().LIVE_INGEST, LIVE_PATHS.health);
+      case "open-gbr://railcards":
+        return Effect.succeed({
+          railcards: RAILCARD_CODES.map((code) => {
+            const rule = RAILCARD_RULES[code];
+            return {
+              code,
+              name: rule.name,
+              adultDiscountPermille: rule.adultPermille,
+              childDiscountPermille: rule.childPermille,
+              minimumFarePence: rule.minimumFarePence,
+              weekdayStartMinutes: rule.weekdayStartMinutes,
+              morningMinimumBeforeMinutes: rule.morningMinimumBeforeMinutes,
+              networkAreaOnly: rule.networkAreaOnly,
+            };
+          }),
+        });
+      case "open-gbr://capabilities": {
+        const env = getEnv();
+        return Effect.succeed({
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          tools: MCP_TOOLS.map(({ name }) => name),
+          resources: MCP_RESOURCES.map((resource) => resource.uri),
+          backends: {
+            journey: env.JOURNEY !== undefined,
+            darwin: env.DARWIN !== undefined,
+            tis: env.TIS !== undefined,
+            liveIngest: env.LIVE_INGEST !== undefined,
+          },
+          mandateTools: ["rail_book_with_mandate", "rail_claim_delay_repay"],
+        });
+      }
+      default:
+        return undefined;
+    }
+  };
 
   const postMcp = Hera.publicRoute({
     name: "Gateway.mcp",
@@ -524,7 +578,10 @@ export function makeMcpHandler(
               request,
               jsonRpcResult(id, {
                 protocolVersion: MCP_PROTOCOL_VERSION,
-                capabilities: { tools: { listChanged: false } },
+                capabilities: {
+                  tools: { listChanged: false },
+                  resources: { listChanged: false, subscribe: false },
+                },
                 serverInfo: { name: "open-gbr-gateway", version: "0.1.0" },
               }),
               200,
@@ -537,6 +594,35 @@ export function makeMcpHandler(
 
           case "tools/list":
             return mcpResponse(request, jsonRpcResult(id, { tools: MCP_TOOLS }), 200, incomingSession);
+
+          case "resources/list":
+            return mcpResponse(request, jsonRpcResult(id, { resources: MCP_RESOURCES }), 200, incomingSession);
+
+          case "resources/read": {
+            const uri = isRecord(msg.params) ? msg.params.uri : undefined;
+            if (typeof uri !== "string") {
+              return mcpResponse(request, jsonRpcError(id, -32602, "resources/read requires params.uri"), 200, incomingSession);
+            }
+            const body = readResource(uri);
+            if (body === undefined) {
+              return mcpResponse(request, jsonRpcError(id, -32002, "Resource not found", { uri }), 200, incomingSession);
+            }
+            return yield* body.pipe(
+              Effect.map((value) =>
+                mcpResponse(
+                  request,
+                  jsonRpcResult(id, { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(value) }] }),
+                  200,
+                  incomingSession,
+                ),
+              ),
+              Effect.catch((err) =>
+                Effect.succeed(
+                  mcpResponse(request, jsonRpcError(id, -32603, extractErrorInfo(err).message, { uri }), 200, incomingSession),
+                ),
+              ),
+            );
+          }
 
           case "tools/call": {
             if (!isRecord(msg.params) || typeof msg.params.name !== "string") {
