@@ -23,6 +23,7 @@ import {
   type ByApp,
   type ByBuilder,
   ClientId,
+  type ClientRef,
   ClientsCodes,
   type ContactProof,
   type ContactStarted,
@@ -200,6 +201,13 @@ export const deleteApp = Hera.fn("clients.deleteApp")(function* (
   yield* registeredClient(env, clientId).retire({ owner: builder, evenUnknown: false });
   yield* builderOf(env, builder).dropApp({ clientId });
   return { deleted: true as const };
+});
+
+/** The same for an operator, who is not asked whose app it is. */
+export const purgeApp = Hera.fn("clients.purgeApp")(function* (env: ClientsEnv, { clientId }: ClientRef) {
+  const { owner, standing } = yield* registeredClient(env, clientId).purge({});
+  if (owner !== null) yield* builderOf(env, owner).dropApp({ clientId });
+  return standing;
 });
 
 export const closeBuilder = (env: ClientsEnv, { builder }: typeof ByBuilder.Type) => builderOf(env, builder).close({});

@@ -2,7 +2,9 @@ import * as Schema from "effect/Schema";
 import { HeraError, HeraSchema, fn as heraFn } from "@sibylline-labs/hera/core";
 
 /** 3-letter National Rail CRS station code (e.g. PAD, CDF, KGX, EDB). */
-export const CrsCode = HeraSchema.brandedId("CrsCode", /^[A-Z]{3}$/);
+export const CrsCode = HeraSchema.brandedId("CrsCode", /^[A-Z]{3}$/u).annotate({
+  description: "A station's three-letter CRS code, such as PAD",
+});
 export type CrsCode = typeof CrsCode.Type;
 
 /** Non-negative integer GBP minor units (pence). Floating-point money is forbidden. */

@@ -10,10 +10,11 @@ const DEFAULT_ROWS = 10;
 /** @pragma:obj srn:obj:darwin/board-query#raw (entry) */
 export type RawBoardQuery = BoardQuery;
 
-const Station = Schema.Struct({ crs: CrsCode });
-const Digits = Schema.String.check(Schema.isPattern(/^\d{1,7}$/));
+export const Station = Schema.Struct({ crs: CrsCode });
+const Digits = Schema.String.check(Schema.isPattern(/^\d{1,7}$/u));
 
 const boardQueryFields = { to: Schema.optionalKey(CrsCode), rows: Schema.optionalKey(Digits) };
+export const BoardFilter = Schema.Struct(boardQueryFields);
 
 const PreviewQuery = Schema.Struct({
   ...boardQueryFields,
@@ -44,7 +45,7 @@ export function makeDepartureRoutes({ darwin }: Pick<GatewayClients, "darwin">) 
     path: "/v1/stations/:crs/departures",
     service: "open-gbr-gateway",
     params: Station,
-    query: Schema.Struct(boardQueryFields),
+    query: BoardFilter,
     strictQuery: true,
     handler: ({ params, query }) => readBoard(params.crs, query),
   });

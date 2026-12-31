@@ -1,7 +1,7 @@
 /** The clients Worker with two apps already registered, for the e2e suite. */
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
-import { ClientId, type ClientRef, type ClientsDirectory, type ClientStanding, type Nothing, type OriginQuery, type TokenRequest } from "../../src/contract.ts";
+import { ClientId, type ClientRef, type ClientsDirectory, type ClientStanding, type Nothing, type OriginQuery, type QuotaSpend, type TokenRequest } from "../../src/contract.ts";
 import { fakeClients } from "./fake.ts";
 
 const app = (id: string, status: ClientStanding["status"], origin: string): ClientStanding => ({
@@ -25,6 +25,9 @@ export class ClientsEntrypoint extends WorkerEntrypoint implements ClientsDirect
   }
   exchangeToken(input: typeof TokenRequest.Encoded, meta?: HeraRpcInvokeMeta) {
     return clients.exchangeToken(input, meta);
+  }
+  spendQuota(input: typeof QuotaSpend.Encoded, meta?: HeraRpcInvokeMeta) {
+    return clients.spendQuota(input, meta);
   }
   signingKeys(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
     return clients.signingKeys(input, meta);

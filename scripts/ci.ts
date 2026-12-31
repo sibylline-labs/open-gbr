@@ -106,6 +106,7 @@ const GATES = {
   oxlint: (ctx) => run(ctx, [bin("oxlint", ctx.root), "--deny-warnings"]),
   "ast-grep": (ctx) => runAstGrepGate(ctx.root, ctx.env),
   "pragma-snapshot": (ctx) => run(ctx, [process.execPath, "scripts/sync-pragma-snapshot.ts", "--check"]),
+  "openapi-fresh": (ctx) => run(ctx, [process.execPath, "scripts/openapi.ts", "--check"]),
   "pragma-lint": (ctx) => run(ctx, [bin("pragma", ctx.root), "lint", ".", "--strict"]),
   "cf-build": (ctx) =>
     run(ctx, [process.execPath, "scripts/build-workers.ts", ...WORKER_APPS.filter((app) => !CONTAINER_APPS.includes(app))]),
@@ -118,14 +119,17 @@ const GATES = {
   "e2e-developers": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/developers.e2e.test.ts"]),
   "e2e-oauth": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/oauth.e2e.test.ts"]),
   "e2e-checkout": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/checkout.e2e.test.ts"]),
+  "e2e-quotas": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/quotas.e2e.test.ts"]),
   "threat-sim": (ctx) => run(ctx, [process.execPath, "scripts/threat-sim.ts"]),
   "live-container": runLiveContainerGate,
+  // Another person's app against all eight Workers, so it needs a Docker daemon too.
+  "e2e-third-party": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/third-party.e2e.test.ts"]),
 } satisfies Record<string, (ctx: Context) => Promise<GateOutput>>;
 
 export type CiGateName = keyof typeof GATES;
 export const ALL_CI_GATES = Object.keys(GATES) as readonly CiGateName[];
 /** Heavy or build-dependent gates run one at a time in order after the parallel light gates. */
-const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "e2e-accounts", "e2e-public-door", "e2e-developers", "e2e-oauth", "e2e-checkout", "threat-sim", "live-container"];
+const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "e2e-accounts", "e2e-public-door", "e2e-developers", "e2e-oauth", "e2e-checkout", "e2e-quotas", "threat-sim", "live-container", "e2e-third-party"];
 
 export type ParsedCiArgs =
   | { readonly ok: true; readonly mode: "all" | "only" | "skip"; readonly gates: readonly CiGateName[] }

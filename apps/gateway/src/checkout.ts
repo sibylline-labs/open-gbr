@@ -71,7 +71,7 @@ export const CheckoutCodes = HeraError.codes("open_gbr", {
 // ── opening one, for an app ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Open structs, so that a price or anything else an app adds is dropped and cannot be read by mistake. */
-const CheckoutRequest = Schema.Union([
+export const CheckoutRequest = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("ticket"),
     redirectUri: RedirectUri,
@@ -168,16 +168,17 @@ const priceClaim = Hera.fn("Gateway.priceClaim")(function* (
   } satisfies Priced;
 });
 
-/** Prices what an app asks for and keeps it for its passenger. Nothing is bought here. */
+/** Prices what an app asks for and keeps it for its passenger. Nothing is bought here. `counted` runs before anything is priced. */
 export const openCheckout = Hera.fn("Gateway.openCheckout")(function* (
   { env, clients }: CheckoutDoor,
   request: Request,
   app: { readonly clientId: ClientId; readonly passenger: UserId },
+  counted: Effect.Effect<unknown, HeraError>,
 ) {
-  yield* count(request, env.TOKEN_LIMIT, "checkout");
   const { issuer } = yield* oauthSite(env);
   const { parsed } = yield* readJsonBody(request);
   const asked = yield* HeraSchema.decode(CheckoutRequest, parsed);
+  yield* counted;
   const { maxPence, order } = yield* asked.kind === "ticket" ? priceTicket(clients, asked) : priceClaim(clients, asked);
   const { intentId, expiresAt } = yield* clients.registry.openCheckout({ ...app, redirectUri: asked.redirectUri, maxPence, order });
   yield* log.info("gateway.checkout_opened", { client_id: app.clientId, kind: order.kind });

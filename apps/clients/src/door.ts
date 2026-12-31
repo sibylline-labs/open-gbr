@@ -20,6 +20,7 @@ import {
   type NewCheckout,
   type OriginQuery,
   type OriginStanding,
+  type QuotaSpend,
   type TokenRequest,
 } from "./contract.ts";
 import * as developers from "./developers.ts";
@@ -67,6 +68,7 @@ const operations = (
   consentView: (body: typeof ConsentRequest.Type) => oauth.consentView(env, body),
   decideConsent: (body: typeof ConsentDecision.Type) => oauth.decideConsent(env, body),
   exchangeToken: (body: typeof TokenRequest.Type) => oauth.exchangeToken(env, keySets, body),
+  spendQuota: ({ clientId, kind }: typeof QuotaSpend.Type) => registeredClient(env, clientId).spend({ kind }),
   signingKeys: () => oauth.signingKeys(env),
   openCheckout: (body: typeof NewCheckout.Type) => checkout.openCheckout(env, body),
   checkoutView: (body: typeof ByCheckout.Type) => checkout.checkoutView(env, body),
@@ -74,6 +76,7 @@ const operations = (
   settleCheckout: (body: typeof CheckoutSettled.Type) => checkout.settleCheckout(env, body),
   suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).suspend({}),
   reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).reinstate({}),
+  purgeApp: (ref: ClientRef) => developers.purgeApp(env, ref),
 });
 
 const clients = Hera.createWorker<ClientsEnv>()(

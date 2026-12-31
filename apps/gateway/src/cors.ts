@@ -4,6 +4,7 @@
  * Invariants:
  *  - `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app registered it.
  *  - It goes on last, after the edge cache and after every refusal, so no stored reply can hold one.
+ *  - A network that is over its limit is refused before its origin is looked up, so that refusal names none.
  *  - A registry that is missing, failing or slow to know an origin counts as not registered. Its answer is held for a few
  *    seconds (`access.ts`), a failure not at all.
  */
@@ -32,6 +33,8 @@ export const registeredOrigin = (
 
 function allow(headers: Headers, origin: RegisteredOrigin): void {
   headers.set("access-control-allow-origin", origin);
+  // A page may not read this one unless it is told to.
+  headers.set("access-control-expose-headers", "retry-after");
 }
 
 /** The reply as this caller may see it. Every reply says it depends on `Origin`, allowed or not. */

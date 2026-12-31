@@ -2,7 +2,7 @@
  * Public rail data kept at Cloudflare's edge, one copy for every caller.
  *
  * Invariant: a stored reply is built here from its body and content type alone. Nothing about the caller it was first
- * fetched for (an origin, a cookie, a request id) can reach the next one.
+ * fetched for (an origin, a cookie, a header) can reach the next one, but the random `request_id` that Hera writes in a body.
  */
 
 /** `caches.default` is Cloudflare's, and the browser types this repo also loads do not know it. */

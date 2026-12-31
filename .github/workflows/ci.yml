@@ -43,7 +43,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/ast-grep"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
-      - run: bun scripts/ci.ts --skip e2e-topology,live-container
+      - run: bun scripts/ci.ts --skip e2e-topology,live-container,e2e-third-party
 
   live-container:
     # GitHub-hosted because building and booting the live Worker needs a Docker daemon.
@@ -61,4 +61,4 @@ jobs:
           node-version: "24"
           package-manager-cache: false
       - run: bun install --frozen-lockfile
-      - run: bun scripts/ci.ts --only cf-build,e2e-topology,live-container
+      - run: bun scripts/ci.ts --only cf-build,e2e-topology,live-container,e2e-third-party

@@ -10,8 +10,11 @@ import { base64UrlEncode } from "@sibylline-labs/mandate";
 import { gatewayUnbound, problemJson, proxyToGateway, type WebEnv } from "./proxy.ts";
 
 const AUTHORIZE = "/oauth/authorize";
-/** The issuer is this site, so these are looked for here as well as at the API. */
+/** The issuer is this site, so these are looked for here as well as at the API. An agent that is sent to `/developers` looks here too. */
 const DISCOVERY: ReadonlySet<string> = new Set([
+  "/openapi.json",
+  "/llms.txt",
+  "/developers/setup.md",
   "/.well-known/oauth-authorization-server",
   "/.well-known/openid-configuration",
   "/.well-known/jwks.json",

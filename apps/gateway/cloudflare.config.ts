@@ -1,5 +1,6 @@
 import { bindings, defineConfig } from "cf/config";
 import { hostedOAuth, hostedSite, localOAuth } from "../accounts/passkey-site.ts";
+import { PER_MINUTE } from "./limits.ts";
 
 export default defineConfig(({ mode }) => {
   const local = mode === "development" || mode === "test";
@@ -30,6 +31,10 @@ export default defineConfig(({ mode }) => {
         EMAIL_LIMIT: bindings.rateLimit({ namespace: "6902", simple: { limit: 10, period: 60 } }),
         /** Token requests from one network. Many server apps can share an address, so it is higher. */
         TOKEN_LIMIT: bindings.rateLimit({ namespace: "6903", simple: { limit: 120, period: 60 } }),
+        /** Everything else at the public door, from one network. */
+        PUBLIC_LIMIT: bindings.rateLimit({ namespace: "6904", simple: { limit: PER_MINUTE.network, period: 60 } }),
+        /** Calls by one app, wherever they come from. */
+        APP_LIMIT: bindings.rateLimit({ namespace: "6905", simple: { limit: PER_MINUTE.app, period: 60 } }),
         DARWIN: bindings.worker({ worker: "open-gbr-darwin-ingest", exportName: "DarwinEntrypoint" }),
         JOURNEY: bindings.worker({ worker: "open-gbr-journey", exportName: "JourneyEntrypoint" }),
         TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisEntrypoint" }),

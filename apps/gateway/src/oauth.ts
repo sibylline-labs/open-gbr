@@ -164,10 +164,12 @@ const readForm = Hera.fn("Gateway.readTokenForm")(function* (request: Request) {
   return Option.getOrNull(decodeForm(Object.fromEntries(given)));
 });
 
+/** `learnOrigin` looks up the caller's origin, and waits for the count so that a flood of made-up origins asks nothing. */
 export const answerToken = Hera.fn("Gateway.answerToken")(
-  function* ({ env, clients: { registry } }: AccessDoor, request: Request) {
+  function* ({ env, clients: { registry } }: AccessDoor, request: Request, learnOrigin: Effect.Effect<unknown>) {
     if (request.method !== "POST") return refuse("invalid_request", "Use POST", 405, { allow: "POST" });
     yield* count(request, env.TOKEN_LIMIT, "token");
+    yield* learnOrigin;
     const form = yield* readForm(request);
     if (form === null) {
       return refuse("invalid_request", "Send each parameter once, as application/x-www-form-urlencoded", 400);

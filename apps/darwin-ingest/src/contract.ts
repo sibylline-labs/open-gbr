@@ -35,35 +35,35 @@ export const Delay = Schema.Struct({
 });
 export type Delay = typeof Delay.Type;
 
-export interface DepartureService {
-  readonly serviceId: string;
-  readonly operator: string | null;
-  readonly operatorCode: string | null;
-  readonly origin: string | null;
-  readonly destination: string | null;
-  /** Station the arrival delay is measured at: the requested `to`, else the last calling point. */
-  readonly alightingCrs: string | null;
-  /** Non-cancelled subsequent calling points on the service (used to match intermediate passenger journeys). */
-  readonly callingCrs?: ReadonlyArray<string>;
-  readonly platform: string | null;
-  readonly scheduledDeparture: string;
-  /** Darwin's own text: a time, `On time`, `Delayed` or `Cancelled`. */
-  readonly expectedDeparture: string | null;
-  readonly cancelled: boolean;
-  /** `null` when Darwin gives no usable estimate or the service is cancelled. */
-  readonly delay: Delay | null;
-  /** Darwin's published reason for the delay or cancellation. */
-  readonly reason: string | null;
-}
+const known = Schema.NullOr(Schema.String);
 
-export interface DepartureBoard {
-  readonly source: FeedSource;
-  readonly attribution: string;
-  readonly generatedAt: string;
-  readonly crs: string;
-  readonly stationName: string;
-  readonly services: ReadonlyArray<DepartureService>;
-}
+export const DepartureService = Schema.Struct({
+  serviceId: Schema.String,
+  operator: known,
+  operatorCode: known,
+  origin: known,
+  destination: known,
+  alightingCrs: known.annotate({ description: "Where the arrival delay is measured: the `to` that was asked for, else the last call" }),
+  /** Used to match a journey that ends part of the way along. */
+  callingCrs: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: "The calls after this one that are not cancelled" })),
+  platform: known,
+  scheduledDeparture: Schema.String,
+  expectedDeparture: known.annotate({ description: "Darwin's own words: a time, `On time`, `Delayed` or `Cancelled`" }),
+  cancelled: Schema.Boolean,
+  delay: Schema.NullOr(Delay).annotate({ description: "Null when there is no usable estimate, or the service is cancelled" }),
+  reason: known.annotate({ description: "The published reason for the delay or cancellation" }),
+}).annotate({ identifier: "DepartureService" });
+export type DepartureService = typeof DepartureService.Type;
+
+export const DepartureBoard = Schema.Struct({
+  source: FeedSource.annotate({ description: "`live` has running information, `published-timetable` has none, and `fixture` is invented" }),
+  attribution: Schema.String,
+  generatedAt: Schema.String,
+  crs: Schema.String,
+  stationName: Schema.String,
+  services: Schema.Array(DepartureService),
+});
+export type DepartureBoard = typeof DepartureBoard.Type;
 
 /** A delay long enough for Delay Repay, as it travels on the `rail-events` queue. */
 export const DarwinDelayEvent = Schema.Struct({

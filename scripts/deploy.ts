@@ -114,6 +114,8 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     workerName: "open-gbr-gateway",
     secrets: [
       { name: "SESSION_SIGNING_KEY" },
+      // Opens the routes that suspend an app. Without it they refuse everyone.
+      { name: "OPERATOR_ADMIN_TOKEN", optional: true, minLength: 32 },
       { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
       { name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", optional: true },
     ],

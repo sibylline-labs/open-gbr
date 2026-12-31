@@ -23,6 +23,7 @@ import {
   NewCheckout,
   Nothing,
   OriginQuery,
+  QuotaSpend,
   TokenRequest,
 } from "./contract.ts";
 import { registry } from "./door.ts";
@@ -82,6 +83,9 @@ export class ClientsEntrypoint extends WorkerEntrypoint<ClientsEnv> implements C
   exchangeToken(input: Input<"exchangeToken">, meta?: HeraRpcInvokeMeta) {
     return answer("exchangeToken", TokenRequest, input, (body) => registry(this.env, (door) => door.exchangeToken(body)), meta);
   }
+  spendQuota(input: Input<"spendQuota">, meta?: HeraRpcInvokeMeta) {
+    return answer("spendQuota", QuotaSpend, input, (body) => registry(this.env, (door) => door.spendQuota(body)), meta);
+  }
   signingKeys(input: Input<"signingKeys">, meta?: HeraRpcInvokeMeta) {
     return answer("signingKeys", Nothing, input, () => registry(this.env, (door) => door.signingKeys()), meta);
   }
@@ -102,6 +106,9 @@ export class ClientsEntrypoint extends WorkerEntrypoint<ClientsEnv> implements C
   }
   reinstateApp(input: Input<"reinstateApp">, meta?: HeraRpcInvokeMeta) {
     return answer("reinstateApp", ClientRef, input, (body) => registry(this.env, (door) => door.reinstateApp(body)), meta);
+  }
+  purgeApp(input: Input<"purgeApp">, meta?: HeraRpcInvokeMeta) {
+    return answer("purgeApp", ClientRef, input, (body) => registry(this.env, (door) => door.purgeApp(body)), meta);
   }
 }
 

@@ -1,6 +1,8 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import type { ClientStanding, SigningKeys } from "../../clients/src/contract.ts";
+import { Effect } from "effect";
+import { HeraError } from "@sibylline-labs/hera/errors";
+import type { ClientStanding, QuotaBucket, SigningKeys } from "../../clients/src/contract.ts";
 import { makeKey, nowSeconds, type TestKey } from "../../clients/test/support/keys.ts";
 
 const { createPublicFetch } = await import("../src/index.ts");
@@ -45,8 +47,16 @@ const own = (what: string) => async ({ userId }: { userId: string }) => ({ ok: t
 /** The public door over a clients Worker whose apps and keys a test can change. */
 function door(settings: object = SITE) {
   const apps = [app(SPA!, {}), app(BFF!, { mode: "bff", origins: [] }), app(WAITING!, { status: "pending_contact" })];
-  const held = { keys: [previous!, current!], down: false, asked: [] as string[] };
-  const fake = fakeClients(apps, () => ({ keys: held.keys.map(({ jwk }) => jwk) }) as unknown as SigningKeys);
+  const held = { keys: [previous!, current!], down: false, asked: [] as string[], dayLeft: null as number | null, full: "", counted: [] as string[] };
+  const day = (): Effect.Effect<QuotaBucket, HeraError> =>
+    held.dayLeft === null ? Effect.succeed("ok") : Effect.fail(HeraError.rateLimited("all used", { retryAfter: held.dayLeft }));
+  const fake = fakeClients(apps, () => ({ keys: held.keys.map(({ jwk }) => jwk) }) as unknown as SigningKeys, day);
+  const limit = (name: string) => ({
+    limit: async ({ key }: { key: string }) => {
+      held.counted.push(`${name} ${key}`);
+      return { success: held.full !== name };
+    },
+  });
   const clients = new Proxy(fake, {
     get: (target, method: keyof typeof fake) => (input: never, meta: never) => {
       held.asked.push(method);
@@ -55,17 +65,20 @@ function door(settings: object = SITE) {
     },
   });
   const env = {
+    PUBLIC_LIMIT: limit("network"),
+    APP_LIMIT: limit("app"),
+    TOKEN_LIMIT: limit("token"),
     ...settings,
     CLIENTS: clients,
     ACCOUNTS: { consentedAccount: own("account"), consentedTickets: own("tickets") },
     LIVE_INGEST: { fetch: async () => Response.json({ kind: "snapshot" }) },
   };
   const serve = createPublicFetch(authenticateToken);
-  const ask = async (path: string, token?: string, headers: Record<string, string> = {}) => {
+  const ask = async (path: string, token?: string, headers: Record<string, string> = {}, method = "GET") => {
     const authorization: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
-    const reply = await serve(new Request(`https://api.rail.example${path}`, { headers: { ...authorization, ...headers } }), env as never, { waitUntil: () => undefined });
-    const body = (await reply.json()) as { code?: string; data?: unknown };
-    return { status: reply.status, code: body.code, data: body.data, headers: reply.headers };
+    const reply = await serve(new Request(`https://api.rail.example${path}`, { method, headers: { ...authorization, "cf-connecting-ip": "203.0.113.9", ...headers } }), env as never, { waitUntil: () => undefined });
+    const body = (reply.status === 204 ? {} : await reply.json()) as { code?: string; data?: unknown; fields?: unknown };
+    return { status: reply.status, code: body.code, data: body.data, fields: body.fields, headers: reply.headers };
   };
   return { apps, held, ask };
 }
@@ -132,9 +145,9 @@ describe("an access token at the public door", () => {
     const { ask, held, apps } = door();
     const good = await token(current!);
     expect((await ask(READ, good, { origin: ORIGIN })).headers.get("access-control-allow-origin")).toBe(ORIGIN);
-    const asked = held.asked.length;
+    held.asked = [];
     expect((await ask(READ, good, { origin: ORIGIN })).status).toBe(200);
-    expect(held.asked).toHaveLength(asked);
+    expect(held.asked).toEqual(["spendQuota"]);
 
     apps[0] = app(SPA!, { status: "suspended" });
     setSystemTime(Date.now() + 5 * SECOND);
@@ -175,5 +188,60 @@ describe("an access token at the public door", () => {
     }
     expect(await ask(READ, good, { origin: "https://b.example" })).toMatchObject({ status: 403, code: "origin_not_allowed" });
     expect(await ask(READ, await token(current!, forServer), { origin: ORIGIN })).toMatchObject({ status: 403, code: "origin_not_allowed" });
+  });
+});
+
+describe("the limits at the public door", () => {
+  const ALLOWED = "access-control-allow-origin";
+  const page = { origin: ORIGIN };
+
+  // admits: algorithmic: which count comes first decides what a flood costs, and who is told what.
+  test("count a network before anything is looked up, then the app, then its day", async () => {
+    const { ask, held } = door();
+    const good = await token(current!);
+    expect((await ask(READ, good, page)).status).toBe(200);
+    expect(held.counted).toEqual(["network public:203.0.113.9", `app ${SPA}`]);
+    expect(held.asked.at(-1)).toBe("spendQuota");
+
+    held.asked = [];
+    held.full = "network";
+    const flood = await ask(READ, good, { origin: "https://made-up.example" });
+    expect(flood).toMatchObject({ status: 429, code: "rate_limited" });
+    expect(flood.headers.get("retry-after")).toBe("60");
+    expect((await ask("/v1/operator/clients/x/suspend", good, {}, "POST")).status).toBe(429);
+    held.full = "token";
+    expect((await ask("/oauth/token", undefined, { origin: "https://made-up.example" }, "POST")).status).toBe(429);
+    expect(held.asked).toEqual([]);
+
+    held.full = "app";
+    const busy = await ask(READ, good, page);
+    expect(busy).toMatchObject({ status: 429, code: "rate_limited", fields: { selfHost: expect.stringContaining("open-gbr") } });
+    expect([busy.headers.get(ALLOWED), busy.headers.get("access-control-expose-headers"), busy.headers.get("retry-after")]).toEqual([ORIGIN, "retry-after", "60"]);
+    expect(held.asked).not.toContain("spendQuota");
+
+    held.full = "";
+    held.dayLeft = 5000;
+    const spent = await ask(READ, good, page);
+    expect(spent).toMatchObject({ status: 429, code: "rate_limited", fields: { selfHost: expect.stringContaining("open-gbr") } });
+    expect([spent.headers.get("retry-after"), spent.headers.get(ALLOWED)]).toEqual(["5000", ORIGIN]);
+  });
+
+  // admits: algorithmic: a preflight or a refused call that used up an app's quota would cut off the app or let others do it.
+  test("charge an app for its own reads and nothing else", async () => {
+    const { ask, held } = door();
+    expect((await ask(READ, undefined, page, "OPTIONS")).status).toBe(204);
+    expect(held.counted).toEqual(["network preflight:203.0.113.9"]);
+    expect((await ask(READ, await token(stranger!))).status).toBe(401);
+    expect(held.counted.filter((counted) => counted.startsWith("app"))).toEqual([]);
+    const good = await token(current!);
+    for (const path of ["/v1/account/tickets", "/v1/nothing", "/v1/tickets/issue"]) await ask(path, good);
+    expect(held.asked).not.toContain("spendQuota");
+  });
+
+  // admits: boundary-io: an absent binding is `undefined` at run time, whatever its type says.
+  test("refuse everyone when there is nothing to count with", async () => {
+    const good = await token(current!);
+    expect((await door({ ...SITE, PUBLIC_LIMIT: undefined }).ask(READ, good)).status).toBe(503);
+    expect((await door({ ...SITE, APP_LIMIT: undefined }).ask(READ, good)).status).toBe(503);
   });
 });

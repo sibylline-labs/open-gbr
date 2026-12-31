@@ -36,7 +36,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts` and `clients` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts` and `clients` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
@@ -133,15 +133,15 @@ flowchart LR
   srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
   srn_svc_open_gbr_accounts -->|"https: ∅ -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_res_cloudflare_email
-  srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_cloudflare_email
-  srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_github_oauth
-  srn_svc_open_gbr_clients -->|"https: ∅ -> void"| srn_res_workload_oidc_jwks
+  srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_cloudflare_email
+  srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_github_oauth
+  srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_workload_oidc_jwks
   srn_svc_open_gbr_darwin_ingest -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_darwin_ingest -->|"binding: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_tis_delay_repay
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
   srn_svc_open_gbr_gateway -->|"binding: session#presented, access-token#verified -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_door_open_gbr_accounts_passenger
-  srn_svc_open_gbr_gateway -->|"binding: app#presented -> void"| srn_door_open_gbr_clients_registry
+  srn_svc_open_gbr_gateway -->|"binding: app#presented, checkout-intent#presented, operator#verified -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_door_open_gbr_clients_registry
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
   srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
@@ -164,15 +164,36 @@ flowchart LR
 `open-gbr-gateway` has two ways in, and neither can stand in for the other:
 
 * **`InternalGatewayEntrypoint`** serves the whole API. Only the web Worker's service binding reaches it, and `pragma lint` holds it to that one caller.
-* **`fetch()`** is what a public hostname serves, to apps other people build. It drops cookies, and refuses every request without a valid access token with a `401`. Only `/oauth/token` and the discovery documents need no token.
+* **`fetch()`** is what a public hostname serves, to apps other people build. It drops cookies, and refuses every request without a valid access token with a `401`. Only `/oauth/token` and the documents about the API need no token, and an [operator](#suspending-an-app) has a token of their own.
 
-A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: rail data, live trains, and the account number, email address and saved tickets of a passenger who agreed. The one table of them is `READS` in [`public.ts`](../apps/gateway/src/public.ts). One write is reachable, `POST /v1/checkout/intents`, and it [issues nothing](#buying-through-another-app). The ticket routes refuse every token, and `/mcp` is not here.
+A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: rail data, live trains, and the account number, email address and saved tickets of a passenger who agreed. The one table of them is `READS` in [`reads.ts`](../apps/gateway/src/reads.ts), and `/openapi.json` is made from it. One write is reachable, `POST /v1/checkout/intents`, and it [issues nothing](#buying-through-another-app). The ticket routes refuse every token, and `/mcp` is not here.
 
-**What a token has to be.** [`access.ts`](../apps/gateway/src/access.ts) checks the ES256 signature against the clients Worker's published keys, then the issuer, audience, type and times. That is not enough: the app must also be active. The gateway asks the clients Worker, and remembers the answer for 4.5 seconds in each isolate, so a suspended app is refused within 5 seconds. A request that names an origin must name one the token's own app registered.
+**What a token has to be.** [`access.ts`](../apps/gateway/src/access.ts) checks the ES256 signature against the clients Worker's published keys, then the issuer, audience, type and times. That is not enough: the app must also be active. The gateway asks the clients Worker, and remembers the answer for 4.5 seconds in each isolate. Each read is also counted by the app's own object, which refuses an app that is not active, so a suspended app's next read fails wherever it lands. A request that names an origin must name one the token's own app registered.
 
-**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. [`cors.ts`](../apps/gateway/src/cors.ts) is the one place that writes it, from a `RegisteredOrigin` that only a registry lookup can make. Two ast-grep rules, `no-wildcard-cors` and `no-unvalidated-origin-reflect`, fail CI on any other way of writing it. It goes on last, so refusals and faults follow the same rule.
+**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. [`cors.ts`](../apps/gateway/src/cors.ts) is the one place that writes it, from a `RegisteredOrigin` that only a registry lookup can make. Two ast-grep rules, `no-wildcard-cors` and `no-unvalidated-origin-reflect`, fail CI on any other way of writing it. It goes on last, so refusals and faults follow the same rule. A network that is over its limit is the one exception: it is refused before its origin is looked up.
 
 **One stored copy for every caller.** [`edge-cache.ts`](../apps/gateway/src/edge-cache.ts) keeps a reply at Cloudflare's edge as its body and content type alone. A header meant for one caller can therefore never reach the next. `tests/e2e/public-door.e2e.test.ts` checks this in workerd with two registered origins and one that is not.
+
+**How much an app may ask.** [`quota.ts`](../apps/gateway/src/quota.ts) counts from the cheapest to the dearest: the caller's network and then the app, on Cloudflare's rate limit bindings, and then the app's day, in one transaction in its own `ClientRegistryDO`. A limiter that is missing or down refuses. [`docs/API.md`](API.md#limits) has the numbers, which are set in `apps/gateway/limits.ts` and `QUOTAS` in `apps/clients/src/contract.ts`.
+
+**What is written down.** One `gateway.governed_call` line for each call: `client_id`, `origin`, `route` as the document writes it, `status`, `latency_ms` and `quota_bucket` (`ok`, `warning`, `exhausted` or `minute`). The clients Worker writes `client.registered@1`, `client.activated@1`, `client.suspended@1`, `client.reinstated@1`, `client.retired@1`, `client.quota_warned@1` and `client.quota_exhausted@1`, with the app's id. No line holds an email address, a token, a code or a barcode, and `tests/e2e/third-party.e2e.test.ts` reads every line to check.
+
+### Suspending an app
+
+A person who holds `OPERATOR_ADMIN_TOKEN` can stop an app that misbehaves:
+
+```bash
+curl -X POST https://api.opengbr.sibylline.group/v1/operator/clients/<client_id>/suspend \
+  -H "authorization: Bearer $OPERATOR_ADMIN_TOKEN"
+```
+
+| Action | Does |
+|---|---|
+| `suspend` | its reads, sign-ins, refreshes and purchases are refused from the next one, and its origins get no CORS header within 5 seconds. Its contact address is emailed. Only an active app can be suspended |
+| `reinstate` | it works again, with the grants it had |
+| `purge` | what its builder's delete does, in any state: everything it held is wiped, its grants end, and its id is never used again |
+
+Each can be repeated. The answer is `{ data: { clientId, status } }`. An app's own token gets `403 operator_only`, and so does everyone while the secret is unset or shorter than 32 characters. No page can read the answer, because no origin is looked up. Set it with `bunx cf workers secrets update OPERATOR_ADMIN_TOKEN --worker open-gbr-gateway --text:file ./operator-token.txt`, or in the environment of `bun run deploy`. To change it, set another.
 
 **Upgrading a deployment.** `scripts/deploy.ts` stops before it changes anything while the live web Worker still calls the gateway's `fetch()`. Deploy the release that moved it to `InternalGatewayEntrypoint` first.
 
@@ -233,7 +254,7 @@ Other people's apps, and the builders who own them. A signed-in account register
 
 | Named by | Holds |
 |---|---|
-| `client:<ulid>` | one app: its state, its builder, its contact address, and its public keys or its origins and redirect addresses |
+| `client:<ulid>` | one app: its state, its builder, its contact address, its public keys or its origins and redirect addresses, and what it has used of today |
 | `origin:<sha256>` | the active apps that registered this origin |
 | `builder:<ulid>` | one builder: the ids of their apps, their GitHub link, and the codes sent in the last hour |
 | `github:<number>` | the one builder a GitHub account is linked to |

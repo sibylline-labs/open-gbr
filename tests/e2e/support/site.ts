@@ -4,6 +4,8 @@ import { s256 } from "../../../apps/clients/test/support/keys.ts";
 import type { TopologyHandle, TopologyWorkerInput } from "../../../scripts/e2e/harness.ts";
 
 const PEPPER = "open-gbr-e2e-otp-pepper-0123456789";
+/** What the gateway of every suite here takes from an operator. */
+export const OPERATOR_TOKEN = "open-gbr-e2e-operator-token-0123456789";
 type Settings = Readonly<Record<string, string>>;
 
 /** `vars` go to both Workers that say who issues tokens, and `secrets` to the clients Worker. */
@@ -11,7 +13,7 @@ export function siteWorkers({ vars = {}, secrets = {} }: { readonly vars?: Setti
   const local = { HERA_LOCAL_WORKERD: "1", PASSKEY_ORIGIN: "http://localhost:3000", ACCOUNTS_ALLOW_DEV_OTP: "true" };
   return [
     { appDir: "apps/web" },
-    { appDir: "apps/gateway", vars, secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" } },
+    { appDir: "apps/gateway", vars, secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b", OPERATOR_ADMIN_TOKEN: OPERATOR_TOKEN } },
     { appDir: "apps/accounts", vars: { ...local, PASSKEY_RP_ID: "localhost" }, secrets: { OTP_PEPPER: PEPPER } },
     { appDir: "apps/clients", vars: { ...local, ...vars }, secrets: { OTP_PEPPER: PEPPER, ...secrets } },
   ];
@@ -58,6 +60,10 @@ export async function eventually<A extends string | number | boolean | null>(rea
   expect(await read()).toBe(wanted);
 }
 
+let callers = 0;
+/** A caller's address that no other request has used, for a suite that asks more than one network may. */
+export const newcomer = () => ({ "cf-connecting-ip": `198.18.${(callers >> 8) & 255}.${callers++ & 255}` });
+
 const VERIFIER = "a-verifier-long-enough-for-rfc-7636-0123456789";
 
 /** An access token for a browser app that the passenger behind `ask` has just agreed to. */
@@ -69,7 +75,7 @@ export async function agreedToken(topology: TopologyHandle, ask: Ask, app: { rea
   const form = { grant_type: "authorization_code", client_id: app.clientId, code: new URL(allowed.to).searchParams.get("code")!, code_verifier: VERIFIER };
   const reply = await topology.route("open-gbr-gateway", "/oauth/token", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", origin: new URL(app.redirectUri).origin },
+    headers: { ...newcomer(), "content-type": "application/x-www-form-urlencoded", origin: new URL(app.redirectUri).origin },
     body: new URLSearchParams(form).toString(),
   });
   expect(reply.status).toBe(200);
