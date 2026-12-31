@@ -1,5 +1,5 @@
 /** What a visitor is looking at on `/live`, as it is held in the address. */
-export const LIVE_VIEWS = ["map", "signals", "board"] as const;
+export const LIVE_VIEWS = ["board", "map", "signals"] as const;
 export type LiveView = (typeof LIVE_VIEWS)[number];
 
 export interface LiveSearch {
@@ -36,10 +36,10 @@ export function parseLiveSearch(raw: Record<string, unknown>): LiveSearch {
   };
 }
 
-/** The tab an address opens. Links made before there were tabs name only a station, and still open its board. */
-export function liveView({ view, station, to, area, train }: LiveSearch): LiveView {
+/** The tab an address opens. Boards are the default; a train opens the map and an area opens signals. */
+export function liveView({ view, area, train }: LiveSearch): LiveView {
   if (view) return view;
   if (train) return "map";
   if (area) return "signals";
-  return station || to ? "board" : "map";
+  return "board";
 }

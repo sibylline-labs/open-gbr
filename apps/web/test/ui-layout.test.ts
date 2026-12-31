@@ -34,6 +34,7 @@ const PEAK_WITH_RAILCARD = "/results?from=PAD&to=CDF&date=2027-01-12&time=08:00&
 const PATHS = [
   ...NAV_ROUTES.map((route) => route.href),
   "/live?station=PAD",
+  "/live?view=map",
   "/live?view=signals",
   "/live?view=signals&area=R1",
   `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
@@ -81,7 +82,7 @@ async function openPage(
   if (path === "/proofs") {
     await page.getByText(/^\d+ms$/).first().waitFor();
   }
-  if (path === "/live") await page.locator("[data-map-report]").waitFor();
+  if (path === "/live?view=map") await page.locator("[data-map-report]").waitFor();
   if (path === "/live?view=signals") await main(page).locator("li a").first().waitFor();
   if (path.includes("&area=")) await main(page).locator("[data-berth]").first().waitFor();
   return { page, context };

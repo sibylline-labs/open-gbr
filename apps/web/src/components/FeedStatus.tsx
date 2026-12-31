@@ -6,7 +6,7 @@ import { londonNow } from "../lib/journey-search.ts";
 import type { UsedFeed } from "../lib/use-live-feed.ts";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 
-const SECOND_MS = 1_000;
+const CHECK_MS = 15_000;
 
 export interface FeedStatusProps {
   readonly locale: Locale;
@@ -16,11 +16,16 @@ export interface FeedStatusProps {
 /** The word on the badge. Simulated comes first, so an invented train can never stand under "Live". */
 function badgeOf({ isSimulated, state, age }: Status, locale: Locale): { readonly tone: BadgeProps["tone"]; readonly text: string } {
   if (isSimulated) return { tone: "warn", text: t(locale, "feed.simulated") };
-  if (state === "connecting") return { tone: "neutral", text: t(locale, "feed.connecting") };
-  if (state === "fresh") return { tone: "ok", text: t(locale, "feed.fresh", { seconds: age ?? 0 }) };
-  return state === "stale"
-    ? { tone: "warn", text: t(locale, "feed.stale") }
-    : { tone: "danger", text: t(locale, "feed.unavailable") };
+  if (state === "connecting") return { tone: "warn", text: t(locale, "feed.refreshingNow") };
+  if (state === "fresh") return { tone: "ok", text: t(locale, "feed.fresh") };
+  if (state === "stale") {
+    const text =
+      age !== null && age >= 60
+        ? t(locale, "feed.refreshing", { minutes: Math.floor(age / 60) })
+        : t(locale, "feed.refreshingNow");
+    return { tone: "warn", text };
+  }
+  return { tone: "danger", text: t(locale, "feed.unavailable") };
 }
 
 function warningOf({ isSimulated, state }: Status, lastGood: number | null, locale: Locale): { readonly title: string; readonly text: string } | null {
@@ -33,16 +38,16 @@ function warningOf({ isSimulated, state }: Status, lastGood: number | null, loca
 }
 
 function useStatus({ feed, picture }: UsedFeed): Status {
-  // The age has to grow by itself, most of all when nothing arrives any more.
-  const [, setSeconds] = useState(0);
+  // Check periodically so silence still turns the badge to refreshing without ticking every second.
+  const [, setTicks] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => setSeconds((seconds) => seconds + 1), SECOND_MS);
+    const timer = setInterval(() => setTicks((ticks) => ticks + 1), CHECK_MS);
     return () => clearInterval(timer);
   }, []);
   return pictureStatus(picture, feed?.now() ?? 0);
 }
 
-/** Whether what is on the screen is live, and how old it is, in a word or two. */
+/** Whether what is on the screen is live, refreshing, or unavailable, in a word or two. */
 export function FeedBadge({ locale, live }: FeedStatusProps) {
   const status = useStatus(live);
   const { tone, text } = badgeOf(status, locale);

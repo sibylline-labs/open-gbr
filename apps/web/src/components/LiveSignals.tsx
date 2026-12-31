@@ -7,11 +7,11 @@ import { bandOf } from "../lib/live-trains.ts";
 import { areaName, placeName } from "../lib/signal-areas.ts";
 import { useArea, type UsedFeed } from "../lib/use-live-feed.ts";
 import { BerthDiagram, SignalMark, type SignalState } from "./BerthDiagram.tsx";
-import { ScrollRegion } from "./ScrollRegion.tsx";
 import { SignalAreas } from "./SignalAreas.tsx";
 import { TrainMark } from "./TrainMark.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Status } from "@/components/ui/status";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 interface BerthsProps {
   readonly locale: Locale;
@@ -37,7 +37,7 @@ function Berths({ locale, area, snapshot, schematic, chosen, onTrain }: BerthsPr
     const train = trainId === null ? undefined : trains.get(trainId);
     if (train) {
       return (
-        <Button variant="ghost" size="sm" className="-ml-3 font-mono" onClick={() => onTrain(train)}>
+        <Button variant="ghost" size="sm" className="justify-start px-0 font-mono" onClick={() => onTrain(train)}>
           <TrainMark band={bandOf(train)} />
           {train.headcode}
         </Button>
@@ -64,34 +64,41 @@ function Berths({ locale, area, snapshot, schematic, chosen, onTrain }: BerthsPr
     return platform === null ? station : `${station}, ${t(locale, "results.platform", { platform })}`;
   };
 
-  const head = "py-2 pr-3 font-medium";
   return (
-    <ScrollRegion label={t(locale, "signals.list")} className="border-y border-hairline-strong lg:max-h-[40rem] lg:overflow-y-auto">
-      <table className="w-full border-collapse text-left text-ui tabular-nums">
-        <caption className="sr-only">{t(locale, "signals.area", { area })}</caption>
-        <thead>
-          <tr className="border-b border-hairline-strong text-micro text-ink-3">
-            <th scope="col" className={head}>{t(locale, "signals.colBerth")}</th>
-            <th scope="col" className={head}>{t(locale, "signals.colTrain")}</th>
-            <th scope="col" className={head}>{t(locale, "signals.colSince")}</th>
-            <th scope="col" className="py-2 font-medium">{t(locale, "signals.colSignal")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {occupied.map((each) => (
-            <tr key={each.berth} aria-current={each.trainId !== null && each.trainId === chosen} className="border-b border-hairline last:border-b-0 aria-current:bg-sunken">
-              <th scope="row" className="py-2 pr-3 text-ink">
-                <span className="block font-mono font-semibold">{each.berth}</span>
-                <span className="block text-micro font-normal text-ink-2">{placeText(each.berth)}</span>
-              </th>
-              <td className="py-2 pr-3 text-ink">{occupant(each)}</td>
-              <td className="py-2 pr-3 font-mono text-ink-2">{londonNow(new Date(each.since)).time}</td>
-              <td className="py-2 text-ink-2">{signalText(each.berth)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </ScrollRegion>
+    <div className="border-y border-hairline-strong lg:max-h-[40rem] lg:overflow-y-auto">
+      <Table
+        label={t(locale, "signals.list")}
+        columns={["text", "fit", "fit", "text"]}
+        stack="never"
+        density="compact"
+      >
+        <TableCaption className="sr-only">{t(locale, "signals.area", { area })}</TableCaption>
+        <TableHeader sticky>
+          <TableRow>
+            <TableHead>{t(locale, "signals.colBerth")}</TableHead>
+            <TableHead>{t(locale, "signals.colTrain")}</TableHead>
+            <TableHead>{t(locale, "signals.colSince")}</TableHead>
+            <TableHead>{t(locale, "signals.colSignal")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {occupied.map((each) => {
+            const isSelected = each.trainId !== null && each.trainId === chosen;
+            return (
+              <TableRow key={each.berth} selected={isSelected} aria-current={isSelected || undefined}>
+                <TableCell primary>
+                  <span className="block font-mono font-semibold text-ink">{each.berth}</span>
+                  <span className="block text-micro font-normal text-ink-2">{placeText(each.berth)}</span>
+                </TableCell>
+                <TableCell>{occupant(each)}</TableCell>
+                <TableCell className="font-mono text-ink-2 tabular-nums">{londonNow(new Date(each.since)).time}</TableCell>
+                <TableCell className="whitespace-normal text-ink-2">{signalText(each.berth)}</TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 

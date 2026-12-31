@@ -36,7 +36,7 @@ import { SectionHeading, type HeadingLevel } from "./SectionHeading.tsx";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Field } from "@/components/ui/field";
+import { Field, FieldRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 
@@ -239,7 +239,7 @@ export function AztecInspector({
                 options={FORMATS.map(([value, labelKey]) => ({ value, label: t(locale, labelKey) }))}
               />
             </Field>
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            <FieldRow className="mt-3 grid-cols-2 gap-x-3">
               <Field label={t(locale, "aztec.fieldUtn")}>
                 <Input
                   type="text"
@@ -282,7 +282,7 @@ export function AztecInspector({
                   options={COUPON_TYPES.map((value) => ({ value, label: value }))}
                 />
               </Field>
-            </div>
+            </FieldRow>
 
             <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {TAMPERS.map(([mode, labelKey]) => (

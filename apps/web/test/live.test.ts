@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FeedHealth, LiveSnapshot, LiveTrain } from "@open-gbr/live-rail";
 import { getGbStation, pence } from "@open-gbr/rail-core";
+import { mapGatewayDelayRepayPayload } from "../src/lib/corridors.ts";
 import { drawnAt, feedStatus, pictureStatus } from "../src/lib/feed-status.ts";
 import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
-import { refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
+import { lookupTrainsByStationTime, refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
 import { createRailMap, metresBetween, placeTrain } from "../src/lib/rail-map.ts";
 import type { Position } from "../src/lib/polyline.ts";
 
@@ -75,7 +76,7 @@ describe("where a train is drawn", () => {
 describe("the address of the live page", () => {
   // admits: algorithmic: precedence between five parameters, where links made before the tabs must still open a board.
   test.each([
-    ["", "map"],
+    ["", "board"],
     ["station=pad", "board"],
     ["station=PAD&to=CDF", "board"],
     ["area=y8", "signals"],
@@ -172,5 +173,41 @@ describe("a chosen train", () => {
     expect(refundsAt(19)).toEqual([[3_738, 3_738], [0, 7_476]]);
     expect(refundsAt(37)).toEqual([[7_476, 3_738], [7_476, 7_476]]);
     expect(refundsAt(120, true)).toEqual([[29_902, 3_738], [29_902, 7_476]]);
+  });
+
+  // admits: algorithmic: an activated origin service with no movement report has expectedDeparture: null and must render as scheduled rather than delayed.
+  test("keeps unreported departure board services scheduled instead of marking them delayed", () => {
+    const rows = mapGatewayDelayRepayPayload("dr15", {
+      services: [
+        { serviceId: "W76467", scheduledDeparture: "17:29", expectedDeparture: null, destination: "Reading", platform: "13", delay: null, cancelled: false },
+        { serviceId: "Y02295", scheduledDeparture: "17:22", expectedDeparture: "17:26", destination: "Portsmouth Harbour", platform: "7", delay: { minutes: 4, basis: "arrival" }, cancelled: false },
+        { serviceId: "W01265", scheduledDeparture: "17:33", expectedDeparture: "On time", destination: "Leeds", platform: "3", delay: { minutes: 0, basis: "arrival" }, cancelled: false },
+        { serviceId: "Z99999", scheduledDeparture: "17:40", expectedDeparture: "Delayed", destination: "Bath Spa", platform: "1", delay: null, cancelled: false },
+      ],
+    });
+    expect(rows?.map(({ serviceId, status, delayMinutes }) => [serviceId, status, delayMinutes])).toEqual([
+      ["W76467", "scheduled", null],
+      ["Y02295", "delayed", 4],
+      ["W01265", "on-time", 0],
+      ["Z99999", "delayed", null],
+    ]);
+  });
+
+  // admits: algorithmic: passengers search by station and scheduled time rather than headcode, so matching must resolve by uid and filter within the time window.
+  test("reverse-looks up a live train from a scheduled station departure and time", () => {
+    const liveTrain = train({ id: "trust:771F25MS31", headcode: "1F25", uid: "Y02295", origin: "Cardiff Central", destination: "Portsmouth Harbour", minutesLate: 4 });
+    const matches = lookupTrainsByStationTime({
+      stationCrs: "BRI",
+      direction: "departure",
+      time: "17:22",
+      trains: [liveTrain],
+      departures: [
+        { serviceId: "Y02295", operator: "Great Western Railway", operatorCode: "GW", origin: "Cardiff Central", destination: "Portsmouth Harbour", platform: "7", scheduledDeparture: "17:22", expectedDeparture: "17:26", cancelled: false, delay: { minutes: 4, basis: "arrival" } },
+        { serviceId: "W01586", operator: "CrossCountry", operatorCode: "XC", origin: "Edinburgh", destination: "Plymouth", platform: "10", scheduledDeparture: "18:45", expectedDeparture: "On time", cancelled: false, delay: { minutes: 0, basis: "arrival" } },
+      ],
+    });
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.train?.id).toBe("trust:771F25MS31");
+    expect(matches[0]?.headcode).toBe("1F25");
   });
 });

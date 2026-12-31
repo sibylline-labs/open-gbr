@@ -19,11 +19,20 @@ export interface TabsProps<Value extends string> {
   readonly defaultValue?: Value;
   readonly value?: Value;
   readonly onValueChange?: (value: Value) => void;
+  /** Fires when the already-selected tab is clicked again, so callers can reset it. */
+  readonly onReselect?: (value: Value) => void;
   readonly className?: string;
 }
 
 /** Panels, one at a time. On a phone the tabs share the width equally, and never wrap. */
-export function Tabs<Value extends string>({ label, items, onValueChange, className, ...choice }: TabsProps<Value>) {
+export function Tabs<Value extends string>({
+  label,
+  items,
+  onValueChange,
+  onReselect,
+  className,
+  ...choice
+}: TabsProps<Value>) {
   const change = (next: unknown): void => {
     const item = items.find(({ value }) => value === next);
     if (item) onValueChange?.(item.value);
@@ -39,7 +48,10 @@ export function Tabs<Value extends string>({ label, items, onValueChange, classN
             key={value}
             value={value}
             disabled={disabled}
-            className="relative -mb-px flex min-h-11 min-w-0 cursor-pointer items-center justify-center rounded-none border-b-3 border-transparent px-1.5 py-2 text-center font-sans text-ui font-semibold text-ink-2 transition-colors duration-(--time-press) ease-out [overflow-wrap:anywhere] hover:text-ink focus-visible:z-10 data-disabled:cursor-not-allowed data-disabled:text-ink-3 data-selected:border-accent data-selected:text-ink sm:px-4"
+            onClick={() => {
+              if (!disabled && choice.value === value) onReselect?.(value);
+            }}
+            className="relative -mb-px flex min-h-11 min-w-0 cursor-pointer items-center justify-center rounded-none border-b-3 border-transparent px-1.5 py-2 text-center font-sans text-ui font-semibold text-ink-2 transition-colors duration-(--time-press) ease-out [overflow-wrap:anywhere] hover:text-ink focus-visible:z-10 data-disabled:cursor-not-allowed data-disabled:text-ink-3 data-disabled:hover:text-ink-3 data-selected:border-accent data-selected:text-ink sm:px-4"
           >
             {name}
           </TabsTab>

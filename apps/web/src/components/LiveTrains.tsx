@@ -4,8 +4,9 @@ import { t, type Locale } from "../lib/i18n.ts";
 import { BANDS, bandOf, byDelay, delayText, type Band, type TrainFilter } from "../lib/live-trains.ts";
 import { operatorName } from "../lib/operators.ts";
 import { TRAIN_MARKS } from "../lib/train-marks.ts";
+import { TrainLookup } from "./TrainLookup.tsx";
 import { TrainMark } from "./TrainMark.tsx";
-import { Field } from "@/components/ui/field";
+import { Field, FieldRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 
@@ -92,8 +93,15 @@ export function LiveTrains({ locale, trains, matching, isPart, filter, onFilter,
   const shown = matching.toSorted(byDelay).slice(0, MOST_SHOWN);
   return (
     <section aria-label={t(locale, "trains.heading")} className="grid min-w-0 content-start gap-4">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-        <Field label={t(locale, "trains.search")} className="sm:col-span-2 lg:col-span-1">
+      <TrainLookup
+        locale={locale}
+        trains={trains}
+        chosen={chosen}
+        onChoose={onChoose}
+        onSearch={(text) => onFilter({ ...filter, text })}
+      />
+      <div className="grid gap-4">
+        <Field label={t(locale, "trains.search")}>
           <Input
             type="search"
             autoComplete="off"
@@ -101,23 +109,25 @@ export function LiveTrains({ locale, trains, matching, isPart, filter, onFilter,
             onChange={(e) => onFilter({ ...filter, text: e.currentTarget.value })}
           />
         </Field>
-        <Field label={t(locale, "trains.operator")}>
-          <Select
-            value={filter.operator ?? EVERY}
-            onValueChange={(value) => onFilter({ ...filter, operator: value === EVERY ? null : value })}
-            options={[{ value: EVERY, label: t(locale, "trains.everyOperator") }, ...operators]}
-          />
-        </Field>
-        <Field label={t(locale, "trains.delay")}>
-          <Select<Band | typeof EVERY>
-            value={filter.band ?? EVERY}
-            onValueChange={(value) => onFilter({ ...filter, band: value === EVERY ? null : value })}
-            options={[
-              { value: EVERY, label: t(locale, "trains.anyDelay") },
-              ...BANDS.map((band) => ({ value: band, label: t(locale, TRAIN_MARKS[band].labelKey) })),
-            ]}
-          />
-        </Field>
+        <FieldRow className="sm:grid-cols-2 lg:grid-cols-1">
+          <Field label={t(locale, "trains.operator")}>
+            <Select
+              value={filter.operator ?? EVERY}
+              onValueChange={(value) => onFilter({ ...filter, operator: value === EVERY ? null : value })}
+              options={[{ value: EVERY, label: t(locale, "trains.everyOperator") }, ...operators]}
+            />
+          </Field>
+          <Field label={t(locale, "trains.delay")}>
+            <Select<Band | typeof EVERY>
+              value={filter.band ?? EVERY}
+              onValueChange={(value) => onFilter({ ...filter, band: value === EVERY ? null : value })}
+              options={[
+                { value: EVERY, label: t(locale, "trains.anyDelay") },
+                ...BANDS.map((band) => ({ value: band, label: t(locale, TRAIN_MARKS[band].labelKey) })),
+              ]}
+            />
+          </Field>
+        </FieldRow>
       </div>
       {/* Read aloud while a filter is on. The count of every train changes too often to be. */}
       <p {...(matching.length < trains.length ? { role: "status" } : {})} className="text-ui text-ink-2">

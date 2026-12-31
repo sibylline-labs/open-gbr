@@ -70,8 +70,23 @@ export function Live({ search }: { readonly search: LiveSearch }) {
       <Tabs<LiveView>
         label={t(locale, "live.views")}
         value={view}
-        onValueChange={(next) => go({ ...search, view: next })}
+        onValueChange={(next) =>
+          go(
+            next === "board"
+              ? {
+                  view: "board",
+                  ...(search.station ? { station: search.station } : {}),
+                  ...(search.to ? { to: search.to } : {}),
+                }
+              : { ...search, view: next },
+          )
+        }
+        onReselect={(same) => {
+          setIsFollowed(false);
+          go(same === "board" ? {} : { view: same });
+        }}
         items={[
+          { value: "board", label: t(locale, "live.viewBoard"), panel: <LiveBoards search={search} /> },
           {
             value: "map",
             label: t(locale, "live.viewMap"),
@@ -116,7 +131,6 @@ export function Live({ search }: { readonly search: LiveSearch }) {
               </div>
             ),
           },
-          { value: "board", label: t(locale, "live.viewBoard"), panel: <LiveBoards search={search} /> },
         ]}
       />
       <LiveTrainPanel

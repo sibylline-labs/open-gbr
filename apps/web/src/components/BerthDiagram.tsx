@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { LiveBerth, LiveSignal, LiveSnapshot, LiveTrain, Schematic } from "@open-gbr/live-rail";
-import { ArrowLeft, ArrowRight, Maximize, Minus, Plus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Maximize, Minus, Plus, X } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BOX, drawDiagram, signalSpot, type Berth, type Diagram, type Exit, type Spot } from "../lib/berth-diagram.ts";
@@ -12,7 +12,7 @@ import { areaName, placeName } from "../lib/signal-areas.ts";
 import { TRAIN_MARKS } from "../lib/train-marks.ts";
 import { LiveFrame } from "./LiveFrame.tsx";
 import { TrainMark } from "./TrainMark.tsx";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/sibylline-cn";
 
 /** A long area may have to go further out than this to be seen whole. */
@@ -283,12 +283,24 @@ export function BerthDiagram({ locale, area, schematic, status, snapshot, chosen
   const stations = areaName(area, locale);
   return (
     <LiveFrame chosen={isDrawn ? chosen : null} className="flex flex-col">
-      <div className="flex items-center justify-between gap-3 border-b border-hairline-strong bg-panel py-2 pr-2 pl-4">
-        <div className="min-w-0">
-          <h2 className="type-h3 text-ink lining-nums">{t(locale, "signals.area", { area })}</h2>
-          {stations !== null && <p className="truncate text-ui text-ink-2">{stations}</p>}
+      <div className="flex items-center justify-between gap-2 border-b border-hairline-strong bg-panel py-2 pr-2 pl-2 sm:gap-3 sm:pl-3">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <Link
+            to="/live"
+            search={{ view: "signals" }}
+            resetScroll={false}
+            aria-label={t(locale, "signals.back")}
+            className={buttonVariants({ size: "sm", variant: "secondary", className: "shrink-0 px-2.5 sm:px-3" })}
+          >
+            <ArrowLeft aria-hidden="true" />
+            <span className="hidden sm:inline">{t(locale, "signals.back")}</span>
+          </Link>
+          <div className="min-w-0">
+            <h2 className="truncate text-row font-semibold text-ink lining-nums sm:type-h3">{t(locale, "signals.area", { area })}</h2>
+            {stations !== null && <p className="truncate text-micro text-ink-2 sm:text-ui">{stations}</p>}
+          </div>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <Button size="icon" aria-label={t(locale, "map.zoomIn")} disabled={!isDrawn} onClick={() => zoomTo(zoom * ZOOM_STEP)}>
             <Plus aria-hidden="true" />
           </Button>
@@ -298,6 +310,16 @@ export function BerthDiagram({ locale, area, schematic, status, snapshot, chosen
           <Button size="icon" aria-label={t(locale, "signals.fit")} disabled={!isDrawn} onClick={() => zoomTo(fitZoom())}>
             <Maximize aria-hidden="true" />
           </Button>
+          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-hairline-strong" />
+          <Link
+            to="/live"
+            search={{ view: "signals" }}
+            resetScroll={false}
+            aria-label={t(locale, "signals.close")}
+            className={buttonVariants({ size: "icon", variant: "ghost" })}
+          >
+            <X aria-hidden="true" />
+          </Link>
         </div>
       </div>
       <div
