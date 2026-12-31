@@ -18,7 +18,8 @@ export function coverOf(picture: HTMLElement): Cover {
   const panel = document.querySelector<HTMLElement>("[data-train-panel][data-open]");
   if (!panel) return none;
   const { right, bottom, width, height } = picture.getBoundingClientRect();
-  const isBeside = panel.offsetHeight >= window.innerHeight;
+  // Beside the page on a wide window, under it on a narrow one. It starts below the site header, so its height says nothing.
+  const isBeside = matchMedia("(min-width: 64rem)").matches;
   return isBeside
     ? { ...none, right: Math.min(width * MOST_COVERED, Math.max(0, right - (window.innerWidth - panel.offsetWidth))) }
     : { ...none, bottom: Math.min(height * MOST_COVERED, Math.max(0, bottom - (window.innerHeight - panel.offsetHeight))) };

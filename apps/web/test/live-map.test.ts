@@ -1,5 +1,6 @@
 /** The live page in a real browser, against a live service whose clock and faults the test controls. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { CLEAN, defects, defectsBySkin, dismissBackfill, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
 import { badge, connect, DESKTOP, EN, main, map, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
@@ -11,6 +12,16 @@ const browser = await launchBrowser();
 let topology: TopologyHandle;
 const openLive = (path: string, service: LiveService, device?: Parameters<typeof openLivePage>[4], onStream?: (url: string) => void) =>
   openLivePage(browser!, topology.url, path, service, device, onStream);
+
+/** A train that runs somewhere the area's own view does not reach, found as the test above finds it. */
+const farTrain = async (service: LiveService, page: Page, asked: readonly string[]) => {
+  await main(page).getByRole("region", { name: EN["trains.heading"] }).getByText(EN["trains.part"]).waitFor();
+  const box = asked.findLast((url) => url.includes("/stream"))!;
+  const [west, south, east, north] = new URL(box).searchParams.get("bbox")!.split(",").map(Number);
+  const isInBox = ({ lat, lon }: { lat: number; lon: number }) => lon >= west! && lon <= east! && lat >= south! && lat <= north!;
+  return service.snapshot().trains.find(({ segment }) => segment !== null && !isInBox(segment.from) && !isInBox(segment.to ?? segment.from) && segment.from.lat > 54)!;
+};
+
 
 describe.skipIf(browser === null)("the live page in Chrome", () => {
   beforeAll(async () => {
@@ -239,6 +250,70 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       expect(asked.findLast((url) => url.includes("/stream"))).toContain("bbox=");
       expect(await defects(page)).toEqual([]);
       expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the search, the camera and the message only meet in a browser; an empty map must say where the trains went and be able to go there.
+  test(
+    "a search whose trains are off the map says so, and the button takes the map to them",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const asked: string[] = [];
+      const { context, page, noise } = await openLive("/live?view=map&area=D1", service, undefined, (url) => asked.push(url));
+      const far = await farTrain(service, page, asked);
+      await mapReport(page).getByText("Nearest station").waitFor();
+      await main(page).getByLabel(EN["trains.search"]).fill(far.headcode);
+      const off = main(page).locator("[data-map-off]");
+      await mapReport(page).getByText("Trains in view: 0").waitFor();
+      await off.getByRole("button", { name: EN["map.showThem"] }).click();
+      await mapReport(page).getByText(/Trains in view: [1-9]/).waitFor();
+      expect(await off.count()).toBe(0);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: choosing from the list while the train is elsewhere must say so on the map, and the button must reach it, which only the real canvas and camera show.
+  test(
+    "a train chosen from the list while it is off the map is explained, and the map can be taken to it",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const asked: string[] = [];
+      const { context, page, noise } = await openLive("/live?view=map&area=D1", service, undefined, (url) => asked.push(url));
+      const far = await farTrain(service, page, asked);
+      const list = main(page).getByRole("region", { name: EN["trains.heading"] });
+      await mapReport(page).getByText("Nearest station").waitFor();
+      await list.getByLabel(EN["trains.search"]).fill(far.headcode);
+      await list.getByRole("button", { name: new RegExp(`^${far.headcode}`) }).click();
+      await panel(page).getByRole("heading", { level: 2, name: `${far.headcode} to ${far.destination}` }).waitFor();
+      const off = main(page).locator("[data-map-off]");
+      await off.getByText(EN["map.offChosen"].replace("{headcode}", far.headcode)).waitFor();
+      await off.getByRole("button", { name: EN["map.showIt"] }).click();
+      await mapReport(page).getByText(/Trains in view: [1-9]/).waitFor();
+      expect(await off.count()).toBe(0);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the legend's words, the mark beside them and the row's own delay text only agree when they are read from one page.
+  test(
+    "a train 3 minutes late has a mark whose legend entry says so",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const [train] = service.snapshot().trains;
+      service.delay(train!.id, 3);
+      const { context, page } = await openLive("/live", service);
+      const row = main(page).getByRole("region", { name: EN["trains.heading"] }).getByRole("button", { name: new RegExp(`^${train!.headcode}`) });
+      await row.waitFor();
+      expect(await row.innerText()).toContain("3 min late");
+      const band = await row.locator("svg[data-band]").getAttribute("data-band");
+      const entry = main(page).getByRole("list", { name: EN["map.key"] }).locator("li").filter({ has: page.locator(`svg[data-band="${band}"]`) });
+      expect(await entry.innerText()).toMatch(/up to 4 min late/i);
       await leave(context);
     },
     TIMEOUT_MS,
