@@ -158,6 +158,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
 * **Same answer for every address.** Asking for a code never says whether the address has an account. Five codes an hour go to one address.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
+* **Kept in the EU.** Every account object is created in Cloudflare's EU jurisdiction.
 * **Consent is append-only.** SQLite triggers abort any `UPDATE`, `DELETE` or `REPLACE` on `consent_events`.
 * **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has.
 * **Nothing half made stays.** An identity and the vault behind it are written one after the other. A minute later each checks the other, so a call that died in between leaves nothing behind.

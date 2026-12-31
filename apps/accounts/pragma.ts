@@ -9,11 +9,11 @@ import {
 import { DomainWorker } from "@sibylline-labs/pragma/arch";
 import { PassengerSession } from "../../pragma.ts";
 
-/** One passenger is one tenant, and one vault. */
+/** One passenger is one tenant, and one vault, kept in the EU. */
 export const PassengerTenant = defineTenant("PassengerTenant", {
   keyPattern: "user:<ulid>",
-  jurisdiction: "us",
-  wrapper: "usNamespace",
+  jurisdiction: "eu",
+  wrapper: "euNamespace",
 });
 
 export default defineService("open-gbr-accounts", {
@@ -22,9 +22,9 @@ export default defineService("open-gbr-accounts", {
   owns: {
     objects: [PassengerSession],
     durableObjects: [
-      defineDurableObject({ binding: "CEREMONY", className: "CeremonyDO", jurisdiction: "us" }),
-      defineDurableObject({ binding: "IDENTITY", className: "IdentityDO", jurisdiction: "us" }),
-      defineDurableObject({ binding: "VAULT", className: "PassengerVaultDO", jurisdiction: "us" }),
+      defineDurableObject({ binding: "CEREMONY", className: "CeremonyDO", jurisdiction: "eu" }),
+      defineDurableObject({ binding: "IDENTITY", className: "IdentityDO", jurisdiction: "eu" }),
+      defineDurableObject({ binding: "VAULT", className: "PassengerVaultDO", jurisdiction: "eu" }),
     ],
   },
   keys: [defineKey({ name: "OTP_PEPPER", category: "auth", custody: ["secret"] })],

@@ -1,5 +1,5 @@
 /**
- * The only place this Worker names a Durable Object, each pinned to US jurisdiction.
+ * The only place this Worker names a Durable Object, each pinned to EU jurisdiction.
  *
  *   user:<ulid>            one passenger's vault
  *   <kind>:<sha256 hex>    one email address or passkey, hashed so that no name holds an address
@@ -26,15 +26,15 @@ const UNIMPLEMENTED = "Jurisdiction restrictions are not implemented";
 
 /**
  * Local workerd implements no jurisdiction and throws. The bare namespace is used only when it threw that error and
- * the `HERA_LOCAL_WORKERD` test binding is `"1"`, so a deployed Worker never stores outside the US.
+ * the `HERA_LOCAL_WORKERD` test binding is `"1"`, so a deployed Worker never stores an account outside the EU.
  */
 // lift-candidate: do-namespace-jurisdiction — Hera has this as `withJurisdiction` but does not export it
-export function usNamespace<T extends Rpc.DurableObjectBranded | undefined>(
+export function euNamespace<T extends Rpc.DurableObjectBranded | undefined>(
   namespace: DurableObjectNamespace<T>,
   env: Readonly<Record<string, unknown>>,
 ): DurableObjectNamespace<T> {
   try {
-    return namespace.jurisdiction("us");
+    return namespace.jurisdiction("eu");
   } catch (error) {
     if (error instanceof Error && error.message.includes(UNIMPLEMENTED) && env.HERA_LOCAL_WORKERD === "1") {
       return namespace;
@@ -43,23 +43,26 @@ export function usNamespace<T extends Rpc.DurableObjectBranded | undefined>(
   }
 }
 
-export const vault = (env: AccountsEnv, userId: UserId) => {
-  const namespace = usNamespace(env.VAULT, env);
-  return objectClient(namespace.get(namespace.idFromName(USER + userId)));
-};
+function named<T extends Rpc.DurableObjectBranded | undefined>(
+  namespace: DurableObjectNamespace<T>,
+  env: AccountsEnv,
+  name: string,
+): DurableObjectStub<T> {
+  const eu = euNamespace(namespace, env);
+  return eu.get(eu.idFromName(name));
+}
+
+export const vault = (env: AccountsEnv, userId: UserId) =>
+  objectClient(named(env.VAULT, env, USER + userId));
 
 export const identityName = async (kind: IdentityKind, subject: string): Promise<string> =>
   `${kind}:${await sha256Hex(subject)}`;
 
-export const identity = async (env: AccountsEnv, kind: IdentityKind, subject: string) => {
-  const namespace = usNamespace(env.IDENTITY, env);
-  return objectClient(namespace.get(namespace.idFromName(await identityName(kind, subject))));
-};
+export const identity = async (env: AccountsEnv, kind: IdentityKind, subject: string) =>
+  objectClient(named(env.IDENTITY, env, await identityName(kind, subject)));
 
-export const ceremony = (env: AccountsEnv, challenge: string) => {
-  const namespace = usNamespace(env.CEREMONY, env);
-  return objectClient(namespace.get(namespace.idFromName(`ceremony:${challenge}`)));
-};
+export const ceremony = (env: AccountsEnv, challenge: string) =>
+  objectClient(named(env.CEREMONY, env, `ceremony:${challenge}`));
 
 /** The passenger a vault belongs to, from the vault's own name. */
 export function vaultKey(name: string | undefined): Option.Option<UserId> {

@@ -52,7 +52,10 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
 
   const namespace = (Class: ObjectClass) => {
     const self = {
-      jurisdiction: () => self,
+      jurisdiction: (where: string) => {
+        if (where !== "eu") throw new Error(`accounts are kept in the EU, not ${where}`);
+        return self;
+      },
       idFromName: (name: string) => name,
       get: (name: string) =>
         new Proxy(
