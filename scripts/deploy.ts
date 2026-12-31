@@ -92,7 +92,12 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
     appDir: "apps/clients",
     workerName: "open-gbr-clients",
-    secrets: [],
+    secrets: [
+      { name: "OTP_PEPPER", minLength: 32 },
+      // Set both to make builders link a GitHub account before they register an app.
+      { name: "GITHUB_OAUTH_CLIENT_ID", optional: true },
+      { name: "GITHUB_OAUTH_CLIENT_SECRET", optional: true },
+    ],
   },
   {
     appDir: "apps/gateway",
@@ -357,10 +362,11 @@ const readBuiltConfig = (appDir: string): BuiltConfig =>
 
 function readPasskeySite(): PasskeySite {
   const { env = {} } = readBuiltConfig("apps/accounts");
+  const clients = readBuiltConfig("apps/clients").env ?? {};
   return {
     rpId: env.PASSKEY_RP_ID?.value ?? "",
     origin: env.PASSKEY_ORIGIN?.value ?? "",
-    devCodes: env.ACCOUNTS_ALLOW_DEV_OTP?.value ?? "",
+    devCodes: [env, clients].map(({ ACCOUNTS_ALLOW_DEV_OTP: flag }) => flag?.value ?? "").join(""),
     domains: readBuiltConfig("apps/web").domains ?? [],
   };
 }

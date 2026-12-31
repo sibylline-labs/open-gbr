@@ -1,4 +1,11 @@
-import { defineDoor, defineDurableObject, defineService, defineTenant } from "@sibylline-labs/pragma";
+import {
+  defineClient,
+  defineDoor,
+  defineDurableObject,
+  defineKey,
+  defineService,
+  defineTenant,
+} from "@sibylline-labs/pragma";
 import { DomainWorker } from "@sibylline-labs/pragma/arch";
 import { ClientApp } from "../../pragma.ts";
 
@@ -20,6 +27,11 @@ export default defineService("open-gbr-clients", {
       defineDurableObject({ binding: "INTENTS", className: "CheckoutIntentDO", jurisdiction: "eu" }),
     ],
   },
+  keys: [
+    defineKey({ name: "OTP_PEPPER", category: "auth", custody: ["secret"] }),
+    defineKey({ name: "GITHUB_OAUTH_CLIENT_ID", category: "auth" }),
+    defineKey({ name: "GITHUB_OAUTH_CLIENT_SECRET", category: "auth", custody: ["secret"] }),
+  ],
   doors: {
     registry: defineDoor({
       door: "srn:door:open-gbr-clients/registry",
@@ -31,5 +43,9 @@ export default defineService("open-gbr-clients", {
         because: "a browser's preflight carries no token, so the gateway asks whether an origin is registered before it knows the caller",
       },
     }),
+  },
+  clients: {
+    mail: defineClient({ to: "srn:res:cloudflare/email", via: "https" }),
+    github: defineClient({ to: "srn:res:github/oauth", via: "https" }),
   },
 });

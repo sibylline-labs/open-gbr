@@ -1,0 +1,68 @@
+/** The Worker's one door, wired from `pragma.ts`: what the gateway may ask for at `registry`. */
+import { Hera } from "@sibylline-labs/hera";
+import { Effect } from "effect";
+import service from "../pragma.ts";
+import {
+  type AppRegistration,
+  type AppUpdate,
+  type ByApp,
+  type ByBuilder,
+  type ClientRef,
+  ClientsCodes,
+  type ContactProof,
+  type GithubProof,
+  isLoopback,
+  type OriginQuery,
+  type OriginStanding,
+} from "./contract.ts";
+import * as developers from "./developers.ts";
+import type { ClientsEnv } from "./env.ts";
+import { type GithubApp, githubApp } from "./github.ts";
+import { registeredClient, registeredOrigin } from "./namer.ts";
+
+const findClient = Hera.fn("Clients.client")(function* (env: ClientsEnv, { clientId }: ClientRef) {
+  const app = yield* registeredClient(env, clientId).standing({});
+  return app === null || app.status === "deleted_retired" ? yield* ClientsCodes.make("invalid_client") : app;
+});
+
+/** An origin's own list can be a moment old, so each app on it is asked, until one says yes. */
+const findOrigin = Hera.fn("Clients.originStanding")(function* (env: ClientsEnv, { origin }: OriginQuery) {
+  const unknown: OriginStanding = { registered: false };
+  if (isLoopback(origin) && !developers.loopbackAllowed(env)) return unknown;
+  const held = yield* Effect.promise(() => registeredOrigin(env, origin));
+  for (const clientId of yield* held.listed({})) {
+    const app = yield* registeredClient(env, clientId).standing({});
+    if (app?.status === "active" && app.origins.includes(origin)) return { registered: true };
+  }
+  return unknown;
+});
+
+const operations = (env: ClientsEnv, mailer: SendEmail | undefined, github: GithubApp | null) => ({
+  client: (ref: ClientRef) => findClient(env, ref),
+  originStanding: (query: OriginQuery) => findOrigin(env, query),
+  builderPortal: (body: typeof ByBuilder.Type) => developers.builderPortal(env, github, body),
+  startGithubLink: (body: typeof ByBuilder.Type) => developers.startGithubLink(env, github, body),
+  finishGithubLink: (body: typeof GithubProof.Type) => developers.finishGithubLink(env, github, body),
+  unlinkGithub: (body: typeof ByBuilder.Type) => developers.unlinkGithub(env, body),
+  registerApp: (body: typeof AppRegistration.Type) => developers.registerApp(env, body),
+  updateApp: (body: typeof AppUpdate.Type) => developers.updateApp(env, body),
+  startContact: (body: typeof ByApp.Type) => developers.startContact(env, mailer, body),
+  verifyContact: (body: typeof ContactProof.Type) => developers.verifyContact(env, body),
+  deleteApp: (body: typeof ByApp.Type) => developers.deleteApp(env, body),
+  closeBuilder: (body: typeof ByBuilder.Type) => developers.closeBuilder(env, body),
+  suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).suspend({}),
+  reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).reinstate({}),
+});
+
+const clients = Hera.createWorker<ClientsEnv>()(
+  service,
+  { registry: ({ env, clients: { mail, github } }) => Effect.succeed(operations(env, mail, github)) },
+  {
+    clients: { mail: (env: ClientsEnv) => env.EMAIL, github: githubApp },
+    singleTenant: { because: "The tenant is an app, checked by its own object against the builder the gateway names. There is no org." },
+  },
+);
+
+/** Runs one operation through `srn:door:open-gbr-clients/registry`. */
+export const registry = <A, E>(env: ClientsEnv, run: (door: ReturnType<typeof operations>) => Effect.Effect<A, E>) =>
+  Effect.flatMap(clients.dispatch("registry", { env, org: null }), run);
