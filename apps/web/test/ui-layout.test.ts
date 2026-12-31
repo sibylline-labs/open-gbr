@@ -518,7 +518,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await trigger.click();
       await menu.getByRole("link", { name: EN["nav.proofs"] }).click();
       await page.waitForURL("**/proofs");
-      await page.getByRole("heading", { level: 1, name: EN["sim.heading"] }).waitFor();
+      await page.getByRole("heading", { level: 1, name: EN["aztec.heading"] }).waitFor();
       await menu.waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.activeElement?.id === "main-content");
       await leave(context);
