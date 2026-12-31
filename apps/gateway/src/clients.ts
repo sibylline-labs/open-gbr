@@ -14,7 +14,7 @@ export const accountsClient = defineClient({
 });
 export const registryClient = defineClient({
   to: "srn:door:open-gbr-clients/registry",
-  in: ["srn:obj:clients/app#presented"],
+  in: ["srn:obj:clients/app#presented", "srn:obj:clients/checkout-intent#presented"],
 });
 export const darwinClient = defineClient({
   to: "srn:door:open-gbr-darwin-ingest/board",

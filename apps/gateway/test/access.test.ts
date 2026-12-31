@@ -164,8 +164,14 @@ describe("an access token at the public door", () => {
     // A server app's token cannot name its way to a passenger's data.
     const greedy = await token(current!, { ...forServer, scope: "live:read account:read" });
     expect(await ask("/v1/account", greedy)).toMatchObject({ status: 403, code: "insufficient_scope" });
-    for (const path of ["/v1/account/export", "/v1/tickets/issue", "/v1/developers", "/v1/live/stream", "/mcp", "/healthz"]) {
+    for (const path of ["/v1/account/export", "/v1/developers", "/v1/live/stream", "/mcp", "/healthz"]) {
       expect({ path, status: (await ask(path, good)).status }).toEqual({ path, status: 404 });
+    }
+    // Whatever its scopes, a token buys and claims nothing.
+    const buying = await token(current!, { scope: "checkout:intent" });
+    for (const path of ["/v1/tickets/issue", "/v1/tickets/delay-repay"]) {
+      expect(await ask(path, buying)).toMatchObject({ status: 403, code: "ceremony_required" });
+      expect((await ask(path)).status).toBe(401);
     }
     expect(await ask(READ, good, { origin: "https://b.example" })).toMatchObject({ status: 403, code: "origin_not_allowed" });
     expect(await ask(READ, await token(current!, forServer), { origin: ORIGIN })).toMatchObject({ status: 403, code: "origin_not_allowed" });

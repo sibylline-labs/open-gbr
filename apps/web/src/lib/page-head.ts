@@ -25,6 +25,7 @@ export type PageRoutePath =
   | "/account"
   | "/developers"
   | "/oauth/consent"
+  | "/ceremony"
   | "/live"
   | "/proofs"
   | "/architecture"
@@ -193,6 +194,28 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
         { value: "OAuth 2.1", label: "with PKCE, no password" },
       ],
       footerNote: "Consent on Open GBR",
+    },
+  },
+  "/ceremony": {
+    path: "/ceremony",
+    title: "Approve a request | Open GBR",
+    description:
+      "Another app is asking you to buy a ticket or claim Delay Repay. See the route and the exact price, then approve it with your passkey.",
+    image: "/og/ceremony.png",
+    imageAlt:
+      "Open GBR Approve a request. You approve every purchase. The route and the exact price are shown here, and only your passkey can say yes.",
+    card: {
+      badge: "Approve a request",
+      line1: "You approve",
+      line2Prefix: "every ",
+      line2Emphasis: "purchase",
+      subtitle: "The route and the exact price are shown here, and only your passkey can say yes",
+      stats: [
+        { value: "Passkey", label: "signed on this site" },
+        { value: "10 minutes", label: "to approve or let it go" },
+        { value: "Once", label: "is all it can be used" },
+      ],
+      footerNote: "Demonstrator: not valid for travel",
     },
   },
   "/live": {

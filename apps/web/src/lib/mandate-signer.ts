@@ -204,10 +204,12 @@ export async function signMandate(
   kind: SignerKind,
   scope: string,
   maxUses: number,
+  /** Names the one purchase this is for. The signature covers it. */
+  requestId = `req_${crypto.randomUUID().replaceAll("-", "")}`,
 ): Promise<MandateOfflineProof> {
   const now = Math.floor(Date.now() / 1000);
   const request = {
-    request_id: `req_${crypto.randomUUID().replaceAll("-", "")}`,
+    request_id: requestId,
     iat: now - CLOCK_SKEW_SECONDS,
     exp: now + LIFETIME_SECONDS,
     max_depth: 0,

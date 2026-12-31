@@ -1,0 +1,134 @@
+import "@sibylline-labs/hera/testing/bun-preload";
+import { describe, expect, test } from "bun:test";
+import { pence } from "@open-gbr/rail-core";
+import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
+import type { CheckoutOrder } from "../../clients/src/contract.ts";
+import { fromSaved } from "../../web/src/lib/vault-tickets.ts";
+import { makeRealTisHarness } from "./support/tis.ts";
+
+const { buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
+
+const SITE = { rpId: "rail.example", origin: "https://rail.example" };
+const PINS = { PASSKEY_RP_ID: SITE.rpId, PASSKEY_ORIGIN: SITE.origin };
+const INTENT = "01JGBR0000000000000000000A";
+const PASSENGER = "01JGBR0000000000000000000B";
+const APP = "01JGBR0000000000000000000C";
+const SESSION = `gbr_${PASSENGER}_${"s".repeat(43)}`;
+const NOW = Math.floor(Date.now() / 1000);
+const FARE = 11_200;
+const order: CheckoutOrder = {
+  kind: "ticket",
+  from: "PAD",
+  fromName: "London Paddington",
+  to: "CDF",
+  toName: "Cardiff Central",
+  date: "2027-01-12",
+  departs: "09:18",
+  arrives: "11:07",
+  railcard: null,
+  legs: [
+    { from: "PAD", to: "SWI", farePence: 6500, ticketType: "SVR", tocCode: "GW" },
+    { from: "SWI", to: "CDF", farePence: 4700, ticketType: "SVR", tocCode: "GW" },
+  ],
+};
+const ok = (value: unknown) => async () => ({ ok: true, value });
+const down = async () => ({ ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" });
+
+/** The gateway's own side of the site, over a passenger with one passkey and one purchase to approve. */
+async function site(over: { readonly settings?: object; readonly tis?: Parameters<typeof makeRealTisHarness>[0]; readonly importTickets?: unknown; readonly settleCheckout?: unknown } = {}) {
+  const passkey = await createSoftAuthenticator(SITE);
+  const { tis, issueCalls } = makeRealTisHarness(over.tis);
+  const spent: unknown[] = [];
+  const env = {
+    SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
+    ...PINS,
+    SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
+    TIS: tis,
+    DARWIN: {},
+    ACCOUNTS: {
+      account: ok({ userId: PASSENGER, email: null, passkeys: [] }),
+      passkeySigners: ok([{ id: "one", label: "Phone", rpId: SITE.rpId, publicKey: passkey.publicKeyJwk }]),
+      importTickets: over.importTickets ?? ok({ added: 1, total: 1 }),
+    },
+    CLIENTS: {
+      spendCheckout: async (input: unknown) => {
+        spent.push(input);
+        return { ok: true, value: { clientId: APP, maxPence: FARE, order } };
+      },
+      settleCheckout: over.settleCheckout ?? ok({ settled: true }),
+    },
+    ...over.settings,
+  };
+  const serve = createGatewayFetch();
+  const approve = async (mandate: unknown) => {
+    const reply = await serve(
+      new Request(`https://gateway.test/v1/checkout/intents/${INTENT}/ceremony`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${SESSION}` },
+        body: JSON.stringify({ mandate }),
+      }),
+      env as never,
+    );
+    return { status: reply.status, body: (await reply.json()) as any };
+  };
+  return { passkey, approve, issueCalls, spent };
+}
+
+const scope = (route: string, maxPence: number) => ({ scopes: [buildRailTicketScope({ crsRoute: route, maxPence: pence(maxPence) })] });
+const terms = (over: object = {}) => ({
+  request_id: INTENT,
+  iat: NOW - 10,
+  exp: NOW + 600,
+  max_depth: 0,
+  max_uses: 1,
+  ...scope("PAD-CDF", FARE),
+  principal: { _tag: "member" as const, member_id: "open_gbr_passenger" },
+  ...over,
+});
+
+describe("approving a purchase", () => {
+  // admits: algorithmic: whose passkey, which purchase and how much are four members of a proof that its verifier does not judge, and the origin is one that it does.
+  test("takes only the passenger's own passkey, on this site, for this purchase and amount", async () => {
+    const { passkey, approve, issueCalls } = await site();
+    const stranger = await createSoftAuthenticator(SITE);
+    const good = await passkey.signRootProof(terms());
+    for (const [name, proof] of [
+      ["none", null],
+      ["a passkey on nobody's account", await stranger.signRootProof(terms())],
+      ["another purchase", await passkey.signRootProof(terms({ request_id: "01JGBR0000000000000000000Z" }))],
+      ["another purchase, renamed", { ...good, root: { ...(await passkey.signRootProof(terms({ request_id: "x" }))).root, request: terms() } }],
+      ["a higher price", await passkey.signRootProof(terms(scope("PAD-CDF", FARE + 1)))],
+      ["a lower price", await passkey.signRootProof(terms(scope("PAD-CDF", 800)))],
+      ["another route", await passkey.signRootProof(terms(scope("PAD-EDB", FARE)))],
+      ["run out", await passkey.signRootProof(terms({ iat: NOW - 700, exp: NOW - 100 }))],
+      ["another site", await passkey.signRootProof(terms(), { origin: "https://cheap-trains.example" })],
+      ["another domain", await passkey.signRootProof(terms(), { origin: "https://cheap-trains.example", rpId: "cheap-trains.example" })],
+    ] as const) {
+      expect({ name, status: (await approve(proof)).status }).toEqual({ name, status: 403 });
+    }
+    expect(issueCalls).toHaveLength(0);
+
+    const { status, body } = await approve(good);
+    expect([status, body.data.kind, body.data.saved]).toEqual([200, "ticket", true]);
+    expect(issueCalls).toMatchObject([{ request: { quote: { legs: [{ farePence: 6500 }, { farePence: 4700 }] }, mandate: { maxPence: FARE } } }]);
+    // The wallet page reads what the gateway wrote.
+    expect(fromSaved(body.data.ticket)).toMatchObject({ utn: body.data.utn, fareDisplay: "£112.00", trip: { from: "PAD", departure: "09:18", signer: "vault" } });
+  });
+
+  // admits: algorithmic: the order of the checks decides whether our own fault costs a passenger their purchase.
+  test("spends nothing when this site is not set up for it", async () => {
+    for (const settings of [{ PASSKEY_RP_ID: "" }, { PASSKEY_ORIGIN: " " }, { TIS: undefined }, { DARWIN: undefined }, { SESSION_SIGNING_KEY: "" }]) {
+      const { passkey, approve, spent } = await site({ settings });
+      expect((await approve(await passkey.signRootProof(terms()))).status).toBe(503);
+      expect(spent).toHaveLength(0);
+    }
+  });
+
+  // admits: integration: the ticket exists by the time these fail, and an error here would hide it from whoever bought it.
+  test("hands over a ticket that it could not keep", async () => {
+    const { passkey, approve, issueCalls } = await site({ importTickets: down, settleCheckout: down, tis: { loseReplies: 1, failFulfil: true } });
+    const { status, body } = await approve(await passkey.signRootProof(terms()));
+    expect([status, body.data.saved, issueCalls.length]).toEqual([200, false, 2]);
+    expect(fromSaved(body.data.ticket)?.payloadHex).toHaveLength(233);
+  });
+});

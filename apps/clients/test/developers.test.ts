@@ -46,7 +46,7 @@ const registered = async ({ clients }: World, origin = ORIGIN) => value(await cl
 const portal = async ({ clients }: World, builder = ADA) => value(await clients.builderPortal({ builder }));
 
 describe("registering an app", () => {
-  // admits: algorithmic: these patterns decide who may read replies and where a visitor's code is sent.
+  // admits: algorithmic: these patterns decide who may read replies, where a visitor's code is sent and what a passenger reads beside our own words.
   test("takes exact addresses only, and local ones only where they are allowed", async () => {
     const world = makeWorld();
     const attempt = async (app: AppDetails, on = world) => {
@@ -59,6 +59,10 @@ describe("registering an app", () => {
     for (const uri of ["*", `${ORIGIN}/*`, "http://app.example/cb", `${ORIGIN}/cb#x`, "https://user@app.example/cb", "javascript:alert(1)", `${ORIGIN}/a b`, `${ORIGIN}\\@evil.example`]) {
       expect({ uri, got: await attempt(spa({ redirectUris: [uri] })) }).toEqual({ uri, got: 400 });
     }
+    for (const name of ["", "  ", "Open\nGBR", "Open\u202eGBR", "Open\u2028GBR"]) {
+      expect({ name, got: await attempt(spa({ name })) }).toEqual({ name, got: 400 });
+    }
+    expect(await attempt(spa({ name: "Trên \u{1f469}\u200d\u{1f4bb}" }))).toBe("ok");
     const six = Array.from({ length: 6 }, (_, at) => `https://a${at}.example`);
     expect(await attempt(spa({ origins: six }))).toBe(400);
     expect(await attempt(spa({ origins: [ORIGIN, ORIGIN] }))).toBe(400);

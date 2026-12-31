@@ -4,7 +4,8 @@
  * Invariants:
  *  - Everything needs an access token but the discovery documents and the address that issues one.
  *  - A cookie is dropped before anything reads the request.
- *  - A token opens the reads its scopes name and nothing else. No write or `/mcp` route is reachable from here.
+ *  - A token opens the reads its scopes name, and with `checkout:intent` one write: asking a passenger to buy something.
+ *    It issues nothing. The ticket routes refuse every token, with a Mandate or without, and `/mcp` is not here.
  *  - What a passenger agreed to show is read for that passenger alone, and never stored.
  */
 import * as Effect from "effect/Effect";
@@ -12,6 +13,8 @@ import { Hera, HeraError, type HeraCtxShape, resolveRequestId } from "@sibylline
 import { matchRoutePath } from "@sibylline-labs/hera/routes";
 import type { Scope } from "../../clients/src/contract.ts";
 import { type authenticateToken, memoryOf, type VerifiedToken } from "./access.ts";
+import { isTicketPath } from "./booking.ts";
+import { CHECKOUT_PATH, CheckoutCodes, openCheckout } from "./checkout.ts";
 import type { GatewayClients } from "./clients.ts";
 import { registeredOrigin, type RegisteredOrigin, withCors } from "./cors.ts";
 import { makeDepartureRoutes } from "./departures.ts";
@@ -72,7 +75,7 @@ export interface PublicCall {
 }
 
 const preflight = (pathname: string) => ({
-  "access-control-allow-methods": pathname === TOKEN_PATH ? "POST" : "GET",
+  "access-control-allow-methods": pathname === TOKEN_PATH || pathname === CHECKOUT_PATH ? "POST" : "GET",
   "access-control-allow-headers": "authorization, content-type",
 });
 
@@ -94,6 +97,12 @@ export const answerPublic = (authenticate: Authenticate) =>
     if (PROMISED.has(pathname)) return yield* notFound();
 
     const { clientId, passenger, scopes } = yield* authenticate(request, door);
+    if (isTicketPath(pathname)) return yield* CheckoutCodes.make("ceremony_required");
+    if (pathname === CHECKOUT_PATH && request.method === "POST") {
+      if (passenger === null || !scopes.includes("checkout:intent")) return yield* outOfScope("checkout:intent");
+      const data = yield* openCheckout(door, request, { clientId, passenger });
+      return Response.json({ data }, { status: 201, headers: { "cache-control": "no-store" } });
+    }
     const read = READS.find(({ path }) => matchRoutePath(path, pathname));
     if (read === undefined || request.method !== "GET") return yield* notFound();
     if (!scopes.includes(read.scope)) return yield* outOfScope(read.scope);

@@ -45,6 +45,13 @@ export const AccessToken = defineObject({
   states: { presented: "entry", verified: "minted" },
 });
 
+/** A purchase or claim an app asked for. It is spent once, by the passenger it was opened for. */
+export const CheckoutIntent = defineObject({
+  id: "srn:obj:clients/checkout-intent",
+  domain: "clients",
+  states: { presented: "entry", spent: "minted" },
+});
+
 export default defineEstate({
   name: "open-gbr",
   packs: [ArchPropertyPack, FinancePropertyPack],

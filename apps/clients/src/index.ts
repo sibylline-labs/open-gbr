@@ -1,5 +1,6 @@
 /**
- * `open-gbr-clients`: which apps may call the public API, who built them, from which origins, and what passengers let them do. It has one entrypoint,
+ * `open-gbr-clients`: which apps may call the public API, who built them, from which origins, what passengers let them do, and what they
+ * asked a passenger to buy. It has one entrypoint,
  * which only the gateway's service binding reaches, and answers 404 to any HTTP request.
  *
  * Every prototype method of an entrypoint is callable over its binding, so helpers are module functions.
@@ -11,12 +12,15 @@ import {
   AppUpdate,
   ByApp,
   ByBuilder,
+  ByCheckout,
+  CheckoutSettled,
   ClientRef,
   type ClientsBinding,
   ConsentDecision,
   ConsentRequest,
   ContactProof,
   GithubProof,
+  NewCheckout,
   Nothing,
   OriginQuery,
   TokenRequest,
@@ -80,6 +84,18 @@ export class ClientsEntrypoint extends WorkerEntrypoint<ClientsEnv> implements C
   }
   signingKeys(input: Input<"signingKeys">, meta?: HeraRpcInvokeMeta) {
     return answer("signingKeys", Nothing, input, () => registry(this.env, (door) => door.signingKeys()), meta);
+  }
+  openCheckout(input: Input<"openCheckout">, meta?: HeraRpcInvokeMeta) {
+    return answer("openCheckout", NewCheckout, input, (body) => registry(this.env, (door) => door.openCheckout(body)), meta);
+  }
+  checkoutView(input: Input<"checkoutView">, meta?: HeraRpcInvokeMeta) {
+    return answer("checkoutView", ByCheckout, input, (body) => registry(this.env, (door) => door.checkoutView(body)), meta);
+  }
+  spendCheckout(input: Input<"spendCheckout">, meta?: HeraRpcInvokeMeta) {
+    return answer("spendCheckout", ByCheckout, input, (body) => registry(this.env, (door) => door.spendCheckout(body)), meta);
+  }
+  settleCheckout(input: Input<"settleCheckout">, meta?: HeraRpcInvokeMeta) {
+    return answer("settleCheckout", CheckoutSettled, input, (body) => registry(this.env, (door) => door.settleCheckout(body)), meta);
   }
   suspendApp(input: Input<"suspendApp">, meta?: HeraRpcInvokeMeta) {
     return answer("suspendApp", ClientRef, input, (body) => registry(this.env, (door) => door.suspendApp(body)), meta);

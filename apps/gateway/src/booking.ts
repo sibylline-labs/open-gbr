@@ -322,7 +322,7 @@ function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
  * Fails closed (`503`) if `JOURNEY` is unbound.
  */
 export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function* (
-  door: BookingDoor,
+  door: Pick<BookingDoor, "clients">,
   input: {
     readonly from: CrsCode;
     readonly to: CrsCode;
@@ -467,7 +467,7 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
  * `IssuingSystemID` is impersonated.
  */
 export const verifyEticketWithTis = Hera.fn("Gateway.verifyEticketWithTis")(function* (
-  door: BookingDoor,
+  door: Pick<BookingDoor, "clients">,
   input: { readonly barcode233: string; readonly utn?: string },
 ) {
   const { tis } = door.clients;
@@ -581,74 +581,38 @@ const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(fun
   } satisfies BookingDelayRepayStatus;
 });
 
+/** One ticket at a settled price, with the legs that add up to it. */
+export interface QuotedTicket {
+  readonly from: CrsCode;
+  readonly to: CrsCode;
+  readonly travelDate: string;
+  readonly farePence: Pence;
+  readonly legs: ReadonlyArray<SplitLegSummary>;
+  readonly couponType: CouponType;
+  readonly scheme: DelayRepayScheme;
+  readonly departureTime?: string;
+  readonly names?: { readonly originName: string; readonly destinationName: string };
+  readonly travelClass?: "standard" | "first";
+  readonly ticketCode?: string;
+}
+
 /**
- * Verifies a passkey-signed `@sibylline-labs/mandate` proof, mints `srn:obj:tis/mandate#verified`,
- * invokes `TisEntrypoint.issue()` and `TisEntrypoint.fulfilEticket()` over Cloudflare `WorkerEntrypoint`
- * RPC (`rpcBoundary`) writing into `TisLedger` SQLite DO, and returns the real `RSPS3001` Type 06
- * barcode + `RSPS3030` fulfilment metadata alongside live Delay Repay status.
+ * Verifies a passkey-signed `@sibylline-labs/mandate` proof, mints `srn:obj:tis/mandate#verified` and
+ * invokes `TisEntrypoint.issue()` over Cloudflare `WorkerEntrypoint` RPC (`rpcBoundary`), writing into
+ * the `TisLedger` SQLite DO. The ticket exists from then on, and the reply holds its `RSPS3001` Type 06
+ * barcode. The ledger keeps one sale per proof, so the same call again returns the same ticket.
  *
  * Fail-closed guarantee: any cryptographic, expiry, attenuation, route, or spend-cap failure
  * returns HTTP 403 (`MandateVerificationError`) BEFORE the `tis` client is ever built.
  */
-export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(function* (
+export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   door: BookingDoor,
-  rawInput: IssueTicketRequest,
+  quote: QuotedTicket,
+  presented: PresentedMandate,
   options: BookTicketOptions = {},
 ) {
-  const crsRoute = formatCrsRoute(rawInput.from, rawInput.to);
-  const couponType: CouponType = rawInput.couponType ?? "single";
-  const scheme: DelayRepayScheme = rawInput.scheme ?? "dr15";
-  const travelDate = rawInput.date ?? DEFAULT_TRAVEL_DATE;
-
-  const corridorLookup = yield* queryCorridorSplit(door, {
-    from: rawInput.from,
-    to: rawInput.to,
-    date: travelDate,
-    ...(rawInput.departAfter === undefined ? {} : { departAfter: rawInput.departAfter }),
-    ...(rawInput.railcard === undefined ? {} : { railcard: rawInput.railcard }),
-    // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
-    ...(rawInput.farePence !== undefined && rawInput.departAfter !== undefined ? { limit: 1 } : {}),
-  }).pipe(
-    Effect.map((split) => ({ found: true as const, split })),
-    Effect.catch((err) => Effect.succeed({ found: false as const, error: err })),
-  );
-
-  let farePence: Pence;
-  let legs: ReadonlyArray<SplitLegSummary>;
-  let departureTime: string | undefined;
-
-  if (rawInput.farePence !== undefined) {
-    farePence = yield* mintPence(rawInput.farePence);
-    if (corridorLookup.found && corridorLookup.split.totalPence === farePence) {
-      legs = corridorLookup.split.legs;
-      departureTime = corridorLookup.split.departureTime ?? undefined;
-    } else {
-      const tocCode = corridorLookup.found ? corridorLookup.split.operatorCode : "GW";
-      const ticketType =
-        rawInput.ticketCode ??
-        (corridorLookup.found ? (corridorLookup.split.legs[0]?.ticketType ?? "STD") : "STD");
-      legs = [
-        {
-          from: rawInput.from,
-          to: rawInput.to,
-          farePence,
-          fareDisplay: formatGbp(farePence),
-          ticketType,
-          tocCode,
-        },
-      ];
-      departureTime = corridorLookup.found ? (corridorLookup.split.departureTime ?? undefined) : undefined;
-    }
-  } else if (corridorLookup.found) {
-    farePence = corridorLookup.split.totalPence;
-    legs = corridorLookup.split.legs;
-    departureTime = corridorLookup.split.departureTime ?? undefined;
-  } else {
-    return yield* corridorLookup.error;
-  }
-
-  const presented: PresentedMandate = rawInput.mandate;
-
+  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode } = quote;
+  const crsRoute = formatCrsRoute(from, to);
   // Fail-closed cryptographic gate: executes BEFORE any access to the `tis` client.
   // Clock (`now`) and RP/origin pins come strictly from server-side options, never the request body.
   const verified = yield* verifyMandate({
@@ -700,37 +664,48 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       retailerId: "open-gbr-gateway",
       isReturnTicket: couponType === "return",
       delayRepayScheme: scheme,
-      ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
-      ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
+      ...(travelClass === undefined ? {} : { travelClass }),
+      ...(ticketCode === undefined ? {} : { ticketCode }),
       legs: tisLegs,
       seatReservation,
     },
     mandate: {
       mandateId: verified.mandateId,
       maxPence: verified.maxPence,
-      allowedOriginCrs: rawInput.from,
-      allowedDestinationCrs: rawInput.to,
+      allowedOriginCrs: from,
+      allowedDestinationCrs: to,
     },
   });
+
+  return { verified, attestation, crsRoute, issued, tis };
+});
+
+/** Sells a ticket and draws it: `RSPS3030` fulfilment metadata alongside live Delay Repay status. */
+const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
+  door: BookingDoor,
+  quote: QuotedTicket,
+  presented: PresentedMandate,
+  options: BookTicketOptions,
+) {
+  const { from, to, legs, couponType, scheme, departureTime, names, travelClass } = quote;
+  const { verified, attestation, crsRoute, issued, tis } = yield* sellQuoted(door, quote, presented, options);
 
   const primaryTicketType = legs[0]?.ticketType ?? "SVR";
   const fulfilled = yield* tis.fulfilEticket({
     barcode233: issued.barcode.payload,
-    originCrs: rawInput.from,
-    destinationCrs: rawInput.to,
+    originCrs: from,
+    destinationCrs: to,
     ticketTypeCode: primaryTicketType,
     ticketTypeName: legs.length > 1 ? `${primaryTicketType} (Condition 19 Split)` : primaryTicketType,
     couponType,
-    ...(corridorLookup.found
-      ? { originName: corridorLookup.split.fromName, destinationName: corridorLookup.split.toName }
-      : {}),
-    ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
+    ...names,
+    ...(travelClass === undefined ? {} : { travelClass }),
     ...(departureTime === undefined ? {} : { departureTime }),
   });
 
   const delayRepay = yield* assessCorridorDelayRepay(door.clients.darwin, {
-    from: rawInput.from,
-    to: rawInput.to,
+    from,
+    to,
     farePence: issued.totalPence,
     couponType,
     scheme,
@@ -741,8 +716,8 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   return {
     ok: true,
     mode: "test-unaccredited",
-    from: rawInput.from,
-    to: rawInput.to,
+    from,
+    to,
     crsRoute,
     farePence: issued.totalPence,
     fareDisplay: formatGbp(issued.totalPence),
@@ -764,8 +739,8 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       unaccreditedTestWatermark: TEST_UNACCREDITED_WATERMARK_SHORT,
       watermarkBanner: fulfilled.watermark,
       crsRoute,
-      from: rawInput.from,
-      to: rawInput.to,
+      from,
+      to,
       totalPence: issued.totalPence,
       totalDisplay: formatGbp(issued.totalPence),
       barcode233: fulfilled.barcode233,
@@ -793,6 +768,108 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
     delayRepay,
     tisService: "open-gbr-tis",
   } satisfies IssuedTicketResponse;
+});
+
+/** Prices one ticket, unless the caller has a fare for it already, and issues it. */
+export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(function* (
+  door: BookingDoor,
+  rawInput: IssueTicketRequest,
+  options: BookTicketOptions = {},
+) {
+  const couponType: CouponType = rawInput.couponType ?? "single";
+  const scheme: DelayRepayScheme = rawInput.scheme ?? "dr15";
+  const travelDate = rawInput.date ?? DEFAULT_TRAVEL_DATE;
+
+  const corridorLookup = yield* queryCorridorSplit(door, {
+    from: rawInput.from,
+    to: rawInput.to,
+    date: travelDate,
+    ...(rawInput.departAfter === undefined ? {} : { departAfter: rawInput.departAfter }),
+    ...(rawInput.railcard === undefined ? {} : { railcard: rawInput.railcard }),
+    // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
+    ...(rawInput.farePence !== undefined && rawInput.departAfter !== undefined ? { limit: 1 } : {}),
+  }).pipe(
+    Effect.map((split) => ({ found: true as const, split })),
+    Effect.catch((err) => Effect.succeed({ found: false as const, error: err })),
+  );
+
+  let farePence: Pence;
+  let legs: ReadonlyArray<SplitLegSummary>;
+  let departureTime: string | undefined;
+
+  if (rawInput.farePence !== undefined) {
+    farePence = yield* mintPence(rawInput.farePence);
+    if (corridorLookup.found && corridorLookup.split.totalPence === farePence) {
+      legs = corridorLookup.split.legs;
+      departureTime = corridorLookup.split.departureTime ?? undefined;
+    } else {
+      const tocCode = corridorLookup.found ? corridorLookup.split.operatorCode : "GW";
+      const ticketType =
+        rawInput.ticketCode ??
+        (corridorLookup.found ? (corridorLookup.split.legs[0]?.ticketType ?? "STD") : "STD");
+      legs = [
+        {
+          from: rawInput.from,
+          to: rawInput.to,
+          farePence,
+          fareDisplay: formatGbp(farePence),
+          ticketType,
+          tocCode,
+        },
+      ];
+      departureTime = corridorLookup.found ? (corridorLookup.split.departureTime ?? undefined) : undefined;
+    }
+  } else if (corridorLookup.found) {
+    farePence = corridorLookup.split.totalPence;
+    legs = corridorLookup.split.legs;
+    departureTime = corridorLookup.split.departureTime ?? undefined;
+  } else {
+    return yield* corridorLookup.error;
+  }
+
+  return yield* issueQuoted(
+    door,
+    {
+      from: rawInput.from,
+      to: rawInput.to,
+      travelDate,
+      farePence,
+      legs,
+      couponType,
+      scheme,
+      ...(departureTime === undefined ? {} : { departureTime }),
+      ...(corridorLookup.found
+        ? { names: { originName: corridorLookup.split.fromName, destinationName: corridorLookup.split.toName } }
+        : {}),
+      ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
+      ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
+    },
+    rawInput.mandate,
+    options,
+  );
+});
+
+/** The train a claim is for, and how late Darwin says it is. */
+export const lateService = Hera.fn("Gateway.lateService")(function* (
+  darwin: NonNullable<GatewayClients["darwin"]>,
+  claim: Omit<DelayRepayClaim, "barcode233" | "mandate">,
+  ticket: Pick<InspectedEticket, "startDateIso">,
+) {
+  const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
+  // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
+  const today = board.generatedAt.slice(0, 10);
+  const travelsToday =
+    claim.leg === "outward" ? ticket.startDateIso === today : ticket.startDateIso <= today;
+  if (board.source !== "fixture" && !travelsToday) {
+    return yield* new WrongTravelDayError({ validFrom: ticket.startDateIso });
+  }
+  const service = board.services.find(({ serviceId }) => serviceId === claim.serviceId);
+  if (service === undefined) {
+    return yield* HeraError.notFound("That train is not on the departure board for this route");
+  }
+  const { delay } = service;
+  if (delay === null) return yield* new DelayUnknownError({ serviceId: claim.serviceId });
+  return { board, service, delay };
 });
 
 /**
@@ -823,28 +900,14 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
     farePence: ticket.totalPence,
   });
 
-  const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
-  // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
-  const today = board.generatedAt.slice(0, 10);
-  const travelsToday =
-    claim.leg === "outward" ? ticket.startDateIso === today : ticket.startDateIso <= today;
-  if (board.source !== "fixture" && !travelsToday) {
-    return yield* new WrongTravelDayError({ validFrom: ticket.startDateIso });
-  }
-  const service = board.services.find(({ serviceId }) => serviceId === claim.serviceId);
-  if (service === undefined) {
-    return yield* HeraError.notFound("That train is not on the departure board for this route");
-  }
-  if (service.delay === null) {
-    return yield* new DelayUnknownError({ serviceId: claim.serviceId });
-  }
+  const { board, service, delay } = yield* lateService(darwin, claim, ticket);
 
   const legIndex = claim.leg === "return" ? 1 : 0;
   const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
-    claimReconcileKey: `claim:${ticket.utn}:${legIndex}:${claim.serviceId}:${service.delay.minutes}`,
+    claimReconcileKey: `claim:${ticket.utn}:${legIndex}:${claim.serviceId}:${delay.minutes}`,
     utn: ticket.utn,
     legIndex,
-    delayMinutes: service.delay.minutes,
+    delayMinutes: delay.minutes,
     delayedToc: normalizeTocCode(service.operatorCode ?? undefined),
     mandate: {
       mandateId: verified.mandateId,
@@ -861,7 +924,7 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
     service: {
       serviceId: service.serviceId,
       scheduledDeparture: service.scheduledDeparture,
-      delayMinutes: service.delay.minutes,
+      delayMinutes: delay.minutes,
     },
     ...receipt,
     refundDisplay: formatGbp(receipt.deltaPence),

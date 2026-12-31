@@ -10,13 +10,14 @@
  *  - Keys are public halves. A closed input has no place for a private one, so an app that sends it is refused.
  *  - A passenger who answers a consent is a user id the gateway has just read from a live session, as a builder is.
  *  - A refused token request is an answer in RFC 6749's own words, not an error, and never says which check failed a grant.
+ *  - A purchase an app asks for is priced by the gateway before it comes here, and is spent by its own passenger only.
  *  - Every input is closed and bounded, and every refusal text is fixed and names no value.
  */
 import { HeraError } from "@sibylline-labs/hera/errors";
 import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera/rpc";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Schema } from "effect";
-import { EmailAddress, UserId } from "../../accounts/src/contract.ts";
+import { EmailAddress, RailcardCode, UserId } from "../../accounts/src/contract.ts";
 
 export const ORIGINS_PER_CLIENT = 5;
 export const REDIRECTS_PER_CLIENT = 5;
@@ -92,7 +93,9 @@ export const AppAuth = Schema.Union([
   }),
 ]);
 
-const about = { name: text("[^\\p{Cc}]*\\S[^\\p{Cc}]*", 64), contactEmail: EmailAddress };
+/** Read by passengers beside this site's own words, so it cannot start a line or turn the words after it around. */
+const APP_NAME_CHAR = "[^\\p{Cc}\\p{Zl}\\p{Zp}\\p{Bidi_Control}]";
+const about = { name: text(`(?=.*\\S)${APP_NAME_CHAR}+`, 64), contactEmail: EmailAddress };
 
 /** What a builder says of an app. */
 export const AppDetails = Schema.Union([
@@ -236,6 +239,95 @@ export interface SigningKeys {
   readonly keys: readonly { readonly kty: "EC"; readonly crv: "P-256"; readonly x: string; readonly y: string; readonly kid: string }[];
 }
 
+// ── checkout ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const IntentId = HeraSchema.brandedId("IntentId", /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
+export type IntentId = typeof IntentId.Type;
+
+const crs = text("[A-Z]{3}", 3);
+const clock = text("(?:[01]\\d|2[0-3]):[0-5]\\d", 5);
+const words = (max: number) => text("[^\\p{Cc}]*\\S[^\\p{Cc}]*", max);
+const wholePence = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }));
+const LEGS_PER_TICKET = 20;
+/** What a ticket is called: 11 capitals and digits. */
+export const Utn = text("[A-Z0-9]{11}", 11);
+
+/** One single ticket for one adult, as the gateway priced it. A split ticket has a fare for each leg. */
+const TicketOrder = HeraSchema.closedStruct({
+  kind: Schema.Literal("ticket"),
+  from: crs,
+  fromName: words(80),
+  to: crs,
+  toName: words(80),
+  date: text("\\d{4}-\\d{2}-\\d{2}", 10),
+  /** The train that was priced. */
+  departs: clock,
+  arrives: clock,
+  railcard: Schema.NullOr(RailcardCode),
+  legs: some(
+    HeraSchema.closedStruct({ from: crs, to: crs, farePence: wholePence, ticketType: words(16), tocCode: text("[A-Z0-9]{2}", 2) }),
+    LEGS_PER_TICKET,
+  ),
+});
+const claim = {
+  kind: Schema.Literal("delay_repay"),
+  utn: Utn,
+  from: crs,
+  to: crs,
+  leg: Schema.Literals(["outward", "return"]),
+  serviceId: text("[A-Za-z0-9_+/=-]+", 64),
+  /** When the train was due out, and how late it was when the app asked. */
+  departs: clock,
+  delayMinutes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 })),
+};
+/** A Delay Repay claim on one ticket, for one train. */
+const ClaimOrder = HeraSchema.closedStruct({ ...claim, barcode233: text("[A-Z0-9]{233}", 233) });
+export const CheckoutOrder = Schema.Union([TicketOrder, ClaimOrder]);
+export type CheckoutOrder = typeof CheckoutOrder.Type;
+
+export const NewCheckout = HeraSchema.closedStruct({
+  clientId: ClientId,
+  passenger: UserId,
+  redirectUri: RedirectUri,
+  /** The most this can move. For a ticket it is the fare. */
+  maxPence: wholePence,
+  order: CheckoutOrder,
+});
+const byCheckout = { intentId: IntentId, passenger: UserId };
+/** @pragma:obj srn:obj:clients/checkout-intent#presented (entry) */
+export const ByCheckout = HeraSchema.closedStruct(byCheckout);
+export const CheckoutSettled = HeraSchema.closedStruct({ ...byCheckout, utn: Utn });
+
+export interface CheckoutOpened {
+  readonly intentId: IntentId;
+  readonly expiresAt: string;
+}
+/** What a purchase was for. Its passenger has just used it up. */
+export interface SpentCheckout {
+  readonly clientId: ClientId;
+  readonly maxPence: number;
+  readonly order: CheckoutOrder;
+}
+/** Why there is nothing to approve. `settled` is a purchase that went through, and `used` one that may not have. */
+export type CheckoutClosed = "app_not_active" | "expired" | "used" | "settled";
+/** A purchase as its passenger sees it. The barcode of a claim stays here. */
+export type CheckoutView =
+  | {
+      readonly kind: "ask";
+      readonly name: string;
+      /** The origin the passenger goes back to. The app's builder chose the name, so a page shows both. */
+      readonly returnsTo: string;
+      readonly expiresAt: string;
+      readonly maxPence: number;
+      readonly order: typeof TicketOrder.Type | Omit<typeof ClaimOrder.Type, "barcode233">;
+    }
+  | {
+      readonly kind: "closed";
+      readonly reason: CheckoutClosed;
+      /** Where the browser goes with the reference. Only `settled` has one. */
+      readonly back: string | null;
+    };
+
 export const ClientsCodes = HeraError.codes("open_gbr", {
   invalid_client: { status: 401, publicMessage: "This app is not registered" },
   contact_unverified: { status: 403, publicMessage: "This app's contact address is not confirmed yet" },
@@ -254,6 +346,10 @@ export const ClientsCodes = HeraError.codes("open_gbr", {
   github_in_use: { status: 409, publicMessage: "That GitHub account is linked to another account here" },
   github_off: { status: 404, publicMessage: "GitHub accounts are not used here" },
   consent_refused: { status: 422, publicMessage: "That request cannot be agreed to. Start again from the app" },
+  redirect_not_registered: { status: 422, publicMessage: "This app did not register that redirect address" },
+  intent_not_found: { status: 404, publicMessage: "There is no such purchase to approve" },
+  intent_used: { status: 409, publicMessage: "This purchase was already submitted. Start again from the app" },
+  intent_expired: { status: 409, publicMessage: "This purchase ran out of time. Start again from the app" },
   builder_closed: { status: 403, publicMessage: "This account is closed" },
   unavailable: { status: 503, publicMessage: "App registration is unavailable. Try again later" },
 });
@@ -262,7 +358,7 @@ export const Nothing = HeraSchema.closedStruct({});
 
 type Rpc<Input, Output> = (input: Input, meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Output>>;
 
-/** What the public door asks. */
+/** What the public door asks before it serves an app. */
 export interface ClientsDirectory {
   /** Refused with `invalid_client` for an app nobody registered, or that was deleted. Any other app is answered with its status. */
   client: Rpc<typeof ClientRef.Encoded, ClientStanding>;
@@ -295,6 +391,15 @@ export interface ClientsBinding extends ClientsDirectory {
   consentView: Rpc<typeof ConsentRequest.Encoded, ConsentView>;
   /** Reads the request again, so that what is granted is never what a page sent. Answers where the browser goes next. */
   decideConsent: Rpc<typeof ConsentDecision.Encoded, { readonly to: string }>;
+
+  /** Keeps a purchase for its passenger to approve. The app has to be active and the address one it registered. */
+  openCheckout: Rpc<typeof NewCheckout.Encoded, CheckoutOpened>;
+  /** These three refuse everyone but the passenger it was opened for, in the words they use for one that never was. */
+  checkoutView: Rpc<typeof ByCheckout.Encoded, CheckoutView>;
+  /** Works once, and only while the app may still be served. */
+  spendCheckout: Rpc<typeof ByCheckout.Encoded, SpentCheckout>;
+  /** Writes down what a spent purchase came to. */
+  settleCheckout: Rpc<typeof CheckoutSettled.Encoded, { readonly settled: true }>;
 
   /** For an operator. Nothing of the app works from the next question asked about it. */
   suspendApp: Rpc<typeof ClientRef.Encoded, ClientStanding>;

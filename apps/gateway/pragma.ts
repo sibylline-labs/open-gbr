@@ -19,6 +19,7 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:tis/mandate#presented",
         "srn:obj:live/scope-query#raw",
         "srn:obj:accounts/session#presented",
+        "srn:obj:clients/checkout-intent#presented",
       ],
       allowedCallers: ["open-gbr-web"],
       open: {
@@ -31,12 +32,13 @@ export default defineService("open-gbr-gateway", {
       accepts: [
         "srn:obj:clients/app#presented",
         "srn:obj:clients/access-token#presented",
+        "srn:obj:clients/checkout-intent#presented",
         "srn:obj:journey/query#raw",
         "srn:obj:darwin/board-query#raw",
         "srn:obj:live/scope-query#raw",
       ],
       open: {
-        because: "an app has to be able to ask for its first token. Every read needs one, and opens only what its scopes name",
+        because: "an app has to be able to ask for its first token. Everything else needs one, and opens only what its scopes name",
       },
     }),
   },

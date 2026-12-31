@@ -12,7 +12,7 @@
  *   - `POST /v1/tickets/issue`
  *   - `POST /v1/tickets/delay-repay`
  *   - `POST /v1/tickets/google-wallet`
- *   - `/v1/auth/*`, `/v1/account*` and `/v1/oauth/*`, in `account.ts`, which holds the session cookie
+ *   - `/v1/auth/*`, `/v1/account*`, `/v1/oauth/*` and `/v1/checkout/*`, in `account.ts`, which holds the session cookie
  *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
  *
  * Fail-closed rules:
@@ -57,7 +57,7 @@ import {
   resolveCorridorPreset,
   type FareBand,
 } from "../lib/corridors.ts";
-import { GITHUB_CALLBACK_PATH, handleAccount, handleGithubReturn, isAccountRoute } from "./account.ts";
+import { CEREMONY_RETURN_PATH, GITHUB_CALLBACK_PATH, handleAccount, handleCeremonyReturn, handleGithubReturn, isAccountRoute } from "./account.ts";
 import { handleOAuth, isOAuthPath } from "./oauth.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 
@@ -804,7 +804,9 @@ export function createWebFetchHandler(
           ? await handleApiRequest(request, env)
           : isOAuthPath(url.pathname)
             ? await handleOAuth(request, env, url)
-            : await ssrFetch(request);
+            : url.pathname === CEREMONY_RETURN_PATH
+              ? await handleCeremonyReturn(request, env, url)
+              : await ssrFetch(request);
       return withSecurityHeaders(response);
     },
   };

@@ -1,8 +1,8 @@
-/** The tables of the registry's and the grants' objects. Each kind of object (see `namer.ts`) uses its own, and the rest stay empty. */
-import { APPS } from "./lifecycle.ts";
+/** The tables of the registry's, the grants' and the purchases' objects. Each kind of object (see `namer.ts`) uses its own, and the rest stay empty. */
+import { APPS, CHECKOUTS } from "./lifecycle.ts";
 
 const single = "id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1)";
-const statuses = APPS.states.map((state) => `'${state}'`).join(", ");
+const listed = (states: readonly string[]) => states.map((state) => `'${state}'`).join(", ");
 
 export const REGISTRY_MIGRATIONS = [
   {
@@ -12,7 +12,7 @@ export const REGISTRY_MIGRATIONS = [
       // client: a retired app keeps its status and nothing else.
       `CREATE TABLE app (
         ${single},
-        status TEXT NOT NULL CHECK (status IN (${statuses})),
+        status TEXT NOT NULL CHECK (status IN (${listed(APPS.states)})),
         owner_user_id TEXT,
         details_json TEXT,
         contact_verified_at INTEGER,
@@ -67,6 +67,27 @@ export const GRANTS_MIGRATIONS = [
       "CREATE INDEX refresh_tokens_by_grant ON refresh_tokens (grant_id)",
       // client
       "CREATE TABLE assertions (jti TEXT NOT NULL PRIMARY KEY, expires_at INTEGER NOT NULL)",
+    ],
+  },
+] as const;
+
+export const INTENT_MIGRATIONS = [
+  {
+    version: 1,
+    name: "checkout",
+    sql: [
+      `CREATE TABLE checkout (
+        ${single},
+        status TEXT NOT NULL CHECK (status IN (${listed(CHECKOUTS.states)})),
+        client_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        max_pence INTEGER NOT NULL,
+        order_json TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        utn TEXT,
+        CHECK ((status = 'settled') = (utn IS NOT NULL))
+      )`,
     ],
   },
 ] as const;

@@ -2,11 +2,14 @@
 import { Hera } from "@sibylline-labs/hera";
 import { Effect } from "effect";
 import service from "../pragma.ts";
+import * as checkout from "./checkout.ts";
 import {
   type AppRegistration,
   type AppUpdate,
   type ByApp,
   type ByBuilder,
+  type ByCheckout,
+  type CheckoutSettled,
   type ClientRef,
   ClientsCodes,
   type ConsentDecision,
@@ -14,6 +17,7 @@ import {
   type ContactProof,
   type GithubProof,
   isLoopback,
+  type NewCheckout,
   type OriginQuery,
   type OriginStanding,
   type TokenRequest,
@@ -64,6 +68,10 @@ const operations = (
   decideConsent: (body: typeof ConsentDecision.Type) => oauth.decideConsent(env, body),
   exchangeToken: (body: typeof TokenRequest.Type) => oauth.exchangeToken(env, keySets, body),
   signingKeys: () => oauth.signingKeys(env),
+  openCheckout: (body: typeof NewCheckout.Type) => checkout.openCheckout(env, body),
+  checkoutView: (body: typeof ByCheckout.Type) => checkout.checkoutView(env, body),
+  spendCheckout: (body: typeof ByCheckout.Type) => checkout.spendCheckout(env, body),
+  settleCheckout: (body: typeof CheckoutSettled.Type) => checkout.settleCheckout(env, body),
   suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).suspend({}),
   reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).reinstate({}),
 });

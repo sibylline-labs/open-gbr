@@ -1,5 +1,6 @@
 /**
- * Everything a browser does with a session, over the gateway's `/v1/auth/*`, `/v1/account*`, `/v1/developers*` and `/v1/oauth/*` routes.
+ * Everything a browser does with a session, over the gateway's `/v1/auth/*`, `/v1/account*`, `/v1/developers*`, `/v1/oauth/*` and
+ * `/v1/checkout/*` routes.
  *
  * Invariants:
  *  - The bearer lives in one cookie that scripts cannot read. No reply holds it: a sign-in is answered with a body
@@ -59,6 +60,8 @@ const ITEM_ROUTES: readonly (readonly [RegExp, Route])[] = [
   [/^\/api\/account\/(?:railcards\/[0-9A-Z]{3}|commutes\/[0-9a-f]{8}-[0-9a-f-]{27})$/, { methods: { DELETE: "uses" } }],
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}$/, { methods: { PUT: "uses", DELETE: "uses" } }],
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}\/contact\/(?:start|verify)$/, { methods: { POST: "uses" } }],
+  [/^\/api\/checkout\/intents\/[0-9A-Z]{26}$/, { methods: { GET: "uses" } }],
+  [/^\/api\/checkout\/intents\/[0-9A-Z]{26}\/ceremony$/, { methods: { POST: "uses" } }],
 ];
 
 const routeOf = (pathname: string): Route | null =>
@@ -176,6 +179,33 @@ export async function handleGithubReturn(request: Request, env: WebEnv, url: URL
   if (upstream.status === 400) return back("refused");
   const problem = (await upstream.json().catch(() => null)) as { readonly code?: unknown } | null;
   return back(RETURNED[String(problem?.code)] ?? "unavailable");
+}
+
+const leaveTo = (location: string): Response => reply(new Response(null, { status: 302, headers: { location } }));
+
+export const CEREMONY_RETURN_PATH = "/ceremony/return";
+const INTENT_ID = /^[0-9A-Z]{26}$/;
+
+/**
+ * Sends a passenger back to the app once their purchase went through. The address is the one the clients Worker kept with the
+ * purchase, so nothing a page or a link says can choose it. Anything else goes to the page, which says what happened.
+ */
+export async function handleCeremonyReturn(request: Request, env: WebEnv, url: URL): Promise<Response> {
+  if (request.method !== "GET") {
+    return problemJson(405, "method_not_allowed", "Method not allowed", `GET is required for ${url.pathname}`, { allow: "GET" });
+  }
+  const intent = url.searchParams.get("intent") ?? "";
+  if (!INTENT_ID.test(intent)) return leaveTo("/ceremony");
+  const page = `/ceremony?intent=${intent}`;
+  const bearer = readBearer(request);
+  if (bearer === null || !env.GATEWAY) return leaveTo(page);
+  const upstream = await proxyToGateway(env.GATEWAY, {
+    method: "GET",
+    pathAndQuery: `/v1/checkout/intents/${intent}`,
+    headers: onward(request, bearer),
+  });
+  const app = upstream.ok ? (await readData(upstream))?.back : undefined;
+  return leaveTo(typeof app === "string" ? app : page);
 }
 
 export async function handleAccount(request: Request, env: WebEnv, url: URL): Promise<Response> {
