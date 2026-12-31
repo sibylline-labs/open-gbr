@@ -34,7 +34,7 @@ Those 8 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-
 
 ### Pragma 2.0 (`@sibylline-labs/pragma` — Typed `pragma.ts` Architecture & Financial Gates)
 
-* **Live Docs:** [Overview](https://docs.sibylline.group/pragma/) · [Quickstart](https://docs.sibylline.group/pragma/quickstart/) · [Authoring Reference](https://docs.sibylline.group/pragma/pragmas/) · [Gates, Posture & Pins](https://docs.sibylline.group/pragma/boundaries/) · [Graph & Dash](https://docs.sibylline.group/pragma/graph-and-dash/) · [CLI & Errors](https://docs.sibylline.group/pragma/cli-and-errors/)
+* **Live Docs:** [Overview](https://docs.sibylline.group/pragma/) · [Quickstart](https://docs.sibylline.group/pragma/quickstart/) · [Authoring Reference](https://docs.sibylline.group/pragma/reference/pragmas-syntax/) · [Gates, Posture & Pins](https://docs.sibylline.group/pragma/concepts/boundaries-and-gates/) · [Graph & Dash](https://docs.sibylline.group/pragma/guides/code-derived-architecture-graph/) · [CLI & Errors](https://docs.sibylline.group/pragma/reference/cli-and-errors/)
 * **Source:** [github.com/sibylline-labs/pragma](https://github.com/sibylline-labs/pragma)
 * **Key rules in this repo:**
   * Architecture lives in directory-level **`pragma.ts`** files (`defineEstate`, `defineService`, `defineObject`, `defineDoor`, `defineClient`, `defineDurableObject`, `defineKey`) using `@sibylline-labs/pragma`, `@sibylline-labs/pragma/arch`, and `@sibylline-labs/pragma/finance`.
@@ -60,7 +60,7 @@ $ bunx pragma graph . --format mermaid
 
 ### Mandate (`@sibylline-labs/mandate` — Passkey-Signed Spend Authority)
 
-* **Live Docs:** [Overview](https://docs.sibylline.group/mandate/) · [Quickstart & CLI](https://docs.sibylline.group/mandate/quickstart/) · [Passkey & Edge PoP Playground](https://docs.sibylline.group/mandate/playground/) · [Executor & MCP Middleware](https://docs.sibylline.group/mandate/executor-and-mcp/) · [HTTP Edge PoP](https://docs.sibylline.group/mandate/http-edge/) · [Scopes & `narrows()` Lattice](https://docs.sibylline.group/mandate/narrows-lattice/)
+* **Live Docs:** [Overview](https://docs.sibylline.group/mandate/) · [Quickstart & CLI](https://docs.sibylline.group/mandate/quickstart/) · [Passkey & Edge PoP Playground](https://docs.sibylline.group/mandate/playground/) · [Executor & MCP Middleware](https://docs.sibylline.group/mandate/reference/sdk-and-middleware/) · [HTTP Edge PoP](https://docs.sibylline.group/mandate/concepts/tiers-and-pop/) · [Scopes & `narrows()` Lattice](https://docs.sibylline.group/mandate/concepts/narrows-lattice/)
 * **Source:** [github.com/sibylline-labs/mandate](https://github.com/sibylline-labs/mandate)
 * **Key rules in this repo:**
   * Ticket issuance (`POST /v1/tickets/issue` and MCP tool `rail_book_with_mandate` in `apps/gateway/src/mandate.ts`) enforces the `rail:ticket_issue` scope registry with `crs_route` (set of `CRS-CRS` station pairs) and integer `max_pence` spend caps via Mandate's monotonic `narrows()` lattice.
