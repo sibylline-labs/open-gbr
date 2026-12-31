@@ -1,5 +1,4 @@
 /** Turns the wallet's tickets into the vault's rows and back. A ticket that crosses either way keeps every field. */
-import type { Pence } from "@open-gbr/rail-core";
 import type { SavedTicket } from "../../../accounts/src/contract.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 
@@ -42,7 +41,7 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
   ];
   const trip = notes["trip"] as StoredTrip | undefined;
   if (corridorLabel === null || fareDisplay === null || watermark === null || savedAtIso === null) return null;
-  if (typeof trip !== "object" || trip === null || trip.farePence !== (row.farePence as Pence)) return null;
+  if (typeof trip !== "object" || trip === null || Number(trip.farePence) !== row.farePence) return null;
   return { utn: row.utn, corridorLabel, fareDisplay, watermark, payloadHex: row.barcode233, savedAtIso, trip };
 }
 
