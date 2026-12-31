@@ -31,6 +31,11 @@ export const LIVE_CACHE_CONTROL = "public, s-maxage=3";
 /** Set on a refused stream. The client reads the edge-cached snapshot every three seconds instead. */
 export const FALLBACK_HEADER = "x-live-fallback";
 
+/** The name the engine uses for the published timetable. The host answers it from a bucket the container cannot reach. */
+export const TIMETABLE_HOST = "timetable.internal";
+/** Set in the engine's environment only when there is a timetable to read. */
+export const TIMETABLE_ORIGIN_VAR = "TIMETABLE_ORIGIN";
+
 /** Each holds one feed supplier's settings as JSON. With none set, the engine runs the labelled replay. */
 export const FEED_SECRETS = ["RDM_KAFKA_DARWIN", "RDM_KAFKA_TD", "RDM_KAFKA_TRUST", "NROD_STOMP"] as const;
 

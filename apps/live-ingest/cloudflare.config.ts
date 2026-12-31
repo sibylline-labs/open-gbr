@@ -26,6 +26,8 @@ export default defineConfig({
       ENGINE: bindings.durableObject({ worker: "open-gbr-live-ingest", exportName: "LiveEngine" }),
       /** The kill switch. Anything but `true` stops the engine within a minute and refuses every read. */
       LIVE_INGEST_ENABLED: bindings.text("true"),
+      /** Read only: the engine asks the host for timetable files, so the container carries no credential. */
+      TIMETABLE_R2: bindings.r2({ name: "open-gbr-rdm-snapshots" }),
       VERSION: bindings.versionMetadata(),
     },
     triggers: [triggers.scheduled({ schedule: "* * * * *" })],

@@ -17,9 +17,10 @@ import type { FeedName, RailFrame, Rejection } from "./feeds/frame.ts";
 import { decodeTd, type TdMessage } from "./feeds/td.ts";
 import { decodeTrust } from "./feeds/trust.ts";
 import { decodeVstp } from "./feeds/vstp.ts";
-import { applyDarwin, applyReference, applyTd, applyTrust, applyVstp } from "./reducer.ts";
+import { applyDarwin, applyReference, applyTd, applyTimetable, applyTrust, applyVstp } from "./reducer.ts";
 import { buildReference, type RailReference } from "./reference.ts";
 import { createRailState, prune, type RailState } from "./state.ts";
+import type { TimetableDay } from "./timetable.ts";
 import { viewTrainDetail, type LiveTrainDetail } from "./view.ts";
 import { drainDelta, takeSnapshot, type LiveScope, type LiveSnapshot, type NationalDelta } from "./wire.ts";
 
@@ -36,6 +37,8 @@ export interface LiveRail {
   readonly ingest: (frame: RailFrame) => readonly Rejection[];
   /** Swaps in newer reference files without losing the picture. */
   readonly setReference: (reference: RailReference) => void;
+  /** Swaps in the published timetable for the days that matter, without losing the picture. */
+  readonly setTimetable: (days: readonly TimetableDay[]) => void;
   /** The kill switch. While off, frames are dropped and the feed reads `unavailable`. */
   readonly setEnabled: (enabled: boolean) => void;
   readonly health: (now: number) => FeedHealth;
@@ -110,6 +113,7 @@ export function createLiveRail(options: LiveRailOptions): LiveRail {
     monitor,
     ingest,
     setReference: (reference) => applyReference(state, reference),
+    setTimetable: (days) => applyTimetable(state, days),
     setEnabled: (enabled) => setFeedEnabled(monitor, enabled),
     health: (now) => readFeedHealth(monitor, now),
     snapshot: (now, scope) => takeSnapshot(state, readFeedHealth(monitor, now), now, scope),

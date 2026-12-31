@@ -44,6 +44,8 @@ export interface RailReference {
   readonly place: (tiploc: string) => Place;
   readonly tiplocOfStanox: (stanox: string) => string | null;
   readonly stanoxOf: (tiploc: string) => string | null;
+  /** The place CORPUS names for a station code: the one TRUST reports at, else any with that code. */
+  readonly tiplocOfCrs: (crs: string) => string | null;
   readonly anchorOf: (area: string, berth: string) => BerthAnchor | null;
   /** Every place SMART puts inside a describer area. */
   readonly tiplocsIn: (area: string) => ReadonlySet<string>;
@@ -117,6 +119,15 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
     }
   }
 
+  const byCrs = new Map<string, string>();
+  for (const [tiploc, { crs, stanox }] of named) {
+    if (crs === null) continue;
+    const held = byCrs.get(crs);
+    const isReported = stanox !== null && byStanox.get(stanox) === tiploc;
+    const heldIsReported = held !== undefined && byStanox.get(named.get(held)?.stanox ?? "") === held;
+    if (held === undefined || (isReported && !heldIsReported)) byCrs.set(crs, tiploc);
+  }
+
   for (const row of rowsOf(input.smart, "BERTHDATA")) {
     const read = readSmartRow(row);
     if (Result.isFailure(read)) {
@@ -161,6 +172,7 @@ export function buildReference(input: ReferenceInput = {}): RailReference {
     },
     tiplocOfStanox: (stanox) => byStanox.get(stanox) ?? null,
     stanoxOf: (tiploc) => named.get(tiploc)?.stanox ?? null,
+    tiplocOfCrs: (crs) => byCrs.get(crs) ?? getGbStation(crs)?.tiploc ?? null,
     anchorOf: (area, berth) => anchors.get(berthKey(area, berth)) ?? null,
     tiplocsIn: (area) => inside.get(area) ?? EMPTY,
     signalBits: (area, address) => bits.get(`${area}:${address}`) ?? [],

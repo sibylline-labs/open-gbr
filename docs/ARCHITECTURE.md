@@ -143,6 +143,7 @@ flowchart LR
 flowchart LR
   feeds["Rail Data Marketplace (Kafka)<br/>Network Rail (STOMP)"] --> engine
   files["Network Rail CORPUS and SMART<br/>at start, then daily"] --> engine
+  timetable["Published timetable (R2, read only)<br/>at start, then every 3 hours"] --> engine
   replay["GB replay, when no credential is set"] --> engine
   subgraph live["open-gbr-live-ingest"]
     cache["Workers Cache, 3 s"] --> worker["Worker"] --> object["LiveEngine<br/>Durable Object"] --> engine["Engine container<br/>basic, 1 GiB"]
@@ -153,6 +154,7 @@ flowchart LR
 * **Memory only.** Britain's feeds carry about 150 million messages a month. The engine folds each into one picture with [`@open-gbr/live-rail`](../packages/live-rail/README.md) and keeps nothing else. A restart starts again from what arrives next.
 * **One engine.** The marketplace gives one consumer group per product, and Darwin numbers its messages across both partitions, so exactly one process may read them. A Durable Object with a fixed name owns the container. A cron run each minute restarts it if it has stopped.
 * **Placed by Network Rail's own files.** The feeds name places and signal berths by code. CORPUS and SMART say where those are, so the engine downloads both before it connects, and again every day. After a failure it tries again within 5 seconds to 10 minutes and goes on with what it has. A train passing a place without coordinates, such as a junction, stays at the last station that reported it.
+* **Routed by the published timetable.** With no Darwin, a train would have no route and its dot would jump from station to station. The engine reads the day's published timetable from the same R2 bucket the boards use. The container has no bucket binding and no credential: the Worker answers its requests for `timetable/` files (read only) through an outbound intercept. Today is held whole, with yesterday's overnight trains and tomorrow's earliest. A train is found by its uid and run date, or, if it was activated before the engine started, by where TRUST reports it and when it was booked to be there, narrowed by each report until one train fits. Darwin and short-notice schedules still win, and a train that more than one trip fits is given no route. Running trains with the same headcode in neighbouring describer areas are told apart by whose route goes on into the new area.
 * **One frame a second.** Changes are gathered for a second, cut down to each view, written out once per view and sent to everyone watching it.
 * **Only what a view shows.** The map asks for the box on screen plus a margin. It is sent a train again only when it would show that train differently, in gzip frames. In a simulated national peak (3,500 trains) that is 1 to 3 MB an hour for a region, 4 MB for half of England and 5 to 6 MB for the whole country.
 * **Bounded.** 2,000 viewers in all, 10 from one address, and 256 MB of unread frames. Beyond any of these a new stream is refused with `429` and `X-Live-Fallback: poll`, and the client reads the cached snapshot every 3 seconds.

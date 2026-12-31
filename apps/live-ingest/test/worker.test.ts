@@ -33,6 +33,10 @@ class FakeContainer {
     this.running = false;
     this.destroyed++;
   }
+  readonly intercepts: { readonly host: string; readonly handler: unknown }[] = [];
+  async interceptOutboundHttp(host: string, handler: unknown): Promise<void> {
+    this.intercepts.push({ host, handler });
+  }
   async monitor(): Promise<void> {}
   async setInactivityTimeout(ms: number): Promise<void> {
     this.timeouts.push(ms);
@@ -103,6 +107,30 @@ describe("kill switch", () => {
     expect(await health.json()).toMatchObject({ feed: { mode: "simulated", health: "unavailable", reason: "disabled" } });
     expect(container.starts).toHaveLength(1);
     expect(container.destroyed).toBe(1);
+  });
+});
+
+describe("the published timetable", () => {
+  // admits: integration: the container has no bucket binding, so without the intercept and the origin the engine runs with no routes and says nothing.
+  test("is handed to the engine at every start, through the host and not a credential", async () => {
+    const gateway = { fetch: () => Promise.resolve(new Response()) };
+    const env = environment();
+    const engine = new LiveEngine({ container, exports: { TimetableGateway: () => gateway } } as never, { ...env, TIMETABLE_R2: { get: async () => null } });
+    await engine.keepAlive();
+    container.running = false;
+    await engine.keepAlive();
+    expect(container.intercepts).toEqual([
+      { host: "timetable.internal", handler: gateway },
+      { host: "timetable.internal", handler: gateway },
+    ]);
+    expect(container.starts[0]!.env).toEqual({ TIMETABLE_ORIGIN: "http://timetable.internal" });
+  });
+
+  // admits: integration: without a bucket binding the engine must not be told to look for a timetable.
+  test("is not offered when the Worker has no bucket", async () => {
+    await everyMinute(environment());
+    expect(container.intercepts).toEqual([]);
+    expect(container.starts[0]!.env).toEqual({});
   });
 });
 

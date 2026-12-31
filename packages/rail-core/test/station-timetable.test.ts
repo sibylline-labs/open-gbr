@@ -5,6 +5,7 @@ import {
   STATION_TIMETABLE_MANIFEST_KEY,
   STATION_TIMETABLE_SCHEMA_VERSION,
   createStationTimetablePlanner,
+  loadDayTrips,
   encodeBitmaskBase36,
   memoryStationTimetableStore,
   toIsoDate,
@@ -215,5 +216,49 @@ describe("station departures", () => {
   test("keeps only trains that reach the requested station, and answers null outside the published window", async () => {
     expect(uids(await run({ fromMinute: 0, to: "BRI" }))).toEqual(["C00002"]);
     expect(await run({ fromMinute: 0, date: toIsoDate("2027-06-01")! })).toBeNull();
+  });
+});
+
+const iso = (value: string) => toIsoDate(value)!;
+const callAt = (crs: string, minute: number): StationShardTripWire[4][number] => [crs, minute, minute, null, 1, 1];
+const tripOf = (uid: string, bits: bigint, ...calls: StationShardTripWire[4]): StationShardTripWire => [uid, "GW", 0, encodeBitmaskBase36(bits), calls];
+const gz = (value: unknown) => Bun.gzipSync(JSON.stringify(value));
+
+describe("a whole published day", () => {
+  const day0 = 1n << 0n;
+  const day1 = 1n << 1n;
+
+  const entries = new Map<string, string | Uint8Array>([
+    [STATION_TIMETABLE_MANIFEST_KEY, JSON.stringify(makeManifest({ bucketCount: 2, shardedStations: ["WAT"] }))],
+    // The same trip is listed under each station it calls at, as the builder writes it.
+    ["timetable/b-000.json.gz", gz({
+      AHT: [tripOf("A00001", day0, callAt("AHT", 600), callAt("WAT", 660))],
+      BKJ: [tripOf("A00001", day0, callAt("AHT", 600), callAt("WAT", 660)), tripOf("B00002", day1, callAt("BKJ", 1500), callAt("AHT", 1530))],
+    })],
+    ["timetable/b-001.json.gz", gz({ CTR: [tripOf("C00003", day0 | day1, callAt("CTR", 100), callAt("WAT", 130))] })],
+    // A hub is sharded by day of the week: 2026-12-30 is a Wednesday.
+    ["timetable/s/WAT-d2.json.gz", gz([tripOf("A00001", day0, callAt("AHT", 600), callAt("WAT", 660)), tripOf("C00003", day0 | day1, callAt("CTR", 100), callAt("WAT", 130))])],
+  ]);
+
+  // admits: algorithmic: a trip is listed under every station it calls at, and each date reads its own bit of the active mask.
+  test("keeps one trip per uid for each date it is active on, whichever file it was found in", async () => {
+    const store = memoryStationTimetableStore(entries);
+    const days = await loadDayTrips(store, [
+      { date: iso("2026-12-30"), keep: () => true },
+      { date: iso("2026-12-31"), keep: (found) => found.calls[0]!.departs >= 1440 },
+    ]);
+    expect([...days!.get("2026-12-30")!.keys()].toSorted()).toEqual(["A00001", "C00003"]);
+    // The second date asked only for trains that started after midnight of the first, as an overnight service would.
+    expect([...days!.get("2026-12-31")!.keys()]).toEqual(["B00002"]);
+    expect(days!.get("2026-12-30")!.get("A00001")!.calls.map(({ crs }) => crs)).toEqual(["AHT", "WAT"]);
+  });
+
+  // admits: boundary-io: the engine must tell "nothing published" from "published but unreadable", and not run on half a day.
+  test("is null with no manifest, leaves out a date outside its window, and fails on a shard it cannot read", async () => {
+    expect(await loadDayTrips(memoryStationTimetableStore(new Map()), [{ date: iso("2026-12-30"), keep: () => true }])).toBeNull();
+    const outside = await loadDayTrips(memoryStationTimetableStore(entries), [{ date: iso("2027-06-01"), keep: () => true }]);
+    expect([...outside!.keys()]).toEqual([]);
+    const broken = new Map(entries).set("timetable/b-001.json.gz", Bun.gzipSync("not json"));
+    await expect(loadDayTrips(memoryStationTimetableStore(broken), [{ date: iso("2026-12-30"), keep: () => true }])).rejects.toMatchObject({ reason: "corrupt_shard" });
   });
 });

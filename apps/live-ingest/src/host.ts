@@ -2,7 +2,15 @@
 import { createHeraLogger } from "@sibylline-labs/hera/logger";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { createFeedMonitor, readFeedHealth, setFeedEnabled } from "@open-gbr/live-rail";
-import { ENGINE_PORT, FEED_SECRETS, LIVE_PATHS, LiveErrors, type LiveHealthReply } from "./contract.ts";
+import {
+  ENGINE_PORT,
+  FEED_SECRETS,
+  LIVE_PATHS,
+  LiveErrors,
+  TIMETABLE_HOST,
+  TIMETABLE_ORIGIN_VAR,
+  type LiveHealthReply,
+} from "./contract.ts";
 
 /** Well past the one-minute keep-alive, so one missed run does not stop the engine. */
 const IDLE_MS = 10 * 60_000;
@@ -32,7 +40,14 @@ export const isEnabled = (env: Pick<EngineHostEnv, "LIVE_INGEST_ENABLED">): bool
 export function createEngineHost(
   container: Container,
   env: EngineHostEnv,
-  { readyWithinMs = READY_WITHIN_MS }: { readonly readyWithinMs?: number } = {},
+  {
+    readyWithinMs = READY_WITHIN_MS,
+    timetable,
+  }: {
+    readonly readyWithinMs?: number;
+    /** Answers the engine's reads of the published timetable. Without it the engine runs without one. */
+    readonly timetable?: () => Fetcher;
+  } = {},
 ): EngineHost {
   const credentials = Object.fromEntries(FEED_SECRETS.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
   const isLive = Object.keys(credentials).length > 0;
@@ -64,9 +79,11 @@ export function createEngineHost(
         image: container.images.engine!,
         instance: "basic",
         enableInternet: isLive,
-        env: credentials,
+        env: timetable ? { ...credentials, [TIMETABLE_ORIGIN_VAR]: `http://${TIMETABLE_HOST}` } : credentials,
         labels: { version: env.VERSION.id },
       });
+      // An intercept lasts until the container stops, so every start registers it again.
+      if (timetable) await container.interceptOutboundHttp(TIMETABLE_HOST, timetable());
       log.sync.info("live.engine_started", { version: env.VERSION.id });
       container.monitor().then(
         () => log.sync.info("live.engine_exited"),
