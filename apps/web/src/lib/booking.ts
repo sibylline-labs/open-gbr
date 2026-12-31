@@ -61,7 +61,7 @@ function toTrip(request: CheckoutRequest, chosen: Selection, direction: "outward
       })),
     adults: search.adults,
     children: search.children,
-    ...(search.railcard ? { railcard: search.railcard } : {}),
+    ...(search.railcard && search.railcard !== "none" ? { railcard: search.railcard } : {}),
     passengerName: request.passengerName,
     seats: request.seats,
     signer: request.signer,

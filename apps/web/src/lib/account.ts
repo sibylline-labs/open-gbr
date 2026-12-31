@@ -3,15 +3,22 @@ import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import type {
   Account,
+  AssistProfile,
+  CommuteInput,
+  ConsentChange,
+  DelayRepayPreference,
   EmailStarted,
   PasskeyCreation,
   PasskeyRequest,
   PasskeySigner,
+  RailcardInput,
+  SavedCommute,
+  SavedRailcard,
   SavedTicket,
   SignInMethods,
   TicketsImported,
 } from "../../../accounts/src/contract.ts";
-import { ApiError, callApi, postApi } from "./api.ts";
+import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
 
 const ES256 = -7;
 
@@ -27,7 +34,11 @@ export const accountQuery = queryOptions({
  * passkey prompt starts one by taking the focus, and it was sent before the change. It never fails, since the change
  * itself worked: the query keeps the failure.
  */
-export const sessionChanged = (client: QueryClient): Promise<void> => client.resetQueries({ queryKey: accountQuery.queryKey });
+export const sessionChanged = (client: QueryClient): Promise<void> => {
+  // What the vault held belongs to the session that is over: the next one must not be shown it.
+  client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
+  return client.resetQueries({ queryKey: accountQuery.queryKey });
+};
 
 export const signInMethodsQuery = queryOptions({
   queryKey: ["sign-in-methods"],
@@ -140,3 +151,45 @@ export const fetchSigners = async (): Promise<readonly PasskeySigner[]> =>
   (await callApi<readonly PasskeySigner[]>("/api/account/signers")).data;
 
 export const signersQuery = queryOptions({ queryKey: ["vault-signers"], queryFn: fetchSigners });
+
+/** The Railcards, commutes, assist profile and Delay Repay choices that follow a passenger from device to device. */
+export const railcardsQuery = queryOptions({
+  queryKey: ["vault-railcards"],
+  queryFn: async () => (await callApi<readonly SavedRailcard[]>("/api/account/railcards")).data,
+});
+export const commutesQuery = queryOptions({
+  queryKey: ["vault-commutes"],
+  queryFn: async () => (await callApi<readonly SavedCommute[]>("/api/account/commutes")).data,
+});
+/** `null` when none is kept. */
+export const assistProfileQuery = queryOptions({
+  queryKey: ["vault-assist-profile"],
+  queryFn: async () => (await callApi<AssistProfile | null>("/api/account/assist-profile")).data,
+});
+export const delayRepayQuery = queryOptions({
+  queryKey: ["vault-delay-repay"],
+  queryFn: async () => (await callApi<DelayRepayPreference | null>("/api/account/delay-repay")).data,
+});
+
+export const saveRailcard = async (railcard: RailcardInput): Promise<readonly SavedRailcard[]> =>
+  (await putApi<readonly SavedRailcard[]>("/api/account/railcards", railcard)).data;
+export const removeRailcard = async (code: string): Promise<readonly SavedRailcard[]> =>
+  (await deleteApi<readonly SavedRailcard[]>(`/api/account/railcards/${code}`)).data;
+export const saveCommute = async (commute: CommuteInput): Promise<readonly SavedCommute[]> =>
+  (await putApi<readonly SavedCommute[]>("/api/account/commutes", commute)).data;
+export const removeCommute = async (id: string): Promise<readonly SavedCommute[]> =>
+  (await deleteApi<readonly SavedCommute[]>(`/api/account/commutes/${id}`)).data;
+export const saveAssistProfile = async (profile: AssistProfile): Promise<AssistProfile> =>
+  (await putApi<AssistProfile>("/api/account/assist-profile", profile)).data;
+export const saveDelayRepay = async (preference: DelayRepayPreference): Promise<DelayRepayPreference> =>
+  (await putApi<DelayRepayPreference>("/api/account/delay-repay", preference)).data;
+export const recordConsent = (change: ConsentChange) => postApi("/api/account/consents", change);
+
+/** Where the passenger's copy of everything the vault holds is downloaded from. */
+export const EXPORT_PATH = "/api/account/export";
+
+/** Needs a sign-in from the last 15 minutes. Every session ends, and the browser drops its cookie. */
+export const deleteAccount = () => deleteApi("/api/account");
+
+/** The version of the text shown beside a consent, kept with the passenger's record of agreeing to it. */
+export const ASSIST_CONSENT_VERSION = "assist-profile-2027-01";

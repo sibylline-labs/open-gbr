@@ -1,7 +1,7 @@
 /**
  * Pure zero-I/O UK Railcard discount and minimum-fare evaluator.
  * Supports 16-25 (`YNG`), 26-30 (`TSU`), Two Together (`2TR`), Network (`NEW`),
- * Senior (`SRN`), and Family & Friends (`FAM`) in exact integer pence (`Pence`),
+ * Senior (`SRN`), Family & Friends (`FAM`), and Disabled Persons (`DIS`) in exact integer pence (`Pence`),
  * including the £12.00 morning minimum before 10:00 Mon–Fri and the 16-25 July/August exemption.
  */
 import * as Schema from "effect/Schema";
@@ -25,7 +25,7 @@ import {
 import { DEFAULT_UK_BANK_HOLIDAYS, isBankHoliday, isWeekend } from "./restrictions.ts";
 
 /** Canonical 3-character RSP Railcard codes supported by Open GBR. */
-export const RAILCARD_CODES = ["YNG", "TSU", "2TR", "NEW", "SRN", "FAM"] as const;
+export const RAILCARD_CODES = ["YNG", "TSU", "2TR", "NEW", "SRN", "FAM", "DIS"] as const;
 export type RailcardCode = (typeof RAILCARD_CODES)[number];
 
 export const RailcardCodeSchema = Schema.Literals(RAILCARD_CODES);
@@ -34,7 +34,7 @@ export class InvalidRailcardError extends HeraError.define("InvalidRailcardError
   code: "invalid_request",
   status: 400,
   publicMessage:
-    "Unsupported railcard code; expected YNG (16-25), TSU (26-30), 2TR (two-together), NEW (network), SRN (senior), or FAM (family-and-friends)",
+    "Unsupported railcard code; expected YNG (16-25), TSU (26-30), 2TR (two-together), NEW (network), SRN (senior), FAM (family-and-friends), or DIS (disabled-persons)",
   fields: { railcard: Schema.String },
 }) {}
 
@@ -56,6 +56,10 @@ const RAILCARD_ALIASES: Readonly<Record<string, RailcardCode>> = {
   "FAMILY-AND-FRIENDS": "FAM",
   FAMILY_AND_FRIENDS: "FAM",
   FAMILY: "FAM",
+  DIS: "DIS",
+  "DISABLED-PERSONS": "DIS",
+  DISABLED_PERSONS: "DIS",
+  DISABLED: "DIS",
 };
 
 /** Normalises RSP 3-char codes and human aliases to a canonical `RailcardCode`, or `null`. */
@@ -66,7 +70,7 @@ export function normalizeRailcardCode(raw: string): RailcardCode | null {
 /** Effect Schema accepting either RSP railcard codes (`YNG`) or aliases (`16-25`). */
 export const RailcardQuerySchema = Schema.String.check(
   Schema.makeFilter((text: string) => normalizeRailcardCode(text) !== null, {
-    expected: "a valid UK railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, 16-25, 26-30, ...)",
+    expected: "a valid UK railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, DIS, 16-25, 26-30, ...)",
   }),
 );
 
@@ -183,6 +187,20 @@ export const RAILCARD_RULES: Readonly<Record<RailcardCode, RailcardRule>> = {
     julyAugustExempt: false,
     networkAreaOnly: false,
     lsePeakBarBefore0930: true,
+  },
+  DIS: {
+    code: "DIS",
+    name: "Disabled Persons Railcard",
+    adultPermille: STANDARD_RAILCARD_PERMILLE,
+    childPermille: STANDARD_RAILCARD_PERMILLE,
+    allowsFirstClassWalkUp: true,
+    weekdayStartMinutes: null,
+    morningMinimumBeforeMinutes: null,
+    minimumFarePence: null,
+    weekdayAllDayMinimum: false,
+    julyAugustExempt: false,
+    networkAreaOnly: false,
+    lsePeakBarBefore0930: false,
   },
 };
 

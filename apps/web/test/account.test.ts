@@ -127,3 +127,47 @@ describe("the ticket routes", () => {
     }
   });
 });
+
+describe("the profile, the export and the deletion", () => {
+  const exported = { exportedAt: "2027-01-04T09:00:00.000Z", railcards: [] };
+
+  // admits: boundary-io: the cookie is the only session, so it must go exactly when the account does, and not when the gateway refused.
+  test("deleting the account drops the cookie only when the gateway agreed", async () => {
+    expect(await outcome("/api/account", () => Response.json({ data: { erasing: true } }), "DELETE")).toEqual([200, "dropped"]);
+    expect(await outcome("/api/account", () => problem(403, "reauth_required"), "DELETE")).toEqual([403, "kept"]);
+    expect(await outcome("/api/account", over, "DELETE")).toEqual([401, "kept"]);
+    const { ask, seen } = site(() => Response.json({ data: { erasing: true } }));
+    expect((await ask("/api/account", { method: "DELETE", origin: "https://elsewhere.example", cookie: COOKIE })).status).toBe(403);
+    expect((await ask("/api/account", { method: "DELETE" })).status).toBe(401);
+    expect(seen).toEqual([]);
+  });
+
+  // admits: boundary-io: this is the passenger's copy of their data, so it must be a file of the data alone, and never cached.
+  test("the export is a download of the vault's data without the gateway's envelope", async () => {
+    const { ask, seen } = site(() => Response.json({ data: exported }));
+    const reply = await ask("/api/account/export", { method: "GET", cookie: COOKIE });
+    expect(reply.headers.get("content-disposition")).toBe('attachment; filename="open-gbr-account-export.json"');
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(JSON.parse(await reply.text())).toEqual(exported);
+    expect(new URL(seen[0]!.url).pathname).toBe("/v1/account/export");
+    expect((await site(() => Response.json({})).ask("/api/account/export", { method: "GET" })).status).toBe(401);
+  });
+
+  // admits: boundary-io: a write from another site would change a passenger's saved data, and an unknown item address must not reach the gateway.
+  test("saves and removes items for a session, from the site only, at known addresses only", async () => {
+    const { ask, seen } = site(() => Response.json({ data: [] }));
+    const put = (path: string, headers: Record<string, string>) =>
+      ask(path, { method: "PUT", cookie: COOKIE, ...headers });
+    expect((await put("/api/account/railcards", { origin: "https://elsewhere.example" })).status).toBe(403);
+    expect((await put("/api/account/railcards", {})).status).toBe(200);
+    expect((await ask("/api/account/railcards/YNG", { method: "DELETE", cookie: COOKIE })).status).toBe(200);
+    expect((await ask("/api/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", { method: "DELETE", cookie: COOKIE })).status).toBe(200);
+    expect((await ask("/api/account/railcards/yng", { method: "DELETE", cookie: COOKIE })).status).not.toBe(200);
+    expect((await ask("/api/account/railcards", { method: "PATCH", cookie: COOKIE })).status).toBe(405);
+    expect(seen.map(({ method, url }) => `${method} ${new URL(url).pathname}`)).toEqual([
+      "PUT /v1/account/railcards",
+      "DELETE /v1/account/railcards/YNG",
+      "DELETE /v1/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11",
+    ]);
+  });
+});

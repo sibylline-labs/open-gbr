@@ -16,27 +16,46 @@ const COOKIE = "__Host-open-gbr-session";
 const COOKIE_SECONDS = 400 * 24 * 60 * 60;
 const BEARER_RE = /^gbr_[0-9A-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
-/** What a route does to the session: nothing, start one, use one or end one. */
-type Session = "none" | "starts" | "uses" | "ends";
+/** What a route does to the session: nothing, start one, use one, end one, or erase the account it opens. */
+type Session = "none" | "starts" | "uses" | "ends" | "erases";
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+interface Route {
+  readonly methods: Readonly<Partial<Record<Method, Session>>>;
+}
 
-const ROUTES: Readonly<Record<string, { readonly method: "GET" | "POST"; readonly session: Session }>> = {
-  "/api/auth/methods": { method: "GET", session: "none" },
-  "/api/auth/passkey/register/start": { method: "POST", session: "none" },
-  "/api/auth/passkey/register/finish": { method: "POST", session: "starts" },
-  "/api/auth/passkey/start": { method: "POST", session: "none" },
-  "/api/auth/passkey/verify": { method: "POST", session: "starts" },
-  "/api/auth/email/start": { method: "POST", session: "none" },
-  "/api/auth/email/verify": { method: "POST", session: "starts" },
-  "/api/auth/sign-out": { method: "POST", session: "ends" },
-  "/api/account": { method: "GET", session: "uses" },
-  "/api/account/passkeys/start": { method: "POST", session: "uses" },
-  "/api/account/passkeys/finish": { method: "POST", session: "uses" },
-  "/api/account/tickets": { method: "GET", session: "uses" },
-  "/api/account/tickets/import": { method: "POST", session: "uses" },
-  "/api/account/signers": { method: "GET", session: "uses" },
+const READ_AND_WRITE: Route = { methods: { GET: "uses", PUT: "uses" } };
+
+const ROUTES: Readonly<Record<string, Route>> = {
+  "/api/auth/methods": { methods: { GET: "none" } },
+  "/api/auth/passkey/register/start": { methods: { POST: "none" } },
+  "/api/auth/passkey/register/finish": { methods: { POST: "starts" } },
+  "/api/auth/passkey/start": { methods: { POST: "none" } },
+  "/api/auth/passkey/verify": { methods: { POST: "starts" } },
+  "/api/auth/email/start": { methods: { POST: "none" } },
+  "/api/auth/email/verify": { methods: { POST: "starts" } },
+  "/api/auth/sign-out": { methods: { POST: "ends" } },
+  "/api/account": { methods: { GET: "uses", DELETE: "erases" } },
+  "/api/account/export": { methods: { GET: "uses" } },
+  "/api/account/consents": { methods: { GET: "uses", POST: "uses" } },
+  "/api/account/passkeys/start": { methods: { POST: "uses" } },
+  "/api/account/passkeys/finish": { methods: { POST: "uses" } },
+  "/api/account/tickets": { methods: { GET: "uses" } },
+  "/api/account/tickets/import": { methods: { POST: "uses" } },
+  "/api/account/signers": { methods: { GET: "uses" } },
+  "/api/account/railcards": READ_AND_WRITE,
+  "/api/account/commutes": READ_AND_WRITE,
+  "/api/account/assist-profile": READ_AND_WRITE,
+  "/api/account/delay-repay": READ_AND_WRITE,
 };
 
-export const isAccountRoute = (pathname: string): boolean => Object.hasOwn(ROUTES, pathname);
+/** One saved Railcard or commute, named in the address. Only the shapes the gateway takes get through. */
+const ITEM_ROUTE = /^\/api\/account\/(?:railcards\/[0-9A-Z]{3}|commutes\/[0-9a-f]{8}-[0-9a-f-]{27})$/;
+const ITEM: Route = { methods: { DELETE: "uses" } };
+
+const routeOf = (pathname: string): Route | null =>
+  Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname]! : ITEM_ROUTE.test(pathname) ? ITEM : null;
+
+export const isAccountRoute = (pathname: string): boolean => routeOf(pathname) !== null;
 
 const cookie = (value: string, seconds: number): string =>
   `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
@@ -83,34 +102,50 @@ async function openSession(upstream: Response): Promise<Response> {
   return reply(Response.json({ signedIn: true }), keep(credential));
 }
 
+/** The export as a file, with nothing around it: the passenger's copy is what the vault holds, and no envelope. */
+async function download(upstream: Response): Promise<Response> {
+  const data = await readData(upstream);
+  if (data === null) return unreadable();
+  return reply(
+    new Response(JSON.stringify(data, null, 2), {
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "content-disposition": 'attachment; filename="open-gbr-account-export.json"',
+      },
+    }),
+  );
+}
+
 async function readAccount(upstream: Response): Promise<Response> {
   const account = await readData(upstream);
   return account === null ? unreadable() : reply(Response.json({ account }));
 }
 
 export async function handleAccount(request: Request, env: WebEnv, url: URL): Promise<Response> {
-  const { method, session } = ROUTES[url.pathname]!;
-  if (request.method !== method) {
-    return problemJson(405, "method_not_allowed", "Method not allowed", `${method} is required for ${url.pathname}`, {
-      allow: method,
+  const route = routeOf(url.pathname)!;
+  const method = request.method as Method;
+  const session = route.methods[method];
+  if (session === undefined) {
+    return problemJson(405, "method_not_allowed", "Method not allowed", `${Object.keys(route.methods).join(", ")} is required for ${url.pathname}`, {
+      allow: Object.keys(route.methods).join(", "),
     });
   }
-  if (method === "POST" && request.headers.get("origin") !== url.origin) {
+  if (method !== "GET" && request.headers.get("origin") !== url.origin) {
     return reply(problemJson(403, "cross_site_request", "Forbidden", "Send this from the site itself"));
   }
 
   const bearer = readBearer(request);
-  const usesSession = session === "uses" || session === "ends";
+  const usesSession = session !== "none" && session !== "starts";
   if (usesSession && bearer === null) {
     if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
     // Being signed out is an answer to "who am I", not a failure.
-    return reply(url.pathname === "/api/account" ? Response.json({ account: null }) : signedOut());
+    return reply(method === "GET" && url.pathname === "/api/account" ? Response.json({ account: null }) : signedOut());
   }
   if (!env.GATEWAY) {
     return reply(gatewayUnbound("Gateway binding required for accounts", `${url.pathname} requires the open-gbr-gateway service binding`));
   }
 
-  const body = method === "POST" ? await readCappedBody(request) : null;
+  const body = method === "POST" || method === "PUT" ? await readCappedBody(request) : null;
   if (body instanceof Response) return reply(body);
   const headers = new Headers({ accept: "application/json", "content-type": "application/json" });
   const address = request.headers.get("cf-connecting-ip");
@@ -126,7 +161,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
 
   if (usesSession && (await isOver(upstream))) {
     if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
-    return reply(url.pathname === "/api/account" ? Response.json({ account: null }) : upstream);
+    return reply(method === "GET" && url.pathname === "/api/account" ? Response.json({ account: null }) : upstream);
   }
   if (!upstream.ok) return reply(upstream);
   if (session === "starts") {
@@ -138,6 +173,9 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
     return opened;
   }
   if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
+  // Every session has ended, so the cookie holds nothing worth keeping.
+  if (session === "erases") return reply(Response.json({ erasing: true }), DROP);
+  if (url.pathname === "/api/account/export") return download(upstream);
   if (url.pathname === "/api/account") return readAccount(upstream);
   return reply(upstream);
 }

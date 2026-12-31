@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 670" width="1220" height="670" role="img" aria-labelledby="arch-title arch-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 780" width="1220" height="780" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">Open GBR Architecture Diagram</title>
-  <desc id="arch-desc">Six Cloudflare Workers under the MIT license separated by a dashed RDG Accreditation Boundary from three external UK rail ports: RARS2 seat quotas, RSP barrier signing keys, and LENNON clearing, backed locally by deterministic Rail Twins.</desc>
+  <desc id="arch-desc">Seven Cloudflare Workers under the MIT license: a passenger web app, a public gateway, journey and fares, live boards, a live train engine, passenger accounts with one EU vault each, and a ticketing core. A dashed RDG Accreditation Boundary separates the ticketing core from three external UK rail ports: RARS2 seat quotas, RSP barrier signing keys, and LENNON clearing, backed locally by deterministic Rail Twins.</desc>
 
   <defs>
     <style>
@@ -10,7 +10,7 @@
     </style>
 
     <clipPath id="card-clip">
-      <rect x="12" y="12" width="1196" height="646" rx="16" />
+      <rect x="12" y="12" width="1196" height="756" rx="16" />
     </clipPath>
 
     <pattern id="paper-grid" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -51,22 +51,22 @@
       <rect x="628" y="346" width="232" height="220" rx="12" />
     </clipPath>
     <clipPath id="clip-live">
-      <rect x="56" y="424" width="174" height="142" rx="12" />
+      <rect x="56" y="534" width="174" height="142" rx="12" />
     </clipPath>
   </defs>
 
   <!-- Outer warm paper rounded card (renders crisply on both GitHub Light & Dark Mode) -->
   <g clip-path="url(#card-clip)">
-    <rect x="12" y="12" width="1196" height="646" rx="16" fill="#f5f2ee" />
-    <rect x="12" y="12" width="1196" height="646" fill="url(#paper-grid)" />
+    <rect x="12" y="12" width="1196" height="756" rx="16" fill="#f5f2ee" />
+    <rect x="12" y="12" width="1196" height="756" fill="url(#paper-grid)" />
   </g>
-  <rect x="12" y="12" width="1196" height="646" rx="16" fill="none" stroke="#d6cfc4" stroke-width="1.5" />
+  <rect x="12" y="12" width="1196" height="756" rx="16" fill="none" stroke="#d6cfc4" stroke-width="1.5" />
 
   <!-- Top Header Band (Deep Teal register) -->
   <rect x="38" y="34" width="1144" height="78" rx="12" fill="#0d2e2b" />
   <circle cx="66" cy="57" r="4" fill="#8bc540" />
   <text x="78" y="61" class="mono" font-size="11" font-weight="600" letter-spacing="1.4" fill="#a6da6e">OPEN GBR · REFERENCE ARCHITECTURE</text>
-  <text x="62" y="92" class="serif" font-size="27" font-weight="500" fill="#f5f2ee">Six Edge Workers, One Accreditation Boundary</text>
+  <text x="62" y="92" class="serif" font-size="27" font-weight="500" fill="#f5f2ee">Seven Edge Workers, One Accreditation Boundary</text>
 
   <!-- Header Right Pill (generous padding so monospace text never touches edge) -->
   <rect x="896" y="55" width="262" height="36" rx="18" fill="#17453f" stroke="#8bc540" stroke-opacity="0.55" stroke-width="1" />
@@ -74,15 +74,15 @@
   <text x="1034" y="77" text-anchor="middle" class="mono" font-size="11" font-weight="600" letter-spacing="0.5" fill="#f5f2ee">MIT · PRAGMA 2.0 ENFORCED</text>
 
   <!-- Subtle MIT Zone Backdrop -->
-  <rect x="38" y="128" width="836" height="454" rx="14" fill="#fdfcfb" fill-opacity="0.48" stroke="#d6cfc4" stroke-width="1" />
+  <rect x="38" y="128" width="836" height="564" rx="14" fill="#fdfcfb" fill-opacity="0.48" stroke="#d6cfc4" stroke-width="1" />
   <text x="58" y="152" class="mono" font-size="11" font-weight="600" letter-spacing="1.2" fill="#4a4a4a">OPEN GBR SOFTWARE · MIT LICENSE (RUNS LOCALLY WITH ZERO KEYS)</text>
 
   <!-- Subtle External Industry Ports Zone Backdrop -->
-  <rect x="924" y="128" width="258" height="454" rx="14" fill="#ede6d9" fill-opacity="0.62" stroke="#c9bfb0" stroke-width="1" />
+  <rect x="924" y="128" width="258" height="564" rx="14" fill="#ede6d9" fill-opacity="0.62" stroke="#c9bfb0" stroke-width="1" />
   <text x="944" y="152" class="mono" font-size="11" font-weight="600" letter-spacing="1.2" fill="#7a271a">EXTERNAL UK RAIL PORTS</text>
 
   <!-- Dashed Vertical RDG Accreditation Boundary -->
-  <line x1="899" y1="128" x2="899" y2="582" stroke="#b92d1b" stroke-width="2.5" stroke-dasharray="7 6" />
+  <line x1="899" y1="128" x2="899" y2="692" stroke="#b92d1b" stroke-width="2.5" stroke-dasharray="7 6" />
   <g transform="translate(899 258) rotate(-90)">
     <rect x="-112" y="-15" width="224" height="30" rx="15" fill="#fdfcfb" stroke="#b92d1b" stroke-width="1.5" />
     <text x="0" y="4.5" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" letter-spacing="1.1" fill="#b92d1b">RDG ACCREDITATION GATE</text>
@@ -118,11 +118,14 @@
   <text x="572" y="502" text-anchor="middle" class="sans" font-size="10" font-weight="500" fill="#4a4a4a">queue</text>
 
   <!-- 6. Live Train Engine <-> Gateway (live map stream) -->
-  <path d="M 234 495 L 258 495 L 258 336 L 282 336" fill="none" stroke="#2c2c2c" stroke-width="2" marker-start="url(#arrow-ink)" marker-end="url(#arrow-ink)" />
-  <rect x="237" y="383" width="42" height="22" rx="11" fill="#fdfcfb" stroke="#c9c1b5" stroke-width="1" />
-  <text x="258" y="398" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2c2c2c">live</text>
+  <path d="M 234 605 L 266 605 L 266 352 L 282 352" fill="none" stroke="#2c2c2c" stroke-width="2" marker-start="url(#arrow-ink)" marker-end="url(#arrow-ink)" />
+  <rect x="246" y="468" width="38" height="22" rx="11" fill="#fdfcfb" stroke="#c9c1b5" stroke-width="1" />
+  <text x="265" y="483" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2c2c2c">live</text>
 
-  <!-- 7. Ticketing & Settlement Core -> 3 External Ports (across Accreditation Gate) -->
+  <!-- 6b. Gateway <-> Passenger Accounts (service binding; the gateway sends a bearer's hash, never the bearer) -->
+  <path d="M 234 444 L 250 444 L 250 336 L 282 336" fill="none" stroke="#1a6b3c" stroke-width="2" marker-start="url(#arrow-forest)" marker-end="url(#arrow-forest)" />
+
+<!-- 7. Ticketing & Settlement Core -> 3 External Ports (across Accreditation Gate) -->
   <line x1="860" y1="382" x2="932" y2="382" stroke="#b92d1b" stroke-width="2" marker-end="url(#arrow-gate)" />
   <line x1="860" y1="458" x2="932" y2="458" stroke="#b92d1b" stroke-width="2" marker-end="url(#arrow-gate)" />
   <line x1="860" y1="534" x2="932" y2="534" stroke="#b92d1b" stroke-width="2" marker-end="url(#arrow-gate)" />
@@ -199,18 +202,32 @@
   <text x="744" y="528" text-anchor="middle" class="mono" font-size="9.8" font-weight="600" fill="#a6da6e">ZZ watermark · zero float</text>
   <text x="744" y="552" text-anchor="middle" class="sans" font-size="10.5" fill="#f5f2ee" fill-opacity="0.68">Rejects live TOC IDs locally</text>
 
+  <!-- SERVICE 7: Passenger Accounts (one EU vault per passenger) -->
+  <g filter="url(#card-shadow)">
+    <rect x="56" y="374" width="174" height="140" rx="12" fill="#fdfcfb" />
+    <rect x="56" y="374" width="174" height="6" fill="#1a6b3c" clip-path="url(#clip-accounts)" />
+    <rect x="56" y="374" width="174" height="140" rx="12" fill="none" stroke="#1a6b3c" stroke-width="1.5" />
+  </g>
+  <text x="74" y="402" class="mono" font-size="11" font-weight="600" fill="#1a6b3c">apps/accounts</text>
+  <text x="74" y="426" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Passenger</text>
+  <text x="74" y="447" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Accounts</text>
+  <text x="74" y="470" class="sans" font-size="12" fill="#4a4a4a">Passkey &amp; email sign-in,</text>
+  <text x="74" y="486" class="sans" font-size="12" fill="#4a4a4a">one private vault each.</text>
+  <rect x="68" y="493" width="150" height="17" rx="8.5" fill="#eef4ee" />
+  <text x="143" y="505" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#1a6b3c">PassengerVaultDO · EU</text>
+
   <!-- SERVICE 6: Live Train Engine -->
   <g filter="url(#card-shadow)">
-    <rect x="56" y="424" width="174" height="142" rx="12" fill="#fdfcfb" />
-    <rect x="56" y="424" width="174" height="6" fill="#4a4a4a" clip-path="url(#clip-live)" />
-    <rect x="56" y="424" width="174" height="142" rx="12" fill="none" stroke="#c9c1b5" stroke-width="1.5" />
+    <rect x="56" y="534" width="174" height="142" rx="12" fill="#fdfcfb" />
+    <rect x="56" y="534" width="174" height="6" fill="#4a4a4a" clip-path="url(#clip-live)" />
+    <rect x="56" y="534" width="174" height="142" rx="12" fill="none" stroke="#c9c1b5" stroke-width="1.5" />
   </g>
-  <text x="74" y="451" class="mono" font-size="11" font-weight="600" fill="#4a4a4a">apps/live-ingest</text>
-  <text x="74" y="476" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Live Train</text>
-  <text x="74" y="497" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Engine</text>
-  <text x="74" y="519" class="sans" font-size="12" fill="#4a4a4a">Train positions, sent</text>
-  <text x="74" y="535" class="sans" font-size="12" fill="#4a4a4a">once a second.</text>
-  <text x="74" y="555" class="mono" font-size="9.8" font-weight="600" fill="#1a6b3c">Nothing stored</text>
+  <text x="74" y="561" class="mono" font-size="11" font-weight="600" fill="#4a4a4a">apps/live-ingest</text>
+  <text x="74" y="586" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Live Train</text>
+  <text x="74" y="607" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">Engine</text>
+  <text x="74" y="629" class="sans" font-size="12" fill="#4a4a4a">Train positions, sent</text>
+  <text x="74" y="645" class="sans" font-size="12" fill="#4a4a4a">once a second.</text>
+  <text x="74" y="665" class="mono" font-size="9.8" font-weight="600" fill="#1a6b3c">Nothing stored</text>
 
   <!-- Right Zone Info Card: Deterministic Rail Twins -->
   <rect x="936" y="176" width="234" height="128" rx="12" fill="#fdfcfb" stroke="#b92d1b" stroke-opacity="0.42" stroke-width="1.2" stroke-dasharray="4 3" />
@@ -239,16 +256,16 @@
   <text x="954" y="550" class="sans" font-size="11.8" fill="#4a4a4a">Nightly TOC revenue split</text>
 
   <!-- Footer Legend Bar -->
-  <line x1="38" y1="600" x2="1182" y2="600" stroke="#d6cfc4" stroke-width="1" />
+  <line x1="38" y1="710" x2="1182" y2="710" stroke="#d6cfc4" stroke-width="1" />
 
-  <rect x="44" y="618" width="16" height="12" rx="3" fill="#fdfcfb" stroke="#4a4a4a" stroke-width="1.4" />
-  <text x="68" y="628" class="sans" font-size="11.5" fill="#4a4a4a">Cloudflare Worker (MIT)</text>
+  <rect x="44" y="728" width="16" height="12" rx="3" fill="#fdfcfb" stroke="#4a4a4a" stroke-width="1.4" />
+  <text x="68" y="738" class="sans" font-size="11.5" fill="#4a4a4a">Cloudflare Worker (MIT)</text>
 
-  <rect x="234" y="618" width="16" height="12" rx="3" fill="#0d2e2b" />
-  <text x="258" y="628" class="sans" font-size="11.5" fill="#4a4a4a">Money &amp; signing trust zone</text>
+  <rect x="234" y="728" width="16" height="12" rx="3" fill="#0d2e2b" />
+  <text x="258" y="738" class="sans" font-size="11.5" fill="#4a4a4a">Money &amp; signing trust zone</text>
 
-  <line x1="444" y1="624" x2="472" y2="624" stroke="#b92d1b" stroke-width="2.5" stroke-dasharray="5 4" />
-  <text x="480" y="628" class="sans" font-size="11.5" fill="#4a4a4a">RDG Accreditation Gate</text>
+  <line x1="444" y1="734" x2="472" y2="734" stroke="#b92d1b" stroke-width="2.5" stroke-dasharray="5 4" />
+  <text x="480" y="738" class="sans" font-size="11.5" fill="#4a4a4a">RDG Accreditation Gate</text>
 
-  <text x="1176" y="628" text-anchor="end" class="mono" font-size="10.8" fill="#4a4a4a">Full SRN topology &amp; raw Mermaid graph: docs/ARCHITECTURE.md</text>
+  <text x="1176" y="738" text-anchor="end" class="mono" font-size="10.8" fill="#4a4a4a">Full SRN topology &amp; raw Mermaid graph: docs/ARCHITECTURE.md</text>
 </svg>

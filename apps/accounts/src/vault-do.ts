@@ -21,12 +21,18 @@ import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Effect, Schema } from "effect";
 import {
   type Account,
+  type AccountExport,
   AccountsCodes,
+  AssistProfile,
+  CommuteInput,
   ConsentChange,
   type ConsentEvent,
   CredentialHash,
+  DelayRepayPreference,
   PasskeyAssertion,
   type PasskeySigner,
+  RailcardCode,
+  RailcardInput,
   SavedTicket,
   TICKETS_PER_USER,
   type UserId,
@@ -37,6 +43,7 @@ import { errorName, log } from "./log.ts";
 import { CONFIRM_AFTER_MS, identity, identityName, vaultKey } from "./namer.ts";
 import { relyingParty, verifyAssertion } from "./passkeys.ts";
 import { answer } from "./rpc.ts";
+import * as profile from "./vault-profile.ts";
 import { VAULT_MIGRATIONS } from "./vault-schema.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,6 +72,13 @@ const WithEmail = HeraSchema.closedStruct({ hash: CredentialHash, email: Schema.
 const WithNewPasskey = HeraSchema.closedStruct({ hash: CredentialHash, passkey: NewPasskey });
 const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion: PasskeyAssertion });
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
+
+const Railcards = HeraSchema.closedStruct({ hash: CredentialHash, railcard: RailcardInput });
+const WithRailcardCode = HeraSchema.closedStruct({ hash: CredentialHash, code: RailcardCode });
+const WithCommute = HeraSchema.closedStruct({ hash: CredentialHash, commute: CommuteInput });
+const WithCommuteId = HeraSchema.closedStruct({ hash: CredentialHash, id: Schema.String });
+const WithAssist = HeraSchema.closedStruct({ hash: CredentialHash, profile: AssistProfile });
+const WithDelayRepay = HeraSchema.closedStruct({ hash: CredentialHash, preference: DelayRepayPreference });
 
 const WithTickets = HeraSchema.closedStruct({ hash: CredentialHash, tickets: Schema.Array(SavedTicket) });
 
@@ -131,6 +145,23 @@ const consentEvent = (row: ConsentRow): ConsentEvent => ({
   seq: row.seq,
   at: new Date(row.at).toISOString(),
 });
+
+const accountOf = (tx: Tx, userId: UserId) =>
+  tx.gen(function* () {
+    const [email] = yield* tx.query<{ subject: string }>("SELECT subject FROM identities WHERE kind = 'email'");
+    const passkeys = yield* tx.query<{ id: string; label: string; created_at: number }>(
+      "SELECT id, label, created_at FROM passkeys ORDER BY created_at, id",
+    );
+    return {
+      userId,
+      email: email?.subject ?? null,
+      passkeys: passkeys.map(({ id, label, created_at }) => ({
+        id,
+        label,
+        createdAt: new Date(created_at).toISOString(),
+      })),
+    } satisfies Account;
+  });
 
 /** Stores a session's hash, dropping dead ones and the oldest beyond the cap. Creates the account on the first. */
 const openSession = (tx: Tx, jobs: Jobs, hash: string, now: number) =>
@@ -256,24 +287,7 @@ export class PassengerVaultDO extends Base {
 
   account(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
     const userId = this.key;
-    return answer("vault.account", ByHash, input, ({ hash }) =>
-      this.#authed(hash, (tx) =>
-        tx.gen(function* () {
-          const [email] = yield* tx.query<{ subject: string }>("SELECT subject FROM identities WHERE kind = 'email'");
-          const passkeys = yield* tx.query<{ id: string; label: string; created_at: number }>(
-            "SELECT id, label, created_at FROM passkeys ORDER BY created_at, id",
-          );
-          return {
-            userId,
-            email: email?.subject ?? null,
-            passkeys: passkeys.map(({ id, label, created_at }) => ({
-              id,
-              label,
-              createdAt: new Date(created_at).toISOString(),
-            })),
-          } satisfies Account;
-        }),
-      ), meta);
+    return answer("vault.account", ByHash, input, ({ hash }) => this.#authed(hash, (tx) => accountOf(tx, userId)), meta);
   }
 
   /** The passkeys already held, for a session fresh enough to add another and a vault with room for it. */
@@ -370,6 +384,7 @@ export class PassengerVaultDO extends Base {
             "INSERT INTO consent_events (purpose, action, document_version, at) VALUES (?, ?, ?, ?) RETURNING seq",
             [change.purpose, change.action, change.documentVersion, now],
           );
+          if (change.purpose === "assist_profile" && change.action === "withdrawn") yield* profile.clearAssistProfile(tx);
           return { ...change, seq: row?.seq ?? 0, at: new Date(now).toISOString() };
         }),
       ), meta);
@@ -380,6 +395,76 @@ export class PassengerVaultDO extends Base {
       this.#authed(hash, (tx) =>
         tx.gen(function* () {
           return (yield* tx.query<ConsentRow>("SELECT * FROM consent_events ORDER BY seq")).map(consentEvent);
+        }),
+      ), meta);
+  }
+
+  railcards(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.railcards", ByHash, input, ({ hash }) => this.#authed(hash, profile.railcards), meta);
+  }
+
+  saveRailcard(input: typeof Railcards.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.saveRailcard", Railcards, input, ({ hash, railcard }) =>
+      this.#authed(hash, (tx) => profile.saveRailcard(tx, railcard)), meta);
+  }
+
+  removeRailcard(input: typeof WithRailcardCode.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.removeRailcard", WithRailcardCode, input, ({ hash, code }) =>
+      this.#authed(hash, (tx) => profile.removeRailcard(tx, code)), meta);
+  }
+
+  commutes(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.commutes", ByHash, input, ({ hash }) => this.#authed(hash, profile.commutes), meta);
+  }
+
+  saveCommute(input: typeof WithCommute.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.saveCommute", WithCommute, input, ({ hash, commute }) =>
+      this.#authed(hash, (tx) => profile.saveCommute(tx, commute)), meta);
+  }
+
+  removeCommute(input: typeof WithCommuteId.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.removeCommute", WithCommuteId, input, ({ hash, id }) =>
+      this.#authed(hash, (tx) => profile.removeCommute(tx, id)), meta);
+  }
+
+  assistProfile(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.assistProfile", ByHash, input, ({ hash }) => this.#authed(hash, profile.assistProfile), meta);
+  }
+
+  saveAssistProfile(input: typeof WithAssist.Encoded, meta?: HeraRpcInvokeMeta) {
+    const now = this.now();
+    return answer("vault.saveAssistProfile", WithAssist, input, ({ hash, profile: written }) =>
+      this.#authed(hash, (tx) => profile.saveAssistProfile(tx, written, now)), meta);
+  }
+
+  delayRepay(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.delayRepay", ByHash, input, ({ hash }) => this.#authed(hash, profile.delayRepay), meta);
+  }
+
+  saveDelayRepay(input: typeof WithDelayRepay.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.saveDelayRepay", WithDelayRepay, input, ({ hash, preference }) =>
+      this.#authed(hash, (tx) => profile.saveDelayRepay(tx, preference)), meta);
+  }
+
+  /** Everything the vault holds about the passenger, read in one transaction so the parts agree. */
+  exportAccount(input: typeof ByHash.Encoded, meta?: HeraRpcInvokeMeta) {
+    const userId = this.key;
+    const now = this.now();
+    return answer("vault.exportAccount", ByHash, input, ({ hash }) =>
+      this.#authed(hash, (tx) =>
+        tx.gen(function* () {
+          const tickets = yield* tx.query<TicketRow>("SELECT * FROM saved_tickets ORDER BY travel_date DESC, utn");
+          const consents = yield* tx.query<ConsentRow>("SELECT * FROM consent_events ORDER BY seq");
+          return {
+            exportedAt: new Date(now).toISOString(),
+            account: yield* accountOf(tx, userId),
+            consents: consents.map(consentEvent),
+            railcards: yield* profile.railcards(tx),
+            commutes: yield* profile.commutes(tx),
+            assistProfile: yield* profile.assistProfile(tx),
+            delayRepay: yield* profile.delayRepay(tx),
+            tickets: tickets.map(ticketOf),
+          } satisfies AccountExport;
         }),
       ), meta);
   }

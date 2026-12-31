@@ -30,7 +30,8 @@ export async function callApi<T>(path: string, init: RequestInit = {}): Promise<
     );
   }
   return {
-    data: (body["data"] ?? body) as T,
+    // A `null` answer is an answer: only a reply with no `data` at all is the data itself.
+    data: (Object.hasOwn(body, "data") ? body["data"] : body) as T,
     live: response.headers.get("x-open-gbr-source") === "gateway-live",
   };
 }
@@ -41,3 +42,12 @@ export const postApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+
+const withBody = <T>(method: "PUT" | "DELETE", path: string, body?: unknown): Promise<ApiReply<T>> =>
+  callApi<T>(path, {
+    method,
+    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  });
+
+export const putApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> => withBody<T>("PUT", path, body);
+export const deleteApi = <T>(path: string): Promise<ApiReply<T>> => withBody<T>("DELETE", path);

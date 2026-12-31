@@ -56,9 +56,9 @@ async function pollUntil<T>(
 /** One browser: it keeps the session cookie, and sends it and its own origin with every request. */
 function browser(web: TopologyWorkerHandle, siteUrl: string) {
   let cookie = "";
-  const ask = async (path: string, body?: unknown) => {
+  const ask = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
     const response = await web.fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers: { origin: new URL(siteUrl).origin, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -111,6 +111,36 @@ async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Pr
   const { devCode } = (await ask("/api/auth/email/start", { email })).body.data;
   expect((await ask("/api/auth/email/verify", { email, code: devCode })).body).toEqual({ signedIn: true });
   expect((await ask("/api/account")).body.account).toMatchObject({ email, passkeys: [] });
+
+  // The vault keeps what the passenger saves, hands all of it back, and is gone with the account.
+  expect((await ask("/api/account/railcards", { code: "DIS", isDefault: true }, "PUT")).body.data).toEqual([
+    { code: "DIS", label: "", expiresOn: null, isDefault: true },
+  ]);
+  expect((await ask("/api/account/commutes", { originCrs: "RDG", destCrs: "PAD" }, "PUT")).status).toBe(200);
+  const assist = { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false, notes: "" };
+  expect(await ask("/api/account/assist-profile", assist, "PUT")).toMatchObject({ status: 409, body: { code: "consent_required" } });
+  const agreed = { purpose: "assist_profile", action: "granted", documentVersion: "e2e" };
+  expect((await ask("/api/account/consents", agreed)).status).toBe(200);
+  expect((await ask("/api/account/assist-profile", assist, "PUT")).body.data).toEqual(assist);
+  const prefer = { scheme: "dr30", autoClaim: true, payout: "bank_transfer" };
+  expect((await ask("/api/account/delay-repay", prefer, "PUT")).body.data).toEqual(prefer);
+  const copy = await ask("/api/account/export");
+  expect(copy.body).toMatchObject({
+    account: { email },
+    railcards: [{ code: "DIS" }],
+    commutes: [{ originCrs: "RDG", destCrs: "PAD" }],
+    assistProfile: assist,
+    delayRepay: prefer,
+    consents: [{ purpose: "assist_profile", action: "granted" }],
+  });
+  expect(await ask("/api/account", undefined, "DELETE")).toMatchObject({ status: 200, body: { erasing: true } });
+  expect(cookie()).toBe("");
+  expect((await ask("/api/account")).body).toEqual({ account: null });
+  // The same address now opens a new account that holds nothing.
+  const again = (await ask("/api/auth/email/start", { email })).body.data;
+  expect((await ask("/api/auth/email/verify", { email, code: again.devCode })).body).toEqual({ signedIn: true });
+  expect((await ask("/api/account/railcards")).body.data).toEqual([]);
+  expect((await ask("/api/account/assist-profile")).body.data).toBeNull();
 
   // Every try comes from one network, so the last few of these are over the limit the bundle was built with.
   const tries = await Promise.all(Array.from({ length: 11 }, () => ask("/api/auth/email/start", { email: "x@example.com" })));

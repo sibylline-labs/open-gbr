@@ -185,6 +185,11 @@ export const RAILCARDS: readonly {
     labelEn: "Family & Friends — FAM (1/3 off)",
     labelCy: "Teulu a Ffrindiau — FAM (1/3 i ffwrdd)",
   },
+  {
+    id: "DIS",
+    labelEn: "Disabled Persons Railcard — DIS (1/3 off)",
+    labelCy: "Cerdyn Pobl Anabl — DIS (1/3 i ffwrdd)",
+  },
 ];
 
 /** Five real corridors backed 100% by `@open-gbr/rail-core`'s RSPS5045/5046/5047 seed dataset. */

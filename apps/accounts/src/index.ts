@@ -8,13 +8,19 @@ import { Hera, type HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   type AccountsBinding,
+  AssistSave,
+  CommuteRemoval,
+  CommuteSave,
   ConsentRecord,
+  DelayRepaySave,
   EmailStart,
   EmailVerify,
   PasskeyAssertion,
   PasskeyEnrolment,
   PasskeyRegistration,
   Presented,
+  RailcardRemoval,
+  RailcardSave,
   TicketImportRequest,
 } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
@@ -94,6 +100,50 @@ export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements
   passkeySigners(input: Input<"passkeySigners">, meta?: HeraRpcInvokeMeta) {
     return answer("passkeySigners", Presented, input, (body) =>
       passenger(this.env, (door) => door.passkeySigners(body)), meta);
+  }
+  railcards(input: Input<"railcards">, meta?: HeraRpcInvokeMeta) {
+    return answer("railcards", Presented, input, (body) =>
+      passenger(this.env, (door) => door.railcards(body)), meta);
+  }
+  saveRailcard(input: Input<"saveRailcard">, meta?: HeraRpcInvokeMeta) {
+    return answer("saveRailcard", RailcardSave, input, (body) =>
+      passenger(this.env, (door) => door.saveRailcard(body)), meta);
+  }
+  removeRailcard(input: Input<"removeRailcard">, meta?: HeraRpcInvokeMeta) {
+    return answer("removeRailcard", RailcardRemoval, input, (body) =>
+      passenger(this.env, (door) => door.removeRailcard(body)), meta);
+  }
+  commutes(input: Input<"commutes">, meta?: HeraRpcInvokeMeta) {
+    return answer("commutes", Presented, input, (body) =>
+      passenger(this.env, (door) => door.commutes(body)), meta);
+  }
+  saveCommute(input: Input<"saveCommute">, meta?: HeraRpcInvokeMeta) {
+    return answer("saveCommute", CommuteSave, input, (body) =>
+      passenger(this.env, (door) => door.saveCommute(body)), meta);
+  }
+  removeCommute(input: Input<"removeCommute">, meta?: HeraRpcInvokeMeta) {
+    return answer("removeCommute", CommuteRemoval, input, (body) =>
+      passenger(this.env, (door) => door.removeCommute(body)), meta);
+  }
+  assistProfile(input: Input<"assistProfile">, meta?: HeraRpcInvokeMeta) {
+    return answer("assistProfile", Presented, input, (body) =>
+      passenger(this.env, (door) => door.assistProfile(body)), meta);
+  }
+  saveAssistProfile(input: Input<"saveAssistProfile">, meta?: HeraRpcInvokeMeta) {
+    return answer("saveAssistProfile", AssistSave, input, (body) =>
+      passenger(this.env, (door) => door.saveAssistProfile(body)), meta);
+  }
+  delayRepay(input: Input<"delayRepay">, meta?: HeraRpcInvokeMeta) {
+    return answer("delayRepay", Presented, input, (body) =>
+      passenger(this.env, (door) => door.delayRepay(body)), meta);
+  }
+  saveDelayRepay(input: Input<"saveDelayRepay">, meta?: HeraRpcInvokeMeta) {
+    return answer("saveDelayRepay", DelayRepaySave, input, (body) =>
+      passenger(this.env, (door) => door.saveDelayRepay(body)), meta);
+  }
+  exportAccount(input: Input<"exportAccount">, meta?: HeraRpcInvokeMeta) {
+    return answer("exportAccount", Presented, input, (body) =>
+      passenger(this.env, (door) => door.exportAccount(body)), meta);
   }
   deleteAccount(input: Input<"deleteAccount">, meta?: HeraRpcInvokeMeta) {
     return answer("deleteAccount", Presented, input, (body) =>

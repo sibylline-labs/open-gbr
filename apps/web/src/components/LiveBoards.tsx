@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatGbp, type DelayRepayScheme } from "@open-gbr/rail-core";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { parsePounds, useBoard } from "../lib/departures.ts";
@@ -7,6 +7,7 @@ import { t, type Locale } from "../lib/i18n.ts";
 import type { LiveSearch } from "../lib/live-search.ts";
 import { operatorName } from "../lib/operators.ts";
 import { stationName } from "../lib/stations.ts";
+import { useDelayRepayPreference } from "../lib/use-saved.ts";
 import { useApp } from "./AppState.tsx";
 import { DEFAULT_FARE, FareFields } from "./FareFields.tsx";
 import { Problem } from "./Problem.tsx";
@@ -87,6 +88,12 @@ export function LiveBoards({ search }: { readonly search: LiveSearch }) {
   const navigate = useNavigate();
   const [fare, setFare] = useState(DEFAULT_FARE);
   const [scheme, setScheme] = useState<DelayRepayScheme>("dr15");
+  const [pickedScheme, setPickedScheme] = useState(false);
+  const preferred = useDelayRepayPreference().data?.scheme;
+  // A signed-in passenger's own threshold, unless they have already chosen one here.
+  useEffect(() => {
+    if (!pickedScheme && preferred) setScheme(preferred);
+  }, [pickedScheme, preferred]);
   const station = search.station ?? DEFAULT_STATION;
   const farePence = parsePounds(fare.text);
   const { data, error, isPending } = useBoard({ station, to: search.to, farePence: farePence ?? 0, ticket: fare.ticket, scheme });
@@ -127,7 +134,10 @@ export function LiveBoards({ search }: { readonly search: LiveSearch }) {
             <Field label={t(locale, "darwin.schemeLabel")}>
               <SegmentedControl
                 value={scheme}
-                onValueChange={setScheme}
+                onValueChange={(next) => {
+                  setPickedScheme(true);
+                  setScheme(next);
+                }}
                 options={[
                   { value: "dr15", label: t(locale, "live.from15") },
                   { value: "dr30", label: t(locale, "live.from30") },

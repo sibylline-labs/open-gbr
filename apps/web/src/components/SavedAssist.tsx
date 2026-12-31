@@ -1,0 +1,117 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useEffect, useState } from "react";
+import { ASSIST_NOTES_MAX, type AssistProfile } from "../../../accounts/src/contract.ts";
+import { ASSIST_CONSENT_VERSION, assistProfileQuery, recordConsent, saveAssistProfile } from "../lib/account.ts";
+import { t, type Locale } from "../lib/i18n.ts";
+import { Problem } from "./Problem.tsx";
+import { useAction } from "./use-action.ts";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field } from "@/components/ui/field";
+import { Status } from "@/components/ui/status";
+import { Textarea } from "@/components/ui/textarea";
+
+const EMPTY: AssistProfile = { wheelchair: false, rampNeeded: false, visualAid: false, hearingAid: false, notes: "" };
+
+/**
+ * What a passenger needs at the station. It is health data, so it is kept only after the passenger agrees, and agreeing is
+ * a record of its own. Withdrawing deletes it.
+ */
+export function SavedAssist({ locale }: { readonly locale: Locale }) {
+  const queryClient = useQueryClient();
+  const { data: kept, error } = useQuery(assistProfileQuery);
+  const action = useAction();
+  const [draft, setDraft] = useState<AssistProfile>(EMPTY);
+  const [agreed, setAgreed] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [outcome, setOutcome] = useState<"saved" | "withdrawn" | null>(null);
+
+  // What is kept fills the form once it arrives, and again when another tab changes it.
+  useEffect(() => {
+    if (kept === undefined) return;
+    setDraft(kept ?? EMPTY);
+    setAgreed(kept !== null);
+  }, [kept]);
+
+  const set = <K extends keyof AssistProfile>(key: K, value: AssistProfile[K]) => {
+    setOutcome(null);
+    setDraft((now) => ({ ...now, [key]: value }));
+  };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    setChecked(true);
+    setOutcome(null);
+    if (!agreed) return;
+    void action.run(async () => {
+      // Agreeing is recorded first: the vault refuses the needs without it.
+      if (kept === null || kept === undefined) {
+        await recordConsent({ purpose: "assist_profile", action: "granted", documentVersion: ASSIST_CONSENT_VERSION });
+      }
+      queryClient.setQueryData(assistProfileQuery.queryKey, await saveAssistProfile(draft));
+      setOutcome("saved");
+    });
+  };
+  const withdraw = () => {
+    setOutcome(null);
+    void action.run(async () => {
+      await recordConsent({ purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
+      queryClient.setQueryData(assistProfileQuery.queryKey, null);
+      setDraft(EMPTY);
+      setAgreed(false);
+      setChecked(false);
+      setOutcome("withdrawn");
+    });
+  };
+
+  return (
+    <Card className="grid content-start gap-5" render={<section aria-labelledby="assist-heading" />}>
+      <div>
+        <h2 id="assist-heading" className="type-h3 text-ink">
+          {t(locale, "saved.assist.heading")}
+        </h2>
+        <p className="mt-1 text-row text-ink-2">{t(locale, "saved.assist.note")}</p>
+      </div>
+      {error && <Problem locale={locale} error={error} />}
+      <form noValidate onSubmit={save} className="grid justify-items-start gap-3">
+        <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0">
+          <legend className="sr-only">{t(locale, "saved.assist.heading")}</legend>
+          <Checkbox label={t(locale, "saved.assist.wheelchair")} checked={draft.wheelchair} onCheckedChange={(next) => set("wheelchair", next === true)} />
+          <Checkbox label={t(locale, "saved.assist.ramp")} checked={draft.rampNeeded} onCheckedChange={(next) => set("rampNeeded", next === true)} />
+          <Checkbox label={t(locale, "saved.assist.visual")} checked={draft.visualAid} onCheckedChange={(next) => set("visualAid", next === true)} />
+          <Checkbox label={t(locale, "saved.assist.hearing")} checked={draft.hearingAid} onCheckedChange={(next) => set("hearingAid", next === true)} />
+        </fieldset>
+        <Field label={t(locale, "saved.assist.notes")} description={t(locale, "saved.assist.notesNote")} className="w-full">
+          <Textarea
+            maxLength={ASSIST_NOTES_MAX}
+            value={draft.notes}
+            onChange={(e) => set("notes", e.currentTarget.value.replace(/\p{Cc}/gu, " "))}
+          />
+        </Field>
+        <Checkbox
+          label={t(locale, "saved.assist.consent")}
+          checked={agreed}
+          onCheckedChange={(next) => setAgreed(next === true)}
+          {...(checked && !agreed ? { "aria-invalid": true } : {})}
+        />
+        {checked && !agreed && <Status tone="bad">{t(locale, "saved.assist.consentNeeded")}</Status>}
+        {action.refusal !== null && <Problem locale={locale} error={action.refusal} />}
+        {outcome !== null && (
+          <Status live tone="good">
+            {t(locale, outcome === "saved" ? "saved.assist.saved" : "saved.assist.withdrawn")}
+          </Status>
+        )}
+        <div className="flex flex-wrap gap-3">
+          <Button type="submit" disabled={action.busy}>
+            {t(locale, "saved.assist.save")}
+          </Button>
+          {kept !== null && kept !== undefined && (
+            <Button disabled={action.busy} onClick={withdraw}>
+              {t(locale, "saved.assist.withdraw")}
+            </Button>
+          )}
+        </div>
+      </form>
+    </Card>
+  );
+}

@@ -128,4 +128,56 @@ describe("passenger sign-in routes", () => {
     }
     expect(calls).toHaveLength(3);
   });
+
+  // admits: boundary-io: every profile route acts for a bearer, so each must refuse without one and forward only a decoded body and the claim.
+  test("serves the profile routes to a bearer only, and forwards only decoded input", async () => {
+    const { ask, calls } = gateway({ allow: 50 });
+    const routes = [
+      ["/v1/account/export", "GET", undefined],
+      ["/v1/account/railcards", "GET", undefined],
+      ["/v1/account/railcards", "PUT", { code: "DIS", isDefault: true }],
+      ["/v1/account/railcards/YNG", "DELETE", undefined],
+      ["/v1/account/commutes", "GET", undefined],
+      ["/v1/account/commutes", "PUT", { originCrs: "RDG", destCrs: "PAD" }],
+      ["/v1/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", "DELETE", undefined],
+      ["/v1/account/assist-profile", "GET", undefined],
+      ["/v1/account/assist-profile", "PUT", { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false, notes: "" }],
+      ["/v1/account/delay-repay", "GET", undefined],
+      ["/v1/account/delay-repay", "PUT", { scheme: "dr30", autoClaim: true, payout: "bank_transfer" }],
+      ["/v1/account/consents", "POST", { purpose: "assist_profile", action: "granted", documentVersion: "v1" }],
+      ["/v1/account", "DELETE", undefined],
+    ] as const;
+    for (const [path, method, body] of routes) {
+      expect((await ask(path, { method, body })).status).toBe(401);
+    }
+    expect(calls).toEqual([]);
+    for (const [path, method, body] of routes) {
+      expect((await ask(path, { method, bearer: BEARER, body })).status).toBe(200);
+    }
+    expect(calls.map(([method]) => method)).toEqual([
+      "exportAccount",
+      "railcards",
+      "saveRailcard",
+      "removeRailcard",
+      "commutes",
+      "saveCommute",
+      "removeCommute",
+      "assistProfile",
+      "saveAssistProfile",
+      "delayRepay",
+      "saveDelayRepay",
+      "recordConsent",
+      "deleteAccount",
+    ]);
+    expect(calls[3]![1]).toMatchObject({ code: "YNG" });
+    for (const [path, body] of [
+      ["/v1/account/railcards", { code: "XXX", isDefault: false }],
+      ["/v1/account/commutes", { originCrs: "rdg", destCrs: "PAD" }],
+      ["/v1/account/delay-repay", { scheme: "dr99", autoClaim: true, payout: "bank_transfer" }],
+    ] as const) {
+      expect((await ask(path, { method: "PUT", bearer: BEARER, body })).status).toBe(400);
+    }
+    expect((await ask("/v1/account/railcards/XXX", { method: "DELETE", bearer: BEARER })).status).toBe(400);
+    expect(calls).toHaveLength(routes.length);
+  });
 });

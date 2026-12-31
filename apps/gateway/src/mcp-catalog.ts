@@ -23,7 +23,7 @@ const PASSENGER_PROPERTIES = {
     minItems: 1,
     maxItems: 9,
     items: { type: "string" },
-    description: "Railcard codes or aliases (YNG, TSU, 2TR, NEW, SRN, FAM, 16-25, ...)",
+    description: "Railcard codes or aliases (YNG, TSU, 2TR, NEW, SRN, FAM, DIS, 16-25, ...)",
   },
   ticketType: { type: "string", enum: ["single", "return", "open_return"], description: "Ticket type" },
 } as const;
@@ -41,7 +41,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
         date: { ...DATE, description: "Optional travel date (YYYY-MM-DD)" },
         departAfter: { ...CLOCK, description: "Optional earliest departure time (HH:MM)" },
         limit: { type: "integer", minimum: 1, maximum: 20, description: "Optional maximum journeys to evaluate (1-20)" },
-        railcard: { type: "string", description: "Optional single Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM)" },
+        railcard: { type: "string", description: "Optional single Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, DIS)" },
         throughOnly: { type: "boolean", description: "Restrict search to direct through-tickets only" },
         ...PASSENGER_PROPERTIES,
         returnDate: { ...DATE, description: "Return travel date (YYYY-MM-DD) for a return ticket" },
@@ -77,7 +77,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
         to: { ...CRS, description: "Destination 3-letter CRS code" },
         date: { ...DATE, description: "Optional travel date (YYYY-MM-DD)" },
         departAfter: { ...CLOCK, description: "Optional earliest departure time (HH:MM)" },
-        railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM)" },
+        railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, DIS)" },
         farePence: {
           type: "integer",
           minimum: 0,

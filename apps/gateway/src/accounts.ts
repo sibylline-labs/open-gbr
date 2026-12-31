@@ -7,14 +7,21 @@
  *    limiter, it is refused.
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { Hera, type HeraRateLimitBinding, HeraRateLimit } from "@sibylline-labs/hera";
 import {
   AccountsCodes,
+  AssistProfile,
+  CommuteInput,
+  ConsentChange,
+  DelayRepayPreference,
   EmailStart,
   EmailVerify,
   PasskeyAssertion,
   PasskeyRegistration,
   presentBearer,
+  RailcardCode,
+  RailcardInput,
   TicketImport,
 } from "../../accounts/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
@@ -74,6 +81,8 @@ export function makeAccountsRoutes({
 
   const post = { method: "POST", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
   const get = { method: "GET", service: SERVICE } as const;
+  const put = { method: "PUT", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
+  const del = { method: "DELETE", service: SERVICE } as const;
 
   const router = Hera.router([
     Hera.publicRoute({
@@ -166,6 +175,126 @@ export function makeAccountsRoutes({
         Effect.andThen(
           counted(request),
           Effect.flatMap(presented(request), (claim) => accounts.importTickets({ presented: claim, import: body })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.deleteAccount",
+      path: "/v1/account",
+      handler: ({ request }) =>
+        Effect.andThen(counted(request), Effect.flatMap(presented(request), (claim) => accounts.deleteAccount(claim))),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.exportAccount",
+      path: "/v1/account/export",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.exportAccount(claim)),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.consents",
+      path: "/v1/account/consents",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.consents(claim)),
+    }),
+    Hera.publicRoute({
+      ...post,
+      name: "Gateway.recordConsent",
+      path: "/v1/account/consents",
+      body: ConsentChange,
+      handler: ({ request, body }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.recordConsent({ presented: claim, change: body })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.railcards",
+      path: "/v1/account/railcards",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.railcards(claim)),
+    }),
+    Hera.publicRoute({
+      ...put,
+      name: "Gateway.saveRailcard",
+      path: "/v1/account/railcards",
+      body: RailcardInput,
+      handler: ({ request, body }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.saveRailcard({ presented: claim, railcard: body })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.removeRailcard",
+      path: "/v1/account/railcards/:code",
+      params: Schema.Struct({ code: RailcardCode }),
+      handler: ({ request, params }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.removeRailcard({ presented: claim, code: params.code })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.commutes",
+      path: "/v1/account/commutes",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.commutes(claim)),
+    }),
+    Hera.publicRoute({
+      ...put,
+      name: "Gateway.saveCommute",
+      path: "/v1/account/commutes",
+      body: CommuteInput,
+      handler: ({ request, body }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.saveCommute({ presented: claim, commute: body })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.removeCommute",
+      path: "/v1/account/commutes/:id",
+      params: Schema.Struct({ id: Schema.String }),
+      handler: ({ request, params }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.removeCommute({ presented: claim, id: params.id })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.assistProfile",
+      path: "/v1/account/assist-profile",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.assistProfile(claim)),
+    }),
+    Hera.publicRoute({
+      ...put,
+      name: "Gateway.saveAssistProfile",
+      path: "/v1/account/assist-profile",
+      body: AssistProfile,
+      handler: ({ request, body }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.saveAssistProfile({ presented: claim, profile: body })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.delayRepayPreference",
+      path: "/v1/account/delay-repay",
+      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.delayRepay(claim)),
+    }),
+    Hera.publicRoute({
+      ...put,
+      name: "Gateway.saveDelayRepayPreference",
+      path: "/v1/account/delay-repay",
+      body: DelayRepayPreference,
+      handler: ({ request, body }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(presented(request), (claim) => accounts.saveDelayRepay({ presented: claim, preference: body })),
         ),
     }),
     Hera.publicRoute({

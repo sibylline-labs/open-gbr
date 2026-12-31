@@ -3,13 +3,19 @@ import { Hera } from "@sibylline-labs/hera";
 import { Effect } from "effect";
 import service from "../pragma.ts";
 import type {
+  AssistSave,
+  CommuteRemoval,
+  CommuteSave,
   ConsentRecord,
+  DelayRepaySave,
   EmailStart,
   EmailVerify,
   PasskeyAssertion,
   PasskeyEnrolment,
   PasskeyRegistration,
   Presented,
+  RailcardRemoval,
+  RailcardSave,
   TicketImportRequest,
 } from "./contract.ts";
 import type { AccountsEnv } from "./env.ts";
@@ -36,6 +42,23 @@ const operations = (env: AccountsEnv, mailer: SendEmail | undefined) => ({
     vault(env, presented.userId).saveTickets({ hash: presented.credentialHash, tickets: batch.tickets }),
   passkeySigners: ({ userId, credentialHash: hash }: typeof Presented.Type) =>
     vault(env, userId).passkeySigners({ hash }),
+  railcards: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).railcards({ hash }),
+  saveRailcard: ({ presented, railcard }: typeof RailcardSave.Type) =>
+    vault(env, presented.userId).saveRailcard({ hash: presented.credentialHash, railcard }),
+  removeRailcard: ({ presented, code }: typeof RailcardRemoval.Type) =>
+    vault(env, presented.userId).removeRailcard({ hash: presented.credentialHash, code }),
+  commutes: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).commutes({ hash }),
+  saveCommute: ({ presented, commute }: typeof CommuteSave.Type) =>
+    vault(env, presented.userId).saveCommute({ hash: presented.credentialHash, commute }),
+  removeCommute: ({ presented, id }: typeof CommuteRemoval.Type) =>
+    vault(env, presented.userId).removeCommute({ hash: presented.credentialHash, id }),
+  assistProfile: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).assistProfile({ hash }),
+  saveAssistProfile: ({ presented, profile }: typeof AssistSave.Type) =>
+    vault(env, presented.userId).saveAssistProfile({ hash: presented.credentialHash, profile }),
+  delayRepay: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).delayRepay({ hash }),
+  saveDelayRepay: ({ presented, preference }: typeof DelayRepaySave.Type) =>
+    vault(env, presented.userId).saveDelayRepay({ hash: presented.credentialHash, preference }),
+  exportAccount: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).exportAccount({ hash }),
   deleteAccount: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).erase({ hash }),
 });
 

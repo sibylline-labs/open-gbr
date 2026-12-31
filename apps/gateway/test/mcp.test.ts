@@ -574,7 +574,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     const read = (uri: string) => rpc(fetchGateway, env, { id: 70, method: "resources/read", params: { uri } });
 
     const cards = JSON.parse((await read("open-gbr://railcards")).body.result.contents[0].text);
-    expect(cards.railcards.map((c: any) => c.code)).toEqual(["YNG", "TSU", "2TR", "NEW", "SRN", "FAM"]);
+    expect(cards.railcards.map((c: any) => c.code)).toEqual(["YNG", "TSU", "2TR", "NEW", "SRN", "FAM", "DIS"]);
 
     const caps = JSON.parse((await read("open-gbr://capabilities")).body.result.contents[0].text);
     expect(caps.tools).toHaveLength(11);
