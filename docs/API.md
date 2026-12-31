@@ -10,7 +10,7 @@ For the human-first overview, see [`README.md`](../README.md).
 
 `open-gbr-gateway` (`apps/gateway`) routes every call through Hera typed schemas and service bindings (`JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST`, `ACCOUNTS`, `CLIENTS`) with zero direct vendor credentials or owned state.
 
-These are the routes the web Worker calls over its service binding. The site serves the same ones under `/api/*`, and `/mcp` as it is. Other people's apps come in by a separate door that [refuses every request without an access token](ARCHITECTURE.md#the-public-door-appsgateway), and none is issued yet:
+These are the routes the web Worker calls over its service binding. The site serves the same ones under `/api/*`, and `/mcp` as it is. Other people's apps come in by a separate door that [refuses every request without an access token](ARCHITECTURE.md#the-public-door-appsgateway). See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth):
 
 | Method & Path | Upstream Binding | Purpose |
 |---|---|---|
@@ -26,6 +26,7 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
+| `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
 
 ---
@@ -94,9 +95,51 @@ A browser app:
 }
 ```
 
-A server app has `"mode": "bff"`, and `auth` in place of the two lists: `{ "kind": "jwk", "keys": [...] }` with 1 or 2 ES256 public keys, or `{ "kind": "oidc", "jwksUri", "issuer", "subject" }`.
+A server app has `"mode": "bff"`, and `auth` in place of the two lists: `{ "kind": "jwk", "keys": [...] }` with 1 or 2 ES256 public keys, or `{ "kind": "oidc", "jwksUri", "issuer", "subject", "audience" }`. `audience` is the `aud` your platform's tokens carry. Leave it out if the platform lets you set that to `https://opengbr.sibylline.group`.
 
 **Refusals** are RFC 7807 problems with a `code`: `github_required` and `builder_closed` (403), `app_not_found` and `github_off` (404), `too_many_apps`, `mode_fixed`, `app_not_active`, `contact_confirmed` and `github_in_use` (409), `key_refused`, `loopback_refused`, `contact_refused` and `github_refused` (422), and those of [Passenger Accounts](#passenger-accounts-v1auth--v1account) for the session and the rate.
+
+---
+
+## Sign-In for Other Apps (`/oauth`)
+
+How an app registered at [`/developers`](https://opengbr.sibylline.group/developers) gets an access token for `https://api.opengbr.sibylline.group`. Any OAuth 2.1 library can read the addresses from the discovery document. The issuer is `https://opengbr.sibylline.group`, and there is no client secret.
+
+| Address | On | Is |
+|---|---|---|
+| `GET /.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | both hosts | the endpoints, scopes and methods. No ID token is issued |
+| `GET /.well-known/jwks.json` | both hosts | the public keys access tokens are signed with |
+| `GET /.well-known/oauth-protected-resource` | API | which issuer the API trusts (RFC 9728). A `401` names it |
+| `GET /oauth/authorize` | site | where a browser app sends its visitor |
+| `POST /oauth/token` | API | where every app gets its tokens |
+
+| Scope | Opens | Server app | Browser app |
+|---|---|---|---|
+| `rail:read` | `/v1/stations`, `/v1/fares`, `/v1/journeys/search`, `/v1/stations/:crs/departures` | yes | yes |
+| `live:read` | `/v1/live/snapshot`, `/v1/live/areas/:areaId`, `/v1/live/trains/:id` | yes | yes |
+| `account:read` | `GET /v1/account`: `{ userId, email }` and nothing else | no | yes |
+| `tickets:read` | `GET /v1/account/tickets`: the saved tickets, barcodes included | no | yes |
+| `checkout:intent` | no route | no | yes |
+
+An app that names no scope gets `rail:read live:read`.
+
+**A server app** posts a form with `grant_type=client_credentials`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion`, which is one of:
+
+* **A JWT signed with its own key** (`private_key_jwt`, ES256). `iss` and `sub` are the `client_id`, `aud` is the issuer above, `exp` is at most 5 minutes away, and `jti` is new each time. Each works once.
+* **Its platform's OIDC token** (RS256 or ES256), whose `iss`, `sub` and `aud` are the ones it registered. Send `client_id` as well.
+
+```bash
+curl https://api.opengbr.sibylline.group/oauth/token \
+  -d grant_type=client_credentials -d scope=rail:read \
+  -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+  -d client_assertion="$ASSERTION"
+```
+
+**A browser app** uses the authorization code flow with PKCE (`S256` only). It sends the visitor to `/oauth/authorize` with `response_type=code`, `client_id`, `redirect_uri` (exactly as registered), `code_challenge`, `code_challenge_method=S256`, `scope` and `state`. The visitor signs in and allows it or does not. The page then posts `grant_type=authorization_code` with `code`, `code_verifier`, `client_id` and `redirect_uri`, from an origin it registered.
+
+A code lasts 60 seconds. An access token lasts 5 minutes. A refresh token lasts 30 days, and each `grant_type=refresh_token` request answers a new one. Codes and refresh tokens work once. Using one again ends the whole grant, so two tabs must not refresh with the same token.
+
+**Refusals** from `/oauth/token` are `{ error, error_description }` with the names in RFC 6749, and `slow_down` (429) or `temporarily_unavailable` (503). The API itself answers RFC 7807 problems: `unauthenticated` and `invalid_client` (401), `insufficient_scope`, `origin_not_allowed`, `contact_unverified` and `client_suspended` (403).
 
 ---
 

@@ -209,9 +209,9 @@ describe("coming back from GitHub", () => {
   });
 });
 
-describe("the addresses other apps' sign-in uses here", () => {
-  const packed = (query: string) => Buffer.from(query).toString("base64url");
+const packed = (query: string) => Buffer.from(query).toString("base64url");
 
+describe("the addresses other apps' sign-in uses here", () => {
   // admits: boundary-io: what an app sends is attacker-chosen text that goes into an address, and must arrive byte for byte.
   test("carry an app's request to the consent page unread, and never leave this site", async () => {
     const { ask, seen } = site(outage);
