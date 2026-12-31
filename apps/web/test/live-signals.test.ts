@@ -219,6 +219,8 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
       })).toBe(true);
       await panel(page).getByRole("button", { name: EN["train.close"] }).tap();
       await page.waitForFunction(([element, all]) => element!.clientHeight === all, [(await region.elementHandle())!, whole] as const);
+      // The diagram has the room back before the panel has left the page: it is judged once it has.
+      await panel(page).waitFor({ state: "hidden" });
       expect(await defects(page)).toEqual([]);
       expect(noise).toEqual([]);
       // Not `leave`, which allows nothing behind a panel to move as it opens. Here the diagram has to move out from under it.
