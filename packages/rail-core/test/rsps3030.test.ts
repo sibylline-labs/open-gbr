@@ -1,3 +1,4 @@
+import { pence } from "@open-gbr/rail-core";
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
@@ -15,8 +16,6 @@ import {
   RspTestSigner,
   signGoogleWalletSaveJwt,
   TEST_ISSUING_SYSTEM_ID,
-  type Minted,
-  type Pence,
   type PkpassField,
   type GoogleWalletCardRow,
   type Rsps3030GoogleWalletPass,
@@ -50,7 +49,7 @@ const WALK_UP: Rsps3030RenderInput = {
   validFromDate: "2026-12-30",
   validUntilDate: "2027-01-02",
   purchaseDate: "2026-09-05",
-  farePence: 17240 as Minted<Pence>,
+  farePence: pence(17240),
   restrictionCode: "2V",
   railcardLabel: "Senior Railcard",
   purchaseReference: "NRS4567",

@@ -1,3 +1,4 @@
+import { pence } from "@open-gbr/rail-core";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
@@ -11,7 +12,6 @@ import {
   parseRouteingStations,
   parseTimetable,
   toIsoDate,
-  type Pence,
 } from "../src/index.ts";
 
 const day = (iso: string) => toIsoDate(iso)!;
@@ -260,8 +260,8 @@ describe("RSPS5045 fares", () => {
     );
     expect(flows[0]).toMatchObject({ origin: "1072", destination: "3899", reversible: false });
     expect(fares).toEqual([
-      { flowId: "0000001", ticketCode: "SVS", pence: 8150 as Pence, restrictionCode: "WW" },
-      { flowId: "0000001", ticketCode: "SDS", pence: 14950 as Pence, restrictionCode: null },
+      { flowId: "0000001", ticketCode: "SVS", pence: pence(8150), restrictionCode: "WW" },
+      { flowId: "0000001", ticketCode: "SDS", pence: pence(14950), restrictionCode: null },
     ]);
   });
 
@@ -300,7 +300,7 @@ describe("RSPS5045 fares", () => {
     const minimums = await Effect.runPromise(
       parseRailcardMinimumFares("YNGSVS311229990103202500001200\n"),
     );
-    expect(minimums[0]).toMatchObject({ railcardCode: "YNG", pence: 1200 as Pence });
+    expect(minimums[0]).toMatchObject({ railcardCode: "YNG", pence: pence(1200) });
   });
 
   // admits: boundary-io: RSPS5045 .NFO 67-char positional columns, 99999999 unavailable sentinel, and composite Y/N flags are fixed-width text.
@@ -359,8 +359,8 @@ describe("RSPS5045 fares", () => {
         from: day("2025-04-01"),
         quoteDate: day("2025-04-01"),
         suppressed: false,
-        adultPence: 24900 as Pence,
-        childPence: 12450 as Pence,
+        adultPence: pence(24900),
+        childPence: pence(12450),
         restrictionCode: "WW",
         composite: true,
         crossLondon: true,
@@ -378,7 +378,7 @@ describe("RSPS5045 fares", () => {
         quoteDate: null,
         suppressed: false,
         adultPence: null,
-        childPence: 1600 as Pence,
+        childPence: pence(1600),
         restrictionCode: null,
         composite: false,
         crossLondon: false,

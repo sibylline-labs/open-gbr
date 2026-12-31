@@ -1,6 +1,14 @@
 /** Mirrors `GET /v1/journeys/search`, and turns its fares into the choices a passenger sees. */
 import { useQuery } from "@tanstack/react-query";
-import type { DataSourceProvenance, GroupPricing, Pence, RailcardDiscountReason, TicketBand, TicketOption } from "@open-gbr/rail-core";
+import {
+  type DataSourceProvenance,
+  type GroupPricing,
+  type Pence,
+  type RailcardDiscountReason,
+  type TicketBand,
+  type TicketOption,
+  pence,
+} from "@open-gbr/rail-core";
 import { callApi } from "./api.ts";
 import { toApiQuery, type PlannableSearch, type TripType } from "./journey-search.ts";
 
@@ -100,7 +108,7 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
       totalPence: option.partyTotalPence,
       undiscountedPence: option.undiscountedPartyTotalPence,
       railcardExclusion: option.railcardExclusion,
-      savingPence: 0 as Pence,
+      savingPence: pence(0),
       ticketCode: option.ticketCode,
       description: option.description,
       ...(option.restrictionCode ? { restrictionCode: option.restrictionCode } : {}),

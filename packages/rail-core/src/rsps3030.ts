@@ -11,7 +11,7 @@
 import * as Effect from "effect/Effect";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
 import { aztecRuns, encodeAztecMatrix, type AztecSymbol } from "./aztec.ts";
-import { formatGbp, type Minted, type Pence } from "./money.ts";
+import { formatGbp, type Pence } from "./money.ts";
 import {
   bytesToHexUpper,
   formatRsps3001Ubi,
@@ -67,8 +67,8 @@ export interface Rsps3030RenderInput {
   readonly validFromDate: string;
   readonly validUntilDate: string;
   readonly departureTime?: string;
-  /** Exact integer fare in minor units (`Minted<Pence>`). */
-  readonly farePence: Minted<Pence>;
+  /** Exact integer fare in minor units (`Pence`). */
+  readonly farePence: Pence;
   readonly restrictionCode?: string;
   readonly railcardLabel?: string;
   readonly purchaseReference?: string;

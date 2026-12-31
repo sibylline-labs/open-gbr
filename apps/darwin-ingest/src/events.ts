@@ -9,7 +9,7 @@ import {
   type QueueSendBinding,
   verifier,
 } from "@sibylline-labs/hera/v1";
-import type { Pence } from "@open-gbr/rail-core";
+import { pence } from "@open-gbr/rail-core";
 import { OPEN_GBR_DEFAULT_ORG_ID, type TisDelayRepayBinding } from "../../tis/src/contract.ts";
 import { toDelayEvents } from "./board.ts";
 import { assessDelayRepay, BoardQuery, DarwinDelayEvent } from "./contract.ts";
@@ -99,7 +99,7 @@ export const publishDelays = Hera.fn("Darwin.publishDelays")(function* (
 });
 
 /** Darwin carries no fares, so each delay is assessed against a £100.00 single for telemetry. */
-const REFERENCE_TICKET = { singleLegPence: 10_000 as Pence, isReturnTicket: false, scheme: "dr15" } as const;
+const REFERENCE_TICKET = { singleLegPence: pence(10_000), isReturnTicket: false, scheme: "dr15" } as const;
 
 const delaysDoorSpec = defineDoor({
   door: "srn:door:open-gbr-darwin-ingest/delays",

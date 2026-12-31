@@ -1,0 +1,18 @@
+id: no-raw-pence-cast
+valid:
+  - "const a = pence(5);"
+  - "const a: Pence = b;"
+  - "const a = x as PenceRow;"
+  - "import type { Pence } from \"./money.ts\";"
+  - "const a = x satisfies Pence;"
+  - "const a = f(y as Row) + (z as number);"
+invalid:
+  - "const a = 5 as Pence;"
+  - "const a = (b + c) as Pence;"
+  - "const a = x as unknown as Pence;"
+  - "const a = x as Pence | null;"
+  - "const a = x as Pence[];"
+  - "const a = <Pence>x;"
+  - "const a = 0 as Minted<Pence>;"
+  - "const a = x as Readonly<Pence>;"
+  - "const a = x as { a: Pence };"

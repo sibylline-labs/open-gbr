@@ -10,7 +10,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
-import { formatGbp, mintMintedPence, type Minted, type Pence } from "./money.ts";
+import { formatGbp, mintPence, type Pence } from "./money.ts";
 
 // ---------------------------------------------------------------------------
 // Backwards-Compatible Public Constants & Header Builder
@@ -145,8 +145,8 @@ export interface Rsps3001PurchaseDetails {
   readonly purchaseDateDays: number;
   /** Minutes past midnight (`0..1439`, 11 bits). */
   readonly purchaseTimeMinutes: number;
-  /** Exact integer fare in minor units (`Minted<Pence>`, 21 bits, max `2_097_151` = £20,971.51). */
-  readonly purchasePricePence: Minted<Pence>;
+  /** Exact integer fare in minor units (`Pence`, 21 bits, max `2_097_151` = £20,971.51). */
+  readonly purchasePricePence: Pence;
   /** 1-bit DiscountedFlag (bit 436). */
   readonly discounted?: boolean;
   /** 2-char ValidityCode (bits 437..448, 6-bit). */
@@ -872,12 +872,12 @@ export const unpackRsps3001Type06Payload = heraFn("Rsps3001.unpackType06Payload"
     const purchaseDateDays = readBitsMsb(bytes108, 390, 14);
     const purchaseTimeMinutes = readBitsMsb(bytes108, 404, 11);
     const rawPricePence = readBitsMsb(bytes108, 415, 21);
-    const purchasePricePence = yield* mintMintedPence(rawPricePence).pipe(
+    const purchasePricePence = yield* mintPence(rawPricePence).pipe(
       Effect.mapError(
         () =>
           new Rsps3001Error({
             reasonCode: "invalid_price_pence",
-            detail: `Decoded PurchasePrice failed Minted<Pence> validation: ${rawPricePence}`,
+            detail: `Decoded PurchasePrice failed Pence validation: ${rawPricePence}`,
           }),
       ),
     );
@@ -1666,7 +1666,7 @@ function buildBitfieldInspection(
   if (payload.purchaseDetails) {
     rows.push({
       bitRange: "390..511",
-      field: "Purchase Details (Minted<Pence>)",
+      field: "Purchase Details (Pence)",
       raw: `${payload.purchaseDetails.purchasePricePence}p/${payload.purchaseDetails.daysValid}d`,
       decoded: `${formatGbp(payload.purchaseDetails.purchasePricePence)} (${payload.purchaseDetails.purchasePricePence}p) · Ref=${payload.purchaseDetails.purchaseReferenceCode ?? "-"} · Valid ${payload.purchaseDetails.daysValid}d`,
       specRef: "RSPS3001 App A #36-44",

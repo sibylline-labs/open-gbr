@@ -1,4 +1,4 @@
-import type { Pence } from "./money.ts";
+import { type Pence, ZERO_PENCE, addPence, pence } from "./money.ts";
 
 export type DelayRepayScheme = "dr15" | "dr30";
 
@@ -21,11 +21,11 @@ export function calculateDelayRepay(input: {
 }): DelayRepayResult {
   const { delayMinutes, singleLegPence, isReturnTicket, scheme } = input;
   if (delayMinutes < 15 || (scheme === "dr30" && delayMinutes < 30)) {
-    return { eligible: false, bandMinutes: 0, percentage: 0, refundPence: 0 as Pence };
+    return { eligible: false, bandMinutes: 0, percentage: 0, refundPence: ZERO_PENCE };
   }
   if (delayMinutes >= 120) {
-    const base = isReturnTicket ? singleLegPence * 2 : singleLegPence;
-    return { eligible: true, bandMinutes: 120, percentage: 100, refundPence: base as Pence };
+    const base = isReturnTicket ? addPence(singleLegPence, singleLegPence) : singleLegPence;
+    return { eligible: true, bandMinutes: 120, percentage: 100, refundPence: base };
   }
   if (delayMinutes >= 60) {
     return { eligible: true, bandMinutes: 60, percentage: 100, refundPence: singleLegPence };
@@ -35,13 +35,13 @@ export function calculateDelayRepay(input: {
       eligible: true,
       bandMinutes: 30,
       percentage: 50,
-      refundPence: Math.floor((singleLegPence + 1) / 2) as Pence,
+      refundPence: pence(Math.floor((singleLegPence + 1) / 2)),
     };
   }
   return {
     eligible: true,
     bandMinutes: 15,
     percentage: 25,
-    refundPence: Math.floor((singleLegPence + 3) / 4) as Pence,
+    refundPence: pence(Math.floor((singleLegPence + 3) / 4)),
   };
 }

@@ -34,7 +34,6 @@ import {
   type Journey,
   type JourneyFareMatrix,
   type JourneySplitResult,
-  type Minted,
   type PassengerSelection,
   type Pence,
   type PlannedNationalJourneyItem,
@@ -43,6 +42,7 @@ import {
   type RailcardDiscountResult,
   type TicketOption,
   type TicketSearchType,
+  addPence,
 } from "@open-gbr/rail-core";
 import { DEFAULT_UK_BANK_HOLIDAYS } from "@open-gbr/rail-core";
 import { seedJourneySource, type JourneyDatasetSource } from "./dataset.ts";
@@ -226,10 +226,10 @@ function gbStationResolver(): StationNameResolver {
 }
 
 function splitTicketBody(resolveName: StationNameResolver, split: JourneySplitResult) {
-  const throughPence: Minted<Pence> | null = split.throughPence;
-  const splitPence: Minted<Pence> | null = split.splitPence;
-  const savingsPence: Minted<Pence> = split.savingsPence;
-  const bookingFeePence: Minted<Pence> = split.bookingFeePence;
+  const throughPence: Pence | null = split.throughPence;
+  const splitPence: Pence | null = split.splitPence;
+  const savingsPence: Pence = split.savingsPence;
+  const bookingFeePence: Pence = split.bookingFeePence;
 
   return {
     throughPence,
@@ -384,7 +384,7 @@ const evaluateDatasetJourneys = heraFn("Journey.evaluateDatasetJourneys")(functi
     let groupPricing: GroupPricing | undefined;
     if (split.splitPence !== null && split.throughPence !== null) {
       const splitUndiscounted = split.legs.reduce(
-        (acc, leg) => (acc + leg.originalPence) as Minted<Pence>,
+        (acc, leg) => addPence(acc, leg.originalPence),
         ZERO_PENCE,
       );
       const throughUndiscounted = split.throughFare?.originalPence ?? split.throughPence;

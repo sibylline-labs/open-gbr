@@ -1,5 +1,5 @@
 /** Buys the chosen trains and claims Delay Repay, both through the gateway to the ticketing system. */
-import type { CouponType, Pence } from "@open-gbr/rail-core";
+import { type CouponType, pence } from "@open-gbr/rail-core";
 import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
 import type { Selection } from "./journeys.ts";
@@ -77,7 +77,7 @@ export async function buyTickets(
     toTrip(request, request.outward, "outward"),
     ...(request.inward ? [toTrip(request, request.inward, "return")] : []),
   ];
-  const cap = Math.max(...trips.map((trip) => trip.farePence)) as Pence;
+  const cap = pence(Math.max(...trips.map((trip) => trip.farePence)));
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
   const mandate = await signMandate(request.signer, scope, trips.length);
 

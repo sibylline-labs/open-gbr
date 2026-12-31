@@ -4,7 +4,7 @@
  * integration, multi-passenger pricing, and NRCoT Condition 19 split-ticket optimizer.
  *
  * Zero floating-point currency math: every fare, discount, split, and group total is
- * computed strictly in exact integer `Minted<Pence>`.
+ * computed strictly in exact integer `Pence`.
  */
 import * as Effect from "effect/Effect";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
@@ -16,8 +16,8 @@ import {
   applyPermilleDiscount,
   formatGbp,
   subtractPence,
-  type Minted,
   type Pence,
+  pence,
 } from "../money.ts";
 import type { Journey } from "../planner.ts";
 import {
@@ -58,7 +58,7 @@ export interface PassengerSelection {
 /** What a party's Railcard did to one price. */
 export interface RailcardEffect {
   /** The same party with no Railcard. A child still pays the half fare every child pays. */
-  readonly undiscountedPartyTotalPence: Minted<Pence>;
+  readonly undiscountedPartyTotalPence: Pence;
   /** True when the Railcard made the party's total lower. */
   readonly railcardApplied: boolean;
   /** Why a presented Railcard took nothing off, else `null`. */
@@ -69,13 +69,13 @@ export interface RailcardEffect {
 export interface GroupPricing extends RailcardEffect {
   readonly adults: number;
   readonly children: number;
-  readonly adultUnitPence: Minted<Pence>;
-  readonly childUnitPence: Minted<Pence>;
-  readonly totalPence: Minted<Pence>;
+  readonly adultUnitPence: Pence;
+  readonly childUnitPence: Pence;
+  readonly totalPence: Pence;
   readonly totalDisplay: string;
-  readonly throughTotalPence: Minted<Pence>;
+  readonly throughTotalPence: Pence;
   readonly throughTotalDisplay: string;
-  readonly savingsTotalPence: Minted<Pence>;
+  readonly savingsTotalPence: Pence;
   readonly savingsTotalDisplay: string;
 }
 
@@ -85,8 +85,8 @@ export interface FareMatrixTier {
   readonly description: string;
   readonly travelClass: "standard" | "first";
   readonly kind: "single" | "return";
-  readonly amountPence: Minted<Pence>;
-  readonly originalPence: Minted<Pence>;
+  readonly amountPence: Pence;
+  readonly originalPence: Pence;
   readonly display: string;
   readonly restrictionCode: string | null;
   readonly validForDeparture: boolean;
@@ -142,9 +142,9 @@ export interface NationalJourneyPlanResult {
   readonly fares: readonly FareQuote[];
 }
 
-const MIN_WALKUP_PENCE = 350 as Minted<Pence>;
-const MIN_ADVANCE_PENCE = 450 as Minted<Pence>;
-const CROSS_LONDON_ADDON_PENCE = 650 as Minted<Pence>;
+const MIN_WALKUP_PENCE = pence(350);
+const MIN_ADVANCE_PENCE = pence(450);
+const CROSS_LONDON_ADDON_PENCE = pence(650);
 const MORNING_PEAK_END = 570; // 09:30
 const SUPER_OFFPEAK_MORNING_END = 600; // 10:00
 const EVENING_PEAK_START = 960; // 16:00
@@ -153,16 +153,16 @@ const EVENING_PEAK_END = 1110; // 18:30
 const INTERCITY_LONDON_TOCS: ReadonlySet<string> = new Set(["GR", "VT", "GW", "EM", "HX"]);
 const REGIONAL_LOW_TARIFF_TOCS: ReadonlySet<string> = new Set(["SR", "AW", "NT", "ME", "TP"]);
 
-function floorTo5p(rawPence: number): Minted<Pence> {
+function floorTo5p(rawPence: number): Pence {
   const safe = Math.max(0, Math.trunc(rawPence));
-  return (Math.floor(safe / 5) * 5) as Minted<Pence>;
+  return pence(Math.floor(safe / 5) * 5);
 }
 
-function scalePermille(pence: Pence, permille: number): Minted<Pence> {
-  return floorTo5p(Math.floor((pence * Math.trunc(permille)) / 1000));
+function scalePermille(amount: Pence, permille: number): Pence {
+  return floorTo5p(Math.floor((amount * Math.trunc(permille)) / 1000));
 }
 
-function maxPence(a: Minted<Pence>, b: Minted<Pence>): Minted<Pence> {
+function maxPence(a: Pence, b: Pence): Pence {
   return a >= b ? a : b;
 }
 
@@ -175,7 +175,7 @@ function tariffPermilleFor(toc: string, touchesLondon: boolean, region: string):
 }
 
 /**
- * Pure integer distance-calibrated Anytime Single fare in `Minted<Pence>`.
+ * Pure integer distance-calibrated Anytime Single fare in `Pence`.
  * Uses integer tenths of a mile (`1 mi = 10`) with tapered mileage bands and regional/TOC permille.
  */
 export function computeAnytimeSinglePence(input: {
@@ -184,7 +184,7 @@ export function computeAnytimeSinglePence(input: {
   readonly touchesLondon: boolean;
   readonly crossLondon: boolean;
   readonly region: string;
-}): Minted<Pence> {
+}): Pence {
   const d = Math.max(10, Math.trunc(input.distanceTenths));
   const band1 = Math.min(d, 300); // 0..30 mi at 62p/mi
   const band2 = Math.max(0, Math.min(d - 300, 700)); // 30..100 mi at 56p/mi
@@ -465,7 +465,7 @@ function segmentDistanceTenths(
 }
 
 /** Standard UK statutory child fare: 50% off the adult undiscounted fare, floored to 5p. */
-function statutoryChildUnit(undiscountedAdultPence: Minted<Pence>): Minted<Pence> {
+function statutoryChildUnit(undiscountedAdultPence: Pence): Pence {
   return applyPermilleDiscount(undiscountedAdultPence, 500, true);
 }
 
@@ -477,10 +477,10 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
   readonly passengers: PassengerSelection;
   /** How the Railcard was judged on each ticket in `splitUnitPence`; `null` where none was presented. */
   readonly railcardResults: readonly (RailcardDiscountResult | null)[];
-  readonly splitUnitPence: Minted<Pence>;
-  readonly throughUnitPence: Minted<Pence>;
-  readonly splitUndiscountedUnitPence: Minted<Pence>;
-  readonly throughUndiscountedUnitPence: Minted<Pence>;
+  readonly splitUnitPence: Pence;
+  readonly throughUnitPence: Pence;
+  readonly splitUndiscountedUnitPence: Pence;
+  readonly throughUndiscountedUnitPence: Pence;
   readonly date: IsoDate;
   readonly departureMinutes: number;
   readonly ticketCode: string;
@@ -492,7 +492,7 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
   const { passengers } = input;
   const primaryCard = passengers.railcards[0] ?? null;
 
-  const evalChildUnit = (undiscountedAdultPence: Minted<Pence>) =>
+  const evalChildUnit = (undiscountedAdultPence: Pence) =>
     Effect.gen(function* () {
       if (primaryCard === "FAM" || primaryCard === "NEW") {
         const res = yield* evaluateRailcardDiscount({
@@ -526,10 +526,10 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
   const childThroughUnit = yield* evalChildUnit(input.throughUndiscountedUnitPence);
 
   const partyTotal = (
-    coveredUnit: Minted<Pence>,
-    fullUnit: Minted<Pence>,
-    childUnit: Minted<Pence>,
-  ): Minted<Pence> => {
+    coveredUnit: Pence,
+    fullUnit: Pence,
+    childUnit: Pence,
+  ): Pence => {
     let total = ZERO_PENCE;
     for (let i = 0; i < coveredAdults; i++) total = addPence(total, coveredUnit);
     for (let i = 0; i < fullFareAdults; i++) total = addPence(total, fullUnit);
@@ -816,7 +816,7 @@ const evaluateNationalJourney = heraFn("RailCore.evaluateNationalJourney")(funct
     readonly code: string;
     readonly desc: string;
     readonly travelClass: "standard" | "first";
-    readonly originalPence: Minted<Pence>;
+    readonly originalPence: Pence;
     readonly restrictionCode: string | null;
     readonly validForDeparture: boolean;
     readonly isAdvance: boolean;

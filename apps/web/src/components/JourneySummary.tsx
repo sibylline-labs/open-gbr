@@ -1,4 +1,4 @@
-import { formatGbp, type Pence } from "@open-gbr/rail-core";
+import { formatGbp, type Pence, ZERO_PENCE, addPence } from "@open-gbr/rail-core";
 import type { ReactNode } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { PlannableSearch } from "../lib/journey-search.ts";
@@ -27,7 +27,7 @@ export const fareName = (fare: FareChoice, locale: Locale): string =>
     : t(locale, "fare.named", { band: t(locale, `fare.${fare.band}`), travelClass: t(locale, `fare.${fare.travelClass}`) });
 
 export const totalOf = (chosen: readonly Selection[]): Pence =>
-  chosen.reduce((sum, { fare }) => (sum + fare.totalPence) as Pence, 0 as Pence);
+  chosen.reduce((sum, { fare }) => addPence(sum, fare.totalPence), ZERO_PENCE);
 
 export interface JourneySummaryProps {
   readonly locale: Locale;
@@ -71,7 +71,7 @@ export function JourneySummary({ locale, search, outward, inward, nameOf, childr
         <dt>{t(locale, "summary.party")}</dt>
         <dd className="text-right">{partyText(search, locale)}</dd>
         <dt>{t(locale, "search.bookingFee")}</dt>
-        <dd className="text-right font-mono tabular-nums">{formatGbp(0 as Pence)}</dd>
+        <dd className="text-right font-mono tabular-nums">{formatGbp(ZERO_PENCE)}</dd>
         <dt className="pt-2 text-body font-semibold text-ink">{t(locale, "summary.total")}</dt>
         <dd data-testid="total" className="pt-2 text-right font-mono text-body font-semibold tabular-nums text-ink">
           {formatGbp(totalOf(inward ? [outward, inward] : [outward]))}

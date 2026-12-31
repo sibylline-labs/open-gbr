@@ -9,8 +9,7 @@ import {
   tamperBase26PayloadChar,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   verifyAztecSymbolIntegrity,
-  type Minted,
-  type Pence,
+  pence,
 } from "../../../packages/rail-core/src/index.ts";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import {
@@ -116,7 +115,7 @@ describe("apps/tis RSPS3001 Type 06 & RSPS3030 eTicket fulfilment", () => {
     expect(bundle.watermark).toBe(TEST_UNACCREDITED_WATERMARK_BANNER);
     expect(bundle.decoded.payload.originNlc).toBe("1072");
     expect(bundle.decoded.payload.destinationNlc).toBe("3087");
-    expect(bundle.decoded.payload.purchaseDetails?.purchasePricePence).toBe(5550 as Minted<Pence>);
+    expect(bundle.decoded.payload.purchaseDetails?.purchasePricePence).toBe(pence(5550));
 
     // 1. Aztec SVG carries prominent watermark and pixel-verifiable ISO/IEC 24778 symbol
     expect(bundle.aztecSvg.svg).toContain(TEST_UNACCREDITED_WATERMARK_BANNER);

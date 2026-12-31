@@ -3,7 +3,7 @@
  * Enforces the Condition 19 calling-point rule (trains must be scheduled to stop at every split
  * station — non-stop pass-through and pick-up/set-down-only stations are excluded), evaluates
  * 2-char restrictions, Railcard discounts (with £12 morning minimum + Jul/Aug exemption), and
- * National Routeing Guide permitted routes, and always guarantees `bookingFeePence: 0` in `Minted<Pence>`.
+ * National Routeing Guide permitted routes, and always guarantees `bookingFeePence: 0` in `Pence`.
  */
 import * as Effect from "effect/Effect";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
@@ -13,7 +13,6 @@ import {
   ZERO_PENCE,
   addPence,
   subtractPence,
-  type Minted,
   type Pence,
 } from "./money.ts";
 import type { Journey } from "./planner.ts";
@@ -54,20 +53,20 @@ export interface FareQuoteEdge {
 export interface SplitItinerary {
   readonly legs: readonly FareQuoteEdge[];
   readonly totalPence: Pence;
-  readonly splitPence: Minted<Pence>;
+  readonly splitPence: Pence;
   readonly throughPence: Pence | null;
   readonly savingsPence: Pence;
-  readonly bookingFeePence: Minted<Pence>;
+  readonly bookingFeePence: Pence;
   readonly splitStations: readonly string[];
 }
 
 export interface Condition19SplitResult {
   readonly legs: readonly FareQuoteEdge[];
-  readonly totalPence: Minted<Pence>;
-  readonly splitPence: Minted<Pence>;
-  readonly throughPence: Minted<Pence> | null;
-  readonly savingsPence: Minted<Pence>;
-  readonly bookingFeePence: Minted<Pence>;
+  readonly totalPence: Pence;
+  readonly splitPence: Pence;
+  readonly throughPence: Pence | null;
+  readonly savingsPence: Pence;
+  readonly bookingFeePence: Pence;
   readonly splitStations: readonly string[];
   readonly excludedNonStopStations: readonly string[];
 }
@@ -136,7 +135,7 @@ export function findCheapestSplit(
     ZERO_PENCE,
   );
   const through = cheapestEdge.get(`${callingPoints[0]!}->${callingPoints[n - 1]!}`) ?? null;
-  const throughPence = through ? (through.farePence as Minted<Pence>) : null;
+  const throughPence = through ? through.farePence : null;
   const savingsPence = throughPence !== null ? subtractPence(throughPence, splitPence) : ZERO_PENCE;
   const splitStations = legs.slice(0, -1).map((leg) => leg.to);
 
@@ -194,8 +193,8 @@ export const findCheapestCondition19Split = heraFn(
         legs: result.legs,
         totalPence: result.splitPence,
         splitPence: result.splitPence,
-        throughPence: result.throughPence !== null ? (result.throughPence as Minted<Pence>) : null,
-        savingsPence: result.savingsPence as Minted<Pence>,
+        throughPence: result.throughPence,
+        savingsPence: result.savingsPence,
         bookingFeePence: ZERO_PENCE,
         splitStations: result.splitStations,
         excludedNonStopStations,
@@ -206,8 +205,8 @@ export const findCheapestCondition19Split = heraFn(
 export interface EvaluatedFareOption {
   readonly from: string;
   readonly to: string;
-  readonly farePence: Minted<Pence>;
-  readonly originalPence: Minted<Pence>;
+  readonly farePence: Pence;
+  readonly originalPence: Pence;
   readonly ticket: FareQuote["ticket"];
   readonly route: FareQuote["route"];
   readonly toc: string;
@@ -226,10 +225,10 @@ export interface JourneySplitInput {
 }
 
 export interface JourneySplitResult {
-  readonly throughPence: Minted<Pence> | null;
-  readonly splitPence: Minted<Pence> | null;
-  readonly savingsPence: Minted<Pence>;
-  readonly bookingFeePence: Minted<Pence>;
+  readonly throughPence: Pence | null;
+  readonly splitPence: Pence | null;
+  readonly savingsPence: Pence;
+  readonly bookingFeePence: Pence;
   readonly isSplit: boolean;
   readonly splitStations: readonly string[];
   readonly legs: readonly EvaluatedFareOption[];
@@ -440,7 +439,7 @@ export const optimizeJourneySplit = heraFn("RailCore.optimizeJourneySplit")(func
         if (!routeing.permitted) continue;
 
         let railcardResult: RailcardDiscountResult | null = null;
-        let payablePence = fare.pence as Minted<Pence>;
+        let payablePence = fare.pence;
         if (railcardCode) {
           railcardResult = yield* evaluateRailcardDiscount({
             railcard: railcardCode,
@@ -463,7 +462,7 @@ export const optimizeJourneySplit = heraFn("RailCore.optimizeJourneySplit")(func
             from: fromStop.crs,
             to: toStop.crs,
             farePence: payablePence,
-            originalPence: fare.pence as Minted<Pence>,
+            originalPence: fare.pence,
             ticket: fare.ticket,
             route: fare.route,
             toc: fare.toc,

@@ -48,7 +48,7 @@ import type {
   StpIndicator,
   TrainAssociation,
 } from "./feeds/rsps5046.ts";
-import type { Pence } from "./money.ts";
+import { isPence } from "./money.ts";
 import type { RailcardFeedData } from "./railcards.ts";
 import type { RestrictionTable } from "./restrictions.ts";
 import type { RouteingGuideData } from "./routeing.ts";
@@ -1131,11 +1131,14 @@ function decodeFareWire(
       });
     }
     const faresByFlow = new Map<string, FlowFare[]>();
-    for (const [flowId, ticketCode, pence, restrictionCode] of wire.fares) {
+    for (const [flowId, ticketCode, amount, restrictionCode] of wire.fares) {
+      if (!isPence(amount)) {
+        return Effect.fail(new SnapshotLoadError({ reason: "shard_invalid_schema", key }));
+      }
       appendToMap(faresByFlow, flowId, {
         flowId,
         ticketCode,
-        pence: pence as Pence,
+        pence: amount,
         restrictionCode,
       });
     }
@@ -1158,6 +1161,9 @@ function decodeFareWire(
       crossLondon,
       privateSettlement,
     ] of wire.nfo) {
+      if ((adultPence !== null && !isPence(adultPence)) || (childPence !== null && !isPence(childPence))) {
+        return Effect.fail(new SnapshotLoadError({ reason: "shard_invalid_schema", key }));
+      }
       appendToMap(nfoByPair, `${origin}>${destination}`, {
         origin,
         destination,
@@ -1169,8 +1175,8 @@ function decodeFareWire(
         to,
         quoteDate,
         suppressed: suppressed === 1,
-        adultPence: adultPence === null ? null : (adultPence as Pence),
-        childPence: childPence === null ? null : (childPence as Pence),
+        adultPence,
+        childPence,
         restrictionCode,
         composite: composite === 1,
         crossLondon: crossLondon === 1,

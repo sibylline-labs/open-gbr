@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
 import type { FareQuote } from "./dataset.ts";
 import type { IsoDate } from "./feeds/fixed-width.ts";
-import { formatGbp, mintMintedPence, type Minted, type Pence } from "./money.ts";
+import { formatGbp, mintPence, type Pence } from "./money.ts";
 import { computeGroupPricing, type PassengerSelection, type RailcardEffect } from "./network/fares.ts";
 import { evaluateRailcardDiscount } from "./railcards.ts";
 import { DEFAULT_UK_BANK_HOLIDAYS } from "./restrictions.ts";
@@ -23,9 +23,9 @@ export interface TicketOption extends RailcardEffect {
   /** False when the restriction code bars this departure. It must not be sold for this train. */
   readonly validForDeparture: boolean;
   /** One adult, after any Railcard. */
-  readonly amountPence: Minted<Pence>;
+  readonly amountPence: Pence;
   /** Everyone travelling. */
-  readonly partyTotalPence: Minted<Pence>;
+  readonly partyTotalPence: Pence;
   readonly partyTotalDisplay: string;
 }
 
@@ -53,7 +53,7 @@ export const priceTicketOptions = heraFn("RailCore.priceTicketOptions")(function
     const { code, description, travelClass, kind } = fare.ticket;
     if (kind === "season" || travelClass === "undefined") continue;
     const band = ticketBand(fare.ticket);
-    const original = yield* mintMintedPence(fare.pence);
+    const original = yield* mintPence(fare.pence);
     const discount = railcard
       ? yield* evaluateRailcardDiscount({
           railcard,

@@ -15,7 +15,7 @@ import {
   decodeRsps3001Type06,
   encodeRsps3001Type06,
   isoDateToRsps3001Days,
-  mintMintedPence,
+  mintPence,
   renderRsps3001AztecSvg,
   renderRsps3030Pdf,
   RspTestSigner,
@@ -112,7 +112,7 @@ export function makeTestSignerRspSigningLayer(
             });
           }
 
-          const farePence = yield* mintMintedPence(input.farePence).pipe(
+          const farePence = yield* mintPence(input.farePence).pipe(
             Effect.mapError(
               () => new RspSigningPortError({ reasonCode: "invalid_fare_pence", retryable: false }),
             ),

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { toIsoDate, type Pence } from "@open-gbr/rail-core";
+import { toIsoDate, pence } from "@open-gbr/rail-core";
 import {
   evaluateCoreRailcardDiscount,
   formatGbp,
@@ -26,17 +26,17 @@ describe("bilingual copy and corridor pricing", () => {
     expect(translatedCount).toBeGreaterThanOrEqual(ALL_TRANSLATION_KEYS.length - 5);
 
     const padCdf = priceCorridorFromCore("pad-cdf", "offpeak", "none");
-    expect(padCdf.anytimeReturnBenchmarkPence).toBe(29900 as Pence);
-    expect(padCdf.throughPence).toBe(14950 as Pence);
-    expect(padCdf.splitTotalPence).toBe(11200 as Pence);
-    expect(padCdf.savingsPence).toBe(3750 as Pence);
+    expect(padCdf.anytimeReturnBenchmarkPence).toBe(pence(29900));
+    expect(padCdf.throughPence).toBe(pence(14950));
+    expect(padCdf.splitTotalPence).toBe(pence(11200));
+    expect(padCdf.savingsPence).toBe(pence(3750));
     expect(padCdf.splitStations).toEqual(["SWI"]);
     expect(formatGbp(padCdf.bookingFeePence)).toBe("£0.00");
 
     // Real @open-gbr/rail-core 16-25 Railcard £12.00 morning minimum in Jan vs July exemption
     const winterMin = evaluateCoreRailcardDiscount({
       railcard: "YNG",
-      farePence: 1500 as Pence,
+      farePence: pence(1500),
       date: toIsoDate("2027-01-12")!,
       departureMinutes: 510,
       ticketCode: "SDS",
@@ -46,7 +46,7 @@ describe("bilingual copy and corridor pricing", () => {
 
     const summerExempt = evaluateCoreRailcardDiscount({
       railcard: "YNG",
-      farePence: 1500 as Pence,
+      farePence: pence(1500),
       date: toIsoDate("2027-07-14")!,
       departureMinutes: 510,
       ticketCode: "SDS",

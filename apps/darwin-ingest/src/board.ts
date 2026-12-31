@@ -1,4 +1,4 @@
-import { type CrsCode, type Pence } from "@open-gbr/rail-core";
+import { type CrsCode, pence } from "@open-gbr/rail-core";
 import {
   assessDelayRepay,
   type DarwinDelayEvent,
@@ -109,7 +109,7 @@ function departureDate(generatedAt: string, scheduledDeparture: string): string 
 }
 
 /** Only the band is read from this ticket, so the fare is arbitrary. */
-const BAND_PROBE = { singleLegPence: 100 as Pence, isReturnTicket: false, scheme: "dr15" } as const;
+const BAND_PROBE = { singleLegPence: pence(100), isReturnTicket: false, scheme: "dr15" } as const;
 
 /** One event per service whose delay reaches the 15-minute band. */
 export function toDelayEvents(board: DepartureBoard): ReadonlyArray<DarwinDelayEvent> {

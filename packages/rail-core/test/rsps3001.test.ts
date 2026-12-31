@@ -1,3 +1,4 @@
+import { pence } from "@open-gbr/rail-core";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
@@ -38,8 +39,6 @@ import {
   TEST_UNACCREDITED_WATERMARK_SHORT,
   unpackRsps3001Type06Payload,
   verifyAztecSymbolIntegrity,
-  type Minted,
-  type Pence,
   type RspSigningPort,
 } from "../src/index.ts";
 
@@ -105,7 +104,7 @@ describe("RSPS3001 v03-00 Type 06 & RSPS3030 golden vectors", () => {
     expect(decodedF2.payload.sellingNlc).toBe("5148");
     expect(decodedF2.payload.couponType).toBe("return");
     expect(decodedF2.payload.viaLondon).toBe(true);
-    expect(decodedF2.payload.purchaseDetails?.purchasePricePence).toBe(11800 as Minted<Pence>);
+    expect(decodedF2.payload.purchaseDetails?.purchasePricePence).toBe(pence(11800));
     expect(decodedF2.payload.purchaseDetails?.purchaseReferenceCode).toBe("REF12345");
     expect(decodedF2.payload.purchaseDetails?.daysValid).toBe(30);
 

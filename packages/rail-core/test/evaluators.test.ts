@@ -1,3 +1,4 @@
+import { addPence, pence } from "@open-gbr/rail-core";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
@@ -21,9 +22,7 @@ import {
   seedFeeds,
   toIsoDate,
   type DistanceLink,
-  type Minted,
   type PassengerSelection,
-  type Pence,
   type RestrictionTable,
   type RouteingGuideData,
 } from "../src/index.ts";
@@ -297,14 +296,14 @@ describe("Railcard discounts & £12 morning minimum", () => {
   // admits: algorithmic: exact 5p-floor integer discount arithmetic and 16-25 vs 26-30 £12 morning minimum / Jul-Aug calendar exemptions.
   test("enforces £12 morning minimum before 10:00 Mon-Fri with Jul/Aug exemption for 16-25 and non-exemption for 26-30", async () => {
     // Exact RSPS7001 anti-2dp-drift integer vectors (zero float).
-    expect(applyPermilleDiscount(17310 as Pence, 340, true)).toBe(11420 as Minted<Pence>);
-    expect(applyPermilleDiscount(630 as Pence, 334, true)).toBe(415 as Minted<Pence>);
+    expect(applyPermilleDiscount(pence(17310), 340, true)).toBe(pence(11420));
+    expect(applyPermilleDiscount(pence(630), 334, true)).toBe(pence(415));
 
     // 16-25 (YNG) before 10:00 on a January Tuesday: £15.00 discounted = £9.95 -> clamped to £12.00 (1200p).
     const janMorning = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "16-25",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_JAN,
         departureMinutes: 599, // 09:59
       }),
@@ -324,7 +323,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const janTenAm = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_JAN,
         departureMinutes: 600,
       }),
@@ -339,7 +338,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const subTwelve = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 900 as Pence,
+        farePence: pence(900),
         date: TUE_JAN,
         departureMinutes: 510,
       }),
@@ -354,7 +353,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const julYng = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 630 as Pence,
+        farePence: pence(630),
         date: TUE_JUL,
         departureMinutes: 333, // 05:33
       }),
@@ -371,7 +370,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const augYng = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_AUG,
         departureMinutes: 510,
       }),
@@ -386,7 +385,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const julTsu = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "26-30",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_JUL,
         departureMinutes: 510,
       }),
@@ -403,7 +402,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const satYng = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: SAT_JAN,
         departureMinutes: 510,
       }),
@@ -413,7 +412,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const bankHolYng = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: BANK_HOL_MAY,
         departureMinutes: 510,
       }),
@@ -423,7 +422,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const advanceYng = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_JAN,
         departureMinutes: 510,
         ticketCode: "ADV",
@@ -438,7 +437,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const twoEarly = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "2TR",
-        farePence: 5000 as Pence,
+        farePence: pence(5000),
         date: TUE_JAN,
         departureMinutes: 569,
       }),
@@ -452,7 +451,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const twoFirst = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "2TR",
-        farePence: 10000 as Pence,
+        farePence: pence(10000),
         date: TUE_JAN,
         departureMinutes: 570,
         travelClass: "first",
@@ -464,7 +463,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const netEarly = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "NEW",
-        farePence: 2000 as Pence,
+        farePence: pence(2000),
         date: TUE_JAN,
         departureMinutes: 599,
       }),
@@ -474,7 +473,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const netMin = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "NEW",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_JAN,
         departureMinutes: 600,
       }),
@@ -488,7 +487,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const netSat = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "NEW",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: SAT_JAN,
         departureMinutes: 510,
       }),
@@ -499,7 +498,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const seniorFirst = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "SRN",
-        farePence: 1500 as Pence,
+        farePence: pence(1500),
         date: TUE_JAN,
         departureMinutes: 510,
         travelClass: "first",
@@ -511,7 +510,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const famChild = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "FAM",
-        farePence: 2500 as Pence,
+        farePence: pence(2500),
         date: TUE_JAN,
         departureMinutes: 630,
         passengerType: "child",
@@ -522,7 +521,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const famFirst = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "FAM",
-        farePence: 5000 as Pence,
+        farePence: pence(5000),
         date: TUE_JAN,
         departureMinutes: 630,
         travelClass: "first",
@@ -535,7 +534,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
       Effect.flip(
         evaluateRailcardDiscount({
           railcard: "BOGUS",
-          farePence: 1500 as Pence,
+          farePence: pence(1500),
           date: TUE_JAN,
           departureMinutes: 600,
         }),
@@ -547,7 +546,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const rcmOverride = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 2000 as Pence,
+        farePence: pence(2000),
         date: TUE_JAN,
         departureMinutes: 510,
         ticketCode: "SVS",
@@ -558,7 +557,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
               ticketCode: "SVS",
               from: day("2025-01-01"),
               to: day("2999-12-31"),
-              pence: 1500 as Pence,
+              pence: pence(1500),
             },
           ],
         },
@@ -573,7 +572,7 @@ describe("Railcard discounts & £12 morning minimum", () => {
     const rrBanned = await Effect.runPromise(
       evaluateRailcardDiscount({
         railcard: "YNG",
-        farePence: 2000 as Pence,
+        farePence: pence(2000),
         date: TUE_JAN,
         departureMinutes: 630,
         ticketCode: "SVS",
@@ -653,7 +652,7 @@ describe("what a Railcard did to a party's price", () => {
         railcardResults: split.legs.map((leg) => leg.railcard),
         splitUnitPence: split.splitPence!,
         throughUnitPence: split.throughPence!,
-        splitUndiscountedUnitPence: split.legs.reduce((sum, leg) => (sum + leg.originalPence) as Minted<Pence>, ZERO_PENCE),
+        splitUndiscountedUnitPence: split.legs.reduce((sum, leg) => addPence(sum, leg.originalPence), ZERO_PENCE),
         throughUndiscountedUnitPence: split.throughFare!.originalPence,
         date: TUE_JAN,
         departureMinutes: journey.departure,
@@ -919,11 +918,11 @@ describe("NRCoT Condition 19 split-ticketing optimizer", () => {
   // admits: algorithmic: NRCoT Condition 19 forbids splitting at non-stop pass-through or pick-up/set-down-only stations.
   test("excludes non-stop and pick-up/set-down-only stations and guarantees £0 booking fee", async () => {
     const quotes = [
-      { from: "KGX", to: "EDB", farePence: 20480 as Pence, ticketType: "SOS" },
-      { from: "KGX", to: "PBO", farePence: 7700 as Pence, ticketType: "SDS" },
-      { from: "PBO", to: "EDB", farePence: 11500 as Pence, ticketType: "SOS" },
-      { from: "KGX", to: "YRK", farePence: 9000 as Pence, ticketType: "SVS" },
-      { from: "YRK", to: "EDB", farePence: 9500 as Pence, ticketType: "SVS" },
+      { from: "KGX", to: "EDB", farePence: pence(20480), ticketType: "SOS" },
+      { from: "KGX", to: "PBO", farePence: pence(7700), ticketType: "SDS" },
+      { from: "PBO", to: "EDB", farePence: pence(11500), ticketType: "SOS" },
+      { from: "KGX", to: "YRK", farePence: pence(9000), ticketType: "SVS" },
+      { from: "YRK", to: "EDB", farePence: pence(9500), ticketType: "SVS" },
     ];
 
     // Train passes PBO non-stop and only picks up at YRK -> neither can be split -> stays through at 20480p.
@@ -939,8 +938,8 @@ describe("NRCoT Condition 19 split-ticketing optimizer", () => {
       }),
     );
     expect(nonStopResult).not.toBeNull();
-    expect(nonStopResult!.splitPence).toBe(20480 as Minted<Pence>);
-    expect(nonStopResult!.throughPence).toBe(20480 as Minted<Pence>);
+    expect(nonStopResult!.splitPence).toBe(pence(20480));
+    expect(nonStopResult!.throughPence).toBe(pence(20480));
     expect(nonStopResult!.savingsPence).toBe(ZERO_PENCE);
     expect(nonStopResult!.bookingFeePence).toBe(ZERO_PENCE);
     expect(nonStopResult!.splitStations).toEqual([]);
@@ -958,9 +957,9 @@ describe("NRCoT Condition 19 split-ticketing optimizer", () => {
       }),
     );
     expect(stoppingResult).not.toBeNull();
-    expect(stoppingResult!.splitPence).toBe(19200 as Minted<Pence>);
-    expect(stoppingResult!.throughPence).toBe(20480 as Minted<Pence>);
-    expect(stoppingResult!.savingsPence).toBe(1280 as Minted<Pence>);
+    expect(stoppingResult!.splitPence).toBe(pence(19200));
+    expect(stoppingResult!.throughPence).toBe(pence(20480));
+    expect(stoppingResult!.savingsPence).toBe(pence(1280));
     expect(stoppingResult!.bookingFeePence).toBe(ZERO_PENCE);
     expect(stoppingResult!.splitStations).toEqual(["PBO"]);
   });

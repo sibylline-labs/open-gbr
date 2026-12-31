@@ -14,7 +14,7 @@ import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
   RSPS3001_BARCODE_LENGTH,
   TEST_UNACCREDITED_WATERMARK_BANNER,
-  type Pence,
+  pence,
 } from "@open-gbr/rail-core";
 import type { TisBinding, TisEnv } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
@@ -115,7 +115,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       exp: FIXED_NOW + 600,
       max_depth: 1,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: ["PAD-BRI", "PAD-CDF"], maxPence: 6020 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: ["PAD-BRI", "PAD-CDF"], maxPence: pence(6020) })],
       principal: { _tag: "member", member_id: "passenger_uk_1" },
     });
 
@@ -189,7 +189,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       exp: FIXED_NOW + 900,
       max_depth: 2,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: ["PAD-BRI", "PAD-CDF"], maxPence: 10000 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: ["PAD-BRI", "PAD-CDF"], maxPence: pence(10000) })],
       principal: { _tag: "member", member_id: "passenger_uk_2" },
       cnf: { jwk: agentPub },
     });
@@ -198,7 +198,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       rootProof,
       agentKey.privateKey,
       {
-        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6100 as Pence })],
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6100) })],
         exp: FIXED_NOW + 300,
         max_depth: 1,
         max_uses: 1,
@@ -265,7 +265,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
         exp: FIXED_NOW + 300,
         max_depth: 1,
         max_uses: 1,
-        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 99999 as Pence })],
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(99999) })],
       },
       agentKey.privateKey,
       { typ: MANDATE_LINK_JWS_TYP },
@@ -293,7 +293,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6020 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6020) })],
       principal: { _tag: "member", member_id: "passenger_uk_3" },
     });
 
@@ -304,7 +304,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
         exp: FIXED_NOW + 600,
         max_depth: 0,
         max_uses: 1,
-        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6500 as Pence })],
+        scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6500) })],
         principal: { _tag: "member", member_id: "passenger_uk_3" },
       },
       { flags: 0x01 },
@@ -317,7 +317,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6500 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6500) })],
       principal: { _tag: "member", member_id: "passenger_uk_3" },
     });
 
@@ -327,7 +327,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
         ...validProof.root,
         request: {
           ...validProof.root.request,
-          scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 999999 as Pence })],
+          scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(999999) })],
         },
       },
     };
@@ -474,7 +474,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       exp: FIXED_NOW + 600,
       max_depth: 1,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6500 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6500) })],
       principal: { _tag: "member", member_id: "passenger_uk_4" },
       cnf: { jwk: leafPub },
     });
@@ -553,7 +553,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       exp: FIXED_NOW + 600,
       max_depth: 0,
       max_uses: 1,
-      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: 6500 as Pence })],
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6500) })],
       principal: { _tag: "member", member_id: "passenger_uk_5" },
     });
 
@@ -630,7 +630,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       return { status: res.status, body: (await res.json()) as any };
     };
 
-    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: 10_000 as Pence });
+    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: pence(10_000) });
     const issued = await post("/v1/tickets/issue", {
       from: "PAD",
       to: "PNZ",
@@ -643,7 +643,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     const { barcode233, utn } = issued.body.data.eticket;
     expect(utn).toMatch(/^ZZ/);
 
-    const claimScope = buildDelayRepayScope({ utn, maxPence: 10_000 as Pence });
+    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(10_000) });
     const claim = {
       barcode233,
       from: "PAD",
@@ -654,7 +654,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     };
     const path = "/v1/tickets/delay-repay";
 
-    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: 10_000 as Pence }));
+    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: pence(10_000) }));
     const refused: ReadonlyArray<readonly [string, unknown, number]> = [
       ["no Mandate", { ...claim, mandate: undefined }, 403],
       ["a Mandate to buy, not to claim", { ...claim, mandate: await sign(issueScope) }, 403],

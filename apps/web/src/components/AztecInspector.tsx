@@ -9,7 +9,13 @@ import {
   WalletCards,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { CouponType, Pence, Rsps3001TravelClass, Rsps3030Format } from "@open-gbr/rail-core";
+import {
+  type CouponType,
+  type Rsps3001TravelClass,
+  type Rsps3030Format,
+  ZERO_PENCE,
+  isPence,
+} from "@open-gbr/rail-core";
 import { downloadBytes } from "../lib/download.ts";
 import {
   asSpecimenFormat,
@@ -254,7 +260,7 @@ export function AztecInspector({
                     const parsed = Number.parseInt(text, 10);
                     onInputChange({
                       ...ticketInput,
-                      farePence: (Number.isFinite(parsed) && parsed >= 0 ? parsed : 0) as Pence,
+                      farePence: isPence(parsed) ? parsed : ZERO_PENCE,
                     });
                   }}
                 />

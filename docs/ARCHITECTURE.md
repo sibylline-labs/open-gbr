@@ -14,7 +14,7 @@ open-gbr/
 ├── apps/
 │   ├── gateway/                # EdgeGateway — public HTTP routes, Mandate verifier & Streamable HTTP /mcp
 │   ├── journey/                # DomainWorker — RSPS5045/5046/5047 fares, Routeing Guide & split-ticketing
-│   ├── tis/                    # FinancialWorker — TisLedger DO, Minted<Pence>, RARS2/RCS/ToD/RSP & LENNON
+│   ├── tis/                    # FinancialWorker — TisLedger DO, Pence, RARS2/RCS/ToD/RSP & LENNON
 │   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
 │   ├── live-ingest/            # IngestWorker — one container holding the live GB picture in memory, streamed once a second
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph

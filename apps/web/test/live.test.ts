@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FeedHealth, LiveSnapshot, LiveTrain } from "@open-gbr/live-rail";
-import { getGbStation } from "@open-gbr/rail-core";
-import type { Pence } from "@open-gbr/rail-core";
+import { getGbStation, pence } from "@open-gbr/rail-core";
 import { drawnAt, feedStatus, pictureStatus } from "../src/lib/feed-status.ts";
 import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
 import { refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
@@ -120,8 +119,8 @@ describe("what may be said about the feed", () => {
 });
 
 /** What each scheme pays on £149.51 now, and once it starts to pay. */
-const pence = (minutes: number, isReturn = false): unknown =>
-  refundsFor(minutes, 14_951 as Pence, isReturn).map(({ due, from }) => [due.refundPence, from.refundPence]);
+const refundsAt = (minutes: number, isReturn = false): unknown =>
+  refundsFor(minutes, pence(14_951), isReturn).map(({ due, from }) => [due.refundPence, from.refundPence]);
 
 const timeAt = (isActual: boolean) => ({ scheduled: T0, expected: T0, isActual, minutesLate: 0 });
 const callAt = (crs: string, over: Partial<LiveCall>): LiveCall => ({
@@ -167,9 +166,9 @@ describe("a chosen train", () => {
 
   // admits: algorithmic: rounding and the start of each band differ by scheme, and a return pays both halves from two hours.
   test("pays back exact pence under each scheme, and says when it will start to", () => {
-    expect(pence(12)).toEqual([[0, 3_738], [0, 7_476]]);
-    expect(pence(19)).toEqual([[3_738, 3_738], [0, 7_476]]);
-    expect(pence(37)).toEqual([[7_476, 3_738], [7_476, 7_476]]);
-    expect(pence(120, true)).toEqual([[29_902, 3_738], [29_902, 7_476]]);
+    expect(refundsAt(12)).toEqual([[0, 3_738], [0, 7_476]]);
+    expect(refundsAt(19)).toEqual([[3_738, 3_738], [0, 7_476]]);
+    expect(refundsAt(37)).toEqual([[7_476, 3_738], [7_476, 7_476]]);
+    expect(refundsAt(120, true)).toEqual([[29_902, 3_738], [29_902, 7_476]]);
   });
 });

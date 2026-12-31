@@ -39,10 +39,11 @@ import {
   type IsoDate,
   type Journey,
   type JourneySplitResult,
-  type Minted,
   type Pence,
   type RailcardDiscountResult,
   type RailDataset,
+  ZERO_PENCE,
+  pence,
 } from "@open-gbr/rail-core";
 import {
   buildLocalFallbackDepartures,
@@ -221,9 +222,9 @@ function optionalMoment(minutes: number | null) {
 }
 
 function fareBody(fare: FareQuote, discount?: RailcardDiscountResult) {
-  const { pence, ...rest } = fare;
+  const { pence: amountPence, ...rest } = fare;
   if (!discount) {
-    return { amountPence: pence, display: formatGbp(pence), ...rest };
+    return { amountPence, display: formatGbp(amountPence), ...rest };
   }
   return {
     amountPence: discount.discountedPence,
@@ -244,10 +245,10 @@ function fareBody(fare: FareQuote, discount?: RailcardDiscountResult) {
 
 function splitTicketBody(dataset: RailDataset, split: JourneySplitResult) {
   const name = (crs: string) => ({ crs, name: dataset.stations.get(crs)?.name ?? crs });
-  const throughPence: Minted<Pence> | null = split.throughPence;
-  const splitPence: Minted<Pence> | null = split.splitPence;
-  const savingsPence: Minted<Pence> = split.savingsPence;
-  const bookingFeePence: Minted<Pence> = split.bookingFeePence;
+  const throughPence: Pence | null = split.throughPence;
+  const splitPence: Pence | null = split.splitPence;
+  const savingsPence: Pence = split.savingsPence;
+  const bookingFeePence: Pence = split.bookingFeePence;
 
   return {
     throughPence,
@@ -520,7 +521,7 @@ function handleLocalStationBoard(
     return problemJson(400, "invalid_query", "Invalid rows parameter", "rows must be an integer between 1 and 20");
   }
 
-  let singleLegPence = 0 as Pence;
+  let singleLegPence = ZERO_PENCE;
   let isReturnTicket = false;
   let scheme: DelayRepayScheme = "dr15";
 
@@ -542,7 +543,7 @@ function handleLocalStationBoard(
     if (schemeRaw !== null && schemeRaw !== "dr15" && schemeRaw !== "dr30") {
       return problemJson(400, "invalid_query", "Invalid Delay Repay scheme", "scheme must be dr15 or dr30");
     }
-    singleLegPence = Number(farePenceRaw) as Pence;
+    singleLegPence = pence(Number(farePenceRaw));
     isReturnTicket = ticketRaw === "return";
     scheme = schemeRaw ?? "dr15";
   }
