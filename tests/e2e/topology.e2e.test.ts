@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { printScope } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
+  RAILCARD_CODES,
   RSPS3001_BARCODE_LENGTH,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
@@ -25,6 +26,17 @@ function buildRailTicketScope(input: { readonly crsRoute: string; readonly maxPe
     params: [
       ["crs_route", input.crsRoute],
       ["max_pence", String(input.maxPence)],
+    ],
+  });
+}
+
+function buildDelayRepayScope(input: { readonly utn: string; readonly maxPence: Pence }): string {
+  return printScope({
+    domain: "rail",
+    action: "delay_repay",
+    params: [
+      ["max_pence", String(input.maxPence)],
+      ["ticket_utn", input.utn],
     ],
   });
 }
@@ -781,29 +793,93 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
       const capabilities = await mcpCall(14, "resources/read", { uri: "open-gbr://capabilities" });
       expect(JSON.parse(capabilities.body.result.contents[0].text).tools).toHaveLength(11);
 
+      const railcardsRes = await mcpCall(15, "resources/read", { uri: "open-gbr://railcards" });
+      expect(JSON.parse(railcardsRes.body.result.contents[0].text).railcards.map((c: { code: string }) => c.code)).toEqual([
+        ...RAILCARD_CODES,
+      ]);
+
+      // Darwin departures & Delay Repay estimate through real workerd gateway -> darwin-ingest RPC.
+      const departuresCall = await mcpCall(16, "tools/call", {
+        name: "rail_live_departures",
+        arguments: { crs: "PAD", to: "CDF", rows: 5 },
+      });
+      expect(departuresCall.body.result.isError).toBe(false);
+      expect(departuresCall.body.result.structuredContent).toMatchObject({ crs: "PAD", stationName: "London Paddington" });
+      expect(departuresCall.body.result.structuredContent.services.some((s: { serviceId: string }) => s.serviceId === "1000002PADTON__")).toBe(true);
+
+      const delayCheckCall = await mcpCall(17, "tools/call", {
+        name: "rail_check_delay_repay",
+        arguments: { crs: "PAD", to: "CDF", farePence: 6020, scheme: "dr15" },
+      });
+      expect(delayCheckCall.body.result.isError).toBe(false);
+      const checkedService = delayCheckCall.body.result.structuredContent.services.find(
+        (s: { serviceId: string }) => s.serviceId === "1000002PADTON__",
+      );
+      expect(checkedService?.delayRepay).toMatchObject({ eligible: true, refundPence: 1505, refundDisplay: "£15.05" });
+
       // A claim with no Mandate fails closed before the ledger moves.
-      const noMandateClaim = await mcpCall(15, "tools/call", {
+      const noMandateClaim = await mcpCall(18, "tools/call", {
         name: "rail_claim_delay_repay",
         arguments: {
           barcode233: mcpBookBody.result.structuredContent.eticket.barcode233,
           from: "PAD",
           to: "CDF",
           leg: "outward",
-          serviceId: "1000003PADTON__",
+          serviceId: "1000002PADTON__",
         },
       });
       expect(noMandateClaim.status).toBe(403);
       expect(noMandateClaim.body.error.data.reason).toBe("missing_proof");
+
+      // A passkey-signed rail:delay_repay Mandate settles the Darwin-verified delay into TisLedger and deduplicates replays.
+      const claimMandateProof = await auth.signRootProof({
+        request_id: "req_e2e_mcp_claim_001",
+        iat: nowSec - 10,
+        exp: nowSec + 600,
+        max_depth: 1,
+        max_uses: 1,
+        scopes: [
+          buildDelayRepayScope({
+            utn: mcpBookBody.result.structuredContent.eticket.utn,
+            maxPence: 6020 as Pence,
+          }),
+        ],
+        principal: { _tag: "member", member_id: "agent_e2e_1" },
+      });
+      const claimArgs = {
+        barcode233: mcpBookBody.result.structuredContent.eticket.barcode233,
+        from: "PAD",
+        to: "CDF",
+        leg: "outward",
+        serviceId: "1000002PADTON__",
+        mandate: claimMandateProof,
+      };
+      const paidClaim = await mcpCall(19, "tools/call", { name: "rail_claim_delay_repay", arguments: claimArgs });
+      expect(paidClaim.status).toBe(200);
+      expect(paidClaim.body.result.isError).toBe(false);
+      expect(paidClaim.body.result.structuredContent).toMatchObject({
+        utn: mcpBookBody.result.structuredContent.eticket.utn,
+        service: { serviceId: "1000002PADTON__", delayMinutes: 17 },
+        eligible: true,
+        deltaPence: 1505,
+        duplicate: false,
+      });
+      const replayedClaim = await mcpCall(20, "tools/call", { name: "rail_claim_delay_repay", arguments: claimArgs });
+      expect(replayedClaim.body.result.isError).toBe(false);
+      expect(replayedClaim.body.result.structuredContent).toMatchObject({
+        duplicate: true,
+        cumulativePaidPence: 1505,
+      });
 
       // 7. Passenger sign-in through web -> gateway -> accounts.
       await signsPassengersIn(web, topology.url);
 
       const finalSummary = await ledgerStub.getLedgerSummary();
       expect(finalSummary.ticketCount).toBe(2);
-      expect(finalSummary.claimCount).toBe(1);
+      expect(finalSummary.claimCount).toBe(2);
       expect(finalSummary.balanced).toBe(true);
-      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020);
-      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020);
+      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020 + 1505);
+      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020 + 1505);
 
       // Verify TisLedger DO alarm drained all staged outbox events to tis-events with zero failures.
       const pendingOutbox = await pollUntil(

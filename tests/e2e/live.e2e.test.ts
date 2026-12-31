@@ -6,6 +6,21 @@ import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts
 
 const GATEWAY = "open-gbr-gateway";
 const readEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(LiveEnvelope));
+const decodeEnvelope = Schema.decodeUnknownSync(LiveEnvelope);
+
+async function mcpCall(
+  gateway: ReturnType<TopologyHandle["worker"]>,
+  id: number,
+  method: string,
+  params?: unknown,
+): Promise<{ readonly status: number; readonly body: any }> {
+  const res = await gateway.fetch("/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }),
+  });
+  return { status: res.status, body: (await res.json()) as any };
+}
 
 const boot = (settings: Record<string, string> = {}): Promise<TopologyHandle> =>
   startTopology({
@@ -70,6 +85,42 @@ describe("live engine container behind the gateway in workerd", () => {
       const train = await gateway.fetch(`/v1/live/trains/${encodeURIComponent(national.trains[0]!.id)}`);
       expect(Schema.decodeUnknownSync(LiveTrainReply)(await train.json()).calls.length).toBeGreaterThan(1);
 
+      // Streamable HTTP /mcp live tools and resource against the real live-ingest container.
+      const mcpHealth = await mcpCall(gateway, 1, "resources/read", { uri: "open-gbr://live/health" });
+      expect(mcpHealth.status).toBe(200);
+      expect(Schema.decodeUnknownSync(LiveHealthReply)(JSON.parse(mcpHealth.body.result.contents[0].text)).feed).toMatchObject({
+        mode: "simulated",
+        health: "fresh",
+      });
+
+      const mcpNational = await mcpCall(gateway, 2, "tools/call", { name: "rail_live_trains", arguments: {} });
+      expect(mcpNational.body.result.isError).toBe(false);
+      expect(decodeEnvelope(mcpNational.body.result.structuredContent).trains.length).toBeGreaterThan(20);
+
+      const mcpArea = await mcpCall(gateway, 3, "tools/call", { name: "rail_live_trains", arguments: { area } });
+      expect(mcpArea.body.result.isError).toBe(false);
+      const areaSnap = decodeEnvelope(mcpArea.body.result.structuredContent);
+      expect(areaSnap.scope).toEqual({ kind: "area", area });
+      expect(areaSnap.berths.length).toBeGreaterThan(0);
+
+      const mcpBbox = await mcpCall(gateway, 4, "tools/call", { name: "rail_live_trains", arguments: { bbox: box } });
+      expect(mcpBbox.body.result.isError).toBe(false);
+      expect(decodeEnvelope(mcpBbox.body.result.structuredContent).scope.kind).toBe("bbox");
+
+      const mcpDetail = await mcpCall(gateway, 5, "tools/call", {
+        name: "rail_live_train_detail",
+        arguments: { train: national.trains[0]!.id },
+      });
+      expect(mcpDetail.body.result.isError).toBe(false);
+      expect(Schema.decodeUnknownSync(LiveTrainReply)(mcpDetail.body.result.structuredContent).calls.length).toBeGreaterThan(1);
+
+      const mcpSignals = await mcpCall(gateway, 6, "tools/call", {
+        name: "rail_live_signals",
+        arguments: { areaId: area },
+      });
+      expect(mcpSignals.body.result.isError).toBe(false);
+      expect(Schema.decodeUnknownSync(LiveAreaReply)(mcpSignals.body.result.structuredContent).schematic.nodes.length).toBeGreaterThan(1);
+
       // The same address may hold ten streams. The refusal must keep its header all the way back.
       const others = await Promise.all(Array.from({ length: 9 }, () => watch(topology, "", 1)));
       const refused = await fetch(new URL("/v1/live/stream", topology.url), {
@@ -104,6 +155,15 @@ describe("live engine container behind the gateway in workerd", () => {
         health: "unavailable",
         reason: "disabled",
       });
+
+      const mcpHealth = await mcpCall(gateway, 10, "resources/read", { uri: "open-gbr://live/health" });
+      expect(Schema.decodeUnknownSync(LiveHealthReply)(JSON.parse(mcpHealth.body.result.contents[0].text)).feed).toMatchObject({
+        health: "unavailable",
+        reason: "disabled",
+      });
+      const mcpDisabled = await mcpCall(gateway, 11, "tools/call", { name: "rail_live_trains", arguments: {} });
+      expect(mcpDisabled.body.result.isError).toBe(true);
+      expect(mcpDisabled.body.result.structuredContent.error.status).toBe(503);
     } finally {
       await topology.dispose();
     }
