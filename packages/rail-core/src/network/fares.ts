@@ -24,6 +24,7 @@ import {
   evaluateRailcardDiscount,
   normalizeRailcardCode,
   type RailcardCode,
+  type RailcardDiscountReason,
   type RailcardDiscountResult,
 } from "../railcards.ts";
 import { DEFAULT_UK_BANK_HOLIDAYS, isBankHoliday, isWeekend } from "../restrictions.ts";
@@ -54,8 +55,18 @@ export interface PassengerSelection {
   readonly railcards: readonly RailcardCode[];
 }
 
+/** What a party's Railcard did to one price. */
+export interface RailcardEffect {
+  /** The same party with no Railcard. A child still pays the half fare every child pays. */
+  readonly undiscountedPartyTotalPence: Minted<Pence>;
+  /** True when the Railcard made the party's total lower. */
+  readonly railcardApplied: boolean;
+  /** Why a presented Railcard took nothing off, else `null`. */
+  readonly railcardExclusion: RailcardDiscountReason | null;
+}
+
 /** Integer-pence total breakdown for a multi-passenger party. */
-export interface GroupPricing {
+export interface GroupPricing extends RailcardEffect {
   readonly adults: number;
   readonly children: number;
   readonly adultUnitPence: Minted<Pence>;
@@ -453,12 +464,19 @@ function segmentDistanceTenths(
   return total;
 }
 
+/** Standard UK statutory child fare: 50% off the adult undiscounted fare, floored to 5p. */
+function statutoryChildUnit(undiscountedAdultPence: Minted<Pence>): Minted<Pence> {
+  return applyPermilleDiscount(undiscountedAdultPence, 500, true);
+}
+
 /**
  * Computes exact integer-pence party total for `adults` + `children` + `railcards`.
  * Applies railcard discounts to eligible adults/children using `evaluateRailcardDiscount`.
  */
 export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(function* (input: {
   readonly passengers: PassengerSelection;
+  /** How the Railcard was judged on each ticket in `splitUnitPence`; `null` where none was presented. */
+  readonly railcardResults: readonly (RailcardDiscountResult | null)[];
   readonly splitUnitPence: Minted<Pence>;
   readonly throughUnitPence: Minted<Pence>;
   readonly splitUndiscountedUnitPence: Minted<Pence>;
@@ -491,8 +509,7 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
         });
         if (res.eligible) return res.discountedPence;
       }
-      // Standard UK statutory child fare: 50% off adult undiscounted fare, floored to 5p.
-      return applyPermilleDiscount(undiscountedAdultPence, 500, true);
+      return statutoryChildUnit(undiscountedAdultPence);
     });
 
   // Count how many adults each presented railcard covers (2TR covers 2, FAM covers up to 4, others 1).
@@ -508,23 +525,26 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
   const childSplitUnit = yield* evalChildUnit(input.splitUndiscountedUnitPence);
   const childThroughUnit = yield* evalChildUnit(input.throughUndiscountedUnitPence);
 
-  let totalPence = ZERO_PENCE;
-  for (let i = 0; i < coveredAdults; i++) totalPence = addPence(totalPence, input.splitUnitPence);
-  for (let i = 0; i < fullFareAdults; i++) {
-    totalPence = addPence(totalPence, input.splitUndiscountedUnitPence);
-  }
-  for (let i = 0; i < passengers.children; i++) totalPence = addPence(totalPence, childSplitUnit);
-
-  let throughTotalPence = ZERO_PENCE;
-  for (let i = 0; i < coveredAdults; i++) {
-    throughTotalPence = addPence(throughTotalPence, input.throughUnitPence);
-  }
-  for (let i = 0; i < fullFareAdults; i++) {
-    throughTotalPence = addPence(throughTotalPence, input.throughUndiscountedUnitPence);
-  }
-  for (let i = 0; i < passengers.children; i++) {
-    throughTotalPence = addPence(throughTotalPence, childThroughUnit);
-  }
+  const partyTotal = (
+    coveredUnit: Minted<Pence>,
+    fullUnit: Minted<Pence>,
+    childUnit: Minted<Pence>,
+  ): Minted<Pence> => {
+    let total = ZERO_PENCE;
+    for (let i = 0; i < coveredAdults; i++) total = addPence(total, coveredUnit);
+    for (let i = 0; i < fullFareAdults; i++) total = addPence(total, fullUnit);
+    for (let i = 0; i < passengers.children; i++) total = addPence(total, childUnit);
+    return total;
+  };
+  const splitFull = input.splitUndiscountedUnitPence;
+  const totalPence = partyTotal(input.splitUnitPence, splitFull, childSplitUnit);
+  const throughTotalPence = partyTotal(
+    input.throughUnitPence,
+    input.throughUndiscountedUnitPence,
+    childThroughUnit,
+  );
+  const undiscountedPartyTotalPence = partyTotal(splitFull, splitFull, statutoryChildUnit(splitFull));
+  const railcardApplied = totalPence < undiscountedPartyTotalPence;
 
   const savingsTotalPence = subtractPence(throughTotalPence, totalPence);
   const adultUnitPence = coveredAdults > 0 ? input.splitUnitPence : input.splitUndiscountedUnitPence;
@@ -540,6 +560,11 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
     throughTotalDisplay: formatGbp(throughTotalPence),
     savingsTotalPence,
     savingsTotalDisplay: formatGbp(savingsTotalPence),
+    undiscountedPartyTotalPence,
+    railcardApplied,
+    railcardExclusion: railcardApplied
+      ? null
+      : (input.railcardResults.find((result) => result !== null)?.reason ?? null),
   } satisfies GroupPricing;
 });
 
@@ -892,6 +917,7 @@ const evaluateNationalJourney = heraFn("RailCore.evaluateNationalJourney")(funct
 
   const groupPricing = yield* computeGroupPricing({
     passengers,
+    railcardResults: chosenLegs.map((leg) => leg.railcard),
     splitUnitPence: splitPence,
     throughUnitPence: throughPence,
     splitUndiscountedUnitPence: splitUndiscounted,

@@ -1,8 +1,10 @@
-import { BadgePercent } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { BadgePercent, TicketPercent } from "lucide-react";
+import type { ReactNode } from "react";
 import { formatGbp, type TicketBand } from "@open-gbr/rail-core";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { TripType } from "../lib/journey-search.ts";
-import { fareChoices, SPLIT_FARE, type FareChoice, type Moment, type Train } from "../lib/journeys.ts";
+import { advanceNeedsQuota, fareChoices, SPLIT_FARE, type FareChoice, type Moment, type Train } from "../lib/journeys.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { operatorName } from "../lib/operators.ts";
 import { Badge } from "@/components/ui/badge";
@@ -75,6 +77,39 @@ function CallingPoints({ locale, train, nameOf }: Pick<TrainOptionProps, "locale
 const FARE_BUTTON =
   "min-h-12 w-full cursor-pointer rounded-sm border border-control-line bg-panel px-2 py-2 text-center font-mono text-row font-semibold tabular-nums text-ink hover:border-ink aria-pressed:border-segment aria-pressed:bg-segment aria-pressed:text-segment-ink";
 
+/** What the Railcard did to a fare, in words, or `null` when there is nothing to say. */
+function railcardNote(fare: FareChoice, locale: Locale): string | null {
+  if (fare.undiscountedPence > fare.totalPence) {
+    return t(locale, "results.withoutRailcard", { amount: formatGbp(fare.undiscountedPence) });
+  }
+  return fare.railcardExclusion ? t(locale, "results.noRailcardDiscount") : null;
+}
+
+/** A fare button's name carries the Railcard note, because its label replaces what is drawn inside it. */
+const fareLabel = (label: string, fare: FareChoice, locale: Locale): string =>
+  [label, railcardNote(fare, locale)].filter(Boolean).join(", ");
+
+/**
+ * The price to pay, under the price the Railcard took it down from or over a note that it did not. The
+ * words run in the order the button's name says them, so a voice user can speak what they see.
+ */
+function FarePrice({ locale, fare, children }: { readonly locale: Locale; readonly fare: FareChoice; readonly children: ReactNode }) {
+  return (
+    <span className="flex flex-col items-center">
+      <span>{children}</span>{" "}
+      {fare.undiscountedPence > fare.totalPence && (
+        <span className="order-first flex items-center gap-1 text-micro font-normal">
+          <TicketPercent aria-hidden="true" className="size-3.5 shrink-0" />
+          <del>{formatGbp(fare.undiscountedPence)}</del>
+        </span>
+      )}
+      {fare.railcardExclusion && (
+        <span className="font-sans text-micro font-normal">{t(locale, "results.noRailcardDiscount")}</span>
+      )}
+    </span>
+  );
+}
+
 function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOptionProps) {
   const choices = fareChoices(train, trip);
   const split = choices.find(({ id }) => id === SPLIT_FARE);
@@ -106,11 +141,13 @@ function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOpti
           <button
             type="button"
             aria-pressed={chosen?.id === split.id}
-            aria-label={t(locale, "results.chooseSplit", { amount: formatGbp(split.totalPence) })}
+            aria-label={fareLabel(t(locale, "results.chooseSplit", { amount: formatGbp(split.totalPence) }), split, locale)}
             onClick={() => onChoose(train, split)}
             className={cn(FARE_BUTTON, "sm:w-32")}
           >
-            {formatGbp(split.totalPence)}
+            <FarePrice locale={locale} fare={split}>
+              {formatGbp(split.totalPence)}
+            </FarePrice>
           </button>
         </div>
       )}
@@ -140,16 +177,30 @@ function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOpti
                       <button
                         type="button"
                         aria-pressed={chosen?.id === fare.id}
-                        aria-label={t(locale, "results.chooseFare", {
-                          band: t(locale, `fare.${band}`),
-                          travelClass: t(locale, `fare.${travelClass}`),
-                          amount: formatGbp(fare.totalPence),
-                        })}
+                        aria-label={fareLabel(
+                          t(locale, "results.chooseFare", {
+                            band: t(locale, `fare.${band}`),
+                            travelClass: t(locale, `fare.${travelClass}`),
+                            amount: formatGbp(fare.totalPence),
+                          }),
+                          fare,
+                          locale,
+                        )}
                         onClick={() => onChoose(train, fare)}
                         className={FARE_BUTTON}
                       >
-                        {formatGbp(fare.totalPence)}
+                        <FarePrice locale={locale} fare={fare}>
+                          {formatGbp(fare.totalPence)}
+                        </FarePrice>
                       </button>
+                    ) : band === "advance" && advanceNeedsQuota(train, trip, travelClass) ? (
+                      <Link
+                        to="/architecture"
+                        hash="six-walls"
+                        className="inline-flex min-h-6 items-center text-ui text-accent"
+                      >
+                        {t(locale, "results.needsQuota")}
+                      </Link>
                     ) : (
                       <span className="text-ui text-ink-3">{t(locale, "results.notSold")}</span>
                     )}
@@ -191,10 +242,12 @@ export function TrainOption(props: TrainOptionProps) {
             <button
               type="button"
               onClick={() => onChoose(train, cheapest)}
-              aria-label={t(locale, "results.chooseTrain", { when, amount: formatGbp(cheapest.totalPence) })}
+              aria-label={fareLabel(t(locale, "results.chooseTrain", { when, amount: formatGbp(cheapest.totalPence) }), cheapest, locale)}
               className={cn(FARE_BUTTON, "w-auto min-w-28 px-4")}
             >
-              {t(locale, "results.from", { amount: formatGbp(cheapest.totalPence) })}
+              <FarePrice locale={locale} fare={cheapest}>
+                {t(locale, "results.from", { amount: formatGbp(cheapest.totalPence) })}
+              </FarePrice>
             </button>
           )
         ) : (

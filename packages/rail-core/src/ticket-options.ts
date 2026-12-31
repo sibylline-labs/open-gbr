@@ -4,14 +4,14 @@ import { fn as heraFn } from "@sibylline-labs/hera/core";
 import type { FareQuote } from "./dataset.ts";
 import type { IsoDate } from "./feeds/fixed-width.ts";
 import { formatGbp, mintMintedPence, type Minted, type Pence } from "./money.ts";
-import { computeGroupPricing, type PassengerSelection } from "./network/fares.ts";
+import { computeGroupPricing, type PassengerSelection, type RailcardEffect } from "./network/fares.ts";
 import { evaluateRailcardDiscount } from "./railcards.ts";
 import { DEFAULT_UK_BANK_HOLIDAYS } from "./restrictions.ts";
 
 export type TicketBand = "advance" | "offPeak" | "anytime";
 
 /** One fare a passenger could buy for a given train. */
-export interface TicketOption {
+export interface TicketOption extends RailcardEffect {
   /** Stable within a search: the ticket and route codes. */
   readonly id: string;
   readonly ticketCode: string;
@@ -54,8 +54,8 @@ export const priceTicketOptions = heraFn("RailCore.priceTicketOptions")(function
     if (kind === "season" || travelClass === "undefined") continue;
     const band = ticketBand(fare.ticket);
     const original = yield* mintMintedPence(fare.pence);
-    const amountPence = railcard
-      ? (yield* evaluateRailcardDiscount({
+    const discount = railcard
+      ? yield* evaluateRailcardDiscount({
           railcard,
           farePence: original,
           date,
@@ -69,10 +69,12 @@ export const priceTicketOptions = heraFn("RailCore.priceTicketOptions")(function
           whollyInLondonSouthEast: inNetworkArea,
           bankHolidays: DEFAULT_UK_BANK_HOLIDAYS,
           ...(input.feedData ? { feedData: input.feedData } : {}),
-        })).discountedPence
-      : original;
+        })
+      : null;
+    const amountPence = discount?.discountedPence ?? original;
     const party = yield* computeGroupPricing({
       passengers,
+      railcardResults: [discount],
       splitUnitPence: amountPence,
       throughUnitPence: amountPence,
       splitUndiscountedUnitPence: original,
@@ -98,6 +100,9 @@ export const priceTicketOptions = heraFn("RailCore.priceTicketOptions")(function
       amountPence,
       partyTotalPence: party.totalPence,
       partyTotalDisplay: formatGbp(party.totalPence),
+      undiscountedPartyTotalPence: party.undiscountedPartyTotalPence,
+      railcardApplied: party.railcardApplied,
+      railcardExclusion: party.railcardExclusion,
     });
   }
   return options.toSorted((a, b) => a.partyTotalPence - b.partyTotalPence);

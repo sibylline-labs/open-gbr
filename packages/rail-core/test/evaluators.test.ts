@@ -4,10 +4,12 @@ import {
   ZERO_PENCE,
   applyPermilleDiscount,
   buildRailDataset,
+  computeGroupPricing,
   evaluatePermittedRoute,
   evaluateRailcardDiscount,
   evaluateRestriction,
   findCheapestCondition19Split,
+  findFares,
   optimizeJourneySplit,
   parseEasements,
   parseMapLinks,
@@ -15,10 +17,12 @@ import {
   parseRestrictions,
   parseRouteingStations,
   planJourneys,
+  priceTicketOptions,
   seedFeeds,
   toIsoDate,
   type DistanceLink,
   type Minted,
+  type PassengerSelection,
   type Pence,
   type RestrictionTable,
   type RouteingGuideData,
@@ -593,6 +597,75 @@ describe("Railcard discounts & £12 morning minimum", () => {
       eligible: false,
       reason: "railcard_banned_by_restriction",
       discountedPence: 2000,
+    });
+  });
+});
+
+describe("what a Railcard did to a party's price", () => {
+  const dataset = Effect.runSync(buildRailDataset(seedFeeds()));
+  const journey = planJourneys(dataset, { from: "PAD", to: "CDF", date: TUE_JAN, departAfter: 480, limit: 1 })[0]!;
+  const alone: PassengerSelection = { adults: 1, children: 0, railcards: ["TSU"] };
+  const options = async (passengers: PassengerSelection) =>
+    new Map(
+      (
+        await Effect.runPromise(
+          priceTicketOptions({
+            fares: findFares(dataset, "PAD", "CDF", TUE_JAN),
+            date: TUE_JAN,
+            departureMinutes: journey.departure,
+            passengers,
+            originCrs: "PAD",
+            inNetworkArea: false,
+            allows: () => Effect.succeed(true),
+          }),
+        )
+      ).map((option) => [option.ticketCode, option]),
+    );
+
+  // admits: algorithmic: a child's half fare or an adult the card does not cover must not count as a Railcard saving, and the total alone cannot show it.
+  test("reports the total without the Railcard, whether it applied, and why not", async () => {
+    const one = await options(alone);
+    expect(one.get("SDS")).toMatchObject({
+      partyTotalPence: 9955, undiscountedPartyTotalPence: 14950, railcardApplied: true, railcardExclusion: null,
+    });
+    expect(one.get("FDS")).toMatchObject({
+      partyTotalPence: 20930, undiscountedPartyTotalPence: 20930, railcardApplied: false, railcardExclusion: "class_not_eligible",
+    });
+
+    const family = await options({ ...alone, adults: 2, children: 1 });
+    expect(family.get("SDS")).toMatchObject({
+      partyTotalPence: 9955 + 14950 + 7475, undiscountedPartyTotalPence: 14950 * 2 + 7475, railcardApplied: true,
+    });
+    expect(family.get("FDS")).toMatchObject({ railcardApplied: false, railcardExclusion: "class_not_eligible" });
+
+    const noCard = await options({ adults: 1, children: 1, railcards: [] });
+    expect(noCard.get("SDS")).toMatchObject({
+      partyTotalPence: 14950 + 7475, undiscountedPartyTotalPence: 14950 + 7475, railcardApplied: false, railcardExclusion: null,
+    });
+  });
+
+  // admits: algorithmic: a split is discounted ticket by ticket, so its total without the Railcard is the sum of its own tickets and not the through fare.
+  test("reports a split's own total without the Railcard", async () => {
+    const split = await Effect.runPromise(optimizeJourneySplit({ dataset, journey, date: TUE_JAN, railcard: "TSU" }));
+    const pricing = await Effect.runPromise(
+      computeGroupPricing({
+        passengers: alone,
+        railcardResults: split.legs.map((leg) => leg.railcard),
+        splitUnitPence: split.splitPence!,
+        throughUnitPence: split.throughPence!,
+        splitUndiscountedUnitPence: split.legs.reduce((sum, leg) => (sum + leg.originalPence) as Minted<Pence>, ZERO_PENCE),
+        throughUndiscountedUnitPence: split.throughFare!.originalPence,
+        date: TUE_JAN,
+        departureMinutes: journey.departure,
+        ticketCode: "SDS",
+        travelClass: "standard",
+        inNetworkArea: false,
+        whollyInLondonSouthEast: false,
+        bankHolidays: new Set(),
+      }),
+    );
+    expect(pricing).toMatchObject({
+      totalPence: 8590, throughTotalPence: 9955, undiscountedPartyTotalPence: 12910, railcardApplied: true, railcardExclusion: null,
     });
   });
 });

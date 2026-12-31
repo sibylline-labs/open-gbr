@@ -1,6 +1,6 @@
 /** Mirrors `GET /v1/journeys/search`, and turns its fares into the choices a passenger sees. */
 import { useQuery } from "@tanstack/react-query";
-import type { DataSourceProvenance, GroupPricing, Pence, TicketBand, TicketOption } from "@open-gbr/rail-core";
+import type { DataSourceProvenance, GroupPricing, Pence, RailcardDiscountReason, TicketBand, TicketOption } from "@open-gbr/rail-core";
 import { callApi } from "./api.ts";
 import { toApiQuery, type PlannableSearch, type TripType } from "./journey-search.ts";
 
@@ -76,6 +76,10 @@ export interface FareChoice {
   readonly band: TicketBand | "split";
   readonly travelClass: "standard" | "first";
   readonly totalPence: Pence;
+  /** The same party with no Railcard. */
+  readonly undiscountedPence: Pence;
+  /** Why the chosen Railcard takes nothing off this fare, else `null`. */
+  readonly railcardExclusion: RailcardDiscountReason | null;
   readonly savingPence: Pence;
   readonly ticketCode: string;
   readonly description: string;
@@ -94,6 +98,8 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
       band: option.band,
       travelClass: option.travelClass,
       totalPence: option.partyTotalPence,
+      undiscountedPence: option.undiscountedPartyTotalPence,
+      railcardExclusion: option.railcardExclusion,
       savingPence: 0 as Pence,
       ticketCode: option.ticketCode,
       description: option.description,
@@ -107,12 +113,27 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
       band: "split",
       travelClass: "standard",
       totalPence: groupPricing.totalPence,
+      undiscountedPence: groupPricing.undiscountedPartyTotalPence,
+      railcardExclusion: groupPricing.railcardExclusion,
       savingPence: groupPricing.savingsTotalPence,
       ticketCode: splitTicket.legs[0]?.ticket.code ?? "SOS",
       description: "Split tickets",
     });
   }
   return [...cheapest.values()].toSorted((a, b) => a.totalPence - b.totalPence);
+}
+
+/**
+ * Why a class has no Advance fare on a train. Only the live quota system (RARS2) knows how many Advance
+ * seats are left, so a train that sells singles in that class but returned no Advance may still have some.
+ * An open return is never sold as an Advance.
+ */
+export function advanceNeedsQuota(train: Train, trip: TripType, travelClass: FareChoice["travelClass"]): boolean {
+  if (trip === "open_return") return false;
+  const singles = (train.ticketOptions ?? []).filter(
+    (option) => option.kind === "single" && option.travelClass === travelClass,
+  );
+  return singles.length > 0 && singles.every(({ band }) => band !== "advance");
 }
 
 export interface Selection {
