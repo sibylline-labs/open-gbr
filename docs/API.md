@@ -139,7 +139,34 @@ curl https://api.opengbr.sibylline.group/oauth/token \
 
 A code lasts 60 seconds. An access token lasts 5 minutes. A refresh token lasts 30 days, and each `grant_type=refresh_token` request answers a new one. Codes and refresh tokens work once. Using one again ends the whole grant, so two tabs must not refresh with the same token.
 
-**Refusals** from `/oauth/token` are `{ error, error_description }` with the names in RFC 6749, and `slow_down` (429) or `temporarily_unavailable` (503). The API itself answers RFC 7807 problems: `unauthenticated` and `invalid_client` (401), `insufficient_scope`, `origin_not_allowed`, `contact_unverified` and `client_suspended` (403).
+**Refusals** from `/oauth/token` are `{ error, error_description }` with the names in RFC 6749, and `slow_down` (429) or `temporarily_unavailable` (503). The API itself answers RFC 7807 problems: `unauthenticated` and `invalid_client` (401), `insufficient_scope`, `origin_not_allowed`, `contact_unverified` and `client_suspended` (403), and `rate_limited` (429).
+
+### Documents for Coding Agents
+
+Both hosts serve these. The gateway makes them from the schemas and the route table it runs with, so they cannot say something else. They need no token.
+
+| Address | Is |
+|---|---|
+| `GET /openapi.json` | OpenAPI 3.1: every route an app can use, its parameters, replies and scopes. [`docs/openapi.json`](openapi.json) is the hosted site's copy |
+| `GET /llms.txt` | what the API is, its routes and its rules, on one page |
+| `GET /developers/setup.md` | how to register and sign in, with a prompt to paste for a server app and for a browser app |
+
+### Limits
+
+| What is counted | Most | Over it |
+|---|---|---|
+| Requests by one app | 60 a minute | `429`, `Retry-After: 60` |
+| Reads by one app | 10,000 a day | `429`, and `Retry-After` is the seconds to midnight UTC |
+| Purchases opened by one app | 200 a day | the same |
+| Requests from one network (an IPv4 address or an IPv6 /64) | 120 a minute, and as many preflights | `429`, `Retry-After: 60` |
+| Token requests from one network | 120 a minute | `slow_down`, `Retry-After: 60` |
+
+* A read counts whether or not the edge had it. A refused request does not count against the day.
+* At 80% of a day the app's contact address gets an email, once in 24 hours at most. Nothing is refused before 100%.
+* A `429` problem has the address of the guide to running your own copy in `fields.selfHost`. A page may read `Retry-After`.
+* A network that is over its limit is refused before its origin is looked up, so a page cannot read that one reply.
+* The minute limits are counted in each Cloudflare location, so they are a brake and not an exact number. The day is exact.
+* The site itself does not come through this door, and nothing an app does uses up its share.
 
 ## Buying Through Another App (`/v1/checkout/intents`)
 

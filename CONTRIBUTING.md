@@ -124,6 +124,12 @@ If you have built a UK rail interface mockup, journey planner, or alternate skin
 * **Register your app at [`/developers`](https://opengbr.sibylline.group/developers):**
   * We intentionally do not open wildcard CORS (`*`) or unauthenticated anonymous public APIs against the hosted stack.
   * An app registers its exact origins or its public keys, and works once its builder confirms a contact address. It then gets access tokens by OAuth 2.1, with no shared secret. See [Sign-In for Other Apps](docs/API.md#sign-in-for-other-apps-oauth).
+  * [`/developers/setup.md`](https://opengbr.sibylline.group/developers/setup.md) has a prompt to paste into a coding agent, and [`/openapi.json`](https://api.opengbr.sibylline.group/openapi.json) describes every route.
+  * An app that outgrows its [limits](docs/API.md#limits) can run its own copy with `bun run deploy`.
+
+### Change the Public API
+
+The routes an app can read are the table in [`apps/gateway/src/reads.ts`](apps/gateway/src/reads.ts), each with its query and reply schemas. `/openapi.json`, `/llms.txt` and `/developers/setup.md` are made from it when they are asked for. After a change, run `bun scripts/openapi.ts` and commit [`docs/openapi.json`](docs/openapi.json), so that the change shows in review. The `openapi-fresh` gate fails until you do. `tests/e2e/third-party.e2e.test.ts` drives a small app from another origin through all eight Workers, and needs Docker and Google Chrome.
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 

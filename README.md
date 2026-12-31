@@ -96,11 +96,11 @@ Want live UK departures across every station? Follow the **2-minute `RDM_DARWIN_
 
 ## Bring Your Own Frontend / Skin
 
-Built a UK rail UI, map, or redesign? You do not need to wait for hosted API keys to plug it in:
+Built a UK rail UI, map, or redesign? There are three ways to plug it in:
 
 * **Wire into our live backend via PR (fastest today)** — open a PR to [`sibylline-labs/open-gbr`](https://github.com/sibylline-labs/open-gbr) with your frontend or skin, or open an [issue](https://github.com/sibylline-labs/open-gbr/issues) with your repo, contact details, and origin. We will review it and wire it straight into the live backend: 2,632 GB stations, `RSPS5045` fares, £0-fee Condition 19 split-tickets, live Network Rail trains and signalling, Delay Repay, `RSPS3001` Aztec / Apple Wallet / Google Wallet test eTickets, and `/mcp`.
 * **Point your local prototype right now** — run `bun install --frozen-lockfile && bun run dev` to boot the local journey, fares, and split-ticket API on `http://localhost:8788/v1/*` with zero API keys (see **[`docs/API.md`](docs/API.md#try-the-local-journey--split-ticket-api-bun-run-dev)** for endpoints and `curl` examples).
-* **Register your app** — sign in at [`/developers`](https://opengbr.sibylline.group/developers), name your app and its exact origins or public keys, and confirm a contact address. We intentionally do not expose wildcard CORS (`*`) or anonymous public APIs. Your app then gets access tokens by OAuth 2.1, with no shared secret. See [Sign-In for Other Apps](docs/API.md#sign-in-for-other-apps-oauth).
+* **Register your app** — sign in at [`/developers`](https://opengbr.sibylline.group/developers), name your app and its exact origins or public keys, and confirm a contact address. We intentionally do not expose wildcard CORS (`*`) or anonymous public APIs. Your app then gets access tokens by OAuth 2.1, with no shared secret. Give your coding agent [`/developers/setup.md`](https://opengbr.sibylline.group/developers/setup.md), [`/llms.txt`](https://api.opengbr.sibylline.group/llms.txt) and [`/openapi.json`](https://api.opengbr.sibylline.group/openapi.json), and it can do the rest. One app gets 60 requests a minute and 10,000 reads a day. If yours outgrows that, [run your own copy](#run-it-locally-30-seconds). See [Sign-In for Other Apps](docs/API.md#sign-in-for-other-apps-oauth).
 
 ---
 
