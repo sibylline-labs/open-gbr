@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import type { LiveScope, LiveSnapshot } from "@open-gbr/live-rail";
+import { scopeDelta, type LiveScope, type LiveSnapshot } from "@open-gbr/live-rail";
 import type { ServerWebSocket } from "bun";
 import { createLiveFeed, type LiveFeed, type LivePicture } from "../src/lib/live-feed.ts";
 import { createLiveService } from "./live-service.ts";
@@ -68,7 +68,7 @@ describe("the live feed client", () => {
     const server = serve(() => Response.json(service.snapshot()), "accept");
     const { feed, until } = follow(server.origin);
     const send = (ms: number): void => {
-      const text = JSON.stringify(service.advance(ms));
+      const text = JSON.stringify(scopeDelta(service.advance(ms), { kind: "gb" }));
       for (const socket of server.sockets) socket.send(text);
     };
     await until(({ snapshot }) => snapshot !== null);
@@ -83,7 +83,48 @@ describe("the live feed client", () => {
     send(60_000);
     const again = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
     expect(again.snapshot!.trains).toEqual(service.snapshot().trains);
-    expect(server.asked).toEqual(["snapshot", "stream", "snapshot"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip", "snapshot"]);
+  });
+
+  // admits: boundary-io: frames unpack out of step with their arrival, and one applied early would be taken for a gap.
+  test("reads packed frames in the order they came, large and small", async () => {
+    const service = createLiveService(T0, "live");
+    const server = serve(() => Response.json(service.snapshot()), "accept");
+    const { until } = follow(server.origin);
+    while (server.sockets.size === 0) await Bun.sleep(5);
+    const [socket] = server.sockets;
+    socket!.send(Bun.gzipSync(JSON.stringify(service.snapshot())));
+    for (let i = 0; i < 20; i++) socket!.send(Bun.gzipSync(JSON.stringify(scopeDelta(service.advance(i % 2 === 0 ? 60_000 : 1_000), { kind: "gb" }))));
+    const { snapshot, link } = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
+    expect({ link, trains: snapshot!.trains }).toEqual({ link: "stream", trains: service.snapshot().trains });
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip"]);
+  });
+
+  // admits: boundary-io: each move of the map opens a new stream, and must neither blank the map nor fetch the same trains twice.
+  test("moves to another part of the map without losing the picture or asking for a snapshot", async () => {
+    const service = createLiveService(T0, "live");
+    const box: LiveScope = { kind: "bbox", west: -1.5, south: 51, east: 0, north: 52 };
+    const server = serve(() => Response.json(service.snapshot()), "accept");
+    const { feed, until } = follow(server.origin);
+    while (server.sockets.size === 0) await Bun.sleep(5);
+    const [first] = server.sockets;
+    first!.send(JSON.stringify(service.snapshot()));
+    const before = await until(({ link }) => link === "stream");
+    const links = new Set<string>();
+    feed.subscribe(() => void links.add(feed.getPicture().link));
+
+    feed.setScope(box);
+    expect(feed.getPicture()).toBe(before);
+    while (server.sockets.has(first!) || server.sockets.size === 0) await Bun.sleep(5);
+    for (const socket of server.sockets) socket.send(JSON.stringify(service.snapshot(box)));
+    const { snapshot } = await until((picture) => picture.snapshot?.scope.kind === "bbox");
+    expect(snapshot!.trains.length).toBeWithin(1, before.snapshot!.trains.length);
+    expect([...links]).toEqual(["stream"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip", "stream?bbox=-1.5,51,0,52&frames=gzip"]);
+
+    // A signalling area is another drawing altogether, so nothing is carried over to it.
+    feed.setScope({ kind: "area", area: "D1" });
+    expect(feed.getPicture()).toEqual({ snapshot: null, link: "connecting" });
   });
 
   // admits: boundary-io: a refused upgrade reaches a browser as a socket that never opens, with no status to read.
@@ -97,7 +138,7 @@ describe("the live feed client", () => {
     const first = await until(({ snapshot }) => snapshot !== null);
     const second = await until(({ snapshot }) => snapshot !== first.snapshot);
     expect(second.link).toBe("poll");
-    expect(server.asked).toEqual(["snapshot", "stream", "snapshot"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip", "snapshot"]);
   }, 10_000);
 
   // admits: boundary-io: the replay may stand in only for a service that has never answered, whether it refuses or sends something unreadable.

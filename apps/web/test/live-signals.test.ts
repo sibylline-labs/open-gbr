@@ -39,6 +39,7 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
       const service = createLiveService(T0, "live");
       const said = (type: string, fields: object) => ({ [`${type}_MSG`]: { time: String(service.now()), area_id: "D1", msg_type: type, descr: "1A23", ...fields } });
       service.describe(said("CC", { to: "0002" }));
+      service.advance(0);
       const { context, page, noise, step } = await openLive("/live?view=signals&area=D1", service);
       const train = diagram(page, "D1").getByRole("button", { name: /^1A23/ });
       const [from, to] = ["0002", "0004"].map((berth) => service.schematic("D1").nodes.find((node) => node.berth === berth)!);

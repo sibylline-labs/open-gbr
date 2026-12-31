@@ -43,7 +43,7 @@ export const LiveTrain = Schema.Struct({
   /** Darwin reports a delay without saying how long. */
   isDelayUnknown: Schema.Boolean,
   reason: Text,
-  /** Berths showing the train, newest first. On a map view, as they were when what it draws last changed. */
+  /** Berths showing the train, newest first. On a map view the areas are right, but the berths may be from earlier. */
   berths: Schema.Array(BerthRef),
   /** The stretch it is on. Position it between the two by time; it needs no further updates. */
   segment: Schema.NullOr(Schema.Struct({ from: Waypoint, to: Schema.NullOr(Waypoint) })),

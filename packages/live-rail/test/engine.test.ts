@@ -294,29 +294,29 @@ describe("snapshots and deltas", () => {
   });
 });
 
-describe("where a train without a timetable is", () => {
-  const at = (id: string) => rail.train(id)?.segment?.from;
-  const trust = (msg_type: string, body: object, sentAt: number) =>
-    rail.ingest({ feed: "trust", receivedAt: sentAt, payload: [{ header: { msg_type, msg_queue_timestamp: String(sentAt) }, body: { train_id: "731A23M512", ...body } }] });
-  const passes = (loc_stanox: string, time: number, sentAt = time) =>
-    trust("0003", {
-      event_type: "DEPARTURE", loc_stanox, actual_timestamp: String(time), planned_timestamp: String(time),
-      timetable_variation: "0", variation_status: "ON TIME", train_terminated: "false",
-    }, sentAt);
-  const stop = (tiploc_id: string, times: object) => ({ ...times, location: { tiploc: { tiploc_id } } });
-  const junction = { STANOX: "73105", TIPLOC: "LDBRKJ", "3ALPHA": " ", NLCDESC: "LADBROKE GROVE JN" };
-  const files = {
-    corpus: { TIPLOCDATA: [
-      { STANOX: "73000", TIPLOC: "PADTON", "3ALPHA": "PAD", NLCDESC: "PADDINGTON" },
-      junction,
-      { STANOX: "74000", TIPLOC: "SLOUGH", "3ALPHA": "SLO", NLCDESC: "SLOUGH" },
-    ] },
-    smart: { BERTHDATA: [
-      { TD: "D3", FROMBERTH: "0001", TOBERTH: "0003", STANOX: "73000", EVENT: "D" },
-      { TD: "D3", FROMBERTH: "0201", TOBERTH: "0203", STANOX: "74000", EVENT: "C" },
-    ] },
-  };
+const at = (id: string) => rail.train(id)?.segment?.from;
+const trust = (msg_type: string, body: object, sentAt: number) =>
+  rail.ingest({ feed: "trust", receivedAt: sentAt, payload: [{ header: { msg_type, msg_queue_timestamp: String(sentAt) }, body: { train_id: "731A23M512", ...body } }] });
+const passes = (loc_stanox: string, time: number, sentAt = time) =>
+  trust("0003", {
+    event_type: "DEPARTURE", loc_stanox, actual_timestamp: String(time), planned_timestamp: String(time),
+    timetable_variation: "0", variation_status: "ON TIME", train_terminated: "false",
+  }, sentAt);
+const stop = (tiploc_id: string, times: object) => ({ ...times, location: { tiploc: { tiploc_id } } });
+const junction = { STANOX: "73105", TIPLOC: "LDBRKJ", "3ALPHA": " ", NLCDESC: "LADBROKE GROVE JN" };
+const files = {
+  corpus: { TIPLOCDATA: [
+    { STANOX: "73000", TIPLOC: "PADTON", "3ALPHA": "PAD", NLCDESC: "PADDINGTON" },
+    junction,
+    { STANOX: "74000", TIPLOC: "SLOUGH", "3ALPHA": "SLO", NLCDESC: "SLOUGH" },
+  ] },
+  smart: { BERTHDATA: [
+    { TD: "D3", FROMBERTH: "0001", TOBERTH: "0003", STANOX: "73000", EVENT: "D" },
+    { TD: "D3", FROMBERTH: "0201", TOBERTH: "0203", STANOX: "74000", EVENT: "C" },
+  ] },
+};
 
+describe("where a train without a timetable is", () => {
   // admits: algorithmic: junctions have no coordinates and TRUST runs behind the describers, so a train would blink out or jump back.
   test("it stays at the last station reported, past a junction and through late reports", () => {
     rail = createLiveRail({ mode: "live", reference: buildReference(files) });

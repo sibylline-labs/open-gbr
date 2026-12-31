@@ -9,8 +9,8 @@ const TIMEOUT_MS = 60_000;
 
 const browser = await launchBrowser();
 let topology: TopologyHandle;
-const openLive = (path: string, service: LiveService, device?: Parameters<typeof openLivePage>[4]) =>
-  openLivePage(browser!, topology.url, path, service, device);
+const openLive = (path: string, service: LiveService, device?: Parameters<typeof openLivePage>[4], onStream?: (url: string) => void) =>
+  openLivePage(browser!, topology.url, path, service, device, onStream);
 
 describe.skipIf(browser === null)("the live page in Chrome", () => {
   beforeAll(async () => {
@@ -201,6 +201,44 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await panel(page).getByRole("button", { name: EN["train.signals"] }).click();
       await main(page).getByRole("heading", { level: 2, name: `Area ${after.berths[0]!.area}` }).waitFor();
       await main(page).getByRole("cell", { name: before.headcode, exact: true }).waitFor();
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the map's own view decides what is asked for, and the list, the search and a chosen train all have to live with it.
+  test(
+    "a closer map asks for its own part of the country, and a search or a chosen train still reaches the rest",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const asked: string[] = [];
+      const { context, page, noise } = await openLive("/live?view=map&area=D1", service, undefined, (url) => asked.push(url));
+      const list = main(page).getByRole("region", { name: EN["trains.heading"] });
+      await list.getByText(EN["trains.part"]).waitFor();
+      const box = asked.findLast((url) => url.includes("/stream"))!;
+      expect(box).toMatch(/\/stream\?bbox=[-\d.,]+&frames=gzip$/);
+      expect(await badge(page).innerText()).toMatch(/^Live · \d+s ago$/);
+
+      const [west, south, east, north] = new URL(box).searchParams.get("bbox")!.split(",").map(Number);
+      const isInBox = ({ lat, lon }: { lat: number; lon: number }) => lon >= west! && lon <= east! && lat >= south! && lat <= north!;
+      const far = service.snapshot().trains.find(({ segment }) => segment !== null && !isInBox(segment.from) && !isInBox(segment.to ?? segment.from) && segment.from.lat > 54)!;
+      const row = list.getByRole("button", { name: new RegExp(`^${far.headcode}`) });
+      expect(await row.count()).toBe(0);
+      await list.getByLabel(EN["trains.search"]).fill(far.headcode);
+      await row.click();
+      await panel(page).getByRole("heading", { level: 2, name: `${far.headcode} to ${far.destination}` }).waitFor();
+      expect(await list.getByText(EN["trains.part"]).count()).toBe(0);
+
+      // With the search gone the map goes back to its own part, and the chosen train stays open from there.
+      await list.getByLabel(EN["trains.search"]).fill("");
+      await list.getByText(EN["trains.part"]).waitFor();
+      expect(await panel(page).getByRole("heading", { level: 2, name: `${far.headcode} to ${far.destination}` }).count()).toBe(1);
+      expect(await row.count()).toBe(1);
+      await panel(page).getByRole("button", { name: EN["train.follow"] }).click();
+      while (asked.findLast((url) => url.includes("/stream")) === box || !(await mapReport(page).innerText()).includes("Nearest station")) await Bun.sleep(50);
+      expect(asked.findLast((url) => url.includes("/stream"))).toContain("bbox=");
+      expect(await defects(page)).toEqual([]);
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

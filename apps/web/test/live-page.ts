@@ -21,7 +21,7 @@ function scopeOf(url: string): LiveScope {
 const lastOf = (url: string): string => decodeURIComponent(new URL(url).pathname.split("/").at(-1)!);
 
 /** Puts `service` behind the page's `/api/live/*`. The result moves its clock on and streams what changed. */
-export async function connect(page: Page, service: LiveService): Promise<(ms: number, isFrozen?: boolean) => void> {
+export async function connect(page: Page, service: LiveService, onStream: (url: string) => void = () => {}): Promise<(ms: number, isFrozen?: boolean) => void> {
   const sockets = new Map<WebSocketRoute, LiveScope>();
   await page.route("**/api/live/snapshot*", (route) => route.fulfill({ json: service.snapshot(scopeOf(route.request().url())) }));
   await page.route("**/api/live/trains/*", (route) => {
@@ -36,6 +36,7 @@ export async function connect(page: Page, service: LiveService): Promise<(ms: nu
     );
   });
   await page.routeWebSocket("**/api/live/stream*", (socket) => {
+    onStream(socket.url());
     const scope = scopeOf(socket.url());
     sockets.set(socket, scope);
     socket.onClose(() => void sockets.delete(socket));
@@ -68,12 +69,13 @@ export async function openLivePage(
   path: string,
   service: LiveService,
   device: BrowserContextOptions = { viewport: DESKTOP },
+  onStream?: (url: string) => void,
 ): Promise<OpenLive> {
   const context = await browser.newContext({ reducedMotion: "reduce", ...device });
   await dismissBackfill(context);
   const page = await watched(context);
   const noise = listen(page);
-  const step = await connect(page, service);
+  const step = await connect(page, service, onStream);
   await page.goto(`${at}${path}`);
   await page.evaluate(() => document.fonts.ready);
   return { context, page, noise, step };

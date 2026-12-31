@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
-import { FeedHealth, LiveTrainDetail, Schematic, scopeSearch, snapBox, type LiveScope } from "@open-gbr/live-rail";
+import { FeedHealth, LiveTrainDetail, Schematic, snapBox, type LiveScope } from "@open-gbr/live-rail";
 
-export { scopeSearch } from "@open-gbr/live-rail";
+export { scopeSearch, streamSearch } from "@open-gbr/live-rail";
 
 export const liveDoor = defineDoor({
   door: "srn:door:open-gbr-live-ingest/live",
@@ -85,10 +85,4 @@ export function readScope(query: LiveQuery): Effect.Effect<LiveScope, HeraError>
   return box === null
     ? Effect.fail(HeraError.badRequest("bbox must be west,south,east,north and overlap Great Britain"))
     : Effect.succeed(box);
-}
-
-/** What the stream is asked for, spelled one way whoever asks. */
-export function streamSearch(scope: LiveScope, frames: StreamQuery["frames"]): string {
-  const search = scopeSearch(scope);
-  return frames === undefined ? search : `${search}${search === "" ? "?" : "&"}frames=${frames}`;
 }

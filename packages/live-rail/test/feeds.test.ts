@@ -160,28 +160,28 @@ describe("Darwin Push Port codec", () => {
   });
 });
 
-describe("VSTP codec", () => {
-  const stop = (tiploc_id: string, times: Record<string, string>) => ({
-    scheduled_arrival_time: " ", scheduled_departure_time: "      ", scheduled_pass_time: "", public_arrival_time: " ", public_departure_time: " ",
-    CIF_platform: "1", CIF_activity: "", ...times, location: { tiploc: { tiploc_id } },
-  });
-  const frame = (over: object = {}) => JSON.stringify({ VSTPCIFMsgV1: {
-    classification: "industry", timestamp: "1356697917000", originMsgId: "2012-12-28T12:31:57-00:00vstp.networkrail.co.uk",
-    schedule: {
-      schedule_id: "", transaction_type: "Create", schedule_start_date: "2027-01-12", schedule_end_date: "2027-01-12", schedule_days_runs: "0100000",
-      applicable_timetable: "Y", CIF_bank_holiday_running: " ", CIF_train_uid: " 43876", train_status: "1", CIF_stp_indicator: "N",
-      schedule_segment: [{ signalling_id: "2C90", atoc_code: "SW", CIF_train_category: "OO", schedule_location: [
-        stop("WOKNGHM", { scheduled_departure_time: "235100", public_departure_time: "235100" }),
-        stop("BRACKNL", { scheduled_arrival_time: "235630", scheduled_departure_time: "235730" }),
-        stop("WATRLOO", { scheduled_arrival_time: "005800", public_arrival_time: "005800" }),
-      ] }],
-      ...over,
-    },
-  } });
+const vstpStop = (tiploc_id: string, times: Record<string, string>) => ({
+  scheduled_arrival_time: " ", scheduled_departure_time: "      ", scheduled_pass_time: "", public_arrival_time: " ", public_departure_time: " ",
+  CIF_platform: "1", CIF_activity: "", ...times, location: { tiploc: { tiploc_id } },
+});
+const vstpFrame = (over: object = {}) => JSON.stringify({ VSTPCIFMsgV1: {
+  classification: "industry", timestamp: "1356697917000", originMsgId: "2012-12-28T12:31:57-00:00vstp.networkrail.co.uk",
+  schedule: {
+    schedule_id: "", transaction_type: "Create", schedule_start_date: "2027-01-12", schedule_end_date: "2027-01-12", schedule_days_runs: "0100000",
+    applicable_timetable: "Y", CIF_bank_holiday_running: " ", CIF_train_uid: " 43876", train_status: "1", CIF_stp_indicator: "N",
+    schedule_segment: [{ signalling_id: "2C90", atoc_code: "SW", CIF_train_category: "OO", schedule_location: [
+      vstpStop("WOKNGHM", { scheduled_departure_time: "235100", public_departure_time: "235100" }),
+      vstpStop("BRACKNL", { scheduled_arrival_time: "235630", scheduled_departure_time: "235730" }),
+      vstpStop("WATRLOO", { scheduled_arrival_time: "005800", public_arrival_time: "005800" }),
+    ] }],
+    ...over,
+  },
+} });
 
+describe("VSTP codec", () => {
   // admits: boundary-io: blank clocks are spaces, the uid is padded, and a train past midnight carries no date.
   test("the published layout gives a schedule whose calls run on past midnight", () => {
-    const read = decodeVstp(frame());
+    const read = decodeVstp(vstpFrame());
     if (!("message" in read) || read.message.type !== "schedule") throw new Error("expected a schedule");
     const { schedule } = read.message;
     expect(schedule).toMatchObject({ uid: "43876", operator: "SW", isPassenger: true });
@@ -196,9 +196,9 @@ describe("VSTP codec", () => {
   // admits: boundary-io: a record created to cancel a train looks like a new train, and a changed layout must not pass for one.
   test("a deletion and a cancellation withdraw the schedule, and anything else is refused", () => {
     const withdrawal = { message: { type: "withdrawal" as const, uid: "43876", firstDay: "2027-01-12" } };
-    expect(decodeVstp(frame({ transaction_type: "Delete", schedule_segment: undefined }))).toEqual(withdrawal);
-    expect(decodeVstp(frame({ CIF_stp_indicator: "C" }))).toEqual(withdrawal);
-    expect([decodeVstp("{"), decodeVstp("{}"), decodeVstp(frame({ schedule_segment: [] }))]).toMatchObject([
+    expect(decodeVstp(vstpFrame({ transaction_type: "Delete", schedule_segment: undefined }))).toEqual(withdrawal);
+    expect(decodeVstp(vstpFrame({ CIF_stp_indicator: "C" }))).toEqual(withdrawal);
+    expect([decodeVstp("{"), decodeVstp("{}"), decodeVstp(vstpFrame({ schedule_segment: [] }))]).toMatchObject([
       { rejected: { reason: "not-json" } }, { rejected: { reason: "unknown-message" } }, { rejected: { reason: "invalid-field" } },
     ]);
   });

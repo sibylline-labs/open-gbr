@@ -3,6 +3,7 @@ import type { LiveTrain } from "@open-gbr/live-rail";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
+import type { Bounds } from "../lib/map-scope.ts";
 import type { MapReport, MapView } from "../lib/map-view.ts";
 import { areaOf } from "../lib/signal-areas.ts";
 import { stationName } from "../lib/stations.ts";
@@ -24,6 +25,8 @@ export interface RailMapProps {
   readonly onTrain: (train: LiveTrain) => void;
   readonly onStation: (crs: string) => void;
   readonly onArea: (area: string) => void;
+  /** Called about once a second with what the map shows. */
+  readonly onView: (view: Bounds) => void;
   /** The visitor took hold of the map, so it should stop following. */
   readonly onGrab: () => void;
 }
@@ -63,7 +66,10 @@ export function RailMap(props: RailMapProps) {
         onStation: (crs) => latest.current.onStation(crs),
         onArea: (area) => latest.current.onArea(area),
         onGrab: () => latest.current.onGrab(),
-        onReport: setReport,
+        onReport: (next) => {
+          setReport(next);
+          latest.current.onView(next.view);
+        },
         signal,
       });
       if (!signal.aborted) setView(opened);

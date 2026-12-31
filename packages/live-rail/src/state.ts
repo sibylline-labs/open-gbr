@@ -83,7 +83,7 @@ export interface Occupancy {
 /** What viewers were last told about a train. */
 export interface Told {
   readonly latest: LiveTrain;
-  /** The same as it was when something a map draws last changed. */
+  /** The same as it was when something a map shows last changed. */
   readonly drawn: LiveTrain;
 }
 

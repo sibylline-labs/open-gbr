@@ -30,7 +30,8 @@ export type LiveBox = Extract<LiveScope, { readonly kind: "bbox" }>;
 const GRID_DEGREES = 0.5;
 export const GB_BOX: LiveBox = { kind: "bbox", west: -8.5, south: 49.5, east: 2, north: 61 };
 const down = (degrees: number): number => Math.floor(degrees / GRID_DEGREES) * GRID_DEGREES;
-const up = (degrees: number): number => Math.ceil(degrees / GRID_DEGREES) * GRID_DEGREES;
+/** `|| 0` turns a -0 at Greenwich into 0. */
+const up = (degrees: number): number => Math.ceil(degrees / GRID_DEGREES) * GRID_DEGREES || 0;
 
 /** Grows a map view to a half-degree grid inside Great Britain, so viewers close together share one answer. `null` when it misses Britain. */
 export function snapBox({ west, south, east, north }: Omit<LiveBox, "kind">): LiveBox | null {
@@ -57,6 +58,12 @@ export function scopeSearch(scope: LiveScope): string {
     case "bbox":
       return `?bbox=${scope.west},${scope.south},${scope.east},${scope.north}`;
   }
+}
+
+/** What the stream is asked for. With `gzip`, each frame is a binary message holding the packed JSON. */
+export function streamSearch(scope: LiveScope, frames?: "gzip"): string {
+  const search = scopeSearch(scope);
+  return frames === undefined ? search : `${search}${search === "" ? "?" : "&"}frames=${frames}`;
 }
 
 export const LiveBerth = Schema.Struct({
@@ -172,12 +179,14 @@ function merge<A>(held: readonly A[], changed: readonly A[], idOf: (item: A) => 
   return [...all].toSorted(([a], [b]) => text(a, b)).map(([, item]) => item);
 }
 
-/** Whether a map would draw the two the same. It does not show berths. */
-const looksSame = (a: LiveTrain, b: LiveTrain): boolean =>
-  JSON.stringify({ ...a, berths: null }) === JSON.stringify({ ...b, berths: null });
+/** Whether a map would show the two the same. It leads on to a train's signalling area, but does not show its berth. */
+const looksSame = (a: LiveTrain, b: LiveTrain): boolean => {
+  const [lookA, lookB] = [a, b].map((train) => JSON.stringify({ ...train, berths: train.berths.map(({ area }) => area) }));
+  return lookA === lookB;
+};
 
 /** A map view hears of a train again only when it would draw it differently. The others hear of every step. */
-const isMap = (scope: LiveScope): boolean => scope.kind === "gb" || scope.kind === "bbox";
+export const isMap = (scope: LiveScope): boolean => scope.kind === "gb" || scope.kind === "bbox";
 const toldTo = (scope: LiveScope, { latest, drawn }: Told): LiveTrain => (isMap(scope) ? drawn : latest);
 
 /** Everything in scope at the last delta's `seq`. */
