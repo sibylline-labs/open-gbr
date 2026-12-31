@@ -32,7 +32,7 @@ Served by `open-gbr-live-ingest`. The shapes are the Effect schemas in [`package
 
 | Path | Returns |
 |---|---|
-| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again |
+| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again. With `frames=gzip`, each frame is a binary message holding the same JSON in gzip, about a fifth of the size |
 | `GET /v1/live/snapshot` | A `LiveSnapshot` |
 | `GET /v1/live/areas/:areaId` | `{ at, feed, schematic }`: the berth diagram of a signalling area such as `D1`. Every berth, and every way out to another area, has its own place on a grid. `404` until a train has been seen there |
 | `GET /v1/live/trains/:id` | A `LiveTrainDetail` with `at` and `feed`: calling points, coaches, delay reason, and what is in front |
@@ -47,6 +47,7 @@ The stream and the snapshot take at most one of these. With none, they cover Gre
 | `train=<id>` | One train, by the `id` in a snapshot |
 
 * **Provenance.** Every reply carries `feed`, a `FeedHealth`: `mode` (`live` or `simulated`), `health` (`fresh`, `stale` or `unavailable`) and why. Show it. A simulated train is never marked `live`.
+* **Map views.** With `bbox`, or no query at all, a train is sent again only when a map would show it differently. The signalling areas in its `berths` are right, but the berths may be from earlier. For every step, ask for the `area` or the `train`.
 * **Caching.** Replies are cached at Cloudflare's edge for 3 seconds (`Cache-Control: public, s-maxage=3`).
 * **When the stream is full.** At 2,000 viewers, or 10 from one address, the upgrade is refused with `429`, code `live_stream_full` and `X-Live-Fallback: poll`. Read the snapshot every 3 seconds instead. A browser's `WebSocket` hides the status, so treat any stream that will not open the same way.
 * **Other refusals.** `503` with `live_ingest_disabled` (switched off), `live_ingest_starting` (the engine is booting; see `Retry-After`) or `live_ingest_unavailable` (the service cannot be reached).
@@ -60,7 +61,7 @@ With no credential set, the engine runs a simulated replay of about 80 trains on
 | `RDM_KAFKA_DARWIN` | Darwin Push Port, the JSON topic | The Pub/Sub tab of the product on [Rail Data Marketplace](https://raildata.org.uk/) |
 | `RDM_KAFKA_TD` | Network Rail Train Describer | As above |
 | `RDM_KAFKA_TRUST` | Network Rail Train Movements | As above |
-| `NROD_STOMP` | Train Describer and Train Movements, for whichever the marketplace does not supply | Your [Network Rail Open Data](https://publicdatafeeds.networkrail.co.uk/) login. Network Rail offers no encrypted connection, so prefer the marketplace |
+| `NROD_STOMP` | Train Describer and Train Movements, for whichever the marketplace does not supply; short-notice schedules (VSTP); and the CORPUS and SMART files that place trains on the map | Your [Network Rail Open Data](https://publicdatafeeds.networkrail.co.uk/) login. Network Rail offers no encrypted connection, so prefer the marketplace |
 
 ```jsonc
 // RDM_KAFKA_DARWIN, RDM_KAFKA_TD, RDM_KAFKA_TRUST
@@ -69,7 +70,9 @@ With no credential set, the engine runs a simulated replay of about 80 trains on
 { "username": "<email>", "password": "<password>" }
 ```
 
-`bun run deploy` uploads any of these it finds in its environment. `health` can be `fresh` only when both Darwin and Train Describer messages are arriving. A secret that does not match its layout stops the engine, and the log line `live.start_failed` names it.
+`bun run deploy` uploads any of these it finds in its environment. `health` is `fresh` while messages arrive from every one of Darwin and Train Describer that is connected. A secret that does not match its layout stops the engine, and the log line `live.start_failed` names it.
+
+`NROD_STOMP` is enough by itself. In your Network Rail account, subscribe to Train Describer (all signalling areas), Train Movements (all operators), VSTP and All Reference Data. Without it, no train that Darwin does not know can be put on the map. With it and no Darwin, a train stands at the last station that reported it, and only short-notice trains have a route. The log line `live.reference_loaded` gives the number of places and berths read, and `live.reference_failed` says that a download did not work.
 
 **To switch the service off**, set `LIVE_INGEST_ENABLED` to `false`, either in the Cloudflare dashboard or in [`apps/live-ingest/cloudflare.config.ts`](../apps/live-ingest/cloudflare.config.ts) followed by a deploy.
 
