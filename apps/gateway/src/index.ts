@@ -5,6 +5,7 @@ import service from "../pragma.ts";
 import { authenticateToken } from "./access.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
+import { isCheckoutPath, makeCheckoutRoutes } from "./checkout.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { isDevelopersPath, makeDevelopersRoutes } from "./developers.ts";
@@ -122,6 +123,7 @@ function route(
   if (isDevelopersPath(pathname)) return makeDevelopersRoutes(door)(request, requestId);
   if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
+  if (isCheckoutPath(pathname)) return makeCheckoutRoutes(door, pinned(env, options))(request, requestId);
   if (pathname === "/mcp") return makeMcpHandler(door, pinned(env, options))(request, requestId);
   return Response.json(
     { service: service.name, notice: "Open GBR reference gateway (DFTO 069/25). See NOTICE.md." },

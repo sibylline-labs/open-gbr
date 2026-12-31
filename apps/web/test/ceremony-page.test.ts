@@ -1,0 +1,158 @@
+/** The ceremony page in real Chrome, with a passkey, over the built Workers. See `ui-layout.test.ts` for what it needs to run. */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Page } from "playwright-core";
+import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { activated, agreedToken, type Ask } from "../../../tests/e2e/support/site.ts";
+import { makeKey } from "../../clients/test/support/keys.ts";
+import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
+import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+
+const TIMEOUT_MS = 60_000;
+const APP = "https://cheap-trains.example";
+const BOUGHT = `${APP}/bought`;
+const TRIP = { kind: "ticket", redirectUri: BOUGHT, from: "PAD", to: "CDF", date: "2027-01-12", departAfter: "09:00" };
+/** The page the site was built for, which the API's own link names. */
+const HOSTED = "https://opengbr.sibylline.group";
+
+const browser = await launchBrowser();
+let topology: TopologyHandle;
+let site: string;
+const main = (page: Page) => page.getByRole("main");
+const button = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true });
+const said = (page: Page, words: string) => main(page).getByText(words, { exact: true }).first().waitFor();
+
+const open = async (locale: Locale) => {
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  await dismissBackfill(context);
+  await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+  context.setDefaultTimeout(8_000);
+  await context.route(`${APP}/**`, (route) => route.fulfill({ contentType: "text/html", body: "<title>Cheap Trains</title>" }));
+  const page = await watched(context);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  return { context, page, noise: listen(page) };
+};
+
+/** The site's own routes with this page's session, for what the page itself is not about. */
+const asPage = (page: Page): Ask => async (path, body, method = body === undefined ? "GET" : "POST") => {
+  const reply = await page.request.fetch(`${site}${path}`, { method, headers: { origin: site }, maxRedirects: 0, ...(body === undefined ? {} : { data: body }) });
+  const text = await reply.text();
+  return { status: reply.status(), to: reply.headers()["location"] ?? null, body: text === "" ? null : JSON.parse(text) };
+};
+
+/** Registers an app, agrees to it and lets it ask for something, all as the passenger who is signed in. */
+const appOf = async (page: Page, name: string) => {
+  const ask = asPage(page);
+  const clientId = await activated(ask, { mode: "spa", name, contactEmail: "ops@app.example", origins: [APP], redirectUris: [BOUGHT] });
+  const token = await agreedToken(topology, ask, { clientId, redirectUri: BOUGHT, scope: "checkout:intent" });
+  return async (body: object = TRIP): Promise<string> => {
+    const headers = { authorization: `Bearer ${token}`, origin: APP, "content-type": "application/json" };
+    const reply = await topology.route("open-gbr-gateway", "/v1/checkout/intents", { method: "POST", headers, body: JSON.stringify(body) });
+    const { data } = (await reply.json()) as { data: { intentId: string; ceremonyUrl: string } };
+    return data.ceremonyUrl.replace(HOSTED, site);
+  };
+};
+
+describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
+  beforeAll(async () => {
+    topology = await startWebTopology({ pinned: true, clientSecrets: { OAUTH_JWT_SIGNING_KEY: `v1:${(await makeKey("v1")).pkcs8}` } });
+    site = `http://localhost:${new URL(topology.url).port}`;
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await browser?.close();
+    await topology?.dispose();
+  }, TIMEOUT_MS);
+
+  // admits: integration: the signed-out page, a device's passkey, the proof and two redirects join up only in a browser.
+  test(
+    "a passenger signs in, sees who asks for what at what price, approves it and is back at the app",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page, noise } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const buy = await appOf(page, "Cheap Trains");
+      const link = await buy();
+      await asPage(page)("/api/auth/sign-out", {});
+
+      await page.goto(link, { waitUntil: "networkidle" });
+      await said(page, en["ceremony.signInFirst"]);
+      expect(await main(page).getByText("Cheap Trains").count()).toBe(0);
+      await button(page, en["account.signInPasskey"]).click();
+      const heading = t("en-GB", "ceremony.asksTicket", { name: "Cheap Trains" });
+      await said(page, heading);
+      expect(await page.evaluate(() => document.activeElement?.textContent)).toBe(heading);
+      for (const words of ["London Paddington to Cardiff Central", "£112.00", APP]) await said(page, words);
+      expect(await main(page).getByRole("listitem").count()).toBe(2);
+      await button(page, en["ceremony.approve"]).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+
+      await button(page, en["ceremony.approve"]).click();
+      await page.waitForURL(`${APP}/**`);
+      const back = new URL(page.url());
+      expect([back.origin + back.pathname, link.endsWith(back.searchParams.get("intent")!)]).toEqual([BOUGHT, true]);
+      await page.goto(`${site}/tickets`);
+      await main(page).getByText(back.searchParams.get("utn")!).first().waitFor();
+
+      // The link is spent, and says so.
+      await page.goto(link);
+      await said(page, en["ceremony.closed.settled"]);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await main(page).getByRole("link", { name: en["consent.back"], exact: true }).click();
+      await page.waitForURL(`${APP}/**`);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: an account without a passkey has to get one half way, and Welsh and a long name run wide.
+  test(
+    "a passenger with no passkey adds one first, a claim says what it paid, and a dead link says why",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const { context, page } = await open("cy-GB");
+      const ask = asPage(page);
+      const { devCode } = (await ask("/api/auth/email/start", { email: "bob@example.com" })).body.data;
+      await ask("/api/auth/email/verify", { email: "bob@example.com", code: devCode });
+      const long = "W".repeat(64);
+      const buy = await appOf(page, long);
+
+      await page.goto(`${site}/ceremony`);
+      await said(page, cy["ceremony.closed.unknown"]);
+      await page.goto(await buy(), { waitUntil: "networkidle" });
+      await said(page, t("cy-GB", "ceremony.asksTicket", { name: long }));
+      await said(page, cy["ceremony.needsPasskey"]);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await button(page, cy["account.add"]).click();
+      await button(page, cy["ceremony.approve"]).click();
+      await page.waitForURL(`${APP}/**`);
+
+      const [ticket] = (await ask("/api/account/tickets")).body.data;
+      const { services } = (await ask("/api/stations/PAD/departures?to=CDF&rows=20")).body.data;
+      const { serviceId } = services.find(({ delay }: any) => (delay?.minutes ?? 0) >= 15);
+      const claim = { kind: "delay_repay", redirectUri: BOUGHT, barcode233: ticket.barcode233, from: "PAD", to: "CDF", leg: "outward", serviceId };
+      await page.goto(await buy(claim), { waitUntil: "networkidle" });
+      await said(page, t("cy-GB", "ceremony.asksClaim", { name: long }));
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await button(page, cy["ceremony.approve"]).click();
+      await said(page, cy["ceremony.done"]);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await main(page).getByRole("link", { name: cy["consent.back"], exact: true }).click();
+      await page.waitForURL(`${APP}/**`);
+      expect(new URL(page.url()).searchParams.get("utn")).toBe(ticket.utn);
+
+      // A session that ends on the page costs nothing: the purchase is still there after signing in.
+      await page.goto(await buy(), { waitUntil: "networkidle" });
+      await context.clearCookies();
+      await button(page, cy["ceremony.approve"]).click();
+      await said(page, cy["refusal.unauthenticated"]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+});

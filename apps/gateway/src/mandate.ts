@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   checkMandateRegistry,
@@ -15,9 +16,10 @@ import {
   type MandateRegistry,
   type ReplayStore,
 } from "@sibylline-labs/mandate";
-import { HeraError } from "@sibylline-labs/hera";
+import { Hera, HeraError } from "@sibylline-labs/hera";
 import { verifier } from "@sibylline-labs/hera/v1";
 import { type CrsCode, mintPence, type Pence } from "@open-gbr/rail-core";
+import type { PasskeySigner } from "../../accounts/src/contract.ts";
 import {
   RAIL_DELAY_REPAY_ACTION,
   RAIL_DELAY_REPAY_DOMAIN,
@@ -355,6 +357,40 @@ export const verifyMandate = verifier(
       } satisfies VerifiedMandate;
     }),
 );
+
+/** The parts of a proof that say whose it is and what for. `verifyMandate` checks that they were signed. */
+const CeremonyProof = Schema.Struct({
+  root: Schema.Struct({
+    request: Schema.Struct({ request_id: Schema.String, scopes: Schema.Array(Schema.String) }),
+    public_key_jwk: Schema.Struct({ x: Schema.String, y: Schema.String }),
+  }),
+  links: Schema.Array(Schema.Unknown),
+});
+const readCeremonyProof = Schema.decodeUnknownOption(CeremonyProof);
+
+/**
+ * Refuses a proof that was not made for this one purchase by the passenger's own passkey. `verifyMandate` takes any key
+ * and any wider scope, so this has to pass as well as that, and neither is enough alone.
+ */
+export const checkCeremonyProof = Hera.fn("Gateway.checkCeremonyProof")(function* (
+  proof: PresentedMandate,
+  { intentId, scope, signers }: {
+    readonly intentId: string;
+    readonly scope: string;
+    readonly signers: readonly Pick<PasskeySigner, "publicKey">[];
+  },
+) {
+  const read = readCeremonyProof(proof);
+  if (Option.isNone(read)) return yield* failMandate("missing_proof", "format");
+  const { root, links } = read.value;
+  const { x, y } = root.public_key_jwk;
+  if (links.length > 0) return yield* failMandate("delegated_proof", "links");
+  if (!signers.some(({ publicKey }) => publicKey.x === x && publicKey.y === y)) {
+    return yield* failMandate("unknown_passkey", "root.public_key_jwk");
+  }
+  if (root.request.request_id !== intentId) return yield* failMandate("other_purchase", "root.request");
+  if (root.request.scopes.length !== 1 || root.request.scopes[0] !== scope) return yield* failMandate("not_covered", "scope");
+});
 
 /**
  * Computes a WebCrypto HMAC-SHA256 gateway attestation over a verified Mandate using

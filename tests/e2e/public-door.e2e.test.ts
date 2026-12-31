@@ -82,7 +82,7 @@ describe("the gateway's public door in workerd", () => {
     for (const [status, path, headers, method] of [
       [401, "/v1/stations?q=cardiff", {}, "GET"],
       [404, "/v1/nothing", good, "GET"],
-      [404, "/v1/tickets/issue", good, "POST"],
+      [403, "/v1/tickets/issue", good, "POST"],
       [500, "/v1/stations?q=cardiff", { authorization: "Bearer broken" }, "GET"],
       // What Hera answers for a throw it did not expect.
       [503, "/v1/stations?q=cardiff", { authorization: "Bearer throws" }, "GET"],

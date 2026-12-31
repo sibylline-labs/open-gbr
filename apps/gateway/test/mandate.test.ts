@@ -16,85 +16,18 @@ import {
   TEST_UNACCREDITED_WATERMARK_BANNER,
   pence,
 } from "@open-gbr/rail-core";
-import type { TisBinding, TisEnv } from "../../tis/src/index.ts";
+import type { TisBinding } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
 
-const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
-const { OPEN_GBR_DEFAULT_ORG_ID, TisEntrypoint, TisLedger } = await import("../../tis/src/index.ts");
+const { makeRealTisHarness } = await import("./support/tis.ts");
 const { buildDelayRepayScope, buildRailTicketScope, createGatewayFetch, RAIL_MANDATE_REGISTRY } = await import("../src/index.ts");
 
 const TEST_SIGNING_KEY = "test-gateway-session-signing-key-32bytes-min";
 const RP_ID = "open-gbr.example";
 const ORIGIN = "https://open-gbr.example";
 const FIXED_NOW = 1_767_000_000;
-
-interface RealTisHarness {
-  readonly tis: TisBinding;
-  readonly ledger: InstanceType<typeof TisLedger>;
-  readonly issueCalls: Array<unknown>;
-  readonly fulfilCalls: Array<unknown>;
-}
-
-function makeRealTisHarness(options?: {
-  readonly failIssue?: boolean;
-}): RealTisHarness {
-  const doHarness = HeraTest.makeTestTenantDoHarness(TisLedger, {
-    orgId: OPEN_GBR_DEFAULT_ORG_ID,
-    env: { TIS_ATTESTATION_KEY: "test-tis-attestation-key" } as unknown as TisEnv,
-  });
-  const fakeNs = {
-    jurisdiction() {
-      return this;
-    },
-    idFromName(name: string) {
-      return name as unknown as DurableObjectId;
-    },
-    get() {
-      return doHarness.instance as unknown as DurableObjectStub<InstanceType<typeof TisLedger>>;
-    },
-  } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
-
-  const realEntrypoint = Reflect.construct(TisEntrypoint, [
-    {},
-    { TIS_ATTESTATION_KEY: "test-tis-attestation-key", TisLedger: fakeNs },
-  ]) as InstanceType<typeof TisEntrypoint>;
-
-  const issueCalls: Array<unknown> = [];
-  const fulfilCalls: Array<unknown> = [];
-
-  const tis: TisBinding = {
-    issue(orgId, request, meta) {
-      issueCalls.push({ orgId, request });
-      if (options?.failIssue) {
-        return Promise.resolve({
-          ok: false as const,
-          status: 503 as const,
-          code: "tis_unavailable" as const,
-          error: "tis_unavailable" as const,
-          message: "Simulated TIS outage",
-        });
-      }
-      return realEntrypoint.issue(orgId, request, meta);
-    },
-    delayRepay(orgId, request, meta) {
-      return realEntrypoint.delayRepay(orgId, request, meta);
-    },
-    exportNightlyLennon(orgId, request, meta) {
-      return realEntrypoint.exportNightlyLennon(orgId, request, meta);
-    },
-    fulfilEticket(request, meta) {
-      fulfilCalls.push(request);
-      return realEntrypoint.fulfilEticket(request, meta);
-    },
-    verifyEticket(barcode233, meta) {
-      return realEntrypoint.verifyEticket(barcode233, meta);
-    },
-  };
-
-  return { tis, ledger: doHarness.instance, issueCalls, fulfilCalls };
-}
 
 function makeEnv(tis: TisBinding, signingKey = TEST_SIGNING_KEY, journey?: JourneyBinding) {
   return {

@@ -1,4 +1,7 @@
 import { createHeraLogger } from "@sibylline-labs/hera/logger";
 
-/** What the public door writes down of a read: the app and the route, never the token, the passenger or the query. */
-export const log = createHeraLogger({ service: "open-gbr-gateway", events: ["gateway.governed_read"] });
+/** What is written down of an app's calls: the app, the route and a refusal's code, never the token, the passenger or the query. */
+export const log = createHeraLogger({
+  service: "open-gbr-gateway",
+  events: ["gateway.checkout_issued", "gateway.checkout_opened", "gateway.checkout_unsaved", "gateway.governed_read"],
+});

@@ -16,7 +16,8 @@ import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
 import { Option } from "effect";
 import type { UserId } from "../../accounts/src/contract.ts";
 import type { AppMethods, BuilderMethods, GithubMethods, OriginMethods } from "./client-registry-do.ts";
-import type { ClientId } from "./contract.ts";
+import type { IntentMethods } from "./checkout-intent-do.ts";
+import type { ClientId, IntentId } from "./contract.ts";
 import type { ClientsEnv } from "./env.ts";
 import type { AssertionMethods, PassengerGrantMethods } from "./oauth-grants-do.ts";
 import { objectClient } from "./rpc.ts";
@@ -40,6 +41,11 @@ const grants = <Methods extends object>(env: ClientsEnv, name: string) => {
 };
 export const grantsOf = (env: ClientsEnv, passenger: UserId) => grants<PassengerGrantMethods>(env, `user:${passenger}`);
 export const assertionsOf = (env: ClientsEnv, clientId: ClientId) => grants<AssertionMethods>(env, `client:${clientId}`);
+
+export const checkoutIntent = (env: ClientsEnv, id: IntentId) => {
+  const eu = withJurisdiction(env.INTENTS, { jurisdiction: "eu", env });
+  return objectClient(eu.get(eu.idFromName(`intent:${id}`)) as unknown as IntentMethods);
+};
 
 const matching = (pattern: RegExp) => (name: string | undefined) =>
   name !== undefined && pattern.test(name) ? Option.some(name) : Option.none();

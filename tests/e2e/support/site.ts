@@ -1,5 +1,6 @@
 /** The site with its accounts and its registered apps, and a browser that is signed in to it. */
 import { expect } from "bun:test";
+import { s256 } from "../../../apps/clients/test/support/keys.ts";
 import type { TopologyHandle, TopologyWorkerInput } from "../../../scripts/e2e/harness.ts";
 
 const PEPPER = "open-gbr-e2e-otp-pepper-0123456789";
@@ -55,4 +56,22 @@ export async function eventually<A extends string | number | boolean | null>(rea
   const until = Date.now() + 8000;
   while (Date.now() < until && (await read()) !== wanted) await Bun.sleep(50);
   expect(await read()).toBe(wanted);
+}
+
+const VERIFIER = "a-verifier-long-enough-for-rfc-7636-0123456789";
+
+/** An access token for a browser app that the passenger behind `ask` has just agreed to. */
+export async function agreedToken(topology: TopologyHandle, ask: Ask, app: { readonly clientId: string; readonly redirectUri: string; readonly scope: string }): Promise<string> {
+  const query = { response_type: "code", client_id: app.clientId, redirect_uri: app.redirectUri, code_challenge: await s256(VERIFIER), code_challenge_method: "S256", scope: app.scope };
+  const { to } = await ask(`/oauth/authorize?${new URLSearchParams(query)}`);
+  const request = new URL(to!, "https://site.example").searchParams.get("request");
+  const allowed = (await ask("/api/oauth/decision", { request, allow: true })).body.data;
+  const form = { grant_type: "authorization_code", client_id: app.clientId, code: new URL(allowed.to).searchParams.get("code")!, code_verifier: VERIFIER };
+  const reply = await topology.route("open-gbr-gateway", "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: new URL(app.redirectUri).origin },
+    body: new URLSearchParams(form).toString(),
+  });
+  expect(reply.status).toBe(200);
+  return ((await reply.json()) as { access_token: string }).access_token;
 }

@@ -1,14 +1,16 @@
-/** The real entrypoint over the real registry and grants classes, each object on its own in-memory SQLite, with one shared clock. */
+/** The real entrypoint over the real registry, grants and purchase classes, each object on its own in-memory SQLite, with one shared clock. */
 import "@sibylline-labs/hera/testing/bun-preload";
 import type { ClientsBinding } from "../../src/contract.ts";
 import type { ClientsEnv } from "../../src/env.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
-const { ClientsEntrypoint, ClientRegistryDO, OAuthGrantsDO } = await import("../../src/index.ts");
+const { CheckoutIntentDO, ClientsEntrypoint, ClientRegistryDO, OAuthGrantsDO } = await import("../../src/index.ts");
 
 export const MINUTE = 60 * 1000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
+/** Where the app that a test registers is served. */
+export const APP = "https://app.example";
 
 type Hook = (object: string, method: string, when: "before" | "after") => void | Promise<void>;
 const quiet: Hook = () => undefined;
@@ -25,7 +27,8 @@ export function makeWorld(settings: Partial<ClientsEnv> = {}) {
 
   const open = (name: string) => {
     const harness = HeraTest.makeTestDurableObjectState({ idName: name.replace(GRANTS, ""), initialTimeMs: now });
-    const live = name.startsWith(GRANTS) ? new OAuthGrantsDO(harness.state, env) : new ClientRegistryDO(harness.state, env);
+    const Class = name.startsWith(GRANTS) ? OAuthGrantsDO : name.startsWith("intent:") ? CheckoutIntentDO : ClientRegistryDO;
+    const live = new Class(harness.state, env);
     return { harness, live, sql: harness.state.storage.sql };
   };
   const objects = new Map<string, ReturnType<typeof open>>();
@@ -59,6 +62,7 @@ export function makeWorld(settings: Partial<ClientsEnv> = {}) {
   const env = {
     REGISTRY: namespaceOf(""),
     GRANTS: namespaceOf(GRANTS),
+    INTENTS: namespaceOf(""),
     EMAIL: {
       send: async (message: { to: string; subject: string }) => {
         if (mailer.down) throw new Error("mail is down");

@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as ArchitectureRouteImport } from './routes/architecture'
+import { Route as CeremonyRouteImport } from './routes/ceremony'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as CostOfOwnershipRouteImport } from './routes/cost-of-ownership'
 import { Route as DevelopersRouteImport } from './routes/developers'
@@ -35,6 +36,11 @@ const AccountRoute = AccountRouteImport.update({
 const ArchitectureRoute = ArchitectureRouteImport.update({
   id: '/architecture',
   path: '/architecture',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CeremonyRoute = CeremonyRouteImport.update({
+  id: '/ceremony',
+  path: '/ceremony',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CheckoutRoute = CheckoutRouteImport.update({
@@ -87,6 +93,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/architecture': typeof ArchitectureRoute
+  '/ceremony': typeof CeremonyRoute
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/architecture': typeof ArchitectureRoute
+  '/ceremony': typeof CeremonyRoute
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
@@ -116,6 +124,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/architecture': typeof ArchitectureRoute
+  '/ceremony': typeof CeremonyRoute
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/architecture'
+    | '/ceremony'
     | '/checkout'
     | '/cost-of-ownership'
     | '/developers'
@@ -146,6 +156,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/architecture'
+    | '/ceremony'
     | '/checkout'
     | '/cost-of-ownership'
     | '/developers'
@@ -160,6 +171,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/architecture'
+    | '/ceremony'
     | '/checkout'
     | '/cost-of-ownership'
     | '/developers'
@@ -175,6 +187,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
   ArchitectureRoute: typeof ArchitectureRoute
+  CeremonyRoute: typeof CeremonyRoute
   CheckoutRoute: typeof CheckoutRoute
   CostOfOwnershipRoute: typeof CostOfOwnershipRoute
   DevelopersRoute: typeof DevelopersRoute
@@ -207,6 +220,13 @@ declare module '@tanstack/react-router' {
       path: '/architecture'
       fullPath: '/architecture'
       preLoaderRoute: typeof ArchitectureRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ceremony': {
+      id: '/ceremony'
+      path: '/ceremony'
+      fullPath: '/ceremony'
+      preLoaderRoute: typeof CeremonyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/checkout': {
@@ -279,6 +299,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
   ArchitectureRoute: ArchitectureRoute,
+  CeremonyRoute: CeremonyRoute,
   CheckoutRoute: CheckoutRoute,
   CostOfOwnershipRoute: CostOfOwnershipRoute,
   DevelopersRoute: DevelopersRoute,

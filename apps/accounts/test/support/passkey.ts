@@ -40,6 +40,8 @@ export async function softPasskey(site: Site) {
   const { x, y } = authenticator.publicKeyJwk;
   return {
     id,
+    /** Signs a Mandate, as a page at `at` would ask it to. */
+    prove: (request: Parameters<typeof authenticator.signRootProof>[0], at: Site = site) => authenticator.signRootProof(request, at),
     async register(challenge: string, at: Site = site) {
       const rpIdHash = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(at.rpId)));
       const cose = cbor([[1, 2], [3, -7], [-1, 1], [-2, point(x)], [-3, point(y)]]);
