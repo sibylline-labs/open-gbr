@@ -8,7 +8,7 @@ export interface WebEnv {
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export interface RawGatewayProxyCall {
   readonly pathAndQuery: string;
-  readonly method: "GET" | "POST" | "DELETE";
+  readonly method: "GET" | "POST" | "PUT" | "DELETE";
   readonly headers?: HeadersInit;
   readonly body?: ArrayBuffer | null;
 }
@@ -34,7 +34,7 @@ function createBoundGatewayClient(gateway: Fetcher) {
         const init: RequestInit = {
           method: call.method,
           headers,
-          ...(call.method === "POST" && call.body ? { body: call.body } : {}),
+          ...(call.method !== "GET" && call.method !== "DELETE" && call.body ? { body: call.body } : {}),
         };
         const response = await gateway.fetch(new Request(`${GATEWAY_ORIGIN}${call.pathAndQuery}`, init));
         return { response };

@@ -17,31 +17,19 @@ import { ApiError } from "../lib/api.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
 import { Page } from "./Page.tsx";
+import { useAction } from "./use-action.ts";
 import { Problem } from "./Problem.tsx";
 import { SaveTickets } from "./SaveTickets.tsx";
+import { SavedAssist } from "./SavedAssist.tsx";
+import { SavedCommutes } from "./SavedCommutes.tsx";
+import { SavedData } from "./SavedData.tsx";
+import { SavedDelayRepay } from "./SavedDelayRepay.tsx";
+import { SavedRailcards } from "./SavedRailcards.tsx";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Status } from "@/components/ui/status";
-
-/** Runs one action at a time and keeps what the last one failed with. */
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<unknown>(null);
-  const run = async (action: () => Promise<unknown>) => {
-    setRefusal(null);
-    setBusy(true);
-    try {
-      await action();
-    } catch (reason) {
-      setRefusal(reason);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, refusal, run, clear: () => setRefusal(null) };
-}
 
 /** An email address that breaks after its `@` or a dot, not in the middle of a word. */
 const Address = ({ email }: { readonly email: string }) => (
@@ -225,7 +213,7 @@ function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly o
   );
 }
 
-type Notice = "account.signedOut" | "refusal.unauthenticated";
+type Notice = "account.signedOut" | "refusal.unauthenticated" | "account.deleted";
 
 interface SignedInProps {
   readonly locale: Locale;
@@ -370,13 +358,26 @@ export function AccountPage() {
         )}
         {account === undefined && !error && <Status tone="busy">{t(locale, "account.checking")}</Status>}
         {account === null && notice !== null && (
-          <Status live tone={notice === "account.signedOut" ? "good" : "ask"} className="mb-6">
+          <Status live tone={notice === "refusal.unauthenticated" ? "ask" : "good"} className="mb-6">
             {t(locale, notice)}
           </Status>
         )}
         {account === null && <SignedOut locale={locale} onSignedIn={() => change(null)} />}
         {account && <SaveTickets locale={locale} />}
         {account && <SignedIn locale={locale} account={account} onOver={change} />}
+        {account && (
+          <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
+            <SavedRailcards locale={locale} />
+            <SavedCommutes locale={locale} />
+            <SavedDelayRepay locale={locale} />
+            <SavedAssist locale={locale} />
+            <SavedData
+              locale={locale}
+              onDeleted={() => change("account.deleted")}
+              onSignInAgain={() => void signOut().then(() => change("account.signedOut"))}
+            />
+          </div>
+        )}
       </div>
     </Page>
   );

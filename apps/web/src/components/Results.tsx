@@ -2,7 +2,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { formatGbp, type DataSourceProvenance } from "@open-gbr/rail-core";
 import { ArrowRight } from "lucide-react";
 import { t, type TranslationKey } from "../lib/i18n.ts";
-import { shiftTime, toPlannable, type JourneySearch, type LondonNow } from "../lib/journey-search.ts";
+import { shiftTime, toPlannable, withDefaultRailcard, type JourneySearch, type LondonNow } from "../lib/journey-search.ts";
+import { useSavedRailcards } from "../lib/use-saved.ts";
 import { selectFare, useJourneys, type FareChoice, type Selection, type Train } from "../lib/journeys.ts";
 import { useBoard } from "../lib/departures.ts";
 import { stationName } from "../lib/stations.ts";
@@ -34,12 +35,17 @@ export interface ResultsProps {
 }
 
 /** Trains and fares for the search in the address. What is chosen goes back into the address. */
-export function Results({ search, now }: ResultsProps) {
+export function Results({ search: asked, now }: ResultsProps) {
   const { locale } = useApp();
+  const saved = useSavedRailcards().fallback;
+  // The passenger's own Railcard stands in when the address names none, and goes on to checkout in the address.
+  const search = withDefaultRailcard(asked, saved ?? null);
+  const awaitingSaved = asked.railcard === undefined && saved === undefined;
+  const usingSaved = asked.railcard === undefined && search.railcard !== undefined;
   const nameOf = (crs: string) => stationName(crs, locale);
   const navigate = useNavigate();
   const plan = toPlannable(search);
-  const { data, error, isPending } = useJourneys(plan);
+  const { data, error, isPending } = useJourneys(awaitingSaved ? null : plan);
   const board = useBoard(
     plan && plan.date === now.date ? { station: plan.from, to: plan.to, farePence: 0, ticket: "single", scheme: "dr15" } : null,
   );
@@ -123,6 +129,11 @@ export function Results({ search, now }: ResultsProps) {
       lead={`${longDate(plan.date, locale)}${plan.type === "return" && plan.returnDate ? ` \u2013 ${longDate(plan.returnDate, locale)}` : ""}. ${partyText(plan, locale)}`}
       className="lg:py-10"
     >
+      {usingSaved && search.railcard && search.railcard !== "none" && (
+        <Status tone="good" className="mb-4">
+          {t(locale, "results.usingSaved", { card: t(locale, `railcard.${search.railcard}`) })}
+        </Status>
+      )}
       <Disclosure summary={t(locale, "results.edit")}>
         <div className="pt-2">
           {/* A new search in the address is a new form. */}

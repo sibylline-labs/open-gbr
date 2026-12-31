@@ -12,7 +12,8 @@ export interface JourneySearch {
   readonly returnTime?: string;
   readonly adults?: number;
   readonly children?: number;
-  readonly railcard?: RailcardCode;
+  /** `none` says no Railcard even when the passenger has saved a default. */
+  readonly railcard?: RailcardCode | "none";
   readonly type?: TripType;
   /** The chosen trains, by departure time, and the fare chosen on each. */
   readonly out?: string;
@@ -67,7 +68,11 @@ export function parseJourneySearch(raw: Record<string, unknown>): JourneySearch 
     adults: count(raw["adults"], 1),
     children: count(raw["children"], 0),
     railcard:
-      typeof raw["railcard"] === "string" ? (normalizeRailcardCode(raw["railcard"]) ?? undefined) : undefined,
+      typeof raw["railcard"] === "string"
+        ? raw["railcard"] === "none"
+          ? ("none" as const)
+          : (normalizeRailcardCode(raw["railcard"]) ?? undefined)
+        : undefined,
     type: tripType(raw["type"]),
     out: text(raw["out"], CLOCK),
     fare: text(raw["fare"], FARE),
@@ -75,6 +80,14 @@ export function parseJourneySearch(raw: Record<string, unknown>): JourneySearch 
     backFare: text(raw["backFare"], FARE),
   };
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));
+}
+
+/**
+ * What the passenger's saved default Railcard fills in when the address names no Railcard. An address that says `none`
+ * keeps it empty, and a card past its last day is not used.
+ */
+export function withDefaultRailcard<S extends JourneySearch>(search: S, saved: RailcardCode | null): S {
+  return search.railcard === undefined && saved !== null ? { ...search, railcard: saved } : search;
 }
 
 /** `null` until the address names two different stations and a date. */
@@ -110,7 +123,7 @@ export function toApiQuery(search: PlannableSearch): string {
     query.set("returnDate", search.returnDate);
     query.set("returnTime", search.returnTime ?? DEFAULT_TIME);
   }
-  if (search.railcard) query.set("railcard", search.railcard);
+  if (search.railcard && search.railcard !== "none") query.set("railcard", search.railcard);
   return query.toString();
 }
 

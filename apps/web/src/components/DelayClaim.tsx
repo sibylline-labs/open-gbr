@@ -4,6 +4,7 @@ import { claimDelayRepay } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { useBoard } from "../lib/departures.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { useDelayRepayPreference } from "../lib/use-saved.ts";
 import { useVaultSigner } from "../lib/use-vault-signer.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
 import { useApp } from "./AppState.tsx";
@@ -24,6 +25,7 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
   const { trip } = ticket;
   const { signedIn } = useApp();
   const hasVaultPasskey = useVaultSigner(signedIn);
+  const scheme = useDelayRepayPreference().data?.scheme ?? "dr15";
   const isReturn = trip.couponType === "return";
   const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
   // Half of a return, rounded up as the ledger rounds it.
@@ -33,7 +35,7 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     to,
     farePence,
     ticket: isReturn ? "return" : "single",
-    scheme: "dr15",
+    scheme,
   });
   const [outcome, setOutcome] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<unknown>(null);

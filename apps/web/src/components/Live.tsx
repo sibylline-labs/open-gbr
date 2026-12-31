@@ -7,6 +7,7 @@ import { isHeadcode, trainRef, trainsNamed } from "../lib/live-trains.ts";
 import { GREAT_BRITAIN } from "../lib/map-scope.ts";
 import { useLiveFeed, useTrainDetail } from "../lib/use-live-feed.ts";
 import { useApp } from "./AppState.tsx";
+import { CommuteChips } from "./CommuteChips.tsx";
 import { FeedStatus } from "./FeedStatus.tsx";
 import { LiveBoards } from "./LiveBoards.tsx";
 import { LiveMap } from "./LiveMap.tsx";
@@ -67,6 +68,11 @@ export function Live({ search }: { readonly search: LiveSearch }) {
 
   return (
     <Page title={t(locale, "live.heading")} lead={t(locale, "live.lead")}>
+      <CommuteChips
+        locale={locale}
+        className="mb-6"
+        onPick={({ originCrs, destCrs }) => go({ view: "board", station: originCrs, to: destCrs })}
+      />
       <Tabs<LiveView>
         label={t(locale, "live.views")}
         value={view}

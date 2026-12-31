@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpDown, Search } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { RAILCARDS, type RailcardSelection } from "../lib/corridors.ts";
 import { t } from "../lib/i18n.ts";
 import {
@@ -11,6 +11,7 @@ import {
   type LondonNow,
   type TripType,
 } from "../lib/journey-search.ts";
+import { useSavedRailcards } from "../lib/use-saved.ts";
 import { useApp } from "./AppState.tsx";
 import { StationField } from "./StationField.tsx";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,12 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
   const [adults, setAdults] = useState(String(initial.adults ?? 1));
   const [children, setChildren] = useState(String(initial.children ?? 0));
   const [railcard, setRailcard] = useState<RailcardSelection>(initial.railcard ?? "none");
+  const [chosen, setChosen] = useState(initial.railcard !== undefined);
+  const saved = useSavedRailcards().fallback;
+  // The passenger's own Railcard fills in once it arrives, unless they have already picked or the address names one.
+  useEffect(() => {
+    if (!chosen && saved) setRailcard(saved);
+  }, [chosen, saved]);
   const [checked, setChecked] = useState(false);
 
   const missing = t(locale, "search.stationNeeded");
@@ -68,7 +75,8 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
         ...(type === "return" ? { returnDate, returnTime } : {}),
         adults: Number(adults),
         children: Number(children),
-        ...(railcard === "none" ? {} : { railcard }),
+        // With a saved default, `none` has to be said, or the results would bring the default back.
+        ...(railcard === "none" ? (saved ? { railcard } : {}) : { railcard }),
         type,
       },
     });
@@ -158,7 +166,10 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
               label: locale === "cy-GB" ? labelCy : labelEn,
             }))}
             value={railcard}
-            onValueChange={setRailcard}
+            onValueChange={(next) => {
+              setChosen(true);
+              setRailcard(next);
+            }}
           />
         </Field>
       </div>

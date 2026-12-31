@@ -17,7 +17,7 @@ export function partyText(search: PlannableSearch, locale: Locale): string {
   return [
     t(locale, "party.adults", { count: search.adults }),
     ...(search.children > 0 ? [t(locale, "party.children", { count: search.children })] : []),
-    ...(search.railcard ? [t(locale, `railcard.${search.railcard}`)] : []),
+    ...(search.railcard && search.railcard !== "none" ? [t(locale, `railcard.${search.railcard}`)] : []),
   ].join(", ");
 }
 
