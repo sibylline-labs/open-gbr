@@ -1,5 +1,5 @@
 /**
- * Deploys the 7-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
+ * Deploys the 8-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
  * (`cloudflare.config.ts`, zero `wrangler`), ensures US-jurisdiction queues exist, uploads
  * ephemeral test-only Worker signing secrets via stdin (never committed or logged), and runs
  * live HTTPS smoke verification against the deployed domain.
@@ -57,9 +57,9 @@ export const REQUIRED_QUEUES: readonly QueueSpec[] = [
 
 /**
  * Topological deploy order so Service Binding targets exist before callers upload:
- *   1. Leaf Workers (`tis`, `journey`, `live-ingest` with its container, `accounts`)
+ *   1. Leaf Workers (`tis`, `journey`, `live-ingest` with its container, `accounts`, `clients`)
  *   2. `darwin-ingest`, which binds `live-ingest` and `tis`
- *   3. Edge Gateway (`gateway`, binds all five)
+ *   3. Edge Gateway (`gateway`, binds all six)
  *   4. Passenger Web BFF (`web`, binds `gateway`, owns custom domain)
  * `checkDeployOrder` holds the list to the bindings in the built bundles.
  */
@@ -88,6 +88,11 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     appDir: "apps/accounts",
     workerName: "open-gbr-accounts",
     secrets: [{ name: "OTP_PEPPER", minLength: 32 }],
+  },
+  {
+    appDir: "apps/clients",
+    workerName: "open-gbr-clients",
+    secrets: [],
   },
   {
     appDir: "apps/gateway",
@@ -312,6 +317,39 @@ export function checkDeployOrder(configs: readonly BuiltConfig[]): void {
     const early = Object.values(env).find(({ worker }) => worker !== undefined && !deployed.has(worker));
     if (early) throw new Error(`${name} binds ${early.worker}, so ${early.worker} must come before it in DEPLOY_ORDER.`);
   }
+}
+
+/**
+ * Refuses to close the gateway's public door while a web version that is serving visitors still calls it: every search
+ * would fail from the gateway's upload until the web Worker's. `versions` are Cloudflare's own records of those versions.
+ */
+export function checkInternalDoor(versions: readonly unknown[]): void {
+  for (const version of versions) {
+    const { bindings } = version as { readonly bindings?: readonly Readonly<Record<string, unknown>>[] };
+    if (!Array.isArray(bindings)) throw new Error("Cloudflare's record of the live open-gbr-web version has no bindings to check.");
+    if (bindings.some(({ service, entrypoint }) => service === "open-gbr-gateway" && entrypoint !== "InternalGatewayEntrypoint")) {
+      throw new Error(
+        "The live open-gbr-web still calls the gateway's public door, which this release closes. " +
+          'First deploy the commit titled "the web Worker reaches the gateway by its own entrypoint", then this one.',
+      );
+    }
+  }
+}
+
+/** The versions of a Worker that are taking traffic, or none when it was never deployed. */
+function readLiveVersions(workerName: string, accountId: string): readonly unknown[] {
+  const listed = runCf(["workers", "deployments", "list", "--worker", workerName], { accountId, allowError: true });
+  if (listed.status !== 0) {
+    const detail = `${listed.stderr}\n${listed.stdout}`;
+    if (detail.includes("10007") || detail.includes("does not exist")) return [];
+    throw new Error(`Failed to list deployments of ${workerName} (exit ${listed.status}):\n${detail.trim()}`);
+  }
+  const { deployments } = parseCfJsonOutput(listed.stdout) as {
+    readonly deployments: readonly { readonly versions: readonly { readonly version_id: string }[] }[];
+  };
+  return (deployments[0]?.versions ?? []).map(({ version_id }) =>
+    parseCfJsonOutput(runCf(["workers", "versions", "get", version_id, "--worker", workerName], { accountId }).stdout),
+  );
 }
 
 const readBuiltConfig = (appDir: string): BuiltConfig =>
@@ -769,6 +807,8 @@ async function main(): Promise<void> {
   }
 
   const accountId = validateAccountId(process.env.CLOUDFLARE_ACCOUNT_ID);
+  checkInternalDoor(readLiveVersions("open-gbr-web", accountId));
+  console.log("  OK: the live web Worker does not use the gateway's public door");
   buildAndCheck();
   ensureQueues(accountId, options.dryRun);
   deployWorkers(accountId, options);

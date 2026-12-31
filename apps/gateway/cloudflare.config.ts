@@ -9,6 +9,8 @@ export default defineConfig(({ mode }) => {
       name: "open-gbr-gateway",
       compatibilityDate: "2026-07-01",
       entrypoint: "src/worker.ts",
+      /** Where other people's apps call. The web Worker uses `InternalGatewayEntrypoint` instead. */
+      domains: ["api.opengbr.sibylline.group"],
       workersDev: false,
       previewUrls: false,
       env: {
@@ -16,6 +18,7 @@ export default defineConfig(({ mode }) => {
         PASSKEY_RP_ID: bindings.text(site.PASSKEY_RP_ID),
         PASSKEY_ORIGIN: bindings.text(site.PASSKEY_ORIGIN),
         ACCOUNTS: bindings.worker({ worker: "open-gbr-accounts", exportName: "AccountsEntrypoint" }),
+        CLIENTS: bindings.worker({ worker: "open-gbr-clients", exportName: "ClientsEntrypoint" }),
         /** Tries at signing in or up, counted by route and network. */
         SIGN_IN_LIMIT: bindings.rateLimit({ namespace: "6901", simple: { limit: 30, period: 60 } }),
         /** Codes asked for from one network, whatever the address. */

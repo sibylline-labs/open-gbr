@@ -12,10 +12,11 @@ For the high-level overview, see [`README.md`](../README.md) and [`assets/archit
 open-gbr/
 ├── pragma.ts                   # Estate root: domain objects, ArchPropertyPack & FinancePropertyPack
 ├── apps/
-│   ├── gateway/                # EdgeGateway — public HTTP routes, Mandate verifier & Streamable HTTP /mcp
+│   ├── gateway/                # EdgeGateway — the web Worker's API & /mcp, Mandate verifier, and a closed door for other apps
 │   ├── journey/                # DomainWorker — RSPS5045/5046/5047 fares, Routeing Guide & split-ticketing
 │   ├── tis/                    # FinancialWorker — TisLedger DO, Pence, RARS2/RCS/ToD/RSP & LENNON
 │   ├── accounts/               # DomainWorker — passkey & email sign-in, one SQLite vault per passenger, erasure
+│   ├── clients/                # DomainWorker — which other apps may call the API, and from which origins
 │   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
 │   ├── live-ingest/            # IngestWorker — one container holding the live GB picture in memory, streamed once a second
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
@@ -35,15 +36,16 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: public HTTP routes & `/mcp`, `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest` and `accounts` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts` and `clients` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
+| `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, and one binding-only door (`registry`). No app can register yet, so it knows none |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: board RPC door over Darwin `LDBWS` (`RDM_DARWIN_API_KEY`), else the published timetable in R2 with the `live-ingest` snapshot laid over it, plus the cron poller and `rail-events` queue producer/consumer |
 | `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
 
-The six Workers behind `web` are built from these files with [`Hera.createWorker(service, handlers, { clients })`](https://docs.sibylline.group/hera/workers-routes-and-rpc/). Each declared door has one handler, and each declared client has one factory, which a handler reads as `ctx.clients.<key>`; a missing or undeclared one does not compile. `pragma lint` then checks each RPC factory's binding against the Worker's `cloudflare.config.ts`, so a factory wired to the wrong service fails CI.
+The seven Workers behind `web` are built from these files with [`Hera.createWorker(service, handlers, { clients })`](https://docs.sibylline.group/hera/workers-routes-and-rpc/). Each declared door has one handler, and each declared client has one factory, which a handler reads as `ctx.clients.<key>`; a missing or undeclared one does not compile. `pragma lint` then checks each RPC factory's binding against the Worker's `cloudflare.config.ts`, so a factory wired to the wrong service fails CI.
 
 These Workers serve one deployment and have no organisation to verify, so those with a binding-only door state `singleTenant: { because }`. `open-gbr-tis` refuses a call that names any other organisation. `apps/web` is served by TanStack Start and keeps that framework's own handler.
 
@@ -57,7 +59,7 @@ bunx pragma lint . --strict
 
 ## Live Pragma 2.0 Inspection (`bunx pragma inspect`)
 
-Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-accounts`, `open-gbr-darwin-ingest`, `open-gbr-live-ingest`, `open-gbr-web`) in `<= 10` lines:
+Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `open-gbr-accounts`, `open-gbr-clients`, `open-gbr-darwin-ingest`, `open-gbr-live-ingest`, `open-gbr-web`) in `<= 10` lines:
 
 ```text
 $ bunx pragma inspect open-gbr-tis
@@ -84,12 +86,13 @@ flowchart LR
   classDef config fill:#27272a,stroke:#a1a1aa,color:#f4f4f5
   classDef other fill:#3b2754,stroke:#c084fc,color:#f8fafc
   subgraph doors["door"]
-    srn_door_open_gbr_accounts_passenger[/"open-gbr-accounts/passenger (binding)"/]:::door
+    srn_door_open_gbr_accounts_passenger[/"open-gbr-accounts/passenger (binding · open)"/]:::door
+    srn_door_open_gbr_clients_registry[/"open-gbr-clients/registry (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_board[/"open-gbr-darwin-ingest/board (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
     srn_door_open_gbr_darwin_ingest_poll[/"open-gbr-darwin-ingest/poll (cron)"/]:::door
-    srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (binding · open)"/]:::door
-    srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (binding · open)"/]:::door
+    srn_door_open_gbr_gateway_api[/"open-gbr-gateway/api (public · open)"/]:::door
+    srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (public · open)"/]:::door
     srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
     srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
@@ -99,6 +102,7 @@ flowchart LR
   subgraph svcs["svc"]
     srn_svc_live_rail["live-rail"]:::svc
     srn_svc_open_gbr_accounts["open-gbr-accounts"]:::svc
+    srn_svc_open_gbr_clients["open-gbr-clients"]:::svc
     srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
     srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
     srn_svc_open_gbr_journey["open-gbr-journey"]:::svc
@@ -132,6 +136,7 @@ flowchart LR
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
   srn_svc_open_gbr_gateway -->|"binding: session#presented -> void"| srn_door_open_gbr_accounts_passenger
+  srn_svc_open_gbr_gateway -->|"binding: app#presented -> void"| srn_door_open_gbr_clients_registry
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
   srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
@@ -146,6 +151,23 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
   srn_svc_open_gbr_web -->|"binding: session#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_internal
 ```
+
+---
+
+## The Public Door (`apps/gateway`)
+
+`open-gbr-gateway` has two ways in, and neither can stand in for the other:
+
+* **`InternalGatewayEntrypoint`** serves the whole API. Only the web Worker's service binding reaches it, and `pragma lint` holds it to that one caller.
+* **`fetch()`** is what a public hostname serves, to apps other people build. It drops cookies, and refuses every request without a valid access token with a `401`. No token is issued yet, so today it refuses everyone. Discovery documents need no token, and answer `404` until they exist.
+
+A token will open four public reads: stations, fares, journey search and departures. No write, account or `/mcp` route is reachable from this door.
+
+**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. [`cors.ts`](../apps/gateway/src/cors.ts) is the one place that writes it, from a `RegisteredOrigin` that only a registry lookup can make. Two ast-grep rules, `no-wildcard-cors` and `no-unvalidated-origin-reflect`, fail CI on any other way of writing it. It goes on last, so refusals and faults follow the same rule.
+
+**One stored copy for every caller.** [`edge-cache.ts`](../apps/gateway/src/edge-cache.ts) keeps a reply at Cloudflare's edge as its body and content type alone. A header meant for one caller can therefore never reach the next. `tests/e2e/public-door.e2e.test.ts` checks this in workerd with two registered origins and one that is not.
+
+**Upgrading a deployment.** `scripts/deploy.ts` stops before it changes anything while the live web Worker still calls the gateway's `fetch()`. Deploy the release that moved it to `InternalGatewayEntrypoint` first.
 
 ---
 

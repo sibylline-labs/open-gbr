@@ -87,7 +87,7 @@ export function PragmaGraph({ locale, headingLevel }: PragmaGraphProps) {
               <svg
                 role="img"
                 aria-label="Live Pragma 2.0 bounded-context service topology graph for Open GBR"
-                viewBox="0 0 784 500"
+                viewBox="0 0 784 596"
                 className="h-auto w-full min-w-130"
               >
                 <defs>

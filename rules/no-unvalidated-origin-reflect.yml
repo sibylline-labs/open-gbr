@@ -1,0 +1,87 @@
+id: no-unvalidated-origin-reflect
+language: typescript
+severity: error
+message: "Write this header only from a parameter typed `RegisteredOrigin`, as `apps/gateway/src/cors.ts` does. A raw `Origin` lets any site read the reply."
+files: ["apps/**/*.ts"]
+ignores: ["apps/*/test/**"]
+utils:
+  allow-origin: { kind: string, regex: '(?i)^.access-control-allow-origin.$' }
+  # `headers.delete(name)`, `.get(name)` and `.has(name)` send nothing.
+  read-or-removed:
+    inside:
+      kind: arguments
+      inside:
+        kind: call_expression
+        has: { field: function, kind: member_expression, has: { field: property, regex: '^(delete|get|has)$' } }
+  # `[name, value]` writes a header. `[name, "another-name"]` is a list of names.
+  in-name-list:
+    inside: { kind: array, not: { has: { any: [{ kind: identifier }, { kind: call_expression }, { kind: member_expression }, { kind: binary_expression }, { kind: ternary_expression }, { kind: template_string }, { kind: as_expression }, { kind: non_null_expression }] } } }
+rule:
+  any:
+    - all:
+        - matches: allow-origin
+        - not: { matches: read-or-removed }
+        - not: { matches: in-name-list }
+        - not:
+            inside:
+              kind: arguments
+              inside:
+                pattern: $HEADERS.set($NAME, $ORIGIN)
+                inside:
+                  stopBy: end
+                  any: [{ kind: function_declaration }, { kind: arrow_function }, { kind: function_expression }, { kind: method_definition }]
+                  has:
+                    field: parameters
+                    has:
+                      kind: required_parameter
+                      all:
+                        - has: { field: pattern, pattern: $ORIGIN }
+                        - has: { field: type, regex: '^:\s*RegisteredOrigin$' }
+    - kind: as_expression
+      has: { kind: type_identifier, regex: '^RegisteredOrigin$' }
+    - kind: call_expression
+      has: { field: function, regex: '(^|\.)cors$' }
+---
+id: no-unvalidated-origin-reflect-tsx
+language: tsx
+severity: error
+message: "Write this header only from a parameter typed `RegisteredOrigin`, as `apps/gateway/src/cors.ts` does. A raw `Origin` lets any site read the reply."
+files: ["apps/**/*.tsx"]
+ignores: ["apps/*/test/**"]
+utils:
+  allow-origin: { kind: string, regex: '(?i)^.access-control-allow-origin.$' }
+  # `headers.delete(name)`, `.get(name)` and `.has(name)` send nothing.
+  read-or-removed:
+    inside:
+      kind: arguments
+      inside:
+        kind: call_expression
+        has: { field: function, kind: member_expression, has: { field: property, regex: '^(delete|get|has)$' } }
+  # `[name, value]` writes a header. `[name, "another-name"]` is a list of names.
+  in-name-list:
+    inside: { kind: array, not: { has: { any: [{ kind: identifier }, { kind: call_expression }, { kind: member_expression }, { kind: binary_expression }, { kind: ternary_expression }, { kind: template_string }, { kind: as_expression }, { kind: non_null_expression }] } } }
+rule:
+  any:
+    - all:
+        - matches: allow-origin
+        - not: { matches: read-or-removed }
+        - not: { matches: in-name-list }
+        - not:
+            inside:
+              kind: arguments
+              inside:
+                pattern: $HEADERS.set($NAME, $ORIGIN)
+                inside:
+                  stopBy: end
+                  any: [{ kind: function_declaration }, { kind: arrow_function }, { kind: function_expression }, { kind: method_definition }]
+                  has:
+                    field: parameters
+                    has:
+                      kind: required_parameter
+                      all:
+                        - has: { field: pattern, pattern: $ORIGIN }
+                        - has: { field: type, regex: '^:\s*RegisteredOrigin$' }
+    - kind: as_expression
+      has: { kind: type_identifier, regex: '^RegisteredOrigin$' }
+    - kind: call_expression
+      has: { field: function, regex: '(^|\.)cors$' }

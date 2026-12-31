@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 780" width="1220" height="780" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">Open GBR Architecture Diagram</title>
-  <desc id="arch-desc">Seven Cloudflare Workers under the MIT license: a passenger web app, a public gateway, journey and fares, live boards, a live train engine, passenger accounts with one EU vault each, and a ticketing core. A dashed RDG Accreditation Boundary separates the ticketing core from three external UK rail ports: RARS2 seat quotas, RSP barrier signing keys, and LENNON clearing, backed locally by deterministic Rail Twins.</desc>
+  <desc id="arch-desc">Eight Cloudflare Workers under the MIT license: a passenger web app, a public gateway, journey and fares, live boards, a live train engine, passenger accounts with one EU vault each, a register of the apps other people build, and a ticketing core. A dashed RDG Accreditation Boundary separates the ticketing core from three external UK rail ports: RARS2 seat quotas, RSP barrier signing keys, and LENNON clearing, backed locally by deterministic Rail Twins.</desc>
 
   <defs>
     <style>
@@ -66,7 +66,7 @@
   <rect x="38" y="34" width="1144" height="78" rx="12" fill="#0d2e2b" />
   <circle cx="66" cy="57" r="4" fill="#8bc540" />
   <text x="78" y="61" class="mono" font-size="11" font-weight="600" letter-spacing="1.4" fill="#a6da6e">OPEN GBR · REFERENCE ARCHITECTURE</text>
-  <text x="62" y="92" class="serif" font-size="27" font-weight="500" fill="#f5f2ee">Seven Edge Workers, One Accreditation Boundary</text>
+  <text x="62" y="92" class="serif" font-size="27" font-weight="500" fill="#f5f2ee">Eight Edge Workers, One Accreditation Boundary</text>
 
   <!-- Header Right Pill (generous padding so monospace text never touches edge) -->
   <rect x="896" y="55" width="262" height="36" rx="18" fill="#17453f" stroke="#8bc540" stroke-opacity="0.55" stroke-width="1" />
@@ -228,6 +228,18 @@
   <text x="74" y="629" class="sans" font-size="12" fill="#4a4a4a">Train positions, sent</text>
   <text x="74" y="645" class="sans" font-size="12" fill="#4a4a4a">once a second.</text>
   <text x="74" y="665" class="mono" font-size="9.8" font-weight="600" fill="#1a6b3c">Nothing stored</text>
+
+  <!-- Gateway -> App Register (which origins the public door may answer to) -->
+  <path d="M 518 352 L 524 352 L 524 632 L 518 632" fill="none" stroke="#1a6b3c" stroke-width="2" marker-end="url(#arrow-forest)" />
+
+  <!-- SERVICE 8: App Register -->
+  <g filter="url(#card-shadow)">
+    <rect x="286" y="584" width="232" height="96" rx="12" fill="#fdfcfb" stroke="#1a6b3c" stroke-width="1.5" />
+  </g>
+  <text x="304" y="608" class="mono" font-size="11" font-weight="600" fill="#1a6b3c">apps/clients</text>
+  <text x="304" y="632" class="serif" font-size="18.5" font-weight="600" fill="#0a0a0a">App Register</text>
+  <text x="304" y="653" class="sans" font-size="12" fill="#4a4a4a">Which other apps may call,</text>
+  <text x="304" y="669" class="sans" font-size="12" fill="#4a4a4a">and from which sites.</text>
 
   <!-- Right Zone Info Card: Deterministic Rail Twins -->
   <rect x="936" y="176" width="234" height="128" rx="12" fill="#fdfcfb" stroke="#b92d1b" stroke-opacity="0.42" stroke-width="1.2" stroke-dasharray="4 3" />

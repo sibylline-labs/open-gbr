@@ -11,6 +11,7 @@ import {
 import type { TisLedgerSummary } from "../../apps/tis/src/contract.ts";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyWorkerHandle } from "../../scripts/e2e/harness.ts";
+import { insideGateway, internalGateway } from "./support/drivers.ts";
 
 const OPEN_GBR_DEFAULT_ORG_ID = "org_01JGBR00000000000000000000";
 const RP_ID = "open-gbr.example";
@@ -159,9 +160,9 @@ async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Pr
   expect(tries.map(({ status }) => status)).toContain(429);
 }
 
-describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
-  // admits: integration: boots all 7 cf-built Workers + SQLite TisLedger & accounts DOs + RAIL_EVENTS Queue in real workerd to verify cross-Worker RPC serialization, passenger sign-in behind an HttpOnly cookie, Mandate refusal before DO writes, RARS2 holds, RSPS3001/3030 fulfilment, LENNON balance, Delay Repay queue idempotency, and Streamable HTTP /mcp.
-  test("proves the full unmocked passenger journey, Mandate gate, TIS DO, Delay Repay queue, sign-in & /mcp across all 7 Workers", async () => {
+describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
+  // admits: integration: boots all 8 cf-built Workers + SQLite TisLedger & accounts DOs + RAIL_EVENTS Queue in real workerd to verify cross-Worker RPC serialization, passenger sign-in behind an HttpOnly cookie, Mandate refusal before DO writes, RARS2 holds, RSPS3001/3030 fulfilment, LENNON balance, Delay Repay queue idempotency, and Streamable HTTP /mcp.
+  test("proves the full unmocked passenger journey, Mandate gate, TIS DO, Delay Repay queue, sign-in & /mcp across all 8 Workers", async () => {
     const rs256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const walletKey = await crypto.subtle.generateKey(
       { ...rs256, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
@@ -204,19 +205,21 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
           },
           secrets: { OTP_PEPPER: "open-gbr-e2e-otp-pepper-0123456789" },
         },
+        { appDir: "apps/clients", vars: { HERA_LOCAL_WORKERD: "1" } },
         // Its engine has a suite of its own, `live.e2e.test.ts`. Switched off, it starts no container.
         { appDir: "apps/live-ingest", vars: { LIVE_INGEST_ENABLED: "false" } },
       ],
+      drivers: [internalGateway],
     });
 
     try {
       const web = topology.worker("open-gbr-web");
-      const gateway = topology.worker("open-gbr-gateway");
+      const gateway = insideGateway(topology);
       const journey = topology.worker("open-gbr-journey");
       const darwin = topology.worker("open-gbr-darwin-ingest");
       const tis = topology.worker("open-gbr-tis");
 
-      // 0. Health checks across all 7 Workers + real TanStack Start SSR on open-gbr-web.
+      // 0. Health checks across all 8 Workers + real TanStack Start SSR on open-gbr-web.
       const [webHealth, gwHealth, journeyHealth, darwinHealth, tisHealth, ssrRes] =
         await Promise.all([
           web.fetch("/healthz").then((r) => r.json() as Promise<Record<string, unknown>>),
@@ -237,6 +240,7 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
         tisBound: true,
         liveIngestBound: true,
         accountsBound: true,
+        clientsBound: true,
       });
       expect(journeyHealth).toMatchObject({ ok: true, service: "open-gbr-journey" });
       expect(darwinHealth).toMatchObject({
@@ -909,6 +913,7 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
         },
         { appDir: "apps/darwin-ingest", queueConsumerMaxBatchTimeout: 0 },
       ],
+      drivers: [internalGateway],
     });
     try {
       const parts = Object.fromEntries(
@@ -937,7 +942,7 @@ describe("7-Worker workerd/Miniflare unmocked topology E2E", () => {
       const trip = ["E00001", "GW", 0, (1n << 1n).toString(36), [["PAD", 1439, 1439, "7", 1, 0], ["RDG", 1439, 1439, null, 0, 1]]];
       await bucket.put("timetable/s/PAD.json.gz", Bun.gzipSync(Buffer.from(JSON.stringify([trip]), "utf8")));
 
-      const response = await topology.worker("open-gbr-gateway").fetch("/v1/stations/PAD/departures?rows=5");
+      const response = await insideGateway(topology).fetch("/v1/stations/PAD/departures?rows=5");
       expect(response.status).toBe(200);
       const { data } = (await response.json()) as {
         data: { source: string; crs: string; services: { serviceId: string; platform: string | null; delay: unknown; expectedDeparture: string | null }[] };

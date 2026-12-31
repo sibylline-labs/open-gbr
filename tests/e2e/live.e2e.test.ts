@@ -3,13 +3,13 @@ import * as Schema from "effect/Schema";
 import { applyDelta, LiveEnvelope, type LiveDelta, type LiveSnapshot } from "../../packages/live-rail/src/index.ts";
 import { LiveAreaReply, LiveHealthReply, LiveTrainReply } from "../../apps/live-ingest/src/contract.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+import { INTERNAL_GATEWAY, insideGateway, internalGateway } from "./support/drivers.ts";
 
-const GATEWAY = "open-gbr-gateway";
 const readEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(LiveEnvelope));
 const decodeEnvelope = Schema.decodeUnknownSync(LiveEnvelope);
 
 async function mcpCall(
-  gateway: ReturnType<TopologyHandle["worker"]>,
+  gateway: ReturnType<typeof insideGateway>,
   id: number,
   method: string,
   params?: unknown,
@@ -28,13 +28,14 @@ const boot = (settings: Record<string, string> = {}): Promise<TopologyHandle> =>
       { appDir: "apps/gateway", secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" } },
       { appDir: "apps/live-ingest", vars: settings },
     ],
+    drivers: [internalGateway],
   });
 
 /** Collects what a viewer is sent through the gateway until `count` frames have come. */
 async function watch(topology: TopologyHandle, search: string, count: number) {
   const url = new URL(`/v1/live/stream${search}`, topology.url);
   url.protocol = "ws:";
-  const headers = { "MF-Route-Override": GATEWAY, "cf-connecting-ip": "203.0.113.9" };
+  const headers = { "MF-Route-Override": INTERNAL_GATEWAY, "cf-connecting-ip": "203.0.113.9" };
   const socket = new WebSocket(url, { headers } as never);
   socket.binaryType = "arraybuffer";
   const frames: (LiveSnapshot | LiveDelta)[] = [];
@@ -53,7 +54,7 @@ describe("live engine container behind the gateway in workerd", () => {
   test("streams, reads and refuses through every hop", async () => {
     const topology = await boot();
     try {
-      const gateway = topology.worker(GATEWAY);
+      const gateway = insideGateway(topology);
       const snapshotReply = await gateway.fetch("/v1/live/snapshot");
       expect(snapshotReply.status).toBe(200);
       expect(snapshotReply.headers.get("cache-control")).toBe("public, s-maxage=3");
@@ -125,7 +126,7 @@ describe("live engine container behind the gateway in workerd", () => {
       const others = await Promise.all(Array.from({ length: 9 }, () => watch(topology, "", 1)));
       const refused = await fetch(new URL("/v1/live/stream", topology.url), {
         headers: {
-          "MF-Route-Override": GATEWAY,
+          "MF-Route-Override": INTERNAL_GATEWAY,
           "cf-connecting-ip": "203.0.113.9",
           connection: "Upgrade",
           upgrade: "websocket",
@@ -146,7 +147,7 @@ describe("live engine container behind the gateway in workerd", () => {
   test("switched off, starts no container and says so", async () => {
     const topology = await boot({ LIVE_INGEST_ENABLED: "false" });
     try {
-      const gateway = topology.worker(GATEWAY);
+      const gateway = insideGateway(topology);
       const refused = await gateway.fetch("/v1/live/snapshot");
       expect(refused.status).toBe(503);
       expect(await refused.json()).toMatchObject({ code: "live_ingest_disabled" });

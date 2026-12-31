@@ -31,9 +31,13 @@ export default defineService("open-gbr-accounts", {
   doors: {
     passenger: defineDoor({
       door: "srn:door:open-gbr-accounts/passenger",
+      exposure: "binding",
       entrypoint: "AccountsEntrypoint",
       accepts: ["srn:obj:accounts/session#presented"],
       allowedCallers: ["open-gbr-gateway"],
+      open: {
+        because: "a passenger who is signing in has no session yet, and every other call carries a credential the vault checks",
+      },
     }),
   },
   clients: {
