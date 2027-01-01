@@ -20,3 +20,4 @@ export * from "./stations/index.ts";
 export * from "./network/index.ts";
 export { seedFeeds } from "./seed/index.ts";
 export * from "./ticket-options.ts";
+export * from "./aftercare.ts";
