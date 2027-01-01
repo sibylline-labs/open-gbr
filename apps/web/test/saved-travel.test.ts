@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import type { SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
@@ -20,7 +21,7 @@ const main = (page: Page) => page.getByRole("main");
 const region = (page: Page, name: string) => main(page).getByRole("region", { name, exact: true });
 
 async function open(path: string, locale: Locale = "en-GB") {
-  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce", acceptDownloads: true });
+  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce", acceptDownloads: true, extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(8_000);
@@ -42,12 +43,73 @@ async function signIn(page: Page, locale: Locale, email: string) {
   await main(page).getByRole("heading", { name: text["account.signedIn"], exact: true }).waitFor();
 }
 
+/** Signs in and lets the needs form load, which clears what was typed before it had. */
+async function arrive(page: Page, email: string) {
+  const read = page.waitForResponse((reply) => reply.url().endsWith("/api/account/assist-profile") && reply.request().method() === "GET");
+  await signIn(page, "en-GB", email);
+  await (await read).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
+}
+
 /** Waits for something the page does out of sight, such as a request that reaches a held route. */
 async function until(done: () => boolean) {
   for (let tries = 0; !done(); tries++) {
     if (tries > 200) throw new Error("timed out waiting for the held requests");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+}
+
+/** Keeps the replies to some of a page's requests back. The service has acted on each one; only the page has not heard. */
+async function holdReplies(page: Page, method: string, path: string) {
+  const held: Array<() => Promise<void>> = [];
+  await page.route(`**/api/account/${path}`, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    const reply = await route.fetch();
+    held.push(() => route.fulfill({ response: reply }));
+  });
+  return held;
+}
+
+type Ending = "in this tab" | "in another tab" | "in another tab that cannot say so";
+
+/** One passenger signs out and another signs in, in the page itself or in another tab of the same browser. */
+async function handOver(page: Page, email: string, ending: Ending) {
+  const tab = ending === "in this tab" ? page : await page.context().newPage();
+  if (ending === "in another tab that cannot say so") {
+    await tab.addInitScript(() => {
+      BroadcastChannel.prototype.postMessage = () => {};
+    });
+  }
+  if (tab !== page) await tab.goto(`${base()}/account`, { waitUntil: "networkidle" });
+  await main(tab).getByRole("button", { name: EN["account.signOut"], exact: true }).click();
+  await main(tab).getByRole("heading", { name: EN["account.signIn"], exact: true }).waitFor();
+  await arrive(tab, email);
+  if (tab !== page) await tab.close();
+}
+
+async function addRailcard(page: Page, code: "DIS" | "YNG") {
+  const railcards = region(page, EN["saved.railcards.heading"]);
+  await railcards.getByRole("combobox", { name: EN["search.railcardLabel"], exact: true }).click();
+  await page.getByRole("option", { name: EN[`railcard.${code}`], exact: true }).click();
+  await railcards.getByRole("button", { name: EN["saved.railcards.save"], exact: true }).click();
+  await railcards.getByText(EN["saved.railcards.saved"]).waitFor();
+}
+
+async function fillNeeds(page: Page, notes: string) {
+  const assist = region(page, EN["saved.assist.heading"]);
+  await assist.getByLabel(EN["saved.assist.notes"]).fill(notes);
+  await assist.getByRole("checkbox", { name: EN["saved.assist.consent"], exact: true }).click();
+  await assist.getByRole("button", { name: EN["saved.assist.save"], exact: true }).click();
+}
+const needsNotes = (page: Page) => region(page, EN["saved.assist.heading"]).getByLabel(EN["saved.assist.notes"]).inputValue();
+
+/** A passenger who already keeps their needs in the vault, saved on a browser of their own. */
+async function passengerWithNeeds(email: string, notes: string) {
+  const { context, page } = await open("/account");
+  await arrive(page, email);
+  await fillNeeds(page, notes);
+  await region(page, EN["saved.assist.heading"]).getByText(EN["saved.assist.saved"]).waitFor();
+  await leave(context);
 }
 
 async function pick(page: Page, field: Locator, query: string) {
@@ -235,6 +297,112 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
       expect(await region(page, EN["saved.assist.heading"]).getByLabel(EN["saved.assist.notes"]).inputValue()).toBe("");
       expect(await region(page, EN["saved.delay.heading"]).getByRole("radio", { name: EN["live.from30"], exact: true }).getAttribute("aria-checked")).toBe("false");
       await Promise.all(reads.map((release) => release()));
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a removal's reply and a withdrawal's outlive a sign-out only in a browser, and what they do to the next passenger's page is a rendered state.
+  test(
+    "a removal or a withdrawal that answers after sign-out changes nothing for the next passenger",
+    async () => {
+      await passengerWithNeeds("arrival-removal@example.com", "Guide dog");
+      const { context, page } = await open("/account");
+      await arrive(page, "leaver-removal@example.com");
+      await addRailcard(page, "DIS");
+      await addRailcard(page, "YNG");
+      const commutes = region(page, EN["saved.commutes.heading"]);
+      for (const [from, to] of [["RDG", "PAD"], ["PAD", "RDG"]] as const) {
+        await pick(page, commutes.getByRole("combobox", { name: EN["search.fromLabel"], exact: true }), from);
+        await pick(page, commutes.getByRole("combobox", { name: EN["search.toLabel"], exact: true }), to);
+        await commutes.getByRole("button", { name: EN["saved.commutes.save"], exact: true }).click();
+        await commutes.getByText(EN["saved.commutes.saved"]).waitFor();
+      }
+      await fillNeeds(page, "Meet me at the barrier");
+      const assist = region(page, EN["saved.assist.heading"]);
+      await assist.getByText(EN["saved.assist.saved"]).waitFor();
+
+      // Each reply still names what the first passenger has left.
+      const held = [
+        await holdReplies(page, "DELETE", "railcards/*"),
+        await holdReplies(page, "DELETE", "commutes/*"),
+        await holdReplies(page, "POST", "consents"),
+      ];
+      const removeCard = EN["saved.removeNamed"].replace("{name}", EN["railcard.YNG"]);
+      await region(page, EN["saved.railcards.heading"]).getByRole("button", { name: removeCard, exact: true }).click();
+      await commutes.getByRole("listitem").first().getByRole("button").click();
+      await assist.getByRole("button", { name: EN["saved.assist.withdraw"], exact: true }).click();
+      await until(() => held.every(({ length }) => length === 1));
+
+      await handOver(page, "arrival-removal@example.com", "in this tab");
+      await region(page, EN["saved.railcards.heading"]).getByText(EN["saved.railcards.none"]).waitFor();
+      await region(page, EN["saved.commutes.heading"]).getByText(EN["saved.commutes.none"]).waitFor();
+      await assist.getByRole("button", { name: EN["saved.assist.withdraw"], exact: true }).waitFor();
+      await Promise.all(held.flat().map((release) => release()));
+      await page.waitForTimeout(250);
+      const shown = await main(page).innerText();
+      expect(shown).toContain(EN["saved.railcards.none"]);
+      expect(shown).toContain(EN["saved.commutes.none"]);
+      expect(await needsNotes(page)).toBe("Guide dog");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: which passenger a second request is sent as is decided by a cookie that other tabs share, so only a browser over the real vaults shows whose needs are overwritten.
+  test.each(["in this tab", "in another tab", "in another tab that cannot say so"] as const)(
+    "needs whose consent answers after the next passenger signs in %s are never sent",
+    async (ending) => {
+      const at = ending.replaceAll(" ", "-");
+      await passengerWithNeeds(`arrival-consent-${at}@example.com`, "Guide dog");
+      const { context, page } = await open("/account");
+      await arrive(page, `leaver-consent-${at}@example.com`);
+      const sent: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() === "PUT") sent.push(request.url());
+      });
+      const held = await holdReplies(page, "POST", "consents");
+      await fillNeeds(page, "Meet me at the barrier");
+      await until(() => held.length === 1);
+
+      await handOver(page, `arrival-consent-${at}@example.com`, ending);
+      await held[0]!();
+      // The page finds out who is here now without being touched.
+      await main(page).getByText(`arrival-consent-${at}@example.com`).waitFor();
+      await page.waitForTimeout(250);
+      expect(sent).toEqual([]);
+      await page.reload({ waitUntil: "networkidle" });
+      expect(await needsNotes(page)).toBe("Guide dog");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: two tabs share a cookie and nothing else, so only a browser with both open shows what one is told of the other's sign-out.
+  test.each(["in another tab", "in another tab that cannot say so"] as const)(
+    "a save that answers after the next passenger signs in %s is not shown to them",
+    async (ending) => {
+      const at = ending.replaceAll(" ", "-");
+      const { context, page } = await open("/account");
+      await arrive(page, `leaver-${at}@example.com`);
+      await addRailcard(page, "DIS");
+      await addRailcard(page, "YNG");
+      const railcards = region(page, EN["saved.railcards.heading"]);
+      const typed = railcards.getByLabel(EN["saved.railcards.label"], { exact: true });
+      await typed.fill("Half typed");
+      const held = await holdReplies(page, "PUT", "railcards");
+      await railcards.getByRole("button", { name: EN["saved.makeDefaultNamed"].replace("{name}", EN["railcard.DIS"]), exact: true }).click();
+      await until(() => held.length === 1);
+
+      await handOver(page, `arrival-${at}@example.com`, ending);
+      // A tab that was not told asks again when the passenger comes back to it.
+      if (ending === "in another tab that cannot say so") await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await main(page).getByText(`arrival-${at}@example.com`).waitFor();
+      await railcards.getByText(EN["saved.railcards.none"]).waitFor();
+      await held[0]!();
+      await page.waitForTimeout(250);
+      expect(await railcards.innerText()).toContain(EN["saved.railcards.none"]);
+      expect(await typed.inputValue()).toBe("");
       await leave(context);
     },
     TIMEOUT_MS,

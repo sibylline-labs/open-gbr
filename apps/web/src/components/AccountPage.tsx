@@ -377,10 +377,10 @@ export function AccountPage() {
           </Status>
         )}
         {account === null && <SignedOut locale={locale} onSignedIn={() => change(null)} />}
-        {account && <SaveTickets locale={locale} />}
-        {account && <SignedIn locale={locale} account={account} onOver={change} />}
+        {account && <SaveTickets key={`tickets:${account.userId}`} locale={locale} />}
+        {account && <SignedIn key={`account:${account.userId}`} locale={locale} account={account} onOver={change} />}
         {account && (
-          <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
+          <div key={`saved:${account.userId}`} className="mt-6 grid items-start gap-6 lg:grid-cols-2">
             <SavedRailcards locale={locale} />
             <SavedCommutes locale={locale} />
             <SavedDelayRepay locale={locale} />

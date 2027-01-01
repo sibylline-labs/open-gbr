@@ -33,9 +33,9 @@ export function SavedDelayRepay({ locale }: { readonly locale: Locale }) {
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const write = vaultWriter(queryClient);
+    const write = vaultWriter(queryClient, delayRepayQuery.queryKey);
     void action.run(async () => {
-      if (!write(delayRepayQuery.queryKey, await saveDelayRepay(draft))) return;
+      if (!write(await saveDelayRepay(draft))) return;
       setSaved(true);
     });
   };

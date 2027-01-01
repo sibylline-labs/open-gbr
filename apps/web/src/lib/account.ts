@@ -1,6 +1,6 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
-import { type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
+import { type DataTag, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 import type {
   Account,
   AssistProfile,
@@ -23,40 +23,86 @@ import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
 
 const ES256 = -7;
 
-/** `null` when nobody is signed in. Read again on every return to the page, since another tab may have signed out. */
-export const accountQuery = queryOptions({
-  queryKey: ["account"],
-  staleTime: 0,
-  queryFn: async () => (await callApi<{ readonly account: Account | null }>("/api/account")).data.account,
-});
+const ACCOUNT_KEY = ["account"] as const;
+const readAccount = async () => (await callApi<{ readonly account: Account | null }>("/api/account")).data.account;
 
 /** Counts the sessions a client has seen end, so a reply can tell whether the one it was asked in is still the one. */
 const sessions = new WeakMap<QueryClient, number>();
+const sessionOf = (client: QueryClient): number => sessions.get(client) ?? 0;
+
+/** What the vault held belongs to the session that is over: the next one must not be shown it, or a reply still to come. */
+const dropVault = (client: QueryClient): void => {
+  sessions.set(client, sessionOf(client) + 1);
+  client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
+};
+
+/** `null` when nobody is signed in. Read again on every return to the page, since another tab may have signed out. */
+export const accountQuery = queryOptions({
+  queryKey: ACCOUNT_KEY,
+  staleTime: 0,
+  queryFn: async ({ client }) => {
+    const account = await readAccount();
+    const known = client.getQueryData<Account | null>(ACCOUNT_KEY);
+    if (known !== undefined && known?.userId !== account?.userId) dropVault(client);
+    return account;
+  },
+});
 
 /**
  * Taken when a save or removal is sent, and used when its reply arrives: the reply is stored only while the session it
  * was asked in is still the session. One that arrives after sign-out belongs to the passenger who left, and the next one
  * must not be shown it. Says whether the reply was kept.
  */
-export const vaultWriter = (client: QueryClient) => {
-  const asked = sessions.get(client) ?? 0;
-  return <T>(key: QueryKey, data: T): boolean => {
-    if ((sessions.get(client) ?? 0) !== asked) return false;
-    client.setQueryData(key, data);
+export const vaultWriter = <T>(client: QueryClient, key: DataTag<QueryKey, T, Error>) => {
+  const asked = sessionOf(client);
+  return (data: T): boolean => {
+    if (sessionOf(client) !== asked) return false;
+    client.setQueryData(key, () => data);
     return true;
   };
 };
 
 /**
- * Asks again who is signed in, after that has changed. What was known goes first, with any read still on its way: a
- * passkey prompt starts one by taking the focus, and it was sent before the change. It never fails, since the change
- * itself worked: the query keeps the failure.
+ * Taken when the first of two requests is sent, and asked before the second, which goes out under whatever session the
+ * browser holds by then. It asks the service too, since a tab is not always told what another one did.
  */
-export const sessionChanged = (client: QueryClient): Promise<void> => {
-  sessions.set(client, (sessions.get(client) ?? 0) + 1);
-  // What the vault held belongs to the session that is over: the next one must not be shown it.
-  client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
+export const sessionCheck = (client: QueryClient) => {
+  const asked = sessionOf(client);
+  const passenger = client.getQueryData(accountQuery.queryKey)?.userId;
+  return async (): Promise<boolean> => {
+    if (sessionOf(client) !== asked) return false;
+    const account = await readAccount();
+    if (sessionOf(client) !== asked) return false;
+    if (account?.userId === passenger) return true;
+    await sessionOver(client);
+    return false;
+  };
+};
+
+/**
+ * Asks again who is signed in. What was known goes first, with any read still on its way: a passkey prompt starts one by
+ * taking the focus, and it was sent before the change. It never fails, since the change itself worked: the query keeps
+ * the failure.
+ */
+const sessionOver = (client: QueryClient): Promise<void> => {
+  dropVault(client);
   return client.resetQueries({ queryKey: accountQuery.queryKey });
+};
+
+/** Tabs share the session cookie, so a change in one is a change in all of them. */
+const otherTabs = new WeakMap<QueryClient, BroadcastChannel>();
+
+/** Ends the session in this tab when it changes in another. Called once for each client, in a browser. */
+export const followOtherTabs = (client: QueryClient): void => {
+  const channel = new BroadcastChannel("open-gbr:session");
+  channel.addEventListener("message", () => void sessionOver(client));
+  otherTabs.set(client, channel);
+};
+
+/** Called after this tab has signed in, signed out or deleted the account. */
+export const sessionChanged = (client: QueryClient): Promise<void> => {
+  otherTabs.get(client)?.postMessage(null);
+  return sessionOver(client);
 };
 
 export const signInMethodsQuery = queryOptions({

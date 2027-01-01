@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import type { SavedCommute } from "../../../accounts/src/contract.ts";
 import { commutesQuery, removeCommute, saveCommute, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { commuteName } from "../lib/saved.ts";
@@ -32,17 +31,12 @@ export function SavedCommutes({ locale }: { readonly locale: Locale }) {
     to: !to ? missing : to === from ? t(locale, "search.sameStation") : undefined,
   };
 
-  /** Taken before a request is sent, so that a reply from a session that has ended is dropped. */
-  const keeper = () => {
-    const write = vaultWriter(queryClient);
-    return (next: readonly SavedCommute[]) => write(commutesQuery.queryKey, next);
-  };
   const save = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
     setSaved(false);
     if (!from || !to || errors.from || errors.to) return;
-    const keep = keeper();
+    const keep = vaultWriter(queryClient, commutesQuery.queryKey);
     void action.run(async () => {
       if (!keep(await saveCommute({ originCrs: from, destCrs: to, ...(label.trim() === "" ? {} : { label: label.trim() }) }))) return;
       setLabel("");
@@ -83,7 +77,7 @@ export function SavedCommutes({ locale }: { readonly locale: Locale }) {
                   aria-label={t(locale, "saved.removeNamed", { name: commuteName(commute, nameOf) })}
                   onClick={() => {
                     setSaved(false);
-                    const keep = keeper();
+                    const keep = vaultWriter(queryClient, commutesQuery.queryKey);
                     void action.run(async () => keep(await removeCommute(commute.id)));
                   }}
                 >

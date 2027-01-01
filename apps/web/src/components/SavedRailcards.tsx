@@ -33,15 +33,10 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
   const today = londonNow().date;
   const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
-  /** Taken before a request is sent, so that a reply from a session that has ended is dropped. */
-  const keeper = () => {
-    const write = vaultWriter(queryClient);
-    return (next: readonly SavedRailcard[]) => write(railcardsQuery.queryKey, next);
-  };
   const save = (event: FormEvent) => {
     event.preventDefault();
     setSaved(false);
-    const keep = keeper();
+    const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () => {
       const kept = keep(
         await saveRailcard({
@@ -60,7 +55,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
   };
   const makeDefault = (card: SavedRailcard) => {
     setSaved(false);
-    const keep = keeper();
+    const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () =>
       keep(await saveRailcard({ code: card.code, label: card.label, isDefault: true, ...(card.expiresOn ? { expiresOn: card.expiresOn } : {}) })),
     );
@@ -109,7 +104,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
                       aria-label={t(locale, "saved.removeNamed", { name })}
                       onClick={() => {
                         setSaved(false);
-                        const keep = keeper();
+                        const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
                         void action.run(async () => keep(await removeRailcard(card.code)));
                       }}
                     >
