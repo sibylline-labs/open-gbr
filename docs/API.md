@@ -67,7 +67,7 @@ curl -X POST https://opengbr.sibylline.group/api/orders/pickup \
 
 The answer is the order's status with `ticket`: `{ utn, barcode233, totalPence }` while the order has a ticket that is good for travel, else `null`.
 
-`pickupSecret` is a SHA-256 over the `reconcileKey` and the signatures in the Mandate ([`order-key.ts`](../packages/rail-core/src/order-key.ts)). Only whoever holds the signed Mandate can work it out. An app that opened the purchase knows what was asked for, but not the signature. The same order signed by someone else collects nothing, and the ledger keeps only its hash. Treat it like the barcode, and never put it in an address. A wrong one gets `404 order_not_found`, as an unknown order does.
+`pickupSecret` is a SHA-256 over the `reconcileKey` and the signatures in the Mandate ([`order-key.ts`](../packages/rail-core/src/order-key.ts)). Only whoever holds the signed Mandate can work it out. An app that opened the purchase knows what was asked for, but not the signature. To repeat a purchase, send the same Mandate again. The same order signed again, by anyone, has another secret: it collects nothing and gets `409 conflict`, and the ledger keeps only its hash. Treat it like the barcode, and never put it in an address. A wrong one gets `404 order_not_found`, as an unknown order does.
 
 One network may ask 120 times a minute about orders, over both routes and `/mcp`. After that the answer is `429`. Without its limiter the gateway answers `503`. The routes are for the site and `/mcp`, and are not on the API host for other apps.
 

@@ -187,10 +187,12 @@ export const requireSameBuyer = Hera.fn("Tis.requireSameBuyer")(function* (db: H
   }
 });
 
-/** Refuses a repeat of an order that is still open or was refunded. One that was refused may try again. */
-export const requireRepeatable = Hera.fn("Tis.requireRepeatable")(function* (db: HeraSqlClient, reconcileKey: string) {
-  const held = db.isInitialized() ? yield* readCase(db, reconcileKey) : null;
+/** Refuses a repeat of an order that is still open or was refunded. One that was refused may try again, whoever signs it. */
+export const requireRepeatable = Hera.fn("Tis.requireRepeatable")(function* (db: HeraSqlClient, quote: QuotedTicketInput) {
+  const held = db.isInitialized() ? yield* readCase(db, quote.reconcileKey) : null;
   if (held === null || held.status === "refused") return;
+  // Told to wait, another signer would wait for a ticket that is not theirs to collect.
+  yield* requireSameBuyer(db, quote);
   if (held.status === "resolved_refund") return yield* OrderCodes.make("order_refunded");
   return yield* orderReconciling(held.status);
 });

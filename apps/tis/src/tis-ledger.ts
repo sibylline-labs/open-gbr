@@ -580,7 +580,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           }
         }
 
-        if (resume === undefined) yield* requireRepeatable(db, quote.reconcileKey);
+        if (resume === undefined) yield* requireRepeatable(db, quote);
 
         const { header, originCrs, destinationCrs } = yield* checkSellable(quote);
         // Before the rail is asked: a dead ticket's released hold would otherwise be taken afresh, for nobody.

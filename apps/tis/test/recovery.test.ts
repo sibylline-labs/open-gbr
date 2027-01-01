@@ -417,9 +417,12 @@ test("gives a ticket to the buyer's secret, and nothing of it to a key read from
     expect(await collect(asked, secret)).toMatchObject({ ok: false, code: "order_not_found" });
   }
 
-  // An order that the alarm finishes is collected with the secret it was placed with.
+  // An order that the alarm finishes is collected with the secret it was placed with. Meanwhile only its buyer is told to wait.
   twins.tod.failNextCall("transient_unavailable");
-  await ledger.issueTicketRpc(await forBuyer(sale("PCK000003")));
+  const open3 = await forBuyer(sale("PCK000003"));
+  expect(await ledger.issueTicketRpc(open3)).toMatchObject({ ok: false, code: "order_reconciling" });
+  expect(await ledger.issueTicketRpc(open3)).toMatchObject({ ok: false, code: "order_reconciling" });
+  expect(await ledger.issueTicketRpc(sale("PCK000003"))).toMatchObject({ ok: false, code: "conflict" });
   expect(await collect("sale-PCK000003", SECRET)).toMatchObject({ ok: true, value: { status: "reconciling", ticket: null } });
   await harness.triggerAlarm("5 seconds");
   expect(await collect("sale-PCK000003", SECRET)).toMatchObject({ ok: true, value: { status: "issued", ticket: { utn: "ZZPCK000003" } } });

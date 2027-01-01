@@ -420,7 +420,7 @@ export const changeTicket = Hera.fn("Tis.changeTicket")(function* (book: OrderBo
     } satisfies TicketExchangeReceipt;
   }
 
-  if (resume === undefined) yield* requireRepeatable(db, exchangeReconcileKey);
+  if (resume === undefined) yield* requireRepeatable(db, quote);
   return yield* commitChange(book, request, key, resume).pipe(
     // Recovery keeps what the rail gave until the order is settled.
     Effect.tapError((error) =>
