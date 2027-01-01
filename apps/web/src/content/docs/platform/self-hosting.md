@@ -19,16 +19,17 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 6. `open-gbr-clients` (`OTP_PEPPER` min 32 chars, `OAUTH_JWT_SIGNING_KEY`, optional `GITHUB_OAUTH_CLIENT_ID` & `GITHUB_OAUTH_CLIENT_SECRET`)
 7. `open-gbr-campaign` (`OTP_PEPPER`, min 32 chars)
 8. `open-gbr-chat` (optional `CHAT_LLM_API_KEY` & `CHAT_LLM_BASE_URL`)
-9. `open-gbr-gateway` (`SESSION_SIGNING_KEY`, the same `TIS_ATTESTATION_KEY` as `tis`, optional `GOOGLE_WALLET_ISSUER_ID` & `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`)
+9. `open-gbr-gateway` (`SESSION_SIGNING_KEY`, the same `TIS_ATTESTATION_KEY` as `tis`, optional `OPERATOR_ADMIN_TOKEN`, and optional `GOOGLE_WALLET_ISSUER_ID` & `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`)
 10. `open-gbr-web` (binds `InternalGatewayEntrypoint`, owns the public site domain)
 
 ## Required & Optional Worker Secrets
 
 | Worker | Secret | Required | Format / Behaviour When Unset |
 |---|---|---|---|
-| `open-gbr-tis` | `TIS_ATTESTATION_KEY` | Yes | Random key auto-generated on first deploy if absent from env. |
+| `open-gbr-tis` and `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | One value on both, 16 characters or more. `scripts/deploy.ts` gives both a new random one when either has none. If they differ, `tis` refuses refunds, changes and what an operator decides about an order. |
 | `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | Signs refunds and changes for `tis`. The same value as on `open-gbr-tis`; the deploy script sets both together. |
 | `open-gbr-gateway` | `SESSION_SIGNING_KEY` | Yes | Random key auto-generated on first deploy; signs gateway attestations to `tis`. |
+| `open-gbr-gateway` | `OPERATOR_ADMIN_TOKEN` | Optional | Minimum 32 characters. Opens `/v1/operator/*`: app suspension, and the queue of orders the railway never confirmed. Unset refuses everyone (`403`). |
 | `open-gbr-gateway` | `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` | Optional | Without both, `POST /v1/tickets/google-wallet` returns `configured: false` and `saveUrl: null` with full unsigned pass JSON. |
 | `open-gbr-accounts` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes email sign-in codes. Blank disables email OTP (`503`) while passkeys continue working. |
 | `open-gbr-clients` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes 6-digit developer app contact verification codes. |

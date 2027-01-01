@@ -22,6 +22,9 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | `409` | `train_not_disrupted`, `other_train` | `/v1/tickets/{refund,change}` | The `serviceId` was on time, or is not the train the ticket was for. |
 | `409` | `sale_record_incomplete` | `/v1/tickets/{refund,change}` | The sale did not record the train or the passengers, as with tickets sold before this was kept. Claim Delay Repay for a late train instead. |
 | `404` | `no_such_fare` | `/v1/tickets/change` | No train at that time sells that ticket. |
+| `409` | `order_reconciling` | `/v1/tickets/issue`, MCP | The railway has not confirmed the ticket yet. Do not pay again: read `GET /v1/orders/{reconcileKey}/status` or call `rail_check_order_status`. Sending the same order again gives the same answer and never a second ticket. |
+| `409` | `order_refunded` | `/v1/tickets/issue`, MCP | This order was refunded and will never have a ticket. Start a new order to buy again. |
+| `404` | `order_not_found` | `/v1/orders/{reconcileKey}/status`, MCP | No order has this key. |
 | `413` | `payload_too_large` | `/mcp`, write routes | Request body exceeded `64 KiB` (`16 KiB` on `/oauth/token`). |
 | `503` | `gateway_unbound` | Web BFF local dev | Local `apps/web` running without `GATEWAY` binding; boot with `cf` / workerd topology for writes and live feeds. |
 | `503` | `google_wallet_unavailable` | `/v1/tickets/google-wallet` | `GOOGLE_WALLET_ISSUER_ID` or `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` is malformed. |

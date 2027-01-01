@@ -124,3 +124,17 @@ sale whose code, class or kind is not the fare's.
 
 **Check mode:** hybrid. `apps/gateway/test/aftercare.test.ts`, `packages/threat-sim` (S3, S4) and
 `tests/e2e/public-door.e2e.test.ts` pin known bypasses; new request fields require review.
+
+## G8: An order's status read by someone who does not hold its key
+
+**Shape:** `/v1/orders/*` is served by the public `fetch()` door, an order can be found by anything but its
+full `reconcileKey`, or the key is logged or cached at the edge.
+
+**Why it kills:** the reply carries the ticket's barcode, so whoever finds the key can use the ticket.
+
+**Fingerprint:** `apps/gateway/src/orders.ts` dropping `no-store` or loosening `OrderKey`, `/v1/orders` added
+to `READS` in `apps/gateway/src/reads.ts`, or a `reconcileKey` field in `log.ts`.
+
+**Typical severity:** high.
+
+**Check mode:** hybrid. `tests/e2e/recovery.e2e.test.ts`; new log fields require review.

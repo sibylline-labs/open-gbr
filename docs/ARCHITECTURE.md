@@ -39,9 +39,9 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `TIS_ATTESTATION_KEY` (the value `tis` holds), `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
-| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), the operator's `recovery` door, and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/chat/pragma.ts` | `DomainWorker` archetype: `ChatBudgetDO` in the EU, `CHAT_LLM_API_KEY`, one binding-only door (`concierge`), and clients for `journey`, `darwin-ingest`, `live-ingest` and the model. No client reaches `tis`. See [Concierge](#concierge-appschat) |
@@ -67,11 +67,11 @@ Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `op
 
 ```text
 $ bunx pragma inspect open-gbr-tis
-service open-gbr-tis (apps/tis/pragma.ts:31)
+service open-gbr-tis (apps/tis/pragma.ts:37)
 archetype FinancialWorker · tenant OrgTenant
-owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
+owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange +1] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
-doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money), recovery(binding callers=open-gbr-gateway)
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
 ```
 
@@ -104,6 +104,7 @@ flowchart LR
     srn_door_open_gbr_tis_change[/"open-gbr-tis/change (binding)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
     srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
+    srn_door_open_gbr_tis_recovery[/"open-gbr-tis/recovery (binding)"/]:::door
     srn_door_open_gbr_tis_refund[/"open-gbr-tis/refund (binding)"/]:::door
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
   end
@@ -167,6 +168,7 @@ flowchart LR
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
   srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_gateway -->|"binding: mandate#verified -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_door_open_gbr_tis_issue
+  srn_svc_open_gbr_gateway -->|"binding: operator#verified -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_door_open_gbr_tis_recovery
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_reference_files
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_stomp
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_rail_data_marketplace_service_kafka
@@ -470,6 +472,52 @@ flowchart LR
 * **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
 * **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
 * **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
+
+---
+
+## Orders With No Clear Answer (`apps/tis`)
+
+A rail call can time out after the seat is held, or the ledger can stop before it commits. Nobody then knows whether there is a ticket. [`apps/tis/src/recovery.ts`](../apps/tis/src/recovery.ts) finds out, for sales and changes alike, without selling twice.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: key written
+  pending --> issued: committed
+  pending --> refused: the railway said no
+  pending --> reconciling: unclear answer, or cut off
+  refused --> pending: sent again
+  reconciling --> issued: a retry committed
+  reconciling --> needs_review: three tries failed
+  needs_review --> resolved_retry: operator, safe_retry
+  needs_review --> resolved_refund: operator, agreed_refund
+```
+
+* **Watched before the rail is asked.** The order's key, its stored request and the alarm are written in one transaction. A ledger that dies at any later point still wakes and finds it.
+* **Three tries.** The alarm tries 5 seconds after the order, 30 seconds after that try and 120 seconds after the next. A try is counted before it runs, so one that kills the ledger is still used up. Each looks first for the seat and collection reference an earlier one got.
+* **A repeat never buys again.** The same order sent again while it is open gets `409 order_reconciling`. After a refund it gets `409 order_refunded`.
+* **One ending.** The ticket, its `LENNON` lines and the order's status commit together, and only from the status the attempt started in. A late retry cannot put a ticket on a refunded order.
+* **A refund nets to zero.** Nothing was posted for an order with no ticket, so `agreed_refund` posts the purchase and its reversal together. The seat and the collection reference go back, and the alarm repeats that until the railway takes them.
+* **History that cannot change.** Each change of status adds a row to `tis_recovery_audit`, in the same transaction. Triggers refuse an update, a replacement or a delete. The stored request names no passenger, and is erased once the order is settled.
+
+### Settling an order in review
+
+A person who holds `OPERATOR_ADMIN_TOKEN` reads the queue, longest-waiting first, and decides:
+
+```bash
+curl https://api.opengbr.sibylline.group/v1/operator/recovery \
+  -H "authorization: Bearer $OPERATOR_ADMIN_TOKEN"
+
+curl -X POST https://api.opengbr.sibylline.group/v1/operator/recovery/<reconcileKey>/resolve \
+  -H "authorization: Bearer $OPERATOR_ADMIN_TOKEN" -H "content-type: application/json" \
+  -d '{"action":"agreed_refund","note":"The railway confirmed it holds no booking"}'
+```
+
+| Action | Does |
+|---|---|
+| `safe_retry` | tries once more. If the railway still gives no ticket, the answer is `503 order_retry_failed` and the order stays in the queue |
+| `agreed_refund` | refunds the order and closes it for good |
+
+The same decision again answers `duplicate: true` and changes nothing. `note` is 1 to 500 characters and is kept for good, so it must not name the passenger. The gateway signs each decision under `TIS_ATTESTATION_KEY`, and `tis` refuses one it did not sign. As with [suspending an app](#suspending-an-app), no other token opens these routes and no reply carries a CORS header. `tis.order.needs_review@1` and `tis.order.refunded@1` go to the outbox.
 
 ---
 

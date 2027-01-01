@@ -119,3 +119,20 @@ on the old ticket before the commit in `apps/tis/src/aftercare.ts`.
 
 **Check mode:** deterministic. `apps/tis/test/aftercare.test.ts` and
 `packages/rail-twins/src/aftercare-dst.ts`.
+
+## T8: An order sold twice, lost, or settled by no one
+
+**Shape:** a repeat of an open order reaches the rail as a new sale; an attempt commits a ticket on a
+refunded order; an order is left open with no alarm; `resolveOrder` runs without the gateway's
+attestation; or a `tis_recovery_audit` row is changed or deleted.
+
+**Why it kills:** charges a passenger twice, refunds a ticket they can still travel on, or keeps their
+money with nobody told.
+
+**Fingerprint:** in `apps/tis/src/`, a reconcile key written without `openOrder`, a ticket committed without
+`settleOrder` in its transaction, a case status written outside `RECOVERY`, an attempt that runs before
+`claimAttempt`, or a dropped trigger in `RECOVERY_MIGRATION`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `apps/tis/test/recovery.test.ts` and `tests/e2e/recovery.e2e.test.ts`.

@@ -1,6 +1,6 @@
 ---
 title: MCP Tools & Resources
-description: Complete schema reference for all 15 UK rail tools and 3 JSON resources exposed by Open GBR's Streamable HTTP MCP server at https://opengbr.sibylline.group/mcp.
+description: Complete schema reference for all 16 UK rail tools and 3 JSON resources exposed by Open GBR's Streamable HTTP MCP server at https://opengbr.sibylline.group/mcp.
 pillar: Agents & Verification
 tier: reference
 ---
@@ -9,7 +9,7 @@ Endpoint: **`POST https://opengbr.sibylline.group/mcp`** (and `DELETE` to close 
 
 Every tool validates inputs with an Effect `Schema` (`additionalProperties: false`; invalid arguments return JSON-RPC `-32602`). Every monetary field is exact integer `Pence`.
 
-## All 15 MCP Tools
+## All 16 MCP Tools
 
 | Tool Name | Required Inputs | Optional Inputs | Behaviour & Authority |
 |---|---|---|---|
@@ -23,6 +23,7 @@ Every tool validates inputs with an Effect `Schema` (`additionalProperties: fals
 | `rail_book_with_mandate` | `from`, `to` | `date`, `departAfter`, `railcard`, `farePence`, `couponType` (`single`\|`season`\|`outward`\|`return`), `scheme` (`dr15`\|`dr30`), `mandate` | Verifies WebAuthn ES256 `rail:ticket_issue` Mandate (`crs_route` + `max_pence`); fails closed `403` / `-32003` before `open-gbr-tis`, then mints watermarked `ZZ` `RSPS3001`/`RSPS3030` eTicket. |
 | `rail_inspect_eticket` | `barcode` or `payload` (`233–300` chars) | `utn` (`^[A-Za-z0-9]{11}$`) | Cryptographically verifies and decodes a 233-character `RSPS3001` Type 06 barcode via `TisEntrypoint.verifyEticket`. |
 | `rail_check_delay_repay` | `crs`, `farePence` (`>= 0`) | `to`, `rows` (`1–20`), `ticket` (`single`\|`return`), `scheme` (`dr15`\|`dr30`) | Evaluates DR15 / DR30 refunds in exact integer pence against live Darwin departures. |
+| `rail_check_order_status` | `reconcileKey` (`^[A-Za-z0-9:_-]{16,256}$`) | *(none)* | Says where a ticket order stands: `pending`, `reconciling`, `issued`, `needs_review`, `resolved_retry`, `resolved_refund` or `refused`, with the ticket once there is one. Use it when `rail_book_with_mandate` answers `order_reconciling`, and do not book again meanwhile. Read-only. |
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` | `mandate` | Verifies `rail:delay_repay` Mandate (`ticket_utn` + `max_pence`), reads delay from Darwin (rejects stray delay keys with `-32602`), and settles idempotently in `TisLedger`. |
 | `rail_quote_refund` | `barcode233` | `serviceId`, `outwardUsed` | What a refund would pay: fare, used half, Delay Repay already paid, fee and net. Moves nothing and needs no Mandate. |
 | `rail_refund_ticket` | `barcode233` | `serviceId`, `outwardUsed`, `mandate` | Verifies a `rail:ticket_refund` Mandate (`ticket_utn` + `max_pence`), then refunds and ends the ticket. The same Mandate again returns the same receipt. |
@@ -37,7 +38,7 @@ All resources return `mimeType: "application/json"`:
 |---|---|---|
 | `open-gbr://live/health` | Live feed health | Current `{ at, feed }` provenance from `open-gbr-live-ingest`. |
 | `open-gbr://railcards` | Railcards | All 7 supported Railcard codes with adult/child permille discounts, minimum fares, weekday start times, and network-area flags. |
-| `open-gbr://capabilities` | Server capabilities | Protocol version, all 15 tool names, all 3 resource URIs, connected backend flags (`journey`, `darwin`, `tis`, `liveIngest`), and `mandateTools`. |
+| `open-gbr://capabilities` | Server capabilities | Protocol version, all 16 tool names, all 3 resource URIs, connected backend flags (`journey`, `darwin`, `tis`, `liveIngest`), and `mandateTools`. |
 
 ## Supported JSON-RPC Methods
 

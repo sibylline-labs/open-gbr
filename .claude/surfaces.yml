@@ -40,7 +40,10 @@ surfaces:
       G5. Hera's `originFreeEdgeCache` caches body and content-type alone so caller-specific headers never leak;
       limiters (`PUBLIC_LIMIT`, `APP_LIMIT`, daily DO quota) fail closed on absence or outage.
       G6. `OPERATOR_ADMIN_TOKEN` (>= 32 chars, constant-time compare) is required for operator
-      actions, never returns CORS headers, and invalidates isolate caches before replying.
+      actions on apps and on orders in review, never returns CORS headers, and invalidates isolate
+      caches before replying.
+      G7. An order's `reconcileKey` is the only way to its status. It is never logged, and the public
+      `fetch()` door does not serve `/v1/orders/*`.
 
   accounts:
     paths:
@@ -146,6 +149,9 @@ surfaces:
       T7. Delay Repay plus refunds never exceed a ticket's fare; a refunded or changed ticket takes
       no further payout and fails `verifyEticket`; a change keeps the old ticket valid until the
       new one commits.
+      T8. An order ends once, in one ticket or one refund. It is watched from the transaction that
+      writes its key, a repeat of an open one never buys again, and only an attested operator
+      decision settles one in review. `tis_recovery_audit` is append-only.
 
   web:
     paths:
