@@ -38,7 +38,19 @@ export const Presented = HeraSchema.closedStruct({ userId: UserId, credentialHas
 export type Presented = typeof Presented.Type;
 
 export const EmailStart = HeraSchema.closedStruct({ email: EmailAddress });
-export const EmailVerify = HeraSchema.closedStruct({ email: EmailAddress, code: text(/^\d{6}$/, 6) });
+/** Names one emailed code. Only whoever asked for the code is told it. */
+const Attempt = text(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 36);
+const verification = { email: EmailAddress, code: text(/^\d{6}$/, 6), attempt: Schema.optionalKey(Attempt) };
+/** With no `attempt`, the code is the last one sent for the caller's network. */
+export const EmailVerify = HeraSchema.closedStruct(verification);
+
+/**
+ * The network a caller is on, which the gateway works out and no caller can choose: the public bodies above have no such
+ * field. Callers sent on with none count as one network.
+ */
+const network = Schema.optionalKey(text(/^\S+$/, 64));
+export const EmailStartFrom = HeraSchema.closedStruct({ email: EmailAddress, network });
+export const EmailVerifyFrom = HeraSchema.closedStruct({ ...verification, network });
 
 /** A single-use WebAuthn challenge: 256 random bits. */
 export const Challenge = text(new RegExp(`^${SECRET}$`), 43);
@@ -220,6 +232,8 @@ export interface SignInMethods {
 
 export interface EmailStarted {
   readonly sent: true;
+  /** Sent back with the code, it finds the code from any network. */
+  readonly attempt: string;
   /** The code itself, on a local Worker with `ACCOUNTS_ALLOW_DEV_OTP=true` and no sender. Never on a public one. */
   readonly devCode?: string;
 }
@@ -302,8 +316,8 @@ type BareRpc<Output> = (meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Outpu
 /** `srn:door:open-gbr-accounts/passenger`. Past sign-in, every call carries the credential it acts for. */
 export interface AccountsBinding {
   signInMethods: BareRpc<SignInMethods>;
-  startEmail: Rpc<typeof EmailStart.Encoded, EmailStarted>;
-  verifyEmail: Rpc<typeof EmailVerify.Encoded, SignedIn>;
+  startEmail: Rpc<typeof EmailStartFrom.Encoded, EmailStarted>;
+  verifyEmail: Rpc<typeof EmailVerifyFrom.Encoded, SignedIn>;
   startPasskeyRegister: BareRpc<PasskeyCreation>;
   finishPasskeyRegister: Rpc<typeof PasskeyRegistration.Encoded, SignedIn>;
   startPasskeySignIn: BareRpc<PasskeyRequest>;
