@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
   GB_STATION_COUNT,
+  STATION_GROUPS,
   GB_STATION_DATA_ATTRIBUTION,
   autocompleteGbStations,
   getGbStation,
@@ -103,12 +104,40 @@ describe("Great Britain National Rail OGL v3.0 station directory", () => {
     const hubs = searchGbStations("", 10);
     expect(hubs).toEqual(getTopUkHubs(10));
     expect(hubs[0]!.crs).toBe("PAD");
-    expect(hubs.every((h) => h.isHub)).toBe(true);
+    expect(hubs.every((h) => "isHub" in h && h.isHub)).toBe(true);
 
     // Effect v4 Hera wrappers match synchronous lookups.
     const lookup = await Effect.runPromise(lookupGbStation("swa"));
     expect(lookup?.crs).toBe("SWA");
     const auto = await Effect.runPromise(autocompleteGbStations({ query: "exeter", limit: 5 }));
-    expect(auto[0]?.crs).toBe("EXD");
+    expect(auto.slice(0, 2).map(({ crs }) => crs)).toEqual(["GRP:EXETER", "EXD"]);
+  });
+});
+
+const found = (query: string) => searchGbStations(query, 3).map(({ crs }) => crs);
+
+describe("cities with more than one station", () => {
+  // admits: algorithmic: the directory is packed text, so no type can see that an id stays clear of every station code or that a member exists.
+  test("no city id is a station code, and each city's stations exist and belong to it alone", () => {
+    const codes = new Set(getGbStations().map(({ crs }) => crs));
+    expect(codes.size).toBe(GB_STATION_COUNT);
+    expect(STATION_GROUPS.filter(({ id }) => codes.has(id) || getGbStation(id) !== undefined)).toEqual([]);
+    const members = STATION_GROUPS.flatMap(({ memberCrs }) => memberCrs);
+    expect(members.filter((crs) => !codes.has(crs))).toEqual([]);
+    expect(new Set(members).size).toBe(members.length);
+  });
+
+  // admits: algorithmic: two lists are ranked against each other, in two languages, and an exact code has to win over a city that starts with it.
+  test("a city's name finds the city before its stations, and a code typed in full still finds the station", () => {
+    for (const { id, city, memberCrs } of STATION_GROUPS) {
+      const [first, ...rest] = searchGbStations(city);
+      expect(first).toMatchObject({ kind: "group", crs: id, name: `${city} (Any)`, memberCrs });
+      expect(rest.some(({ crs }) => memberCrs.includes(crs))).toBe(true);
+    }
+    expect(found("llundain")[0]).toBe("GRP:LONDON");
+    expect(found("Caerdydd (Unrhyw")[0]).toBe("GRP:CARDIFF");
+    expect(found("MAN").slice(0, 2)).toEqual(["MAN", "GRP:MANCHESTER"]);
+    expect(found("paddington")[0]).toBe("PAD");
+    expect(found("g").filter((crs) => crs.startsWith("GRP:"))).toEqual(["GRP:GLASGOW"]);
   });
 });

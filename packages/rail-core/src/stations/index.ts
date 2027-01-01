@@ -8,4 +8,15 @@ export {
   isValidGbCrs,
   lookupGbStation,
   searchGbStations,
+  searchStationGroups,
 } from "./directory.ts";
+export {
+  STATION_GROUPS,
+  StationGroupId,
+  getStationGroup,
+  isStationGroupId,
+  shareAStation,
+  stationGroupName,
+  stationsOf,
+  type StationGroup,
+} from "./groups.ts";

@@ -3,6 +3,8 @@
  * Pure zero-I/O TypeScript — safe across Cloudflare Workers, Bun, and browsers.
  */
 
+import type { StationGroupId } from "./groups.ts";
+
 /** Official DfT NPTG Great Britain region codes. */
 export type GbRegionCode =
   | "L"
@@ -47,6 +49,22 @@ export interface GbStation {
   readonly aliases: readonly string[];
   readonly changeMinutes: number;
 }
+
+/** A city in a list of stations. `crs` holds its group id, which a search takes wherever it takes a station code. */
+export interface GbStationGroupEntry {
+  readonly kind: "group";
+  readonly crs: StationGroupId;
+  readonly name: string;
+  readonly nameCy: string;
+  /** The stations it stands for, by name. */
+  readonly description: string;
+  readonly memberCrs: readonly string[];
+  readonly aliases: readonly string[];
+  /** The longest of its stations' own. */
+  readonly changeMinutes: number;
+}
+
+export type GbStationMatch = GbStation | GbStationGroupEntry;
 
 /** Open Government Licence v3.0 attribution for the bundled DfT NaPTAN & NPTG directory. */
 export const GB_STATION_DATA_ATTRIBUTION =

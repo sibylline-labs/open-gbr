@@ -10,6 +10,8 @@ import {
   evaluatePublishedJourneyWithModelFares,
   getGbStation,
   memoryStationTimetableStore,
+  mergeStationPairs,
+  stationsOf,
   toIsoDate,
   type Journey,
   type StationShardTripWire,
@@ -305,6 +307,29 @@ describe("a terminal whose trains leave from another one", () => {
     expect(linked.journey).toEqual(diverted!);
   });
 
+  const cities = async (from: string, to: string, departAfter: number) => {
+    const read: string[] = [];
+    const store = memoryStationTimetableStore(files);
+    const planner = createStationTimetablePlanner({ ...store, getBytes: (key) => (read.push(key), store.getBytes(key)) });
+    const date = toIsoDate("2027-01-01")!;
+    const pairs = await Effect.runPromise(planner.stationPairs({ from: stationsOf(from), to: stationsOf(to), date, departAfter }));
+    const found = [];
+    for (const pair of pairs!) found.push(...(await Effect.runPromise(planner.planJourneys({ ...pair, date, departAfter, limit: 5 })))!.journeys);
+    return { pairs: pairs!.map((pair) => `${pair.from}-${pair.to}`), legs: shape({ journeys: found } as never).map(([, , , legs]) => legs), reads: read.length };
+  };
+
+  // admits: algorithmic: the open terminal is worked out from which trains run that day, so the passenger need not know that Paddington is shut.
+  test("searches a city from the terminal that is open", async () => {
+    const day = await cities("GRP:LONDON", "BGN", 480);
+    expect(day.pairs[0]).toBe("EUS-BGN");
+    expect(day.legs).toContain("EUS-BGN:GW");
+    expect(day.legs.filter((legs) => String(legs).includes("TUBE"))).toEqual([]);
+    // No direct train is left, so both ways through an interchange are found.
+    const night = await cities("GRP:LONDON", "BGN", 1218);
+    expect(night.legs).toEqual(expect.arrayContaining(["WAT-RDG:SW RDG-BGN:GW", "EUS-SWI:GW SWI-BGN:GW"]));
+    expect((await cities("BGN", "GRP:LONDON", 480)).legs).toContain("BGN-EUS:GW");
+  });
+
   // admits: algorithmic: a coach standing in for a train has to stay in the plan and be told apart from one.
   test("keeps a rail replacement bus and marks it", async () => {
     expect(shape(await plan("DID", "BGN", 480))).toEqual([[600, 837, 1, "DID-SWI:BUS SWI-BGN:GW"]]);
@@ -312,6 +337,77 @@ describe("a terminal whose trains leave from another one", () => {
 });
 
 const trip = (uid: string, bits: string, calls: StationShardTripWire[4]): StationShardTripWire => [uid, "GW", 0, bits, calls];
+
+describe("two cities", () => {
+  const daily = mask([0, 1, 2, 3, 4, 5, 6]);
+  const trips = [
+    service("EUS1", "VT", daily, [["EUS", 550], ["COV", 610], ["BHM", 627]]),
+    service("EUS2", "VT", daily, [["EUS", 610], ["COV", 670], ["BHM", 687]]),
+    service("EUS3", "VT", daily, [["EUS", 670], ["COV", 730], ["BHM", 747]]),
+    service("MYB1", "CH", daily, [["MYB", 579], ["BAN", 640], ["BMO", 694], ["BSW", 697]]),
+    service("MYB2", "CH", daily, [["MYB", 636], ["BAN", 700], ["BMO", 754], ["BSW", 758]]),
+    ...[553, 572, 593, 613, 633].map((minute, i) => service(`MAN${i}`, "VT", daily, [["EUS", minute], ["SPT", minute + 118], ["MAN", minute + 126]])),
+  ];
+  const stations = new Set(trips.flatMap(([, , , , calls]) => calls.map(([crs]) => crs)));
+  const files = new Map<string, string | Uint8Array>([
+    [STATION_TIMETABLE_MANIFEST_KEY, JSON.stringify(makeManifest({ shardedStations: [] }))],
+    ...[...stations].map((crs): [string, Uint8Array] => [
+      `timetable/s/${crs}.json.gz`,
+      Bun.gzipSync(JSON.stringify(trips.filter(([, , , , calls]) => calls.some(([at]) => at === crs)))),
+    ]),
+  ]);
+  const date = toIsoDate("2027-01-04")!;
+  const open = () => {
+    let reads = 0;
+    const store = memoryStationTimetableStore(files);
+    return { planner: createStationTimetablePlanner({ ...store, getBytes: (key) => (reads++, store.getBytes(key)) }), reads: () => reads };
+  };
+
+  /** Files read to search every pair chosen between two cities. */
+  const read = async (from: string, to: string, departAfter: number) => {
+    const { planner, reads } = open();
+    const pairs = (await Effect.runPromise(planner.stationPairs({ from: stationsOf(from), to: stationsOf(to), date, departAfter })))!;
+    for (const pair of pairs) await Effect.runPromise(planner.planJourneys({ ...pair, date, departAfter, limit: 5 }));
+    return reads();
+  };
+
+  // admits: algorithmic: which pairs are worth showing depends on the trains of the day and the price of each, and neither alone keeps both.
+  test("shows the quick way and the cheap way between London and Birmingham together", async () => {
+    const { planner } = open();
+    const ends = { from: stationsOf("GRP:LONDON"), to: stationsOf("GRP:BIRMINGHAM") };
+    const pairs = (await Effect.runPromise(planner.stationPairs({ ...ends, date, departAfter: 540 })))!;
+    // The Moor Street trains go on to Snow Hill, which would only list them twice.
+    expect(pairs.map(({ from, to }) => `${from}-${to}`)).toEqual(["EUS-BHM", "MYB-BMO"]);
+    const lists = [];
+    for (const pair of pairs) {
+      const { journeys } = (await Effect.runPromise(planner.planJourneys({ ...pair, date, departAfter: 540, limit: 5 })))!;
+      lists.push(
+        await Promise.all(
+          journeys.map(async (journey) => {
+            const priced = await Effect.runPromise(
+              evaluatePublishedJourneyWithModelFares({
+                journey, from: getGbStation(pair.from)!, to: getGbStation(pair.to)!, date, passengers: { adults: 1, children: 0, railcards: [] },
+              }),
+            );
+            return { ...journey, pence: priced.splitTicket.throughPence, trains: journey.legs.map(({ uid }) => uid).join(), pair: `${pair.from}-${pair.to}` };
+          }),
+        ),
+      );
+    }
+    const shown = mergeStationPairs(lists, 5);
+    const [euston, marylebone] = ["EUS-BHM", "MYB-BMO"].map((pair) => shown.find((journey) => journey.pair === pair)!);
+    expect(euston!.arrival - euston!.departure).toBeLessThan(marylebone!.arrival - marylebone!.departure);
+    expect(marylebone!.pence!).toBeLessThan(euston!.pence!);
+  });
+
+  // admits: boundary-io: fifteen London files at about 1 MB each would cost the Worker its memory, and a city with no train must not open them either.
+  test("reads a few files however many stations the cities have", async () => {
+    expect(await read("GRP:LONDON", "GRP:MANCHESTER", 540)).toBeLessThanOrEqual(8);
+    expect(await read("GRP:MANCHESTER", "GRP:LONDON", 540)).toBeLessThanOrEqual(24);
+    expect(await read("GRP:LONDON", "GRP:MANCHESTER", 1430)).toBeLessThanOrEqual(12);
+    expect(await read("GRP:LONDON", "GRP:GLASGOW", 540)).toBeLessThanOrEqual(24);
+  });
+});
 
 describe("station departures", () => {
   const day0 = encodeBitmaskBase36(1n << 0n);
