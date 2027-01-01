@@ -65,6 +65,8 @@ async function holdReplies(page: Page, method: string, path: string) {
   await page.route(`**/api/account/${path}`, async (route) => {
     if (route.request().method() !== method) return route.fallback();
     const reply = await route.fetch();
+    // A refusal changes nothing for anyone, so holding one would prove nothing.
+    expect(reply.ok()).toBe(true);
     held.push(() => route.fulfill({ response: reply }));
   });
   return held;
@@ -91,6 +93,7 @@ async function addRailcard(page: Page, code: "DIS" | "YNG") {
   const railcards = region(page, EN["saved.railcards.heading"]);
   await railcards.getByRole("combobox", { name: EN["search.railcardLabel"], exact: true }).click();
   await page.getByRole("option", { name: EN[`railcard.${code}`], exact: true }).click();
+  await railcards.getByLabel(EN["saved.railcards.label"], { exact: true }).fill(`My ${code}`);
   await railcards.getByRole("button", { name: EN["saved.railcards.save"], exact: true }).click();
   await railcards.getByText(EN["saved.railcards.saved"]).waitFor();
 }
