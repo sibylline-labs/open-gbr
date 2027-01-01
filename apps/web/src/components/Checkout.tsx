@@ -111,10 +111,10 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
   const [buying, setBuying] = useState(false);
   const [pendingSigner, setPendingSigner] = useState<SignerKind | null>(null);
 
-  const outward = plan && selectFare(data?.data.journeys ?? [], plan.type, plan.out, plan.fare);
+  const outward = plan && selectFare(data?.data.journeys ?? [], plan, plan.out, plan.fare);
   const inward =
     plan?.type === "return"
-      ? selectFare(data?.data.returnJourneys ?? [], plan.type, plan.back, plan.backFare)
+      ? selectFare(data?.data.returnJourneys ?? [], plan, plan.back, plan.backFare)
       : null;
   const ready = plan && outward && (plan.type !== "return" || inward);
 

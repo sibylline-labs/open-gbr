@@ -57,7 +57,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
     setSaved(false);
     const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () =>
-      keep(await saveRailcard({ code: card.code, label: card.label, isDefault: true, ...(card.expiresOn ? { expiresOn: card.expiresOn } : {}) })),
+      keep(await saveRailcard({ code: card.code, ...(card.label === "" ? {} : { label: card.label }), isDefault: true, ...(card.expiresOn ? { expiresOn: card.expiresOn } : {}) })),
     );
   };
 

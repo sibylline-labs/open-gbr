@@ -10,7 +10,8 @@ import {
   GB_STATIONS_COMPACT,
   defaultTocsForStation,
 } from "./gb-data.ts";
-import { GB_REGION_NAMES, type GbRegionCode, type GbStation } from "./types.ts";
+import { STATION_GROUPS, stationGroupName, type StationGroup } from "./groups.ts";
+import { GB_REGION_NAMES, type GbRegionCode, type GbStation, type GbStationGroupEntry, type GbStationMatch } from "./types.ts";
 
 const DEFAULT_STATION_LIMIT = 15;
 const MAX_STATION_LIMIT = 50;
@@ -140,14 +141,40 @@ export function getTopUkHubs(limit = DEFAULT_STATION_LIMIT): readonly GbStation[
   return getIndex().topHubs.slice(0, bounded);
 }
 
+function groupEntry(group: StationGroup): GbStationGroupEntry {
+  const members = group.memberCrs.flatMap((crs) => getGbStation(crs) ?? []);
+  return {
+    kind: "group",
+    crs: group.id,
+    name: stationGroupName(group),
+    nameCy: stationGroupName(group, "cy-GB"),
+    description: members.map(({ name }) => name).join(", "),
+    memberCrs: group.memberCrs,
+    aliases: [...new Set([group.city, group.cityCy])],
+    changeMinutes: Math.max(...members.map(({ changeMinutes }) => changeMinutes)),
+  };
+}
+
+/** The cities whose name, in English or Welsh, starts with the query, or whose id it is. Nothing for an empty query. */
+export function searchStationGroups(query: string): readonly GbStationGroupEntry[] {
+  const typed = normalizeSearchText(query);
+  if (typed.length === 0) return [];
+  return STATION_GROUPS.filter(
+    (group) =>
+      group.id === typed ||
+      [stationGroupName(group), stationGroupName(group, "cy-GB")].some((name) => normalizeSearchText(name).startsWith(typed)),
+  ).map(groupEntry);
+}
+
 /**
  * Pure `<5ms` prefix/CRS/hub/alias autocomplete across all ~2,632 Great Britain stations.
+ * A city comes before its stations, and after a station whose code was typed in full.
  * Empty queries return the top UK hub stations for instant combobox suggestions.
  */
 export function searchGbStations(
   query: string,
   limit = DEFAULT_STATION_LIMIT,
-): readonly GbStation[] {
+): readonly GbStationMatch[] {
   const bounded = Math.max(1, Math.min(MAX_STATION_LIMIT, Math.trunc(limit)));
   const index = getIndex();
   const qRaw = query.trim().toUpperCase();
@@ -190,7 +217,9 @@ export function searchGbStations(
       a.hubRank - b.hubRank ||
       a.station.name.localeCompare(b.station.name),
   );
-  return matches.slice(0, bounded).map((m) => m.station);
+  const exact = matches[0]?.rank === 0 ? 1 : 0;
+  const stations = matches.slice(0, bounded).map((m) => m.station);
+  return [...stations.slice(0, exact), ...searchStationGroups(query), ...stations.slice(exact)].slice(0, bounded);
 }
 
 /** Effect v4 Hera operation resolving a single Great Britain station by CRS code. */
@@ -202,6 +231,6 @@ export const lookupGbStation = heraFn(
 /** Effect v4 Hera operation running fast prefix/CRS/hub autocomplete across all GB stations. */
 export const autocompleteGbStations = heraFn(
   "RailCore.autocompleteGbStations",
-  (input: { readonly query: string; readonly limit?: number }): Effect.Effect<readonly GbStation[]> =>
+  (input: { readonly query: string; readonly limit?: number }): Effect.Effect<readonly GbStationMatch[]> =>
     Effect.sync(() => searchGbStations(input.query, input.limit ?? DEFAULT_STATION_LIMIT)),
 );

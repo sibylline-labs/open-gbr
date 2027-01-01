@@ -252,6 +252,22 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(unbound.body.result.structuredContent.error.status).toBe(503);
   });
 
+  // admits: integration: an agent books with what the search returns, so a search for a city has to come back with real stations through both Workers.
+  test("a search for a city answers with the stations of its cheapest journey, and a booking refuses a city", async () => {
+    const env = makeEnv(makeRealTis().tis);
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const call = (id: number, name: string, args: Record<string, unknown>) =>
+      rpc(fetchGateway, env, { id, method: "tools/call", params: { name, arguments: args } });
+    const found = (await call(13, "rail_search_split_tickets", { from: "GRP:GLASGOW", to: "GRP:LONDON", date: "2027-01-12" })).body.result.structuredContent;
+    expect(found).toMatchObject({ from: "GLC", fromName: "Glasgow Central", to: "EUS", crsRoute: "GLC-EUS" });
+    const stations = (await call(14, "rail_search_stations", { q: "glasgow", limit: 2 })).body.result.structuredContent;
+    expect(JSON.stringify(stations)).toContain('"crs":"GRP:GLASGOW"');
+    const fares = (await call(15, "rail_get_fares", { from: "GRP:GLASGOW", to: "EUS", date: "2027-01-12" })).body.result;
+    expect(fares.isError).toBe(false);
+    const booking = await call(16, "rail_book_with_mandate", { from: "GRP:GLASGOW", to: "EUS" });
+    expect(booking.body.error?.code).toBe(-32602);
+  });
+
   // admits: integration: proves rail_live_departures and rail_check_delay_repay execute end to end over real DarwinEntrypoint with exact integer-pence refunds.
   test("rail_live_departures and rail_check_delay_repay execute end to end against real DarwinEntrypoint", async () => {
     const spy = makeRealTis();

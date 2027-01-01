@@ -1,5 +1,5 @@
 import { t, type Locale } from "../lib/i18n.ts";
-import { stationOptions } from "../lib/stations.ts";
+import { stationAndCityOptions, stationOptions } from "../lib/stations.ts";
 import { Combobox } from "@/components/ui/combobox";
 import { Field } from "@/components/ui/field";
 
@@ -10,14 +10,16 @@ export interface StationFieldProps {
   readonly onChange: (crs: string) => void;
   readonly error?: string | undefined;
   readonly className?: string;
+  /** Offers cities too, where any of their stations will do. */
+  readonly cities?: boolean;
 }
 
-/** Any Great Britain station, by name or by its three-letter code. */
-export function StationField({ locale, label, value, onChange, error, className }: StationFieldProps) {
+/** Any Great Britain station, by name or by its three-letter code, or a whole city. */
+export function StationField({ locale, label, value, onChange, error, className, cities = false }: StationFieldProps) {
   return (
     <Field label={label} error={error} {...(className === undefined ? {} : { className })}>
       <Combobox
-        options={stationOptions(locale)}
+        options={cities ? stationAndCityOptions(locale) : stationOptions(locale)}
         value={value}
         onValueChange={onChange}
         title={label}

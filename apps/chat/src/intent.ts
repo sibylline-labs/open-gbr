@@ -21,12 +21,16 @@ const WORDS = {
   station: /\b(station|crs|code for|gorsaf)\b/iu,
 } as const;
 
+/** Enough to get past any cities that share the name. */
+const MOST_MATCHES = 5;
+
 /** The best station for a name a passenger typed, or null. A loose match counts only when the name starts with it. */
 function stationCalled(name: string): GbStation | null {
   const wanted = name.trim();
   if (/^[A-Z]{3}$/u.test(wanted)) return getGbStation(wanted) ?? null;
   if (wanted.length < 3) return null;
-  const [best] = searchGbStations(wanted, 1);
+  // A city comes first in a search, and a departure board needs one station.
+  const best = searchGbStations(wanted, MOST_MATCHES).find((match): match is GbStation => !("kind" in match));
   const starts = (text: string) => text.toLowerCase().startsWith(wanted.toLowerCase());
   return best !== undefined && (starts(best.name) || (best.aliases ?? []).some(starts)) ? best : null;
 }

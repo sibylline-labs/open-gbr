@@ -16,6 +16,7 @@ export * from "./dataset.ts";
 export * from "./planner.ts";
 export * from "./snapshot.ts";
 export * from "./station-timetable.ts";
+export * from "./station-pairs.ts";
 export * from "./stations/index.ts";
 export * from "./network/index.ts";
 export { seedFeeds } from "./seed/index.ts";

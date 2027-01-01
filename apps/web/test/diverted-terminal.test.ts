@@ -4,30 +4,18 @@ import type { BrowserContextOptions, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
+import { dayAfter, publishTimetable, service } from "./timetable.ts";
 
 const TIMEOUT_MS = 60_000;
-const DAY_MS = 86_400_000;
-const dayAfter = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
 /** Days into the published window. Trains use Paddington on the same weekday in the other weeks. */
 const SHUT = 7;
 const OTHER_WEEKS = [14, 21, 28];
-const HORIZON = 35;
 const DATE = dayAfter(SHUT);
 
 const SCREENS = {
   phone: { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true },
   desktop: { viewport: { width: 1280, height: 840 } },
 } as const satisfies Record<string, BrowserContextOptions>;
-
-type Stop = readonly [crs: string, minute: number];
-const service = (uid: string, toc: string, days: readonly number[], stops: readonly Stop[], isBus: 0 | 1 = 0) =>
-  [
-    uid,
-    toc,
-    isBus,
-    days.reduce((bits, day) => bits | (1n << BigInt(day)), 0n).toString(36),
-    stops.map(([crs, minute], i) => [crs, minute, minute, null, i === stops.length - 1 ? 0 : 1, i === 0 ? 0 : 1]),
-  ] as const;
 
 const SERVICES = [
   service("DOWN1", "GW", [SHUT], [["EUS", 636], ["SWI", 740], ["CDF", 810], ["BGN", 837]]),
@@ -37,29 +25,6 @@ const SERVICES = [
   service("USUAL", "GW", OTHER_WEEKS, [["PAD", 648], ["SWI", 700], ["BGN", 778]]),
   service("USUP1", "GW", OTHER_WEEKS, [["BGN", 540], ["PAD", 672]]),
 ];
-
-async function publishTimetable(topology: TopologyHandle): Promise<void> {
-  const bucket = await topology.worker("open-gbr-journey").getR2Bucket("TIMETABLE_R2");
-  const stations = new Set(SERVICES.flatMap(([, , , , calls]) => calls.map(([crs]) => String(crs))));
-  for (const crs of stations) {
-    const calling = SERVICES.filter(([, , , , calls]) => calls.some(([at]) => at === crs));
-    await bucket.put(`timetable/s/${crs}.json.gz`, Bun.gzipSync(JSON.stringify(calling)));
-  }
-  await bucket.put(
-    "timetable/manifest.json",
-    JSON.stringify({
-      schemaVersion: 1,
-      feedVersion: "TEST.ZIP",
-      builtAt: `${dayAfter(0)}T00:00:00.000Z`,
-      validFrom: dayAfter(0),
-      validTo: dayAfter(HORIZON - 1),
-      horizonDays: HORIZON,
-      stationCount: stations.size,
-      tripCount: SERVICES.length,
-      shardedStations: [],
-    }),
-  );
-}
 
 const browser = await launchBrowser();
 const main = (page: Page) => page.getByRole("main");
@@ -71,7 +36,7 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
 
   beforeAll(async () => {
     topology = await startWebTopology();
-    await publishTimetable(topology);
+    await publishTimetable(topology, SERVICES);
   }, TIMEOUT_MS);
 
   afterAll(async () => {

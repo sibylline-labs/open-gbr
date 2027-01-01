@@ -7,6 +7,7 @@ import {
   type RailcardDiscountReason,
   type TicketBand,
   type TicketOption,
+  isStationGroupId,
   pence,
 } from "@open-gbr/rail-core";
 import { callApi } from "./api.ts";
@@ -187,16 +188,29 @@ export interface Selection {
   readonly fare: FareChoice;
 }
 
+/** True when a search leaves it to the trains which stations to use. */
+export const isCitySearch = ({ from, to }: Pick<PlannableSearch, "from" | "to">): boolean => isStationGroupId(from) || isStationGroupId(to);
+
+/**
+ * How the address names a train. Two terminals of one city can each have a train at the same minute, so after a search
+ * for a city the stations are part of it.
+ */
+export function trainKey(train: Train, search: Pick<PlannableSearch, "from" | "to">): string {
+  const ends = journeyEnds(train);
+  const { time } = train.departure;
+  return ends && isCitySearch(search) ? `${time}@${ends.from.crs}-${ends.to.crs}` : time;
+}
+
 /** What the address asks for, else the cheapest fare on the first train that has one. */
 export function selectFare(
   trains: readonly Train[],
-  trip: TripType,
-  time: string | undefined,
+  search: Pick<PlannableSearch, "from" | "to" | "type">,
+  key: string | undefined,
   fareId: string | undefined,
 ): Selection | null {
-  const named = trains.find((train) => train.departure.time === time);
+  const named = trains.find((train) => trainKey(train, search) === key);
   for (const train of named ? [named, ...trains] : trains) {
-    const choices = fareChoices(train, trip);
+    const choices = fareChoices(train, search.type);
     const fare = choices.find(({ id }) => train === named && id === fareId) ?? choices[0];
     if (fare) return { train, fare };
   }
