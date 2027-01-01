@@ -31,13 +31,13 @@ surfaces:
       G2. `verifyMandate` + `checkCeremonyProof` fail closed (`403` / JSON-RPC `-32003`) before
       `TIS` is ever called; `SESSION_SIGNING_KEY` (< 16 bytes -> `503`) signs the gateway HMAC
       attestation.
-      G3. `Access-Control-Allow-Origin` is written only by `apps/gateway/src/cors.ts` from a
+      G3. `Access-Control-Allow-Origin` is written only by Hera's `withCors` (`@sibylline-labs/hera/edge`) from a
       branded `RegisteredOrigin` verified against `open-gbr-clients`, applied last after the edge
-      cache and every refusal, never `*` (`no-wildcard-cors`, `no-unvalidated-origin-reflect`).
+      cache and every refusal, never `*` (Pragma's `EdgeGateway` rules).
       G4. `authenticateToken` verifies ES256 against `open-gbr-clients` JWKS, re-checks active
       app standing within 4.5s, enforces `spa`/`bff` passenger-subject parity, and binds any
       request `Origin` to the token's own app.
-      G5. `edge-cache.ts` caches body and content-type alone so caller-specific headers never leak;
+      G5. Hera's `originFreeEdgeCache` caches body and content-type alone so caller-specific headers never leak;
       limiters (`PUBLIC_LIMIT`, `APP_LIMIT`, daily DO quota) fail closed on absence or outage.
       G6. `OPERATOR_ADMIN_TOKEN` (>= 32 chars, constant-time compare) is required for operator
       actions, never returns CORS headers, and invalidates isolate caches before replying.

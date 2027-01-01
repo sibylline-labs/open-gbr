@@ -25,6 +25,7 @@ import {
   ClientId,
   type ClientRef,
   ClientsCodes,
+  type ClientStanding,
   type ContactProof,
   type ContactStarted,
   type GithubIdentity,
@@ -205,9 +206,10 @@ export const deleteApp = Hera.fn("clients.deleteApp")(function* (
 
 /** The same for an operator, who is not asked whose app it is. */
 export const purgeApp = Hera.fn("clients.purgeApp")(function* (env: ClientsEnv, { clientId }: ClientRef) {
-  const { owner, standing } = yield* registeredClient(env, clientId).purge({});
+  const { owner } = yield* registeredClient(env, clientId).purge({});
   if (owner !== null) yield* builderOf(env, owner).dropApp({ clientId });
-  return standing;
+  // What a retired app was is gone. `bff` is the kind with no origin to answer to.
+  return { clientId, mode: "bff", status: "deleted_retired", origins: [] } satisfies ClientStanding;
 });
 
 export const closeBuilder = (env: ClientsEnv, { builder }: typeof ByBuilder.Type) => builderOf(env, builder).close({});

@@ -26,7 +26,7 @@ let signing: TestKey;
 beforeAll(async () => {
   signing = await makeKey("unused");
 });
-const open = (settings = {}) => makeWorld({ OAUTH_JWT_SIGNING_KEY: `v1:${signing.pkcs8}`, ...settings });
+const open = (settings = {}, from?: number) => makeWorld({ OAUTH_JWT_SIGNING_KEY: `v1:${signing.pkcs8}`, ...settings }, from);
 
 async function active(world: World, app: AppDetails = spa): Promise<string> {
   const { clientId } = value(await world.clients.registerApp({ builder: ADA, app }));
@@ -245,7 +245,7 @@ describe("a passenger's tokens", () => {
 
     let failures = 1;
     world.onCall((_object, method, when) => {
-      if (method === "forget" && when === "after" && failures > 0) {
+      if (method === "retireClient" && when === "after" && failures > 0) {
         failures -= 1;
         throw new Error("the answer was lost");
       }
@@ -254,7 +254,9 @@ describe("a passenger's tokens", () => {
     await world.settle();
     expect(failures).toBe(0);
     await world.settle(5 * MINUTE);
-    expect(world.held(`grants/user:${BOB}`)).not.toContain(gone);
+    // A used code and the retirement tombstone name the deleted app, and neither lets it do anything.
+    const grantsOfBob = world.sql(`grants/user:${BOB}`);
+    expect(grantsOfBob.exec("SELECT client_id FROM grants").toArray()).toEqual([{ client_id: stays }]);
     expect(world.held(`client:${gone}`)).not.toContain(BOB);
     const next = granted(await refresh(world, stays, kept.refresh_token));
 
@@ -264,6 +266,37 @@ describe("a passenger's tokens", () => {
     expect(refusal(await refresh(world, stays, next.refresh_token))).toBe("invalid_grant");
     expect(world.held(`grants/user:${BOB}`)).not.toContain(stays);
     expect(await world.clients.decideConsent({ passenger: BOB, request, allow: true })).toMatchObject({ code: "consent_refused" });
+  });
+
+  // admits: integration: one passenger who cannot be reached would otherwise keep everyone after them granted.
+  test("end for the rest when one passenger cannot be told, from a job written before Hera's registry", async () => {
+    const world = open();
+    const clientId = await active(world);
+    for (const passenger of [ADA, BOB]) {
+      granted(await redeem(world, clientId, (await agree(world, await asking(clientId), passenger)).get("code")!));
+    }
+    let told = 0;
+    world.onCall((object, method, when) => {
+      if (method !== "retireClient" || when !== "before") return;
+      told += 1;
+      if (object.endsWith(`user:${ADA}`)) throw new Error("that object is down");
+    });
+    value(await world.clients.deleteApp({ builder: ADA, clientId }));
+    world.sql(`client:${clientId}`).exec("UPDATE _hera_jobs SET name = 'revoke' WHERE name = 'endGrants'");
+    await world.settle();
+    expect(told).toBe(2);
+    expect(world.held(`client:${clientId}`)).toContain(ADA);
+    expect(world.held(`client:${clientId}`)).not.toContain(BOB);
+  });
+
+  // admits: integration: whoever holds only a used secret could otherwise end a passenger's grant.
+  test("are not ended by a used code shown without its verifier", async () => {
+    const world = open();
+    const clientId = await active(world);
+    const code = await codeFor(world, clientId);
+    const first = granted(await redeem(world, clientId, code));
+    expect(refusal(await redeem(world, clientId, code, { code_verifier: "x".repeat(43) }))).toBe("invalid_grant");
+    granted(await refresh(world, clientId, first.refresh_token));
   });
 
   // admits: algorithmic: the list is capped, and a cap on grants would let one app that signs in often hide another.
@@ -303,9 +336,9 @@ describe("a passenger's tokens", () => {
       value(await world.clients.deleteApp({ builder: ADA, clientId }));
       await world.settle();
     });
-    const code = await codeFor(world, clientId);
+    const request = await asking(clientId);
+    expect(await world.clients.decideConsent({ passenger: BOB, request, allow: true })).toMatchObject({ code: "consent_refused" });
     expect(overtaken).toBe(true);
-    expect(refusal(await redeem(world, clientId, code))).toBe("invalid_client");
   });
 });
 
@@ -323,7 +356,8 @@ const present = (world: World, client_assertion: string, over: Form = {}) =>
 describe("a server app", () => {
   // admits: boundary-io: the assertion comes from outside, and each claim that is not looked at is a way in.
   test("proves itself with its own key, for this server, once", async () => {
-    const world = open();
+    // Assertions are dated by the real clock, and their ids are kept by the object's.
+    const world = open({}, Date.now());
     const [key, next, stranger] = [await makeKey("one"), await makeKey("two"), await makeKey("one")];
     const clientId = await active(world, bff({ kind: "jwk", keys: [key.jwk, next.jwk] }));
     const once = await key.sign(assertion(clientId));

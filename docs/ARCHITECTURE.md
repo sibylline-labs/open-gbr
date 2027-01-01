@@ -170,9 +170,9 @@ A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: 
 
 **What a token has to be.** [`access.ts`](../apps/gateway/src/access.ts) checks the ES256 signature against the clients Worker's published keys, then the issuer, audience, type and times. That is not enough: the app must also be active. The gateway asks the clients Worker, and remembers the answer for 4.5 seconds in each isolate. Each read is also counted by the app's own object, which refuses an app that is not active, so a suspended app's next read fails wherever it lands. A request that names an origin must name one the token's own app registered.
 
-**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. [`cors.ts`](../apps/gateway/src/cors.ts) is the one place that writes it, from a `RegisteredOrigin` that only a registry lookup can make. Two ast-grep rules, `no-wildcard-cors` and `no-unvalidated-origin-reflect`, fail CI on any other way of writing it. It goes on last, so refusals and faults follow the same rule. A network that is over its limit is the one exception: it is refused before its origin is looked up.
+**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. Hera's `withCors` (`@sibylline-labs/hera/edge`) writes it, from a `RegisteredOrigin` that only a registry lookup can make. Pragma's `EdgeGateway` rules fail CI when the gateway writes it any other way. It goes on last, so refusals and faults follow the same rule. A network that is over its limit is the one exception: it is refused before its origin is looked up.
 
-**One stored copy for every caller.** [`edge-cache.ts`](../apps/gateway/src/edge-cache.ts) keeps a reply at Cloudflare's edge as its body and content type alone. A header meant for one caller can therefore never reach the next. `tests/e2e/public-door.e2e.test.ts` checks this in workerd with two registered origins and one that is not.
+**One stored copy for every caller.** Hera's `originFreeEdgeCache` keeps a reply at Cloudflare's edge as its body and content type alone. A header meant for one caller can therefore never reach the next. `tests/e2e/public-door.e2e.test.ts` checks this in workerd with two registered origins and one that is not.
 
 **How much an app may ask.** [`quota.ts`](../apps/gateway/src/quota.ts) counts from the cheapest to the dearest: the caller's network and then the app, on Cloudflare's rate limit bindings, and then the app's day, in one transaction in its own `ClientRegistryDO`. A limiter that is missing or down refuses. [`docs/API.md`](API.md#limits) has the numbers, which are set in `apps/gateway/limits.ts` and `QUOTAS` in `apps/clients/src/contract.ts`.
 
@@ -250,7 +250,7 @@ For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/accounts/.dev.vars
 
 Other people's apps, and the builders who own them. A signed-in account registers an app at [`/developers`](https://opengbr.sibylline.group/developers). Everything is one RPC entrypoint, `ClientsEntrypoint`, typed by `ClientsBinding` in [`apps/clients/src/contract.ts`](../apps/clients/src/contract.ts). Only the gateway calls it, and it passes on a user id that the accounts Worker has just read from a live session.
 
-`ClientRegistryDO` is one class, and what an object holds depends on its name:
+`ClientRegistryDO` is one class, Hera's `ClientRegistry` with the builder and GitHub kinds added, and what an object holds depends on its name:
 
 | Named by | Holds |
 |---|---|
@@ -316,7 +316,7 @@ sequenceDiagram
   A->>G: /v1/journeys/search
 ```
 
-* **Spent once, in one place.** A code, a refresh token or an assertion is marked used in the same transaction that answers it, so one of two requests that arrive together wins. Using a code or refresh token again deletes the grant and every token under it.
+* **Spent once, in one place.** A code, a refresh token or an assertion is marked used in the same transaction that answers it, so one of two requests that arrive together wins. Using a code or refresh token again, with everything it is tied to, deletes the grant and every token under it.
 * **Checked first, spent last.** Everything that can refuse a request, a missing signing key included, runs before its code is spent.
 * **The request is read again.** What is granted is read from the app's own request by the clients Worker, never from what the page sent. Until the app and its redirect address are established, a refusal has no address to go back to.
 * **A server app acts for nobody.** Its token has no `sub`, and holds `rail:read` and `live:read` at most.

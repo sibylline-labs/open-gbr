@@ -25,7 +25,7 @@ isolation and CSRF checks, or invoke `/mcp` and ticketing directly on the public
 ## G2: Wildcard or unvalidated CORS reflection
 
 **Shape:** `Access-Control-Allow-Origin` is set to `*`, written from a raw `Origin` header, or
-emitted from a helper outside `apps/gateway/src/cors.ts`.
+emitted from anywhere but Hera's `withCors`.
 
 **Why it kills:** any arbitrary web page can read passenger data, OAuth tokens, or API responses
 across origins, breaking the exact-origin developer app registry.
@@ -35,7 +35,7 @@ parameter minted by `registeredOrigin()`, or a `withCors` call placed before edg
 
 **Typical severity:** critical.
 
-**Check mode:** deterministic. `rules/no-wildcard-cors.yml`, `rules/no-unvalidated-origin-reflect.yml`,
+**Check mode:** deterministic. The CORS rules of Pragma's `EdgeGateway` (`pragma lint . --strict`)
 and `tests/e2e/public-door.e2e.test.ts`.
 
 ## G3: Mandate or ceremony check skipped before TIS call
@@ -75,14 +75,14 @@ request `Origin` membership check against `app.origins`.
 
 ## G5: Caller-specific headers cached or limiters fail open
 
-**Shape:** `edge-cache.ts` stores `Access-Control-Allow-Origin` or caller headers in Cloudflare
+**Shape:** the edge cache stores `Access-Control-Allow-Origin` or caller headers in Cloudflare
 Cache, or `quota.ts` permits requests when `PUBLIC_LIMIT`, `APP_LIMIT`, or `ClientRegistryDO` is
 missing or errors.
 
 **Why it kills:** one registered origin poisons cached replies for an unregistered origin, or an
 outage turns off per-network and per-app abuse protection.
 
-**Fingerprint:** `edge-cache.ts` caching headers beyond body and `content-type`, or `quota.ts`
+**Fingerprint:** a read cached other than through Hera's `originFreeEdgeCache`, or `quota.ts`
 changing `onUnavailable: "refuse"` or catching limiter failures into success.
 
 **Typical severity:** high.

@@ -24,9 +24,9 @@
     "threat-sim": "bun scripts/threat-sim.ts"
   },
   "dependencies": {
-    "@sibylline-labs/hera": "0.6.0",
+    "@sibylline-labs/hera": "0.7.2",
     "@sibylline-labs/mandate": "0.4.0",
-    "@sibylline-labs/pragma": "2.0.0-alpha13",
+    "@sibylline-labs/pragma": "2.0.0-alpha14",
     "effect": "4.2.2"
   },
   "devDependencies": {

@@ -12,6 +12,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import { originFreeEdgeCache, type RegisteredOrigin, registeredOrigin, withCors } from "@sibylline-labs/hera/edge";
 import { Hera, HeraError, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
 import { matchRoutePath } from "@sibylline-labs/hera/routes";
 import type { QuotaBucket, QuotaKind, Scope } from "../../clients/src/contract.ts";
@@ -19,10 +20,8 @@ import { type authenticateToken, memoryOf, type VerifiedToken } from "./access.t
 import { isTicketPath } from "./booking.ts";
 import { CHECKOUT_PATH, CheckoutCodes, openCheckout } from "./checkout.ts";
 import type { GatewayClients } from "./clients.ts";
-import { registeredOrigin, type RegisteredOrigin, withCors } from "./cors.ts";
 import { makeDepartureRoutes } from "./departures.ts";
 import { isDocumentPath, makeDocumentRoutes } from "./documents.ts";
-import { readThrough } from "./edge-cache.ts";
 import { isJourneyPath, makeJourneyRoutes } from "./journey.ts";
 import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { log } from "./log.ts";
@@ -99,7 +98,9 @@ const serveApp = Hera.fn("Gateway.serveApp")(function* (
       ? makeLiveRoutes(() => clients.live)
       : makeDepartureRoutes(clients);
   return yield* Effect.promise(() =>
-    readThrough({ url: request.url, seconds: read.seconds, ctx }, () => routes(onward, requestId)),
+    originFreeEdgeCache.readThrough({ url: request.url, seconds: read.seconds, ctx, hitHeader: "x-open-gbr-cache" }, () =>
+      routes(onward, requestId),
+    ),
   );
 });
 
@@ -142,7 +143,11 @@ const answerApp = Hera.fn("Gateway.answerApp")(function* (
 export const answerPublic = (authenticate: Authenticate) =>
   Hera.fn("Gateway.answerPublic")(function* (door: PublicDoor, { request, requestId, ctx, onOrigin }: PublicCall) {
     const { pathname } = new URL(request.url);
-    const learnOrigin = registeredOrigin(memoryOf(door).origins, request).pipe(Effect.tap((known) => Effect.sync(() => onOrigin(known))));
+    const { origins } = memoryOf(door);
+    // The registry refuses a loopback origin wherever this deployment does not take one.
+    const learnOrigin = registeredOrigin((origin) => origins.get(origin), request, { allowLoopback: true }).pipe(
+      Effect.tap((known) => Effect.sync(() => onOrigin(known))),
+    );
     // This one is counted apart, and refused in the words its own standard has.
     if (pathname === TOKEN_PATH && request.method === "POST") return yield* answerToken(door, request, learnOrigin);
     yield* countNetwork(door.env, request);
@@ -184,7 +189,8 @@ export const serveInPublic =
       service,
       handler: ({ requestId }) => answer(env, { request, requestId, ctx, onOrigin }),
     })(request, { heraCtx: { requestId: resolveRequestId(request, undefined, "external") } });
-    const dressed = withCors(reply, origin);
+    // A page may not read `retry-after` unless it is told to.
+    const dressed = withCors(reply, origin, { exposeHeaders: ["retry-after"] });
     if (dressed.status === 401) dressed.headers.set("www-authenticate", challenge(env));
     return dressed;
   };
