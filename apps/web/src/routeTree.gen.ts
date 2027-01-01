@@ -16,11 +16,12 @@ import { Route as CeremonyRouteImport } from './routes/ceremony'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as CostOfOwnershipRouteImport } from './routes/cost-of-ownership'
 import { Route as DevelopersRouteImport } from './routes/developers'
-import { Route as DocsRouteImport } from './routes/docs'
 import { Route as LiveRouteImport } from './routes/live'
 import { Route as ProofsRouteImport } from './routes/proofs'
 import { Route as ResultsRouteImport } from './routes/results'
 import { Route as TicketsRouteImport } from './routes/tickets'
+import { Route as DocsIndexRouteImport } from './routes/docs.index'
+import { Route as DocsSplatRouteImport } from './routes/docs.$'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 
 const IndexRoute = IndexRouteImport.update({
@@ -58,11 +59,6 @@ const DevelopersRoute = DevelopersRouteImport.update({
   path: '/developers',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DocsRoute = DocsRouteImport.update({
-  id: '/docs',
-  path: '/docs',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const LiveRoute = LiveRouteImport.update({
   id: '/live',
   path: '/live',
@@ -83,6 +79,16 @@ const TicketsRoute = TicketsRouteImport.update({
   path: '/tickets',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocsIndexRoute = DocsIndexRouteImport.update({
+  id: '/docs/',
+  path: '/docs/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocsSplatRoute = DocsSplatRouteImport.update({
+  id: '/docs/$',
+  path: '/docs/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OauthConsentRoute = OauthConsentRouteImport.update({
   id: '/oauth/consent',
   path: '/oauth/consent',
@@ -97,12 +103,13 @@ export interface FileRoutesByFullPath {
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
-  '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
+  '/docs/$': typeof DocsSplatRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/docs/': typeof DocsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -112,12 +119,13 @@ export interface FileRoutesByTo {
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
-  '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
+  '/docs/$': typeof DocsSplatRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/docs': typeof DocsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -128,12 +136,13 @@ export interface FileRoutesById {
   '/checkout': typeof CheckoutRoute
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
-  '/docs': typeof DocsRoute
   '/live': typeof LiveRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
+  '/docs/$': typeof DocsSplatRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/docs/': typeof DocsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -145,12 +154,13 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/cost-of-ownership'
     | '/developers'
-    | '/docs'
     | '/live'
     | '/proofs'
     | '/results'
     | '/tickets'
+    | '/docs/$'
     | '/oauth/consent'
+    | '/docs/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -160,12 +170,13 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/cost-of-ownership'
     | '/developers'
-    | '/docs'
     | '/live'
     | '/proofs'
     | '/results'
     | '/tickets'
+    | '/docs/$'
     | '/oauth/consent'
+    | '/docs'
   id:
     | '__root__'
     | '/'
@@ -175,12 +186,13 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/cost-of-ownership'
     | '/developers'
-    | '/docs'
     | '/live'
     | '/proofs'
     | '/results'
     | '/tickets'
+    | '/docs/$'
     | '/oauth/consent'
+    | '/docs/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -191,12 +203,13 @@ export interface RootRouteChildren {
   CheckoutRoute: typeof CheckoutRoute
   CostOfOwnershipRoute: typeof CostOfOwnershipRoute
   DevelopersRoute: typeof DevelopersRoute
-  DocsRoute: typeof DocsRoute
   LiveRoute: typeof LiveRoute
   ProofsRoute: typeof ProofsRoute
   ResultsRoute: typeof ResultsRoute
   TicketsRoute: typeof TicketsRoute
+  DocsSplatRoute: typeof DocsSplatRoute
   OauthConsentRoute: typeof OauthConsentRoute
+  DocsIndexRoute: typeof DocsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -250,13 +263,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DevelopersRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/docs': {
-      id: '/docs'
-      path: '/docs'
-      fullPath: '/docs'
-      preLoaderRoute: typeof DocsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/live': {
       id: '/live'
       path: '/live'
@@ -285,6 +291,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TicketsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/docs/': {
+      id: '/docs/'
+      path: '/docs'
+      fullPath: '/docs/'
+      preLoaderRoute: typeof DocsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/docs/$': {
+      id: '/docs/$'
+      path: '/docs/$'
+      fullPath: '/docs/$'
+      preLoaderRoute: typeof DocsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/oauth/consent': {
       id: '/oauth/consent'
       path: '/oauth/consent'
@@ -303,12 +323,13 @@ const rootRouteChildren: RootRouteChildren = {
   CheckoutRoute: CheckoutRoute,
   CostOfOwnershipRoute: CostOfOwnershipRoute,
   DevelopersRoute: DevelopersRoute,
-  DocsRoute: DocsRoute,
   LiveRoute: LiveRoute,
   ProofsRoute: ProofsRoute,
   ResultsRoute: ResultsRoute,
   TicketsRoute: TicketsRoute,
+  DocsSplatRoute: DocsSplatRoute,
   OauthConsentRoute: OauthConsentRoute,
+  DocsIndexRoute: DocsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

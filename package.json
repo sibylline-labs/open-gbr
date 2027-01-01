@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "bun run --cwd apps/journey dev",
     "ci": "bun scripts/ci.ts",
+    "audit:docs": "bun scripts/audit-docs.ts",
+    "sync:docs": "bun scripts/sync-docs-bundle.ts",
     "typecheck": "bunx tsc --noEmit",
     "lint": "bunx oxlint --deny-warnings",
     "lint:pragma": "bunx pragma lint . --strict",

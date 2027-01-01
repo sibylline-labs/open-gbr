@@ -33,6 +33,9 @@ const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=2&children
 const PEAK_WITH_RAILCARD = "/results?from=PAD&to=CDF&date=2027-01-12&time=08:00&adults=1&children=0&railcard=TSU&type=single";
 const PATHS = [
   ...NAV_ROUTES.map((route) => route.href),
+  "/docs/quickstart",
+  "/docs/guides/split-ticket-pricing",
+  "/docs/developers/reference/oauth-scopes",
   "/live?station=PAD",
   "/live?view=map",
   "/live?view=signals",

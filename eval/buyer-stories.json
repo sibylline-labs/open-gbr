@@ -1,0 +1,376 @@
+{
+  "schema": "docs-buyer-stories@1",
+  "site": "https://opengbr.sibylline.group",
+  "protocol": "./cold-reader-protocol.md",
+  "baseline": {
+    "date": "2026-12-31",
+    "commit": "c7948f8",
+    "maxFetches": 5,
+    "coldReaderScore": {
+      "pass": 0,
+      "partial": 4,
+      "fail": 12
+    },
+    "corpus": {
+      "pages": 1,
+      "words": 220,
+      "useCasePages": 0,
+      "referencePages": 1,
+      "llmsOverviewBytes": 0
+    }
+  },
+  "stories": [
+    {
+      "id": "OGBR-US-1",
+      "pillar": "Fares & Ticketing",
+      "slug": "split-ticket-pricing-and-railcards",
+      "persona": "UK Rail Developer",
+      "story": "Query RSPS5045 fares, Railcard discounts, and £0-fee NRCoT Condition 19 split-tickets in exact integer pence against local or live endpoints.",
+      "buyerQuestion": "How do I search UK rail journeys, evaluate Railcard discounts (including the 5p floor and £12 morning minimum), and compute £0-fee NRCoT Condition 19 split-tickets with Open GBR?",
+      "passCriteria": [
+        "Explains NRCoT Condition 19 split-ticket optimization with £0 booking fee and exact integer pence arithmetic",
+        "Documents Railcard discount rules (YNG, TSU, 2TR, NEW, SRN, FAM, DIS), 5p-floor rounding, £12 morning minimum, and July/August exemption",
+        "Provides a runnable curl command against GET /v1/journeys/search or /v1/fares with realistic example output"
+      ],
+      "primaryRoutes": [
+        "/docs/ticketing",
+        "/docs/guides/split-ticket-pricing",
+        "/docs/ticketing/reference/journey-fares-api"
+      ],
+      "baseline": {
+        "coldReader": "PARTIAL",
+        "note": "Single-page /docs listed GET /v1/journeys/search and GET /v1/fares as 1-line labels with zero parameters, Railcard rules, or curl examples."
+      }
+    },
+    {
+      "id": "OGBR-US-2",
+      "pillar": "Fares & Ticketing",
+      "slug": "rsps3001-barcodes-and-multiformat-fulfilment",
+      "persona": "Rail Systems Engineer",
+      "story": "Understand and verify Open GBR's RSPS3001 Type 06 Aztec barcodes and RSPS3030 multi-format fulfilment across SVG, PDF 1.4, Apple Wallet, and Google Wallet.",
+      "buyerQuestion": "How does Open GBR encode, verify, and fulfil RSPS3001 Type 06 Aztec eTickets across PDF, Apple Wallet, and Google Wallet while refusing live operator impersonation?",
+      "passCriteria": [
+        "Documents the 233-character RSPS3001 v03-00 Type 06 format (15-char header, 11-char Base-30 UTN, 218-char Base26 RSA-1024 seal) and RSPS3030 D01/D10/D11 formats",
+        "Explains fail-closed ZZ test issuer enforcement and TEST / UNACCREDITED ISSUER watermarking",
+        "Shows how to verify barcodes and generate Google Wallet passes via POST /v1/tickets/google-wallet and required secrets"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/issue-verify-etickets",
+        "/docs/ticketing/reference/rsps-barcodes",
+        "/docs/ticketing/concepts/known-limitations"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Zero barcode specification, RSPS3030 format details, or Google Wallet setup on /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-3",
+      "pillar": "Fares & Ticketing",
+      "slug": "verified-delay-repay-settlement",
+      "persona": "Rail Product & Finance Engineer",
+      "story": "Assess and settle DR15/DR30 Delay Repay claims in integer pence without trusting caller-reported delays or allowing duplicate payouts.",
+      "buyerQuestion": "How does Open GBR calculate and settle Delay Repay claims so callers cannot forge delay minutes or drain the ledger with duplicate claims?",
+      "passCriteria": [
+        "Explains DR15 and DR30 integer-pence compensation bands and preview endpoint GET /v1/stations/:crs/delay-repay",
+        "Explains why POST /v1/tickets/delay-repay and rail_claim_delay_repay read delays directly from Darwin and reject stray delay fields",
+        "Explains Mandate rail:delay_repay scoping (ticket_utn, max_pence) and idempotent single-payout ledger settlement"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/claim-delay-repay",
+        "/docs/ticketing/reference/journey-fares-api",
+        "/docs/agents/reference/mcp-reference"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Listed POST /v1/tickets/delay-repay in one line without Mandate scope, Darwin delay authority, or idempotency semantics."
+      }
+    },
+    {
+      "id": "OGBR-US-4",
+      "pillar": "Fares & Ticketing",
+      "slug": "honest-accreditation-boundary-six-walls",
+      "persona": "DfT / TOC Technical Evaluator",
+      "story": "Assess honestly what works in software today versus the commercial, regulatory, and industry-API walls required to open live station barriers.",
+      "buyerQuestion": "Why don't Open GBR's tickets open Euston's barriers today, and what are the exact accreditation and commercial milestones to go live?",
+      "passCriteria": [
+        "Names all Six Real Walls (RDG/RSP signing keys, RARS2/RCS/ToD, LENNON/PCI, UK fares/routeing, national disruption scale, GDS/WCAG/Welsh/offline)",
+        "Distinguishes software delivered under MIT from commercial/accreditation gates (free OGL v3.0 data, TIS partner path, direct RDG/RSP accreditation)",
+        "Points transparently to the live /cost-of-ownership and /architecture proofs"
+      ],
+      "primaryRoutes": [
+        "/docs/platform/six-real-walls",
+        "/docs/ticketing/concepts/origin-story",
+        "/docs/ticketing/concepts/known-limitations"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Six Real Walls lived only in NOTICE.md on GitHub and was absent from /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-5",
+      "pillar": "Live Rail & Signals",
+      "slug": "websocket-live-train-streaming-and-fallback",
+      "persona": "Frontend / Map Developer",
+      "story": "Stream live Great Britain train movements at 1 Hz with gzip compression, geographic scoping, delta resync, and graceful fallback when streams are full.",
+      "buyerQuestion": "How do I stream live UK train positions over WebSocket, narrow updates by map bounding box or signalling area, and handle stream-full fallback cleanly?",
+      "passCriteria": [
+        "Documents WS /v1/live/stream and GET /v1/live/snapshot with mutually exclusive area, bbox, and train query parameters",
+        "Explains frames=gzip binary deltas, applyDelta resync when a delta is missed, and 3-second edge caching (s-maxage=3)",
+        "Documents capacity caps (2,000 viewers, 10 per IP) and 429 live_stream_full with X-Live-Fallback: poll"
+      ],
+      "primaryRoutes": [
+        "/docs/live-rail/quickstart",
+        "/docs/guides/stream-live-trains",
+        "/docs/live-rail/reference/live-api"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Live train streaming routes were completely missing from /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-6",
+      "pillar": "Live Rail & Signals",
+      "slug": "signal-berth-schematics-and-train-detail",
+      "persona": "Rail Operations / Data Developer",
+      "story": "Inspect signalling area berth schematics, red signals, queuing trains, and detailed train calling points via HTTP or MCP.",
+      "buyerQuestion": "How do I fetch a signalling area's berth schematic and inspect a specific train's calling points, berth, delay reason, and what is in front of it?",
+      "passCriteria": [
+        "Documents GET /v1/live/areas/:areaId (2-character TD area code, grid layout, 404 before a train is observed)",
+        "Documents GET /v1/live/trains/:id (calling points, coaches, delay reason, queuing train ahead) and MCP equivalents rail_live_signals / rail_live_train_detail",
+        "Provides runnable curl/MCP examples with realistic example output"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/read-signal-schematics",
+        "/docs/live-rail/reference/live-api",
+        "/docs/agents/reference/mcp-reference"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Only mentioned rail_live_signals in a 1-line tool list with zero route or schema details."
+      }
+    },
+    {
+      "id": "OGBR-US-7",
+      "pillar": "Live Rail & Signals",
+      "slug": "connect-national-rail-and-network-rail-feeds",
+      "persona": "Self-Hosting Operator",
+      "story": "Wire free Rail Data Marketplace and Network Rail Open Data credentials into a deployed Open GBR stack and control the live engine safely.",
+      "buyerQuestion": "How do I plug real National Rail Darwin and Network Rail Train Describer/TRUST feeds into Open GBR, and how do I switch the live engine off safely?",
+      "passCriteria": [
+        "Documents the 2-minute RDM_DARWIN_API_KEY setup (cf workers secrets update and local .dev.vars) and R2 published timetable fallback",
+        "Documents RDM_KAFKA_DARWIN, RDM_KAFKA_TD, RDM_KAFKA_TRUST, and NROD_STOMP JSON secret schemas",
+        "Documents the LIVE_INGEST_ENABLED kill switch and health verification via GET /v1/live/health and GET /healthz"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/connect-national-rail",
+        "/docs/live-rail/reference/feed-secrets",
+        "/docs/platform/self-hosting"
+      ],
+      "baseline": {
+        "coldReader": "PARTIAL",
+        "note": "Old /docs showed only RDM_DARWIN_API_KEY; missing Kafka/STOMP live engine secrets, R2 fallback, and LIVE_INGEST_ENABLED kill switch."
+      }
+    },
+    {
+      "id": "OGBR-US-8",
+      "pillar": "Live Rail & Signals",
+      "slug": "memory-only-live-engine-and-provenance",
+      "persona": "Systems Architect",
+      "story": "Verify how the live train engine handles national feed volume without database bloat and guarantees simulated data never impersonates live feeds.",
+      "buyerQuestion": "How does Open GBR's live train engine stay memory-only at national volume and guarantee consumers always know whether data is live, stale, or simulated?",
+      "passCriteria": [
+        "Explains single-engine architecture, zero persistence invariant (enforced by ast-grep), and how CORPUS/SMART + read-only R2 timetables place and route trains",
+        "Documents the FeedHealth provenance contract (mode: live|simulated, health: fresh|stale|unavailable) and why simulated trains are never marked live",
+        "Documents honest bounds (cold-start rebuild, 256 MB unread frame cap, single consumer group) in Known limitations"
+      ],
+      "primaryRoutes": [
+        "/docs/live-rail/concepts/origin-story",
+        "/docs/live-rail/concepts/provenance-and-feeds",
+        "/docs/live-rail/concepts/known-limitations"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Zero explanation of live engine architecture or FeedHealth provenance on /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-9",
+      "pillar": "Build & OAuth Apps",
+      "slug": "build-a-browser-app-oauth-pkce-cors",
+      "persona": "Third-Party Frontend Developer",
+      "story": "Register a browser SPA at /developers, authorize passengers via OAuth 2.1 PKCE S256, and call the public rail API with exact-origin CORS.",
+      "buyerQuestion": "How do I build my own UK rail frontend on top of Open GBR's public API using OAuth 2.1 PKCE without shared client secrets or wildcard CORS?",
+      "passCriteria": [
+        "Walks through registering a spa app at /developers (exact https:// origins, redirect URIs, 6-digit email contact verification)",
+        "Documents OAuth 2.1 Authorization Code + PKCE (S256) against /oauth/authorize and POST /oauth/token, plus token lifetimes (60s code, 5m access, 30d single-use refresh) and replay revocation",
+        "Documents available scopes (rail:read, live:read, account:read, tickets:read, checkout:intent) and exact-origin CORS behavior"
+      ],
+      "primaryRoutes": [
+        "/docs/developers/quickstart",
+        "/docs/guides/build-browser-app",
+        "/docs/developers/reference/oauth-scopes"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Old /docs had only a 1-sentence link to /developers with zero OAuth, PKCE, scope, or CORS documentation."
+      }
+    },
+    {
+      "id": "OGBR-US-10",
+      "pillar": "Build & OAuth Apps",
+      "slug": "build-a-server-app-jwt-and-oidc",
+      "persona": "Backend / Platform Developer",
+      "story": "Authenticate a backend service to api.opengbr.sibylline.group using private_key_jwt or workload OIDC federation without storing long-lived API keys.",
+      "buyerQuestion": "How does a backend server app authenticate to Open GBR's API using ES256 private_key_jwt or cloud workload OIDC tokens?",
+      "passCriteria": [
+        "Documents registering a bff app with 1–2 ES256 public JWKs (no private keys accepted) or workload OIDC (jwksUri, issuer, subject, optional audience)",
+        "Provides runnable curl/JWT assertion requirements (grant_type=client_credentials, client_assertion_type, iss/sub/aud/exp<=5m/single-use jti)",
+        "Clarifies that server tokens carry no passenger sub and are capped to rail:read and live:read"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/build-server-app",
+        "/docs/developers/reference/oauth-scopes",
+        "/docs/developers/reference/accounts-apps-api"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Zero documentation of bff apps, private_key_jwt, or OIDC federation on /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-11",
+      "pillar": "Build & OAuth Apps",
+      "slug": "passwordless-accounts-and-uk-gdpr-custody",
+      "persona": "Privacy / Security Evaluator",
+      "story": "Verify how passenger accounts work without passwords or third-party identity vendors and how UK GDPR export, health-data consent, and erasure operate.",
+      "buyerQuestion": "How do Open GBR passenger accounts handle passkeys, saved tickets, Passenger Assist health-data consent, and UK GDPR export and deletion?",
+      "passCriteria": [
+        "Explains passwordless WebAuthn passkeys + optional 6-digit email OTP, HttpOnly __Host-open-gbr-session cookie isolation, and SHA-256 session hashing",
+        "Documents EU-resident per-passenger vaults, saved Railcards/commutes/tickets, append-only consent ledger, and explicit assist_profile health-data consent withdrawal",
+        "Documents GET /v1/account/export and recent-reauth DELETE /v1/account erasure leaving anonymised LENNON ledger rows intact"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/passenger-accounts",
+        "/docs/developers/reference/accounts-apps-api",
+        "/docs/platform/security-and-custody"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Passenger accounts and GDPR routes were completely absent from /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-12",
+      "pillar": "Build & OAuth Apps",
+      "slug": "public-door-isolation-and-edge-cache-safety",
+      "persona": "CISO / Security Architect",
+      "story": "Verify that the public API door cannot leak cookies, serve write/MCP endpoints, reflect unregistered origins, or poison shared edge caches.",
+      "buyerQuestion": "How does Open GBR isolate the public API door from the web BFF and guarantee zero wildcard CORS or cross-origin cache poisoning?",
+      "passCriteria": [
+        "Explains InternalGatewayEntrypoint (web BFF binding only) vs public api door (Bearer token required, cookies stripped, read-only GET routes only, no /mcp or ticket writes)",
+        "Explains 4.5s isolate standing cache (<=5s suspension propagation) and static ast-grep enforcement against wildcard or unvalidated CORS",
+        "Explains body-only edge caching with per-caller CORS decoration applied after cache read"
+      ],
+      "primaryRoutes": [
+        "/docs/developers/concepts/origin-story",
+        "/docs/developers/concepts/public-door-cors",
+        "/docs/platform/security-and-custody"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Public door trust boundary and CORS cache invariants were absent from /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-13",
+      "pillar": "Agents & Verification",
+      "slug": "connect-ai-agents-over-streamable-http-mcp",
+      "persona": "AI Agent Engineer",
+      "story": "Connect Claude Code, OpenCode, Cursor, VS Code, or Codex to Open GBR's Streamable HTTP MCP server and discover all 11 tools and 3 resources.",
+      "buyerQuestion": "How do I connect my coding agent or AI assistant to Open GBR's MCP server, and what tools and resources does it expose?",
+      "passCriteria": [
+        "Provides copy-paste MCP client configs for https://opengbr.sibylline.group/mcp (protocol 2025-03-26, POST/DELETE lifecycle)",
+        "Documents all 11 MCP tools and all 3 MCP resources (open-gbr://live/health, open-gbr://railcards, open-gbr://capabilities) with exact inputs",
+        "Explains single-fetch agent discovery (/llms-overview.txt, /llms.txt, /docs/*.md) and strict Schema validation (-32602)"
+      ],
+      "primaryRoutes": [
+        "/docs/agent-setup",
+        "/docs/agents/quickstart",
+        "/docs/agents/reference/mcp-reference"
+      ],
+      "baseline": {
+        "coldReader": "PARTIAL",
+        "note": "Old /docs showed a single generic MCP JSON snippet and 1-line tool labels, missing client setup variants, all 3 resources, schemas, and /llms-overview.txt."
+      }
+    },
+    {
+      "id": "OGBR-US-14",
+      "pillar": "Agents & Verification",
+      "slug": "bound-agent-rail-spend-with-mandate",
+      "persona": "AI Platform / Security Lead",
+      "story": "Enforce cryptographic WebAuthn passkey spend caps and corridor bounds on AI agent ticket bookings and Delay Repay claims.",
+      "buyerQuestion": "How does Open GBR stop a prompt-injected AI agent from booking an over-budget ticket, swapping routes, or replaying a revoked approval?",
+      "passCriteria": [
+        "Documents rail:ticket_issue (crs_route, max_pence) and rail:delay_repay (ticket_utn, max_pence) Mandate scope registries",
+        "Explains fail-closed HTTP 403 / JSON-RPC -32003 rejection at open-gbr-gateway before touching open-gbr-tis",
+        "Shows concrete verification inputs (mandate-proof@1 or HTTP PoP headers, PASSKEY_RP_ID/PASSKEY_ORIGIN pinning) and points to the live /proofs attack lab"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/cap-agent-rail-spend",
+        "/docs/agents/concepts/origin-story",
+        "/docs/agents/reference/error-catalog"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "No Mandate scope syntax, rail:ticket_issue/rail:delay_repay parameters, or fail-closed 403 contract on /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-15",
+      "pillar": "Agents & Verification",
+      "slug": "prove-correctness-with-dst-pragma-and-threat-sim",
+      "persona": "Staff Engineer / Auditor",
+      "story": "Run Open GBR's deterministic simulation suite, 7-vector adversarial threat simulator, and static Pragma 2.0 boundary checks.",
+      "buyerQuestion": "How does Open GBR prove its financial ledger, seat reservations, and Worker trust boundaries hold under crashes, retries, and active attacks?",
+      "passCriteria": [
+        "Documents all 7 threat-sim scenarios and paired bug mutants (bun run threat-sim and --json)",
+        "Explains 1,000-seed HeraDst concurrent simulation (seat oversell, double Delay Repay, penny-rounding drift)",
+        "Documents static Pragma 2.0 boundary checks (bunx pragma lint . --strict, bunx pragma inspect, bun run graph)"
+      ],
+      "primaryRoutes": [
+        "/docs/guides/run-threat-sim",
+        "/docs/agents/concepts/boundary-enforcement",
+        "/docs/platform/architecture"
+      ],
+      "baseline": {
+        "coldReader": "FAIL",
+        "note": "Threat-sim, HeraDst, and Pragma 2.0 commands were not documented on /docs."
+      }
+    },
+    {
+      "id": "OGBR-US-16",
+      "pillar": "Agents & Verification",
+      "slug": "self-host-8-worker-stack-with-cf-cli",
+      "persona": "Cloudflare / Platform Operator",
+      "story": "Boot Open GBR locally in 30 seconds, deploy all 8 Workers to a private Cloudflare account using the GA cf CLI, bind a custom domain, and rotate signing keys.",
+      "buyerQuestion": "How do I run Open GBR locally, deploy all 8 Cloudflare Workers to my own account with the cf CLI, configure my own domain, and rotate OAuth signing keys without downtime?",
+      "passCriteria": [
+        "Documents exact local commands (bun install --frozen-lockfile, bun run dev, apps/web dev, bun run ci) with prerequisites (Bun, Node, ast-grep, Docker)",
+        "Documents CLOUDFLARE_ACCOUNT_ID=... bun run deploy (--dry-run, --smoke-only, --rotate-secrets), topological 8-Worker deploy order, and zero-wrangler cf CLI usage",
+        "Documents custom domain alignment (web/gateway cloudflare.config.ts + apps/accounts/passkey-site.ts) and dual-key OAUTH_JWT_SIGNING_KEY rotation (v1:<old>,v2:<new>)"
+      ],
+      "primaryRoutes": [
+        "/docs/quickstart",
+        "/docs/guides/self-host-cf-deploy",
+        "/docs/platform/self-hosting"
+      ],
+      "baseline": {
+        "coldReader": "PARTIAL",
+        "note": "Old /docs showed one cf secrets command for Darwin but omitted local boot, full 8-Worker deploy, custom domain pinning, and OAuth key rotation."
+      }
+    }
+  ]
+}

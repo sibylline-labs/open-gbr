@@ -22,4 +22,7 @@ export const NAV_ROUTES: readonly NavRoute[] = [
 ];
 
 export const currentNav = (pathname: string): string =>
-  NAV_ROUTES.find(({ href, within }) => href === pathname || within?.includes(pathname))?.href ?? "";
+  NAV_ROUTES.find(
+    ({ href, within }) =>
+      href === pathname || within?.includes(pathname) || (href === "/docs" && pathname.startsWith("/docs/")),
+  )?.href ?? "";
