@@ -8,6 +8,7 @@ import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, liste
 const TIMEOUT_MS = 90_000;
 const SEARCH = "from=PAD&to=CDF&date=2027-01-12&time=09:00";
 const ORDERS = "open-gbr:pending-orders:v1";
+const TICKETS = "open-gbr:offline-tickets:v1";
 
 const browser = await launchBrowser();
 let topology: TopologyHandle;
@@ -84,11 +85,22 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
         await main(page).getByRole("link", { name: T["order.heldLink"] }).click();
         await said(page, T["order.checking"]);
 
-        // From here the ticketing system answers for itself.
+        // From here the ticketing system answers for itself. A device with no room for the ticket keeps what fetches it again.
+        await page.evaluate((key) => {
+          const { setItem } = Storage.prototype;
+          Storage.prototype.setItem = function (name, value) {
+            if (name === key) throw new DOMException("full", "QuotaExceededError");
+            setItem.call(this, name, value);
+          };
+        }, TICKETS);
         await page.unroute("**/api/orders/**");
         await main(page).getByRole("article").first().waitFor();
         await said(page, T["order.arrived"]);
         expect(await main(page).getByText(T["order.checking"], { exact: true }).count()).toBe(0);
+        expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, ORDERS)).toBe(1);
+        await page.reload();
+        await said(page, T["order.arrived"]);
+        await page.waitForFunction((key) => localStorage.getItem(key) === "[]", ORDERS);
         await page.reload();
         await main(page).getByRole("article").first().waitFor();
         expect([await main(page).getByRole("article").count(), sent]).toEqual([1, 1]);

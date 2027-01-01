@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import { fetchOrder, forgetOrder, type OrderNews, type PendingOrder, toWalletTicket, usePendingOrders } from "../lib/orders.ts";
+import { readOfflineTickets } from "../lib/pwa-wallet.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
 import { longDate } from "./JourneySummary.tsx";
@@ -53,8 +54,12 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
   useEffect(() => {
     if (standing !== "issued") return;
     void (async () => {
-      if (ticket !== null) await saveTicket(toWalletTicket(order, ticket), true);
-      onIssued();
+      if (ticket !== null) {
+        await saveTicket(toWalletTicket(order, ticket), true);
+        onIssued();
+        // A device with no room keeps the order, which is all that can fetch the ticket again.
+        if (!readOfflineTickets().some(({ utn }) => utn === ticket.utn)) return;
+      }
       forgetOrder(reconcileKey);
     })();
     // Once for each order: saving the ticket changes `saveTicket`.
