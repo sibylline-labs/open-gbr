@@ -234,7 +234,7 @@ export class PassengerVaultDO extends Base {
       Effect.as(Effect.forEach(ids, (id) => self.#releaseOwed(id), { concurrency: "unbounded" }), null),
   };
   declare readonly jobs: Jobs;
-  /** The releases on their way, by passkey id. An instance that stops takes its own with it, and the job runs again. */
+  /** The releases on their way, by passkey id. The owed job outlives an instance that stops, and runs again. */
   readonly #releasing = new Map<string, Fiber.Fiber<void, unknown>>();
 
   /** Opens a session for a proven address. */
