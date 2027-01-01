@@ -62,7 +62,7 @@ export function clientNetwork(address: string | null): string {
   return `${prefix.map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
+export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
 
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
 export const count = (
