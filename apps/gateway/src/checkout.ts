@@ -30,13 +30,14 @@ import type { IssuedTicketPayload } from "../../tis/src/contract.ts";
 import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
 import { type AccountsEnv, count, presentedSession } from "./accounts.ts";
 import {
+  bandOf,
   type BookingDoor,
   type BookTicketOptions,
   claimDelayRepay,
   ClockTime,
   DelayRepayClaim,
   lateService,
-  queryCorridorSplit,
+  lookUpCorridor,
   readJsonBody,
   sellQuoted,
   tisUnavailable,
@@ -110,7 +111,7 @@ const priceTicket = Hera.fn("Gateway.priceTicket")(function* (
   clients: CheckoutDoor["clients"],
   { from, to, date, departAfter, railcard }: Asked<"ticket">,
 ) {
-  const trip = yield* queryCorridorSplit({ clients }, {
+  const { split: trip, train } = yield* lookUpCorridor({ clients }, {
     from,
     to,
     date,
@@ -119,6 +120,7 @@ const priceTicket = Hera.fn("Gateway.priceTicket")(function* (
   });
   const { departureTime: departs, arrivalTime: arrives, fromName, toName, legs, totalPence } = trip;
   if (departs === null || arrives === null || legs.length === 0) return yield* CheckoutCodes.make("no_train");
+  const ticketBand = bandOf(train, { farePence: totalPence, kind: "single" });
   return {
     maxPence: totalPence,
     order: {
@@ -131,6 +133,7 @@ const priceTicket = Hera.fn("Gateway.priceTicket")(function* (
       departs,
       arrives,
       railcard: railcard === undefined ? null : normalizeRailcardCode(railcard),
+      ...(ticketBand === undefined ? {} : { ticketBand }),
       legs: legs.map((leg) => ({
         from: leg.from,
         to: leg.to,
@@ -284,7 +287,9 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
       couponType: "single",
       scheme: "dr15",
       departureTime: order.departs,
+      ...(order.ticketBand === undefined ? {} : { ticketBand: order.ticketBand }),
       names: { originName: order.fromName, destinationName: order.toName },
+      party: { adults: 1, children: 0, railcard: order.railcard },
     },
     mandate,
     options,

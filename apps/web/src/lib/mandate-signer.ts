@@ -56,6 +56,29 @@ export const claimScope = (utn: string, maxPence: Pence): string =>
     ],
   });
 
+/** Leave to hand one ticket back, for up to this much. */
+export const refundScope = (utn: string, maxPence: Pence): string =>
+  printScope({
+    domain: "rail",
+    action: "ticket_refund",
+    params: [
+      ["max_pence", String(maxPence)],
+      ["ticket_utn", utn],
+    ],
+  });
+
+/** Leave to move one ticket to another train on its route, paying up to this much. */
+export const changeScope = (utn: string, route: string, maxPence: Pence): string =>
+  printScope({
+    domain: "rail",
+    action: "ticket_change",
+    params: [
+      ["crs_route", route],
+      ["max_pence", String(maxPence)],
+      ["ticket_utn", utn],
+    ],
+  });
+
 interface Signed {
   readonly publicKey: P256PublicJwk;
   readonly webauthn: MandateOfflineWebAuthn;

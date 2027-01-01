@@ -231,6 +231,36 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(routes.length + 3);
   });
 
+  // admits: integration: a caller past its limit must be refused before its bearer is read or the accounts Worker hears of it, and nothing else pins that order on a member route.
+  test("counts a member route before it reads the bearer", async () => {
+    const ticket = { utn: "ABCDEFGH123", barcode233: "A".repeat(233), originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520, meta: "{}" };
+    const counted = [
+      ["/v1/account", "DELETE", undefined],
+      ["/v1/account/passkeys/AQID-_9", "DELETE", undefined],
+      ["/v1/account/passkeys/AQID-_9", "PATCH", { label: "Old phone" }],
+      ["/v1/account/apps/01JGBR0000000000000000000A", "DELETE", undefined],
+      ["/v1/account/tickets/import", "POST", { tickets: [ticket] }],
+      ["/v1/account/consents", "POST", { purpose: "assist_profile", action: "granted", documentVersion: "v1" }],
+      ["/v1/account/railcards", "PUT", { code: "DIS", isDefault: true }],
+      ["/v1/account/railcards/YNG", "DELETE", undefined],
+      ["/v1/account/commutes", "PUT", { originCrs: "RDG", destCrs: "PAD" }],
+      ["/v1/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", "DELETE", undefined],
+      ["/v1/account/assist-profile", "PUT", { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false, notes: "" }],
+      ["/v1/account/delay-repay", "PUT", { scheme: "dr30", autoClaim: true, payout: "bank_transfer" }],
+    ] as const;
+    for (const [path, method, body] of counted) {
+      const { ask, calls } = gateway();
+      const ip = "203.0.113.9";
+      expect({ path, status: (await ask(path, { method, bearer: BEARER, body, ip })).status }).toEqual({ path, status: 200 });
+      const asked = calls.length;
+      expect({ path, status: (await ask(path, { method, body, ip })).status }).toEqual({ path, status: 429 });
+      expect(calls).toHaveLength(asked);
+      const unlimited = gateway({ limited: false });
+      expect({ path, status: (await unlimited.ask(path, { method, body })).status }).toEqual({ path, status: 503 });
+      expect(unlimited.calls).toEqual([]);
+    }
+  });
+
   // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
   test("counts revokes, removals and renames by network, whichever app or passkey they name", async () => {
     const { ask, calls } = gateway();

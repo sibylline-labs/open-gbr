@@ -42,6 +42,17 @@ function buildDelayRepayScope(input: { readonly utn: string; readonly maxPence: 
   });
 }
 
+function buildTicketRefundScope(input: { readonly utn: string; readonly maxPence: Pence }): string {
+  return printScope({
+    domain: "rail",
+    action: "ticket_refund",
+    params: [
+      ["max_pence", String(input.maxPence)],
+      ["ticket_utn", input.utn],
+    ],
+  });
+}
+
 interface TisLedgerRpcHandle {
   getLedgerSummary(): Promise<TisLedgerSummary>;
   getPendingOutboxRecords(): Promise<readonly { readonly id: string; readonly type: string }[]>;
@@ -178,6 +189,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
           vars: { PASSKEY_RP_ID: RP_ID, PASSKEY_ORIGIN: ORIGIN },
           secrets: {
             SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b",
+            TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b",
             GOOGLE_WALLET_ISSUER_ID: "3388000000012345678",
             GOOGLE_WALLET_SERVICE_ACCOUNT_KEY: JSON.stringify({
               client_email: "wallet@example.iam.gserviceaccount.com",
@@ -750,7 +762,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         issuingSystemId: "ZZ",
       });
 
-      // 6. Expanded /mcp over Streamable HTTP: 11 tools, 3 resources, stations, fares, capabilities, and a claim with no Mandate.
+      // 6. Expanded /mcp over Streamable HTTP: 15 tools, 3 resources, stations, fares, capabilities, and a claim with no Mandate.
       const mcpCall = async (id: number, method: string, params?: unknown) => {
         const res = await gateway.fetch("/mcp", {
           method: "POST",
@@ -773,6 +785,10 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         "rail_live_train_detail",
         "rail_live_signals",
         "rail_claim_delay_repay",
+        "rail_quote_refund",
+        "rail_refund_ticket",
+        "rail_quote_change",
+        "rail_change_ticket",
       ]);
       const resourceList = await mcpCall(11, "resources/list");
       expect(resourceList.body.result.resources.map((r: { uri: string }) => r.uri)).toEqual([
@@ -796,7 +812,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(faresCall.body.result.structuredContent.fares.length).toBeGreaterThan(0);
 
       const capabilities = await mcpCall(14, "resources/read", { uri: "open-gbr://capabilities" });
-      expect(JSON.parse(capabilities.body.result.contents[0].text).tools).toHaveLength(11);
+      expect(JSON.parse(capabilities.body.result.contents[0].text).tools).toHaveLength(15);
 
       const railcardsRes = await mcpCall(15, "resources/read", { uri: "open-gbr://railcards" });
       expect(JSON.parse(railcardsRes.body.result.contents[0].text).railcards.map((c: { code: string }) => c.code)).toEqual([
@@ -876,6 +892,54 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         cumulativePaidPence: 1505,
       });
 
+      // A refund of what Delay Repay left ends the ticket: its seat goes back, and /mcp stops vouching for its barcode.
+      const refundedUtn = mcpBookBody.result.structuredContent.eticket.utn;
+      const refundArgs = { barcode233: claimArgs.barcode233, serviceId: claimArgs.serviceId };
+      const refundQuote = await mcpCall(22, "tools/call", { name: "rail_quote_refund", arguments: refundArgs });
+      expect(refundQuote.body.result.structuredContent).toMatchObject({
+        circumstance: "disruption",
+        alreadyPaidPence: 1505,
+        adminFeePence: 0,
+        maxPence: 4515,
+      });
+      const refundMandate = (requestId: string, maxPence: number) =>
+        auth.signRootProof({
+          request_id: requestId,
+          iat: nowSec - 10,
+          exp: nowSec + 600,
+          max_depth: 1,
+          max_uses: 1,
+          scopes: [buildTicketRefundScope({ utn: refundedUtn, maxPence: maxPence as Pence })],
+          principal: { _tag: "member", member_id: "agent_e2e_1" },
+        });
+      for (const mandate of [undefined, claimMandateProof, await refundMandate("req_e2e_refund_low", 4514)]) {
+        const refused = await mcpCall(23, "tools/call", { name: "rail_refund_ticket", arguments: { ...refundArgs, mandate } });
+        expect(refused.status).toBe(403);
+      }
+      const inAWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+      const paidOutChange = await web.fetch("/api/tickets/change", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ barcode233: refundArgs.barcode233, date: inAWeek, departs: "10:16", ticketCode: "SDS" }),
+      });
+      // Delay Repay was already paid on it, so the page's own route refuses the swap.
+      expect([paidOutChange.status, ((await paidOutChange.json()) as { code: string }).code]).toEqual([409, "ticket_has_payouts"]);
+      const signedRefund = { ...refundArgs, mandate: await refundMandate("req_e2e_refund", 4515) };
+      for (const duplicate of [false, true]) {
+        const refund = await mcpCall(24, "tools/call", { name: "rail_refund_ticket", arguments: signedRefund });
+        expect(refund.body.result.structuredContent).toMatchObject({
+          status: "refunded",
+          grossReversedPence: 4515,
+          netRefundPence: 4515,
+          duplicate,
+        });
+      }
+      const inspectRefunded = await mcpCall(21, "tools/call", {
+        name: "rail_inspect_eticket",
+        arguments: { barcode: mcpBookBody.result.structuredContent.eticket.barcode233 },
+      });
+      expect(inspectRefunded.body.result).toMatchObject({ isError: true, structuredContent: { error: { status: 409 } } });
+
       // 7. Passenger sign-in through web -> gateway -> accounts.
       await signsPassengersIn(web, topology.url);
 
@@ -883,8 +947,8 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(finalSummary.ticketCount).toBe(2);
       expect(finalSummary.claimCount).toBe(2);
       expect(finalSummary.balanced).toBe(true);
-      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020 + 1505);
-      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020 + 1505);
+      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020 + 1505 + 4515);
+      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020 + 1505 + 4515);
 
       // Verify TisLedger DO alarm drained all staged outbox events to tis-events with zero failures.
       const pendingOutbox = await pollUntil(

@@ -8,7 +8,8 @@ import { computeGroupPricing, type PassengerSelection, type RailcardEffect } fro
 import { evaluateRailcardDiscount } from "./railcards.ts";
 import { DEFAULT_UK_BANK_HOLIDAYS } from "./restrictions.ts";
 
-export type TicketBand = "advance" | "offPeak" | "anytime";
+export const TICKET_BANDS = ["advance", "offPeak", "anytime"] as const;
+export type TicketBand = (typeof TICKET_BANDS)[number];
 
 /** One fare a passenger could buy for a given train. */
 export interface TicketOption extends RailcardEffect {

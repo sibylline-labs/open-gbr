@@ -11,6 +11,7 @@
  *   - `GET  /v1/live/{snapshot,health,areas/:area,trains/:id}` and the `/v1/live/stream` WebSocket
  *   - `POST /v1/tickets/issue`
  *   - `POST /v1/tickets/delay-repay`
+ *   - `POST /v1/tickets/{refund,change}` and `/quote` under each
  *   - `POST /v1/tickets/google-wallet`
  *   - `/v1/auth/*`, `/v1/account*`, `/v1/oauth/*` and `/v1/checkout/*`, in `account.ts`, which holds the session cookie
  *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
@@ -601,6 +602,10 @@ async function handleLegacyCorridorJourneys(url: URL, env: WebEnv): Promise<Resp
 const TICKET_ACTIONS: ReadonlySet<string> = new Set([
   "/api/tickets/issue",
   "/api/tickets/delay-repay",
+  "/api/tickets/refund/quote",
+  "/api/tickets/refund",
+  "/api/tickets/change/quote",
+  "/api/tickets/change",
   "/api/tickets/google-wallet",
 ]);
 

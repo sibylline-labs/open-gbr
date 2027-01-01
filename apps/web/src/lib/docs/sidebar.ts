@@ -40,6 +40,7 @@ export const PILLAR_BLOCKS: readonly DocsSidebarItem[] = [
       { label: "Split-Ticket Pricing", link: "/docs/guides/split-ticket-pricing" },
       { label: "Issue & Verify eTickets", link: "/docs/guides/issue-verify-etickets" },
       { label: "Claim Delay Repay", link: "/docs/guides/claim-delay-repay" },
+      { label: "Refund or Change", link: "/docs/guides/refund-change-ticket" },
       {
         label: "Concepts",
         collapsed: true,

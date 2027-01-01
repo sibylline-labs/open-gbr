@@ -105,3 +105,22 @@ from a browser page, or harvest passenger PII and bearers from operational logs.
 
 **Check mode:** hybrid. `tests/e2e/third-party.e2e.test.ts` inspects emitted log lines; new log
 fields and operator handlers require review.
+
+## G7: Refund or change settled on the caller's word
+
+**Shape:** `/v1/tickets/{refund,change}` or a `/quote` under them becomes reachable through `fetch()`, or
+a handler in `apps/gateway/src/aftercare.ts` calls a TIS money door without a passing `verifyMandate`
+for that ticket, or takes a price, party, Railcard, circumstance, departure or used fare from the request.
+
+**Why it kills:** a passenger or agent names their own refund, blames a train that ran on time, or swaps
+a ticket for more travel than was paid for.
+
+**Fingerprint:** a request schema in `aftercare.ts` that is not a `closedStruct` or gains one of those
+fields; a used half priced below the dearest single in its band; a day compared in UTC, not
+`Europe/London`; a 403 from TIS reported as `ticket_void`; or `bandOf` in `booking.ts` giving a band to a
+sale whose code, class or kind is not the fare's.
+
+**Typical severity:** critical.
+
+**Check mode:** hybrid. `apps/gateway/test/aftercare.test.ts`, `packages/threat-sim` (S3, S4) and
+`tests/e2e/public-door.e2e.test.ts` pin known bypasses; new request fields require review.

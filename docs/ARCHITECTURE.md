@@ -38,7 +38,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
 | `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts` and `clients` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
-| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: board RPC door over Darwin `LDBWS` (`RDM_DARWIN_API_KEY`), else the published timetable in R2 with the `live-ingest` snapshot laid over it, plus the cron poller and `rail-events` queue producer/consumer |
@@ -63,11 +63,11 @@ Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `op
 
 ```text
 $ bunx pragma inspect open-gbr-tis
-service open-gbr-tis (apps/tis/pragma.ts:19)
+service open-gbr-tis (apps/tis/pragma.ts:31)
 archetype FinancialWorker · tenant OrgTenant
-owns objects=[RailTicket, TisSettlement] dos=[TisLedger:us]
+owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
-doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money)
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
 ```
 
@@ -87,6 +87,7 @@ flowchart LR
   classDef other fill:#3b2754,stroke:#c084fc,color:#f8fafc
   subgraph doors["door"]
     srn_door_open_gbr_accounts_passenger[/"open-gbr-accounts/passenger (binding · open)"/]:::door
+    srn_door_open_gbr_campaign_campaign[/"open-gbr-campaign/campaign (binding · open)"/]:::door
     srn_door_open_gbr_clients_registry[/"open-gbr-clients/registry (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_board[/"open-gbr-darwin-ingest/board (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
@@ -95,13 +96,16 @@ flowchart LR
     srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (binding · open)"/]:::door
     srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
     srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
+    srn_door_open_gbr_tis_change[/"open-gbr-tis/change (binding)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
     srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
+    srn_door_open_gbr_tis_refund[/"open-gbr-tis/refund (binding)"/]:::door
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
   end
   subgraph svcs["svc"]
     srn_svc_live_rail["live-rail"]:::svc
     srn_svc_open_gbr_accounts["open-gbr-accounts"]:::svc
+    srn_svc_open_gbr_campaign["open-gbr-campaign"]:::svc
     srn_svc_open_gbr_clients["open-gbr-clients"]:::svc
     srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
     srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
@@ -128,11 +132,14 @@ flowchart LR
     srn_res_rdg_service_tod[("rdg/service/tod")]:::res
     srn_res_rsp_service_lennon[("rsp/service/lennon")]:::res
     srn_res_rsp_service_signing[("rsp/service/signing")]:::res
+    srn_res_uk_parliament_members_api[("uk-parliament/members-api")]:::res
     srn_res_workload_oidc_jwks[("workload-oidc/jwks")]:::res
   end
   srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
   srn_svc_open_gbr_accounts -->|"https: ∅ -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_res_cloudflare_email
+  srn_svc_open_gbr_campaign -->|"https: ∅ -> void"| srn_res_cloudflare_email
+  srn_svc_open_gbr_campaign -->|"https: ∅ -> void"| srn_res_uk_parliament_members_api
   srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_cloudflare_email
   srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_github_oauth
   srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_workload_oidc_jwks
@@ -141,6 +148,7 @@ flowchart LR
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
   srn_svc_open_gbr_gateway -->|"binding: session#presented, access-token#verified -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_door_open_gbr_accounts_passenger
+  srn_svc_open_gbr_gateway -->|"binding: mp-query#raw, signature#presented -> void"| srn_door_open_gbr_campaign_campaign
   srn_svc_open_gbr_gateway -->|"binding: app#presented, checkout-intent#presented, operator#verified -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_door_open_gbr_clients_registry
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
@@ -154,7 +162,7 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
   srn_svc_open_gbr_tis -->|"https: settlement#reserved, ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_lennon
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
-  srn_svc_open_gbr_web -->|"binding: session#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_internal
+  srn_svc_open_gbr_web -->|"binding: session#presented, mp-query#raw, signature#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_internal
 ```
 
 ---
@@ -390,6 +398,23 @@ flowchart LR
 * **Bounded.** 2,000 viewers in all, 10 from one address, and 256 MB of unread frames. Beyond any of these a new stream is refused with `429` and `X-Live-Fallback: poll`, and the client reads the cached snapshot every 3 seconds.
 * **Replaced on deploy.** Cloudflare leaves a running container on its old image. The container carries the Worker version that started it, and the next version replaces it.
 * **Kill switch.** `LIVE_INGEST_ENABLED` must be exactly `true`. Anything else stops the container within a minute, which ends every feed, and refuses reads with `live_ingest_disabled`.
+
+---
+
+## Refunds and Changes (`apps/gateway` & `apps/tis`)
+
+`TisEntrypoint.refund` gives money back on a ticket. `TisEntrypoint.change` swaps it for another on the same route. Both are RPC-only money doors for `open-gbr-gateway`, each needing a verified Mandate for that one ticket (`rail:ticket_refund`, `rail:ticket_change`). `quoteRefund` and `quoteChange` give the same answer without moving anything. The gateway serves all four at `POST /v1/tickets/{refund,change}` and `/quote`, to the site and to `/mcp` and never to the public API ([shapes and codes](API.md#refunds-and-changes-v1ticketsrefund--v1ticketschange)). The fare rules are in [`packages/rail-core/src/aftercare.ts`](../packages/rail-core/src/aftercare.ts).
+
+* **Worked out, not told.** The gateway reads the sale from the ledger (`ticketRecord`), the new fare and the price of a used outward half from the journey planner, and lateness from Darwin. The request schemas are closed, so a caller who sends a price or a reason is refused.
+* **Mandate first.** The gateway quotes, checks the Mandate against that quote, and only then signs the request for the ledger. One Mandate is one payment: its root digest is the reconcile key, so a repeat gets the first receipt.
+* **Signed by the gateway.** Both doors refuse a request without an HMAC under `TIS_ATTESTATION_KEY` over the door, the tenant and every field, so both Workers hold that key with the same value and `scripts/deploy.ts` sets the two together (`attestTicketRequest` in [`apps/tis/src/attestation.ts`](../apps/tis/src/attestation.ts)). They check it before the ledger is opened. A key shorter than 16 characters counts as no key.
+* **Never more than the fare.** Delay Repay paid plus the refund never passes what the ticket cost. Each payout reads that total again in the transaction that pays.
+* **One ending.** An `issued` ticket becomes `refunded`, `partially_refunded` or `exchanged`, for good. None of those takes Delay Repay, a refund or a change. A ticket that has had any payout cannot be changed.
+* **The old ticket lasts until the new one is real.** A change holds the new seat and signs the new barcode first. A full train or a signing outage leaves the passenger with the ticket they had.
+* **One ticket each.** A seat hold, a UTN and a reconcile key belong to one ticket for good, for sales as well as changes. A second request for a hold or key in use gets `409` with `request_in_progress`, and may be sent again. A sale or change that fails gives back its seat and collection reference.
+* **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
+* **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
+* **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
 
 ---
 

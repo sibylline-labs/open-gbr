@@ -61,7 +61,10 @@ export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinne
         vars: pinned
           ? { PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: `http://localhost:${port}` }
           : { PASSKEY_RP_ID: "", PASSKEY_ORIGIN: "" },
-        secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" },
+        secrets: {
+          SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b",
+          TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b",
+        },
       },
       { appDir: "apps/journey" },
       { appDir: "apps/darwin-ingest" },
