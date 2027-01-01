@@ -56,7 +56,7 @@ const Rotation = HeraSchema.closedStruct({ presented: Hash, clientId: ClientId, 
 const ByClient = HeraSchema.closedStruct({ clientId: ClientId });
 const Assertion = HeraSchema.closedStruct({ jti: Hash });
 /** More than any passenger will consent to. It bounds the reply and the registry reads that follow. */
-const GRANTS_LISTED = 200;
+const APPS_LISTED = 200;
 
 type Tx = HeraKeyedSyncTx<string>;
 /** `reused` is a copy being used, which has just ended its grant. */
@@ -187,17 +187,21 @@ export class OAuthGrantsDO extends Base {
       ), meta);
   }
 
-  /** The grants that can still be refreshed, oldest first. */
+  /** What can still be refreshed: one row for each app and set of scopes, with its oldest grant's date, oldest first. */
   listGrants(input: typeof Nothing.Encoded, meta?: HeraRpcInvokeMeta) {
     const now = this.now();
     return answer("grants.listGrants", Nothing, input, () =>
       Effect.map(
         this.isInitialized()
           ? this.db.query<{ client_id: string; scopes: string; created_at: number }>(
-              `SELECT client_id, scopes, created_at FROM grants g WHERE EXISTS
-                 (SELECT 1 FROM refresh_tokens t WHERE t.grant_id = g.id AND t.spent = 0 AND t.expires_at > ?)
-               ORDER BY created_at LIMIT ?`,
-              [now, GRANTS_LISTED],
+              `WITH live AS (
+                 SELECT client_id, scopes, created_at FROM grants g WHERE EXISTS
+                   (SELECT 1 FROM refresh_tokens t WHERE t.grant_id = g.id AND t.spent = 0 AND t.expires_at > ?)
+               )
+               SELECT client_id, scopes, MIN(created_at) AS created_at FROM live
+               WHERE client_id IN (SELECT client_id FROM live GROUP BY client_id ORDER BY MIN(created_at) LIMIT ?)
+               GROUP BY client_id, scopes ORDER BY created_at`,
+              [now, APPS_LISTED],
             )
           : Effect.succeed([]),
         (rows) => ({

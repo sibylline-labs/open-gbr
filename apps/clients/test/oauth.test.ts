@@ -266,6 +266,17 @@ describe("a passenger's tokens", () => {
     expect(await world.clients.decideConsent({ passenger: BOB, request, allow: true })).toMatchObject({ code: "consent_refused" });
   });
 
+  // admits: algorithmic: the list is capped, and a cap on grants would let one app that signs in often hide another.
+  test("are listed by app, however many grants one app holds", async () => {
+    const world = open();
+    const [often, once] = [await active(world), await active(world)];
+    for (let at = 0; at < 201; at += 1) granted(await redeem(world, often, await codeFor(world, often)));
+    await world.settle(MINUTE);
+    granted(await redeem(world, once, await codeFor(world, once)));
+    const { apps } = value(await world.clients.listGrants({ passenger: BOB }));
+    expect(apps.map(({ clientId }) => clientId as string)).toEqual([often, once]);
+  });
+
   // admits: integration: an app can be deleted between the consent that names it and the code that follows.
   test("cannot come of a consent that the app's deletion overtook", async () => {
     const world = open();
