@@ -130,16 +130,14 @@ export async function dismissBackfill(context: BrowserContext): Promise<void> {
   }, BACKFILL_DISMISSED_KEY);
 }
 
-/** The largest radius any skin gives. */
+/** The largest radius any skin gives. `watch` reads `UI_FRAMES` itself and gives each page its own directory. */
 const CORNERS = { maxRadius: 8 } as const;
-/** Set `UI_FRAMES` to a directory to keep a picture of every state a watched page was in. */
-const FILM = process.env.UI_FRAMES ? { ...CORNERS, frames: process.env.UI_FRAMES } : CORNERS;
 const journeys = new WeakMap<BrowserContext, Watched[]>();
 
 /** A page whose every state is checked, after each tap and key press. `leave` reads the verdict. */
 export async function watched(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
-  journeys.set(context, [...(journeys.get(context) ?? []), await watch(page, FILM)]);
+  journeys.set(context, [...(journeys.get(context) ?? []), await watch(page, CORNERS)]);
   return page;
 }
 

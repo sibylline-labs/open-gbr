@@ -681,4 +681,58 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: proves every docs page with a Mermaid fence renders a token-themed SVG diagram (never raw Mermaid source) across all skins on phone and desktop.
+  test(
+    "every docs page with a Mermaid diagram renders an SVG cleanly on phone and desktop across all skins",
+    async () => {
+      const diagramRoutes = [
+        "/docs/ticketing",
+        "/docs/guides/split-ticket-pricing",
+        "/docs/guides/passenger-accounts",
+        "/docs/agents",
+        "/docs/developers",
+        "/docs/guides/stream-live-trains",
+        "/docs/live-rail",
+        "/docs/platform/architecture",
+        "/docs/guides/build-browser-app",
+      ] as const;
+
+      for (const mode of [
+        { name: "desktop", options: { viewport: VIEWPORTS[2], reducedMotion: "reduce" as const } },
+        { name: "phone", options: { ...PHONE, reducedMotion: "reduce" as const } },
+      ]) {
+        const context = await browser!.newContext(mode.options);
+        await dismissBackfill(context);
+        const page = await watched(context);
+        const noise = listen(page);
+
+        for (const route of diagramRoutes) {
+          const response = await page.goto(`${topology.url}${route}`, { waitUntil: "networkidle" });
+          expect(response?.status(), `${mode.name} ${route}`).toBe(200);
+          await page.evaluate(() => document.fonts.ready);
+
+          const svg = main(page).locator("svg[data-mermaid-diagram] >> visible=true").first();
+          await svg.waitFor({ state: "visible" });
+          const box = await svg.boundingBox();
+          expect(box?.width ?? 0, `${mode.name} ${route} svg width`).toBeGreaterThan(200);
+          expect(box?.height ?? 0, `${mode.name} ${route} svg height`).toBeGreaterThan(80);
+          if (mode.name === "phone") {
+            expect(box?.width ?? 999, `${mode.name} ${route} fits phone viewport`).toBeLessThanOrEqual(343);
+          }
+
+          const rawMermaidBlocks = await main(page)
+            .locator("pre")
+            .evaluateAll((els) => els.filter((el) => /^\s*(flowchart|graph|sequenceDiagram)\b/.test(el.textContent ?? "")).length);
+          expect(rawMermaidBlocks, `${mode.name} ${route} raw mermaid`).toBe(0);
+
+          expect(await defectsBySkin(page), `${mode.name} ${route}`).toEqual(CLEAN);
+        }
+
+        expect(noise).toEqual([]);
+        await leave(context);
+      }
+    },
+    TIMEOUT_MS * 2,
+  );
 });
