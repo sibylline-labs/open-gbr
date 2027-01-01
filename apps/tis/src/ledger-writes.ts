@@ -9,6 +9,10 @@ import type { IssuedTicketPayload, QuotedTicketInput } from "./contract.ts";
 import { TICKETS } from "./lifecycle.ts";
 import { TisLedgerError } from "./ports.ts";
 
+const LONDON_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
+/** The day it is for the railway, as `YYYY-MM-DD`. */
+export const londonToday = Effect.sync(() => LONDON_DATE.format(Date.now()));
+
 export type ReconcileKind = "ticket_issue" | "delay_repay" | "lennon_export" | "ticket_refund" | "ticket_change";
 
 /**

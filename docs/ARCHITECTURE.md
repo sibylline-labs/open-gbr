@@ -493,6 +493,7 @@ stateDiagram-v2
 ```
 
 * **Watched before the rail is asked.** The order's key, its stored request and the alarm are written in one transaction. A ledger that dies at any later point still wakes and finds it.
+* **No waiting for ever.** A rail that says nothing for 10 seconds counts as an unclear answer.
 * **Three tries.** The alarm tries 5 seconds after the order, 30 seconds after that try and 120 seconds after the next. A try is counted before it runs, so one that kills the ledger is still used up. Each looks first for the seat and collection reference an earlier one got.
 * **A repeat never buys again.** The same order sent again while it is open gets `409 order_reconciling`. After a refund it gets `409 order_refunded`.
 * **One ending.** The ticket, its `LENNON` lines and the order's status commit together, and only from the status the attempt started in. A late retry cannot put a ticket on a refunded order.
@@ -514,7 +515,7 @@ curl -X POST https://api.opengbr.sibylline.group/v1/operator/recovery/<reconcile
 
 | Action | Does |
 |---|---|
-| `safe_retry` | tries once more. If the railway still gives no ticket, the answer is `503 order_retry_failed` and the order stays in the queue |
+| `safe_retry` | tries once more. If the railway still gives no ticket, the answer is `503 order_retry_failed` and the order stays in the queue. It is refused with `409 order_too_late` once the day of travel has passed, or for a change from the day the old ticket is for, because the passenger may have used it |
 | `agreed_refund` | refunds the order and closes it for good |
 
 The same decision again answers `duplicate: true` and changes nothing. `note` is 1 to 500 characters and is kept for good, so it must not name the passenger. The gateway signs each decision under `TIS_ATTESTATION_KEY`, and `tis` refuses one it did not sign. As with [suspending an app](#suspending-an-app), no other token opens these routes and no reply carries a CORS header. `tis.order.needs_review@1` and `tis.order.refunded@1` go to the outbox.

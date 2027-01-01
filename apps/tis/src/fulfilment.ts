@@ -4,7 +4,15 @@ import type { HeraSqlClient } from "@sibylline-labs/hera";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
 import { buildTestRsps3001Header, TICKET_BANDS, type Pence } from "../../../packages/rail-core/src/index.ts";
 import type { QuotedTicketInput } from "./contract.ts";
-import { Rars2Port, RcsPort, RspSigningPort, TisLedgerError, TisValidationError, TodPort } from "./ports.ts";
+import { Rars2Port, Rars2PortError, RcsPort, RspSigningPort, TisLedgerError, TisValidationError, TodPort } from "./ports.ts";
+
+/** A rail that has said nothing for this long has given no clear answer. Without a limit its order would never be tried again. */
+const RAIL_LIMIT = "10 seconds";
+const inTime = <A, E, R>(rail: Effect.Effect<A, E, R>) =>
+  Effect.timeoutOrElse(rail, {
+    duration: RAIL_LIMIT,
+    orElse: () => Effect.fail(new Rars2PortError({ reasonCode: "rail_timeout", retryable: true })),
+  });
 
 /** Reads the route and the unaccredited `ZZ` header off a quote, and asks RCS whether it may be fulfilled this way. */
 export const checkSellable = heraFn("Tis.checkSellable")(function* (quote: QuotedTicketInput) {
@@ -23,13 +31,15 @@ export const checkSellable = heraFn("Tis.checkSellable")(function* (quote: Quote
     try: () => buildTestRsps3001Header({ sequence9: quote.sequence9, couponType: quote.couponType }),
     catch: () => new TisValidationError({ reason: "RSPS3001 UTN sequence9 must be exactly 9 alphanumeric characters" }),
   });
-  const rcs = yield* (yield* RcsPort).checkFulfilmentEligibility({
-    originCrs,
-    destinationCrs,
-    ticketType: firstLeg.ticketType,
-    fulfilmentMethod: quote.fulfilmentMethod,
-    retailerId: quote.retailerId,
-  });
+  const rcs = yield* inTime(
+    (yield* RcsPort).checkFulfilmentEligibility({
+      originCrs,
+      destinationCrs,
+      ticketType: firstLeg.ticketType,
+      fulfilmentMethod: quote.fulfilmentMethod,
+      retailerId: quote.retailerId,
+    }),
+  );
   if (!rcs.permitted) {
     return yield* new TisLedgerError({ reason: rcs.reason ?? `RCS denied fulfilment (${rcs.ruleRef})` });
   }
@@ -41,7 +51,9 @@ export const checkSellable = heraFn("Tis.checkSellable")(function* (quote: Quote
  * out after it took effect is looked up, never sent again. The caller runs `giveBackRail` if this or its
  * commit fails.
  */
-export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
+export const reserveAndSign = (input: RailOrder) => inTime(askRail(input));
+
+interface RailOrder {
   readonly quote: QuotedTicketInput;
   readonly header: ReturnType<typeof buildTestRsps3001Header>;
   readonly originCrs: string;
@@ -49,7 +61,9 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
   readonly farePence: Pence;
   /** An earlier attempt may have taken these already, so the rail is asked what it has first. */
   readonly resume?: boolean;
-}) {
+}
+
+const askRail = heraFn("Tis.reserveAndSign")(function* (input: RailOrder) {
   const { quote, header, originCrs, destinationCrs, farePence, resume = false } = input;
   const rars2 = yield* Rars2Port;
   const tod = yield* TodPort;
@@ -105,8 +119,8 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
  * ticket has stays with it. Fails when the rail kept either one, having asked for both.
  */
 export const giveBackRail = heraFn("Tis.giveBackRail")(function* (db: HeraSqlClient, quote: QuotedTicketInput) {
-  const seat = yield* Effect.exit(releaseSeat(db, quote.seatReservation?.holdId));
-  yield* cancelCollection(db, quote.reconcileKey);
+  const seat = yield* Effect.exit(inTime(releaseSeat(db, quote.seatReservation?.holdId)));
+  yield* inTime(cancelCollection(db, quote.reconcileKey));
   yield* seat;
 });
 

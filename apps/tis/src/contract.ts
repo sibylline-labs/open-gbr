@@ -339,6 +339,7 @@ export const OrderCodes = HeraError.codes("open_gbr_tis", {
   order_refunded: { status: 409, publicMessage: "This order was refunded. Start a new one to buy again" },
   order_not_found: { status: 404, publicMessage: "There is no such order" },
   order_not_in_review: { status: 409, publicMessage: "This order is not waiting for an operator" },
+  order_too_late: { status: 409, publicMessage: "The day of travel has come, so this order can only be refunded" },
   order_retry_failed: { status: 503, publicMessage: "The railway still gave no ticket. The order stays in review" },
 });
 

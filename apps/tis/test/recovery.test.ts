@@ -140,8 +140,9 @@ describe("the alarm", () => {
   test("finds a sale and a change that were cut off, and finishes both once", async () => {
     const { twins, harness, ledger, ports, at, history } = open();
     await ledger.issueTicket(sale("CUT000001"), ports);
-    void ledger.issueTicket(sale("CUT000002"), cutOff(ports));
-    void ledger.changeTicket(changeOf("CUT000001", "CUT000003"), cutOff(ports));
+    // These outlive the test, as a request to a dead object does not.
+    ledger.issueTicket(sale("CUT000002"), cutOff(ports)).catch(() => undefined);
+    ledger.changeTicket(changeOf("CUT000001", "CUT000003"), cutOff(ports)).catch(() => undefined);
     await Bun.sleep(5);
     // While the first attempt still runs, the alarm leaves it alone.
     await harness.triggerAlarm("5 seconds");
@@ -298,6 +299,45 @@ describe("an operator", () => {
     expect(twins.rars2.activeHolds().map(({ holdId }) => holdId)).toEqual(["hold-CHG000001"]);
     expect(await at("change-CHG000002")).toBe("resolved_refund");
   });
+
+  // admits: integration: the stored request says the old train had not left, and only the day can say that it since has.
+  test("will not retry an order once its day has come, and can still refund it", async () => {
+    const shop = open();
+    const { twins, harness, ledger, ports, at } = shop;
+    const sold = await inReview(shop, "DAY000001");
+    twins.tod.resetFaults();
+    await ledger.issueTicket(sale("DAY000002"), ports);
+    twins.tod.setFault({ transientUnavailable: true });
+    await expect(ledger.changeTicket(changeOf("DAY000002", "DAY000003"), ports)).rejects.toMatchObject({ code: "order_reconciling" });
+    for (const wait of ["5 seconds", "30 seconds", "120 seconds"] as const) await harness.triggerAlarm(wait);
+    twins.tod.resetFaults();
+    const late = { ok: false, status: 409, code: "order_too_late" };
+    try {
+      // On the day itself the passenger may have used the old ticket, and a new sale is still good.
+      setSystemTime(new Date("2027-01-20T12:00:00Z"));
+      expect(await ledger.resolveOrderRpc(resolve("change-DAY000003", "safe_retry"))).toMatchObject(late);
+      setSystemTime(new Date("2027-01-21T12:00:00Z"));
+      expect(await ledger.resolveOrderRpc(resolve(sold, "safe_retry"))).toMatchObject(late);
+      expect(await at(sold)).toBe("needs_review");
+      expect(await ledger.resolveOrderRpc(resolve(sold, "agreed_refund"))).toMatchObject({ ok: true });
+    } finally {
+      setSystemTime(new Date("2027-01-12T09:00:00Z"));
+    }
+  });
+
+  // admits: integration: an order whose rail never answers holds its own lock, and every other order waits behind it.
+  test(
+    "gives up waiting for a rail that never answers, and tries the order again",
+    async () => {
+      const shop = open();
+      const { ledger, ports, harness, at } = shop;
+      await expect(ledger.issueTicket(sale("HNG000001"), cutOff(ports))).rejects.toMatchObject({ code: "order_reconciling" });
+      restart(ledger, ports);
+      await harness.triggerAlarm("5 seconds");
+      expect(await at("sale-HNG000001")).toBe("issued");
+    },
+    15_000,
+  );
 
   // admits: boundary-io: the request arrives over RPC, so no type can say the gateway signed it or what it holds.
   test("is believed only when the gateway signed the decision", async () => {

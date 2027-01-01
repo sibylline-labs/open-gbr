@@ -32,7 +32,7 @@ import {
   type ResolveOrderRequest,
 } from "./contract.ts";
 import { giveBackRail } from "./fulfilment.ts";
-import { insertJournalLines, type ReconcileKeyInput, writeReconcileKey } from "./ledger-writes.ts";
+import { insertJournalLines, londonToday, type ReconcileKeyInput, writeReconcileKey } from "./ledger-writes.ts";
 import { assertDoubleEntryBalanced, reverseJournal } from "./lennon.ts";
 import { RECOVERY } from "./lifecycle.ts";
 import { Rars2PortError, RspSigningPortError, TisLedgerError, type TisPorts, TisValidationError, TodPortError } from "./ports.ts";
@@ -500,6 +500,21 @@ const ticketOf = Hera.fn("Tis.ticketOf")(function* (db: HeraSqlClient, reconcile
   return rows[0]?.utn ?? null;
 });
 
+/**
+ * Refuses to sell for a day that has gone. A change is refused from the day the old ticket is for: that ticket was good
+ * all along, and the passenger may have travelled on it.
+ */
+const requireInTime = Hera.fn("Tis.requireInTime")(function* (db: HeraSqlClient, order: StoredOrder) {
+  const today = yield* londonToday;
+  const old =
+    order.kind === "ticket_change"
+      ? yield* db.query<{ readonly travel_date: string | null }>("SELECT travel_date FROM tis_tickets WHERE utn = ?", [order.request.utn])
+      : [];
+  if (order.request.quote.validDate < today || old.some(({ travel_date: day }) => day === null || day <= today)) {
+    return yield* OrderCodes.make("order_too_late");
+  }
+});
+
 /** What an operator decided about an order in review. The same decision again changes nothing. */
 export const resolveOrder = Hera.fn("Tis.resolveOrder")(function* <E>(
   book: OrderBook,
@@ -526,6 +541,7 @@ export const resolveOrder = Hera.fn("Tis.resolveOrder")(function* <E>(
   if (held.status !== "needs_review" || order === null) {
     return yield* OrderCodes.make("order_not_in_review", { fields: { status: held.status } });
   }
+  if (action === "safe_retry") yield* requireInTime(db, order);
   const work =
     action === "agreed_refund"
       ? refundOrder(book, order, note)

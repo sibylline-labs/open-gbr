@@ -36,6 +36,7 @@ import {
   completeReconcileKey,
   insertIssuedTicket,
   insertJournalLines,
+  londonToday,
   mintIssuedTicket,
   readPayouts,
   requireUnclaimed,
@@ -57,7 +58,6 @@ import { Rars2Port, RspSigningPort, TisLedgerError, TisMandateError, TisValidati
 
 const MAX_RECONCILE_KEY_LENGTH = 256;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const LONDON_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
 
 /** What a ticket that stopped being valid still owes the rail. */
 export const VoidTicket = Schema.Struct({
@@ -226,7 +226,7 @@ const priceRefund = Hera.fn("Tis.priceRefund")(function* (db: HeraSqlClient, req
   }
   const farePence = yield* mintPence(ticket.total_pence);
   const alreadyPaidPence = yield* mintPence(payouts.delayRepayPence + payouts.refundedPence);
-  const today = yield* Effect.sync(() => LONDON_DATE.format(Date.now()));
+  const today = yield* londonToday;
   const outcome = evaluateRefundability({
     band: ticket.ticket_band,
     totalPence: farePence,
@@ -340,7 +340,7 @@ const priceChange = Hera.fn("Tis.priceChange")(function* (db: HeraSqlClient, req
     return yield* new TisLedgerError({ reason: "ticket_has_payouts" });
   }
   if (ticket.travel_date === null) return yield* new TisLedgerError({ reason: "travel_date_unknown" });
-  const today = yield* Effect.sync(() => LONDON_DATE.format(Date.now()));
+  const today = yield* londonToday;
   const oldFarePence = yield* mintPence(ticket.total_pence);
   const newFarePence = yield* mintPence(request.newFarePence);
   const outcome = quoteTicketChange({
