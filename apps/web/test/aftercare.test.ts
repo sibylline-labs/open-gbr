@@ -69,7 +69,8 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
         await signs.click();
         await tickets.nth(1).getByText(T["wallet.changed"]).waitFor();
         expect(await tickets.count()).toBe(2);
-        expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("H2");
+        await tickets.first().getByText(T["wallet.replaces"]).waitFor();
+        expect(await tickets.first().locator("h2:focus").count()).toBe(1);
         expect(await tickets.nth(1).getByRole("button").count()).toBe(0);
 
         // The ticket the change gave is a real one: it is refunded in its turn.

@@ -47,6 +47,8 @@ export interface WalletTicket {
   readonly ended?: {
     readonly how: "refunded" | "changed" | "ended";
     readonly paidBackPence?: Pence;
+    /** The UTN of the ticket that took its place. */
+    readonly replacedBy?: string;
   };
 }
 

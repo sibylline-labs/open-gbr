@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Download, FileText, Maximize2, Trash2, WalletCards } from "lucide-react";
 import { formatGbp } from "@open-gbr/rail-core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { downloadBytes } from "../lib/download.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -49,14 +49,16 @@ function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: S
   );
 }
 
+const titleId = (utn: string): string => `ticket-${utn}`;
+
 function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly ticket: WalletTicket }) {
   const { trip, utn, payloadHex, ended } = ticket;
-  const { saveTicket } = useApp();
-  const title = useRef<HTMLHeadingElement>(null);
+  const { saveTicket, tickets } = useApp();
+  const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
   const end = async (how: NonNullable<WalletTicket["ended"]>) => {
     await saveTicket({ ...ticket, ended: how });
     // The button that was pressed goes away with its panel, and focus would go with it.
-    title.current?.focus();
+    document.getElementById(titleId(how.replacedBy ?? utn))?.focus();
   };
   const { data: eticket, error } = useQuery({
     queryKey: ["eticket", payloadHex],
@@ -101,7 +103,7 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
     <Card render={<li />} className="list-none">
       <article aria-label={heading} className="grid gap-5">
         <div>
-          <h2 ref={title} tabIndex={-1} className="type-h3 text-ink">
+          <h2 id={titleId(utn)} tabIndex={-1} className="scroll-mt-28 type-h3 text-ink">
             {heading}
           </h2>
           {trip && (
@@ -114,6 +116,7 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
           )}
         </div>
         <p role="status" className="text-body font-semibold text-ink empty:hidden">
+          {ended === undefined && replaces && t(locale, "wallet.replaces")}
           {ended &&
             (ended.paidBackPence === undefined
               ? t(locale, `wallet.${ended.how}`)

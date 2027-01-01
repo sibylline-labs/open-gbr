@@ -68,7 +68,7 @@ export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
       const next = await changeTicket(ticket, { date: search!.date, selection, serviceId }, agreed, signer);
       // The new one first: if anything stops here, the passenger has the ticket that is good.
       await saveTicket(next);
-      await end({ how: "changed" });
+      await end({ how: "changed", replacedBy: next.utn });
     });
 
   return (
@@ -92,7 +92,7 @@ export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
             find();
           }}
         >
-          <FieldRow className="w-full grid-cols-2">
+          <FieldRow className="w-full grid-cols-[3fr_2fr]">
             <Field label={t(locale, "change.date")}>
               <Input type="date" required min={londonNow().date} value={date} onChange={(e) => setDate(e.currentTarget.value)} />
             </Field>
