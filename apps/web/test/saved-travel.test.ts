@@ -238,6 +238,30 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: an unnamed Railcard's "Make default" sends its stored empty label to the real service, which refuses an empty label.
+  test(
+    "a passenger with two unnamed Railcards makes the first one the default",
+    async () => {
+      const { context, page } = await open("/account");
+      await signIn(page, "en-GB", "unnamed@example.com");
+      const railcards = region(page, EN["saved.railcards.heading"]);
+      for (const code of ["DIS", "YNG"] as const) {
+        await railcards.getByRole("combobox", { name: EN["search.railcardLabel"], exact: true }).click();
+        await page.getByRole("option", { name: EN[`railcard.${code}`], exact: true }).click();
+        await railcards.getByRole("button", { name: EN["saved.railcards.save"], exact: true }).click();
+        await railcards.getByText(EN["saved.railcards.saved"]).waitFor();
+      }
+      // The Railcard saved last took the default; make the first one the default instead.
+      const first = railcards.getByRole("button", { name: EN["saved.makeDefaultNamed"].replace("{name}", EN["railcard.DIS"]), exact: true });
+      await first.click();
+      await first.waitFor({ state: "detached" });
+      await railcards.getByRole("button", { name: EN["saved.makeDefaultNamed"].replace("{name}", EN["railcard.YNG"]), exact: true }).waitFor();
+      expect(await railcards.getByText(EN["saved.default"], { exact: true }).count()).toBe(1);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a reply held across sign-out reaches the page's query cache only in a browser, and what the next passenger is shown before their own read answers is a rendered state.
   test(
     "a save that answers after sign-out is not shown to the next passenger, in any of the four places",
