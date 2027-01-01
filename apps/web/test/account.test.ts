@@ -11,12 +11,12 @@ function site(answer: () => Response) {
   const seen: Request[] = [];
   const GATEWAY = { fetch: async (request: Request) => (seen.push(request), answer()) } as unknown as Fetcher;
   const worker = createWebFetchHandler(() => new Response(null, { status: 404 }));
-  const ask = (path: string, { origin = SITE, method = "POST", ...headers }: Record<string, string> = {}) =>
+  const ask = (path: string, { origin = SITE, method = "POST", label = "Old phone", ...headers }: Record<string, string> = {}) =>
     worker.fetch(
       new Request(`${SITE}${path}`, {
         method,
         headers: { ...(origin === "" ? {} : { origin }), ...headers },
-        ...(method === "POST" ? { body: "{}" } : method === "PATCH" ? { body: '{"label":"Old phone"}' } : {}),
+        ...(method === "POST" ? { body: "{}" } : method === "PATCH" ? { body: JSON.stringify({ label }) } : {}),
       }),
       { GATEWAY },
       { waitUntil() {} },
@@ -165,6 +165,7 @@ describe("the profile, the export and the deletion", () => {
     expect((await ask("/api/account/passkeys/AQID-_9", { method: "DELETE", cookie: COOKIE })).status).toBe(200);
     expect((await ask("/api/account/passkeys/AQID-_9", { method: "PATCH", cookie: COOKIE })).status).toBe(200);
     expect((await ask("/api/account/passkeys/AQID-_9", { method: "PATCH", cookie: COOKIE, origin: "https://elsewhere.example" })).status).toBe(403);
+    expect((await ask("/api/account/passkeys/AQID-_9", { method: "PATCH", cookie: COOKIE, label: "x".repeat(65_536) })).status).toBe(413);
     expect((await ask("/api/account/passkeys/AQID.9", { method: "DELETE", cookie: COOKIE })).status).not.toBe(200);
     expect(await seen.at(-1)!.text()).toBe('{"label":"Old phone"}');
     expect((await ask("/api/account/railcards/yng", { method: "DELETE", cookie: COOKIE })).status).not.toBe(200);

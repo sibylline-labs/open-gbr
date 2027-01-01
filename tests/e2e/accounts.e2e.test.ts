@@ -151,7 +151,8 @@ describe("open-gbr-accounts in workerd", () => {
     const held = (await presentBearer(value(await signIn()).credential))!;
     expect(value(await accounts.account(held)).passkeys.map(({ label }) => label)).toContain("Lost phone");
 
-    expect(value(await accounts.removePasskey({ presented: claim, id: lost.id })).passkeys).toMatchObject([{ id: kept.id }]);
+    const removals = await Promise.all([1, 2].map(() => accounts.removePasskey({ presented: claim, id: lost.id })));
+    for (const removal of removals) expect(value(removal).passkeys).toMatchObject([{ id: kept.id }]);
     expect(await accounts.account(held)).toMatchObject({ ok: false, status: 401, code: "unauthenticated" });
     expect(await signIn()).toMatchObject(REFUSED);
     expect(await query(topology, "IdentityDO", `passkey:${await digest(lost.id)}`, "SELECT * FROM owner")).toEqual([]);

@@ -9,7 +9,8 @@
  *  - A vault nobody signed in to answers `unauthenticated` and stores nothing.
  *  - An `erasing` vault has no session and opens none, and its `erase` job is owed until the storage is gone.
  *  - A removed passkey signs nobody in from that transaction on. Letting go of its identity is owed from the same
- *    transaction, as the `release` job under its id, and no passkey is added again while its release is owed.
+ *    transaction, as the `release` job under its id. One release per id runs at a time, and no passkey is added again
+ *    while its release is owed or still on its way: one that landed later would take the new claim.
  *  - A minute after it is made, a vault that none of its own identities points to erases itself.
  */
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
@@ -21,7 +22,7 @@ import {
   type SyncEffect,
 } from "@sibylline-labs/hera/durable-object";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import {
   type Account,
   type AccountExport,
@@ -80,6 +81,7 @@ const WithEmail = HeraSchema.closedStruct({ hash: CredentialHash, email: Schema.
 const WithNewPasskey = HeraSchema.closedStruct({ hash: CredentialHash, passkey: NewPasskey });
 const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion: PasskeyAssertion });
 const WithPasskeyId = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId });
+const ByPasskey = HeraSchema.closedStruct({ id: CredentialId });
 const WithPasskeyName = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId, label: PasskeyLabel });
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
 
@@ -229,9 +231,11 @@ export class PassengerVaultDO extends Base {
     confirm: (_now: number, self: PassengerVaultDO): Effect.Effect<null, unknown> => Effect.as(self.#confirm(), null),
     erase: (_now: number, self: PassengerVaultDO): Effect.Effect<null, unknown> => Effect.as(self.#finishErasure(), null),
     release: (_now: number, self: PassengerVaultDO, ids: ReadonlyArray<string>): Effect.Effect<null, unknown> =>
-      Effect.as(Effect.forEach(ids, (id) => self.#release("passkey", id)), null),
+      Effect.as(Effect.forEach(ids, (id) => self.#releaseOwed(id), { concurrency: "unbounded" }), null),
   };
   declare readonly jobs: Jobs;
+  /** The releases on their way, by passkey id. An instance that stops takes its own with it, and the job runs again. */
+  readonly #releasing = new Map<string, Fiber.Fiber<void, unknown>>();
 
   /** Opens a session for a proven address. */
   openWithEmail(input: typeof WithEmail.Encoded, meta?: HeraRpcInvokeMeta) {
@@ -320,8 +324,8 @@ export class PassengerVaultDO extends Base {
   }
 
   addPasskey(input: typeof WithNewPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
-    const { jobs } = this;
     const now = this.now();
+    const releaseOwed = (id: string) => this.#releasing.has(id) || this.jobs.nextAt("release", id) !== null;
     return answer("vault.addPasskey", WithNewPasskey, input, ({ hash, passkey }) =>
       this.#authed(hash, (tx) =>
         tx.gen(function* () {
@@ -329,10 +333,19 @@ export class PassengerVaultDO extends Base {
           if (held.includes(passkey.id) || held.length >= PASSKEYS_PER_USER) {
             return yield* AccountsCodes.make("already_linked");
           }
-          if (jobs.nextAt("release", passkey.id) !== null) return yield* AccountsCodes.make("unavailable");
+          if (releaseOwed(passkey.id)) return yield* AccountsCodes.make("unavailable");
           yield* insertPasskey(tx, passkey, now);
           return { enrolled: true as const };
         }), FRESH_MS), meta);
+  }
+
+  /**
+   * Takes back a passkey just added, whose id turned out to be another account's. It is not a removal: it asks for no
+   * session, so none that has aged or ended can keep the row, and it ends none and owes no release.
+   */
+  dropPasskey(input: typeof ByPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("vault.dropPasskey", ByPasskey, input, ({ id }) =>
+      Effect.as(this.db.exec("DELETE FROM passkeys WHERE id = ?", [id]), { dropped: true as const }), meta);
   }
 
   /**
@@ -361,13 +374,10 @@ export class PassengerVaultDO extends Base {
             }
             return yield* accountOf(tx, userId);
           }), FRESH_MS);
-        if (jobs.nextAt("release", id) !== null) {
-          yield* this.#release("passkey", id).pipe(
-            Effect.timeout(RELEASE_LIMIT_MS),
-            Effect.andThen(jobs.cancel("release", id)),
-            Effect.catch((error) => log.warn("accounts.release_deferred", { error_name: errorName(error) })),
-          );
-        }
+        yield* this.#releaseOwed(id).pipe(
+          Effect.timeout(RELEASE_LIMIT_MS),
+          Effect.catch((error) => log.warn("accounts.release_deferred", { error_name: errorName(error) })),
+        );
         return account;
       }), meta);
   }
@@ -625,7 +635,28 @@ export class PassengerVaultDO extends Base {
   #releaseIdentities(): Effect.Effect<void, unknown> {
     return Effect.gen({ self: this }, function* () {
       for (const { kind, subject } of yield* this.#identities()) yield* this.#release(kind, subject);
-      for (const { key } of this.jobs.rows("release")) yield* this.#release("passkey", key);
+      for (const { key } of this.jobs.rows("release")) yield* this.#releaseOwed(key);
+    });
+  }
+
+  /**
+   * Lets go of a removed passkey, if that is still owed. Whoever asks while it is on its way waits for the same answer,
+   * and one that stops waiting does not stop it. So the job is cancelled only by the release that it was owed for.
+   */
+  #releaseOwed(id: string): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const { jobs } = this;
+      let release = this.#releasing.get(id);
+      if (release === undefined) {
+        if (jobs.nextAt("release", id) === null) return;
+        release = yield* this.#release("passkey", id).pipe(
+          Effect.andThen(jobs.cancel("release", id)),
+          Effect.ensuring(Effect.sync(() => this.#releasing.delete(id))),
+          Effect.forkDetach,
+        );
+        this.#releasing.set(id, release);
+      }
+      yield* Fiber.join(release);
     });
   }
 

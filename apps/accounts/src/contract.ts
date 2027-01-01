@@ -19,6 +19,8 @@ const SECRET = "[A-Za-z0-9_-]{43}";
 
 const text = (pattern: RegExp, max: number) =>
   Schema.String.check(Schema.isPattern(pattern), Schema.isMaxLength(max));
+/** A name on one line: no control character, and something to see. */
+const name = (max: number) => text(/^[^\p{Cc}]*[^\s\p{Cc}][^\p{Cc}]*$/u, max);
 const base64Url = (max: number) => text(/^[A-Za-z0-9_-]+$/, max);
 
 export const UserId = HeraSchema.brandedId("UserId", new RegExp(`^${ULID}$`, "u"));
@@ -46,7 +48,7 @@ export const Challenge = text(new RegExp(`^${SECRET}$`), 43);
 /** A passkey's WebAuthn credential id. */
 export const CredentialId = base64Url(1024);
 /** What the passenger calls a passkey. */
-export const PasskeyLabel = text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 64);
+export const PasskeyLabel = name(64);
 
 export const PasskeyRegistration = HeraSchema.closedStruct({
   challenge: Challenge,
@@ -101,7 +103,7 @@ export const COMMUTES_PER_USER = 10;
 export const ASSIST_NOTES_MAX = 500;
 
 const CRS = text(/^[A-Z]{3}$/, 3);
-const NAME = text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 40);
+const NAME = name(40);
 const RECORD_ID = text(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 36);
 
 /** A Railcard as the passenger saved it. One per code: saving a code again replaces it. */

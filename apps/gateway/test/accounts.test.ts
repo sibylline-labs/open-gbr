@@ -211,11 +211,14 @@ describe("passenger sign-in routes", () => {
       expect((await ask(path, { method: "PUT", bearer: BEARER, body })).status).toBe(400);
     }
     expect((await ask("/v1/account/railcards/XXX", { method: "DELETE", bearer: BEARER })).status).toBe(400);
+    for (const label of ["\u0000", "a\u001bb", "Old\u0085phone", " "]) {
+      expect((await ask("/v1/account/passkeys/AQID-_9", { method: "PATCH", bearer: BEARER, body: { label } })).status).toBe(400);
+    }
     expect(calls).toHaveLength(routes.length + 3);
   });
 
   // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
-  test("counts revokes and removals by network, whichever app or passkey they name", async () => {
+  test("counts revokes, removals and renames by network, whichever app or passkey they name", async () => {
     const { ask, calls } = gateway();
     const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
     expect((await revoke(USER)).status).toBe(200);
@@ -224,8 +227,12 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(asked);
     const shut = (id: string) => ask(`/v1/account/passkeys/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
     expect([(await shut("AAAA")).status, (await shut("BBBB")).status]).toEqual([200, 429]);
+    const renames = gateway();
+    const rename = (id: string, from = renames) => from.ask(`/v1/account/passkeys/${id}`, { method: "PATCH", bearer: BEARER, ip: "203.0.113.9", body: { label: "Old phone" } });
+    expect([(await rename("AAAA")).status, (await rename("BBBB")).status]).toEqual([200, 429]);
     const unlimited = gateway({ limited: false });
     expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
+    expect((await rename("AAAA", unlimited)).status).toBe(503);
     expect(unlimited.calls).toEqual([]);
   });
 

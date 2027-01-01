@@ -288,6 +288,53 @@ describe("removing a passkey", () => {
     expect((await signInWith(world, passkey)).ok).toBe(true);
   });
 
+  // admits: integration: a release still on its way would undo an enrolment made after a second one was answered, and only two objects and an interleaving show it.
+  test.each(["another removal", "the alarm"])("takes its id back only after the release on its way has landed, though %s asks again", async (next) => {
+    const world = makeWorld();
+    const { user, passkey } = await withPasskey(world);
+    const [sent, landing] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let releases = 0;
+    world.onCall(async (object, method) => {
+      if (method !== "release" || !object.startsWith("passkey:") || ++releases > 1) return;
+      sent.resolve();
+      await landing.promise;
+    });
+    const first = remove(world, user, passkey);
+    await sent.promise;
+    const second = next === "the alarm" ? world.settle(MINUTE) : remove(world, user, passkey);
+    await Promise.race([second, Bun.sleep(50)]);
+    expect(await enrol(world, user, passkey)).toMatchObject(DOWN);
+    landing.resolve();
+    await Promise.all([first, second]);
+    expect(await enrol(world, user, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+    for (let minute = 0; minute < 3; minute += 1) await world.settle(MINUTE);
+    expect((await signInWith(world, passkey)).ok).toBe(true);
+  });
+
+  // admits: integration: an enrolment that lost its passkey to another account must take back its own row and nothing else, however old the session is by then.
+  test("is not how an enrolment that lost the passkey to another account is undone", async () => {
+    const world = makeWorld();
+    const [ada, elsewhere] = [await signIn(world), await signIn(world)];
+    const passkey = await softPasskey(SITE);
+    let ben: SignedIn | undefined;
+    let added = false;
+    world.onCall(async (object, method) => {
+      if (method === "addPasskey") added = true;
+      if (method !== "claim" || !added) return;
+      world.onCall(() => undefined);
+      world.rows(object, "DELETE FROM owner"); // an earlier release lands
+      world.pass(15 * MINUTE + 1);
+      ben = await signIn(world, "ben@example.com");
+      value(await enrol(world, ben, passkey));
+    });
+    expect(await enrol(world, ada, passkey)).toMatchObject({ ok: false, status: 409, code: "already_linked" });
+    for (const session of [ada, elsewhere]) {
+      expect(value(await world.accounts.account(await presented(session))).passkeys).toEqual([]);
+    }
+    for (let minute = 0; minute < 3; minute += 1) await world.settle(MINUTE);
+    expect(value(await signInWith(world, passkey)).userId).toBe(ben!.userId);
+  });
+
   // admits: integration: an enrolment that was under way on the lost device must not outlive the sessions.
   test("ends an enrolment another session had begun", async () => {
     const world = makeWorld();
