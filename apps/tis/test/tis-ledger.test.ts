@@ -5,6 +5,7 @@ import { pence } from "../../../packages/rail-core/src/index.ts";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import { allocateSplitTicketRevenue, buildTicketSaleJournal } from "../src/lennon.ts";
 import { makeTwinBackedTisPortsLayer } from "../src/ports.ts";
+import type { DelayRepayClaimRequest, ExportNightlyLennonRequest, IssueTicketRequest } from "../src/contract.ts";
 import type { TisEnv, VerifiedSpendMandate } from "../src/tis-ledger.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
@@ -26,6 +27,35 @@ function makeMandate(overrides?: Partial<VerifiedSpendMandate>): VerifiedSpendMa
     ...overrides,
   };
 }
+
+const sale: IssueTicketRequest = {
+  quote: {
+    reconcileKey: "sale-shape-01",
+    sequence9: "000000001",
+    couponType: "single",
+    validDate: "2027-01-08",
+    fulfilmentMethod: "eticket",
+    retailerId: "open-gbr-gateway",
+    isReturnTicket: false,
+    delayRepayScheme: "dr15",
+    legs: [{ originCrs: "PAD", destinationCrs: "CDF", farePence: 100, ticketType: "ADV", tocShares: [{ tocCode: "GW", weight: 1 }] }],
+  },
+  mandate: makeMandate(),
+};
+const claim: DelayRepayClaimRequest = {
+  claimReconcileKey: "claim-shape-01",
+  utn: "ZZ000000001",
+  legIndex: 0,
+  delayMinutes: 30,
+  delayedToc: "GW",
+  mandate: makeMandate(),
+};
+const batch: ExportNightlyLennonRequest = {
+  batchId: "batch-shape-01",
+  reconcileKey: "export-shape-01",
+  businessDate: "2027-01-08",
+  mandate: makeMandate(),
+};
 
 describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
   // admits: algorithmic: verifies exact integer-pence conservation on multi-TOC split tickets with non-divisible prime/odd fares.
@@ -627,12 +657,31 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     const issue = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
     const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
     const replies = await Promise.all([
-      issue.issue(stranger, {} as never),
-      issue.delayRepay(stranger, {} as never),
-      issue.exportNightlyLennon(stranger, {} as never),
-      repay.delayRepay(stranger, {} as never),
+      issue.issue(stranger, sale),
+      issue.delayRepay(stranger, claim),
+      issue.exportNightlyLennon(stranger, batch),
+      repay.delayRepay(stranger, claim),
     ]);
     expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([403, 403, 403, 403]);
+    expect(opened).toBe(0);
+  });
+
+  // admits: boundary-io: a caller's extra key must be refused at every level of a money request, never dropped before the ledger.
+  test("refuses an undeclared key in a money request, and opens no ledger for it", async () => {
+    let opened = 0;
+    const TisLedgerNs = { jurisdiction: () => void opened++ } as unknown as TisEnv["TisLedger"];
+    const env: TisEnv = { TIS_ATTESTATION_KEY: "test-attestation-key", TisLedger: TisLedgerNs };
+    const issue = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
+    const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+    const extra = { discountPence: 1 };
+    const replies = await Promise.all([
+      issue.issue(OPEN_GBR_DEFAULT_ORG_ID, { ...sale, ...extra }),
+      issue.issue(OPEN_GBR_DEFAULT_ORG_ID, { ...sale, quote: { ...sale.quote, legs: [{ ...sale.quote.legs[0]!, ...extra }] } }),
+      issue.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, { ...claim, mandate: { ...claim.mandate, ...extra } }),
+      issue.exportNightlyLennon(OPEN_GBR_DEFAULT_ORG_ID, { ...batch, ...extra }),
+      repay.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, { ...claim, ...extra }),
+    ]);
+    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([400, 400, 400, 400, 400]);
     expect(opened).toBe(0);
   });
 

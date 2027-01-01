@@ -27,6 +27,7 @@ import {
   type TisDelayRepayBinding,
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
+import { DelayRepayClaim, ExportNightlyLennon, IssueTicket } from "./requests.ts";
 import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TodPort } from "./ports.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
@@ -177,7 +178,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "issue",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(request)),
+      input: IssueTicket,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(input)),
     })(request, meta);
   }
 
@@ -199,7 +201,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(request)),
+      input: DelayRepayClaim,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(input)),
     })(request, meta);
   }
 
@@ -211,7 +214,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "exportNightlyLennon",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(request)),
+      input: ExportNightlyLennon,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(input)),
     })(request, meta);
   }
 
@@ -264,8 +268,9 @@ export class TisDelayRepayEntrypoint
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      handler: () =>
-        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, request)),
+      input: DelayRepayClaim,
+      handler: (input) =>
+        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, input)),
     })(request, meta);
   }
 }
