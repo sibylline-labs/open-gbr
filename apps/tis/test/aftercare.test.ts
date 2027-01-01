@@ -591,20 +591,27 @@ describe("the entrypoint", () => {
     const signed = await Effect.runPromise(attestTicketRequest(key, "refund", org, refund));
     const signedChange = await Effect.runPromise(attestTicketRequest(key, "change", org, change));
     const foreign = await Effect.runPromise(attestTicketRequest("another-attestation-key", "refund", org, refund));
+    // A well-shaped refund signed for the other door: only the signature can tell.
+    const otherDoor = await Effect.runPromise(attestTicketRequest(key, "change", org, refund as never));
     const refused = await Promise.all([
-      tis.refund(org, refund as never),
+      tis.refund(org, otherDoor as never),
       tis.refund(org, { ...signed, attestation: "" }),
       tis.refund(org, foreign),
       tis.refund(org, { ...signed, mandate: { ...signed.mandate, maxPence: 99_999 } }),
       tis.refund(org, { ...signed, circumstance: "disruption" }),
-      tis.refund(org, signedChange as never),
-      tis.change(org, change as never),
       tis.change(org, { ...signedChange, departed: true }),
     ]);
-    expect(refused.map((reply) => !reply.ok && reply.status)).toEqual(Array(8).fill(403));
+    expect(refused.map((reply) => !reply.ok && reply.status)).toEqual(Array(6).fill(403));
+    // The request is decoded first, so a wrong shape, unsigned or another door's, never reaches the signature.
+    const misshapen = await Promise.all([
+      tis.refund(org, refund as never),
+      tis.refund(org, signedChange as never),
+      tis.change(org, change as never),
+    ]);
+    expect(misshapen.map((reply) => !reply.ok && reply.status)).toEqual([400, 400, 400]);
     for (const nothing of [null, undefined, "refund"]) {
-      expect(await tis.refund(org, nothing as never)).toMatchObject({ ok: false, status: 403 });
-      expect(await tis.change(org, nothing as never)).toMatchObject({ ok: false, status: 403 });
+      expect(await tis.refund(org, nothing as never)).toMatchObject({ ok: false, status: 400 });
+      expect(await tis.change(org, nothing as never)).toMatchObject({ ok: false, status: 400 });
     }
     // A key too short to trust signs nothing, even when the signature matches it.
     for (const weak of [undefined, "", " ".repeat(32), "k", `${" ".repeat(16)}short`]) {
