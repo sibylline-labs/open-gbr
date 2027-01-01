@@ -128,6 +128,81 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: which controls a row offers, where the focus goes when one closes, and the longer Welsh text in every skin show only in a browser.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "a passenger renames a passkey, then removes it, but not the only way in (%s)",
+    async (locale) => {
+      const copy = DICTIONARIES[locale];
+      const named = (key: "account.passkeyRenameNamed" | "saved.removeNamed", name: string) => copy[key].replace("{name}", name);
+      const { context, page, noise } = await open(locale);
+      const device = await addDevice(context, page);
+      await press(page, copy["account.create"]);
+      await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
+      expect(await main(page).getByRole("button", { name: named("saved.removeNamed", "Passkey") }).count()).toBe(0);
+      await device.swap();
+      await page.getByLabel(copy["account.label"]).fill("Phone");
+      await press(page, copy["account.add"]);
+      await passkey(page, "Phone").waitFor();
+      expect(await main(page).getByText(copy["account.passkeyOnly"]).count()).toBe(0);
+
+      await press(page, named("account.passkeyRenameNamed", "Phone"));
+      const field = passkey(page, "Phone").getByLabel(copy["account.label"]);
+      expect(await field.inputValue()).toBe("Phone");
+      await field.fill(" ");
+      await press(page, copy["account.passkeySave"]);
+      await main(page).getByText(copy["account.passkeyNameNeeded"]).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      const long = "Theoldphonethatwasleftonthe0742fromPaddingtontoCardiffCentral";
+      await field.fill(long);
+      await field.press("Enter");
+      await main(page).getByText(copy["account.passkeyRenamed"]).waitFor();
+      expect(await focused(page)).toBe(copy["account.passkeyRename"]);
+      expect(await main(page).getByText(copy["account.passkeyAdded"], { exact: true }).count()).toBe(0);
+
+      await press(page, named("saved.removeNamed", long));
+      const asked = copy["account.passkeyRemoveHeading"].replace("{name}", long);
+      expect(await focused(page)).toBe(asked);
+      await page.route("**/api/account/passkeys/*", (route) => route.fulfill({ status: 403, json: { code: "reauth_required" } }));
+      await press(page, copy["account.passkeyRemoveConfirm"]);
+      await main(page).getByRole("button", { name: copy["account.signInAgain"], exact: true }).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await page.unroute("**/api/account/passkeys/*");
+      await press(page, copy["account.passkeyRemoveConfirm"]);
+      await main(page).getByText(copy["account.passkeyRemoved"].replace("{name}", long)).waitFor();
+      expect(await main(page).getByRole("listitem").filter({ hasText: long }).count()).toBe(0);
+      expect(await focused(page)).toBe(copy["account.passkeys"]);
+      await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+
+      // A reply that comes after the passenger has signed out must not put their account back on the page.
+      const [answered, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      await page.route("**/api/account/passkeys/*", async (route) => {
+        const response = await route.fetch();
+        answered.resolve();
+        await held.promise;
+        await route.fulfill({ response });
+      });
+      await press(page, named("account.passkeyRenameNamed", "Passkey"));
+      const late = page.waitForResponse("**/api/account/passkeys/*");
+      await press(page, copy["account.passkeySave"]);
+      await answered.promise;
+      await press(page, copy["account.signOut"]);
+      await heading(page, copy["account.signIn"]).waitFor();
+      held.resolve();
+      await (await late).finished();
+      await page.waitForTimeout(200);
+      expect(await heading(page, copy["account.signedIn"]).count()).toBe(0);
+      await page.unroute("**/api/account/passkeys/*");
+
+      // The device still holds the key it was removed from, and signing in with it opens nothing.
+      await press(page, copy["account.signInPasskey"]);
+      await main(page).getByText(copy["refusal.sign_in_refused"]).waitFor();
+      expect(noise.filter((line) => !/status of 40[13]/.test(line))).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: the emailed code, its refusal and the forms that ask for it join up only on the page, and Welsh runs longer.
   test(
     "a passenger signs in with an emailed code, and is told what went wrong, in Welsh",

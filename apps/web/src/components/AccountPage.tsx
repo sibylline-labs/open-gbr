@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fingerprint, KeyRound, LogOut, Mail, UserPlus } from "lucide-react";
+import { Fingerprint, LogOut, Mail, UserPlus } from "lucide-react";
 import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import type { Account, EmailStarted } from "../../../accounts/src/contract.ts";
 import {
@@ -18,6 +18,7 @@ import { t, type Locale } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
 import { ConnectedApps } from "./ConnectedApps.tsx";
 import { Page } from "./Page.tsx";
+import { Passkeys } from "./Passkeys.tsx";
 import { useAction } from "./use-action.ts";
 import { Problem } from "./Problem.tsx";
 import { SaveTickets } from "./SaveTickets.tsx";
@@ -264,7 +265,6 @@ function SignedIn({ locale, account, onOver }: SignedInProps) {
       await signOut();
       await onOver("account.signedOut");
     });
-  const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
   const stale = adding.refusal instanceof ApiError && adding.refusal.code === "reauth_required";
 
   return (
@@ -280,28 +280,13 @@ function SignedIn({ locale, account, onOver }: SignedInProps) {
             </p>
           )}
         </div>
-        <section aria-labelledby="passkeys-heading" className="border-t border-hairline pt-5">
-          <h3 id="passkeys-heading" className="text-row font-semibold text-ink">
-            {t(locale, "account.passkeys")}
-          </h3>
-          {account.passkeys.length === 0 ? (
-            <p className="mt-2 text-row text-ink-2">{t(locale, "account.noPasskeys")}</p>
-          ) : (
-            <ul className="mt-2 grid list-none divide-y divide-hairline p-0">
-              {account.passkeys.map(({ id, label: name, createdAt }) => (
-                <li key={id} className="flex items-start gap-3 py-2.5 text-row">
-                  <KeyRound aria-hidden="true" className="mt-1 size-4 shrink-0 text-ink-3" />
-                  <span className="grid min-w-0">
-                    <span className="wrap-anywhere text-ink">{name}</span>
-                    <span className="text-ui text-ink-2">
-                      {t(locale, "account.added", { date: dated.format(new Date(createdAt)) })}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <Passkeys
+          locale={locale}
+          account={account}
+          onOver={() => onOver("refusal.unauthenticated")}
+          onChange={() => setAdded(false)}
+          onSignInAgain={() => void leave()}
+        />
         {leaving.refusal !== null && <Problem locale={locale} error={leaving.refusal} />}
         <Button disabled={leaving.busy} onClick={leave} className="justify-self-start">
           <LogOut aria-hidden="true" />
