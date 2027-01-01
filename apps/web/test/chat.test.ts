@@ -7,7 +7,12 @@ import type { WalletTicket } from "../src/lib/pwa-wallet.ts";
 
 const turn = (question: string, text: string): Turn => ({ ...newTurn(question, question), text, state: "done" });
 const TICKET = { utn: "ZZP3BJ5QF5U", trip: { from: "PAD", to: "CDF", date: "2027-01-12" } } as WalletTicket;
-const SAVED = { railcards: [], assist: null, tickets: [{ utn: TICKET.utn, from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6020 }] };
+const SAVED = {
+  railcards: [],
+  assist: null,
+  delayRepayScheme: "dr15" as const,
+  tickets: [{ utn: TICKET.utn, from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6020, isReturn: false }],
+};
 
 const readAll = (path: string, search: Record<string, unknown>, locale: Locale, signedIn = false) => {
   const route = routeContext(path, search, [TICKET]);
