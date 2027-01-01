@@ -13,12 +13,14 @@ import {
   type DelayRepayResult,
   type DelayRepayScheme,
   formatGbp,
+  isStationGroupId,
   mintPence,
   type Pence,
   RailcardQuerySchema,
   RSPS3001_BARCODE_LENGTH,
   RSPS3001_SPEC_VERSION,
   type Rsps3030PassJson,
+  type StationGroupId,
   TEST_ISSUING_SYSTEM_ID,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
@@ -381,6 +383,12 @@ export function bandOf(
   return BAND_RULES.find((band) => bands.has(band));
 }
 
+const realStation = (place: StationPlace | undefined) =>
+  HeraSchema.decode(CrsCode, place?.crs).pipe(
+    Effect.map((crs) => ({ crs, name: place?.name ?? crs })),
+    Effect.mapError(() => HeraError.badGateway("Journey service named no station for that journey")),
+  );
+
 /**
  * Queries the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient`
  * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 19 split tickets.
@@ -389,8 +397,8 @@ export function bandOf(
 export const lookUpCorridor = Hera.fn("Gateway.lookUpCorridor")(function* (
   door: Pick<BookingDoor, "clients">,
   input: {
-    readonly from: CrsCode;
-    readonly to: CrsCode;
+    readonly from: CrsCode | StationGroupId;
+    readonly to: CrsCode | StationGroupId;
     readonly date?: string;
     readonly departAfter?: string;
     readonly limit?: number;
@@ -468,6 +476,10 @@ export const lookUpCorridor = Hera.fn("Gateway.lookUpCorridor")(function* (
     return yield* HeraError.notFound("No priced fare found for that corridor and date");
   }
 
+  // A ticket is for real stations, so a search for a city answers with the ones its cheapest journey runs between.
+  const from = isStationGroupId(input.from) ? yield* realStation(bestJourney.legs[0]?.from) : { crs: input.from, name: payload.from.name };
+  const to = isStationGroupId(input.to) ? yield* realStation(bestJourney.legs.at(-1)?.to) : { crs: input.to, name: payload.to.name };
+
   const trains = bestJourney.legs.filter(({ toc }) => toc !== null);
   const trainToc = normalizeTocCode(trains[0]?.toc);
   const split = bestJourney.splitTicket;
@@ -479,8 +491,8 @@ export const lookUpCorridor = Hera.fn("Gateway.lookUpCorridor")(function* (
   const legs: SplitLegSummary[] = [];
   if (input.throughOnly) {
     legs.push({
-      from: input.from,
-      to: input.to,
+      from: from.crs,
+      to: to.crs,
       farePence: totalPence,
       fareDisplay: formatGbp(totalPence),
       ticketType: split.legs[0]?.ticket.code ?? "SVR",
@@ -502,17 +514,17 @@ export const lookUpCorridor = Hera.fn("Gateway.lookUpCorridor")(function* (
 
   const summary: SplitSearchResult = {
     source: "open-gbr-journey",
-    from: input.from,
-    fromName: payload.from.name,
-    to: input.to,
-    toName: payload.to.name,
+    from: from.crs,
+    fromName: from.name,
+    to: to.crs,
+    toName: to.name,
     date: payload.date,
-    crsRoute: formatCrsRoute(input.from, input.to),
+    crsRoute: formatCrsRoute(from.crs, to.crs),
     departureTime: bestJourney.departure.time,
     arrivalTime: bestJourney.arrival.time,
     operatorCode: trainToc,
-    boardAt: trains[0]?.from ?? payload.from,
-    alightAt: trains.at(-1)?.to ?? payload.to,
+    boardAt: trains[0]?.from ?? from,
+    alightAt: trains.at(-1)?.to ?? to,
     legs,
     isSplit: !input.throughOnly && split.isSplit,
     splitStations: input.throughOnly ? [] : split.splitStations,

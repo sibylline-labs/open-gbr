@@ -1,4 +1,4 @@
-import type { JourneysReply } from "../src/contract.ts";
+import type { FaresReply, JourneysReply } from "../src/contract.ts";
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
@@ -97,6 +97,9 @@ const daysMask = (...days: number[]) => encodeBitmaskBase36(days.reduce((all, da
 const gwTrain = (uid: string, days: string, ...calls: [string, number][]): StationShardTripWire => [
   uid, "GW", 0, days, calls.map(([crs, at], i) => [crs, at, at, null, i === calls.length - 1 ? 0 : 1, i === 0 ? 0 : 1]),
 ];
+
+/** The real stations at the two ends of each journey. */
+const ends = (journeys: (typeof JourneysReply.Type)["journeys"]) => journeys.map(({ legs }) => `${legs[0]!.from.crs}-${legs.at(-1)!.to.crs}`);
 
 describe("journey worker", () => {
   // admits: integration: feed text to HTTP body crosses the parsers, dataset, planner, fares, split-ticket optimizer and routes.
@@ -378,7 +381,7 @@ describe("journey worker", () => {
     for (const [q, expected] of [
       ["brighton", "BTN"],
       ["inverness", "INV"],
-      ["exeter", "EXD"],
+      ["exeter", "GRP:EXETER"],
       ["york", "YRK"],
       ["ashley down", "ASD"],
     ] as const) {
@@ -591,6 +594,63 @@ describe("journey worker", () => {
     expect(late.advisories).toEqual([
       { code: "no_later_trains", direction: "outward", end: "origin", asked: PAD, used: [EUS], lastDeparture: { time: "10:03", dayOffset: 0 } },
     ]);
+  });
+
+  // admits: integration: two pairs are planned, priced and merged into one reply that has to name the cities asked for and sell only between real stations.
+  test("searches between two cities, out and back, and names the real stations of each train", async () => {
+    const trips = [
+      gwTrain("EUS01", daysMask(2), ["EUS", 550], ["BHM", 627]),
+      gwTrain("EUS02", daysMask(2), ["EUS", 610], ["BHM", 687]),
+      gwTrain("MYB01", daysMask(2), ["MYB", 579], ["BMO", 694]),
+      gwTrain("MYB02", daysMask(2), ["BMO", 1000], ["MYB", 1115]),
+      gwTrain("EUS03", daysMask(2), ["BHM", 1010], ["EUS", 1090]),
+    ];
+    const manifest: StationTimetableManifest = {
+      schemaVersion: STATION_TIMETABLE_SCHEMA_VERSION, feedVersion: "TEST", builtAt: "2026-12-30T13:00:00.000Z",
+      validFrom: "2026-12-30", validTo: "2027-01-19", horizonDays: 21, stationCount: 4, tripCount: 5, shardedStations: [],
+    };
+    const files = new Map<string, Uint8Array>([
+      [STATION_TIMETABLE_MANIFEST_KEY, Buffer.from(JSON.stringify(manifest))],
+      ...["EUS", "MYB", "BHM", "BMO"].map((crs): [string, Uint8Array] => [
+        `timetable/s/${crs}.json.gz`, Bun.gzipSync(JSON.stringify(trips.filter((trip) => trip[4].some(([at]) => at === crs)))),
+      ]),
+    ]);
+    const TIMETABLE_R2: R2BinaryBucketLike = {
+      get: async (key) => {
+        const bytes = files.get(key);
+        return bytes ? { text: async () => new TextDecoder().decode(bytes), arrayBuffer: async () => Uint8Array.from(bytes).buffer } : null;
+      },
+    };
+    const LONDON = { crs: "GRP:LONDON", name: "London (Any)" };
+    const BIRMINGHAM = { crs: "GRP:BIRMINGHAM", name: "Birmingham (Any)" };
+    const search = (query: string) => get(`/v1/journeys/search?from=GRP:LONDON&to=GRP:BIRMINGHAM&date=2027-01-01&${query}`, { TIMETABLE_R2 });
+    const found = (await (await search("time=09:00&returnDate=2027-01-01&returnTime=16:00")).json()) as typeof JourneysReply.Type;
+    expect(found).toMatchObject({ from: LONDON, to: BIRMINGHAM, ticketType: "return", dataSource: "published-timetable-modelled-fares" });
+    expect(ends(found.journeys)).toEqual(["EUS-BHM", "MYB-BMO", "EUS-BHM"]);
+    expect(ends(found.returnJourneys!)).toEqual(["BMO-MYB", "BHM-EUS"]);
+    expect(found.fares.map(({ from, ticket }) => `${from?.crs} ${ticket.kind}`)).toEqual(expect.arrayContaining(["EUS return", "MYB return"]));
+    expect(found.advisories).toBeUndefined();
+
+    // Nothing is left, so the last train is named by its own station and the city that was asked for.
+    const late = (await (await search("time=22:00")).json()) as typeof JourneysReply.Type;
+    expect(late.journeys).toEqual([]);
+    expect(late.advisories).toEqual([
+      { code: "no_later_trains", direction: "outward", end: "origin", asked: LONDON, used: [{ crs: "EUS", name: "London Euston" }], lastDeparture: { time: "10:10", dayOffset: 0 } },
+    ]);
+  });
+
+  // admits: integration: a city has to be refused, answered or priced by the same rules on each public read, with no timetable bound.
+  test("answers a city on fares and on the modelled network, and refuses one it does not know", async () => {
+    const fares = (await (await get("/v1/fares?from=GRP:LONDON&to=GRP:MANCHESTER&date=2027-01-12")).json()) as typeof FaresReply.Type;
+    expect(fares.from.crs).toBe("GRP:LONDON");
+    expect(fares.fares.length).toBeGreaterThan(0);
+    expect(fares.fares.every(({ from, to }) => /^[A-Z]{3}$/u.test(from?.crs ?? "") && /^[A-Z]{3}$/u.test(to?.crs ?? ""))).toBe(true);
+    const modelled = (await (await get("/v1/journeys/search?from=GRP:GLASGOW&to=GRP:LONDON&date=2027-01-12&time=09:00")).json()) as typeof JourneysReply.Type;
+    expect(modelled.dataSource).toBe("national-network-model");
+    expect(modelled.journeys[0]?.legs[0]?.from.crs).toBe("GLC");
+    const same = (await (await get("/v1/journeys/search?from=GRP:LONDON&to=PAD&date=2027-01-12")).json()) as typeof JourneysReply.Type;
+    expect(same.journeys).toEqual([]);
+    expect((await get("/v1/journeys/search?from=GRP:NOWHERE&to=PAD&date=2027-01-12")).status).toBe(400);
   });
 
   // admits: integration: verifies TIMETABLE_R2 returns published National Rail timetables with honest modelled-fare provenance while empty TIMETABLE_R2 falls back cleanly.
