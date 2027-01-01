@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSharedSecrets, newSigningKeys } from "../../../scripts/deploy.ts";
+import { checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSharedSecrets, newSigningKeys, sharedSecretsToClear } from "../../../scripts/deploy.ts";
 
 const has = (...names: string[]) => new Set(names);
 
@@ -66,5 +66,25 @@ describe("what a deploy refuses", () => {
     expect(fresh(has("OWN"), has("SHARED", "OWN"))).toEqual({ SHARED: "value-1" });
     expect(fresh(has("SHARED"), null)).toEqual({ SHARED: "value-2" });
     expect(fresh(has("SHARED"), has("SHARED"), true)).toEqual({ SHARED: "value-3" });
+  });
+
+  // admits: algorithmic: a rotation may stop after any write, and what it leaves must never look finished with two different values.
+  test("a shared key whose rotation stopped half way", () => {
+    const key = { name: "SHARED", shared: true as const };
+    const targets = ["signer", "other", "checker"].map((workerName) => ({ workerName, appDir: workerName, secrets: [key] }));
+    for (let stopAfter = 0; stopAfter <= 4; stopAfter += 1) {
+      const values = new Map(targets.map(({ workerName }) => [workerName, "old" as string | undefined]));
+      const held = () => new Map([...values].map(([name, value]) => [name, value === undefined ? has() : has("SHARED")]));
+      const renewed = newSharedSecrets(targets, held(), true, () => "new");
+      const writes = [
+        ...sharedSecretsToClear(targets, held(), new Set(renewed.keys())).map(({ workerName }) => () => values.set(workerName, undefined)),
+        ...targets.map(({ workerName }) => () => values.set(workerName, renewed.get("SHARED"))),
+      ];
+      expect(writes).toHaveLength(4);
+      for (const write of writes.slice(0, stopAfter)) write();
+      const settled = new Set(values.values()).size === 1;
+      expect([stopAfter, newSharedSecrets(targets, held(), false).size]).toEqual([stopAfter, settled ? 0 : 1]);
+    }
+    expect(sharedSecretsToClear(targets, new Map([["checker", null]]), new Set(["SHARED"]))).toEqual([]);
   });
 });
