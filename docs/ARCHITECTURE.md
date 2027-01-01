@@ -403,6 +403,7 @@ flowchart LR
 
 `TisEntrypoint.refund` gives money back on a ticket. `TisEntrypoint.change` swaps it for another on the same route. Both are RPC-only money doors for `open-gbr-gateway`, each needing a verified Mandate for that one ticket (`rail:ticket_refund`, `rail:ticket_change`). `quoteRefund` and `quoteChange` give the same answer without moving anything. The gateway has no route to them yet. The fare rules are in [`packages/rail-core/src/aftercare.ts`](../packages/rail-core/src/aftercare.ts).
 
+* **Signed by the gateway.** Both doors refuse a request without an HMAC under `TIS_ATTESTATION_KEY` over the door, the tenant and every field (`attestTicketRequest` in [`apps/tis/src/attestation.ts`](../apps/tis/src/attestation.ts)). They check it before the ledger is opened.
 * **Never more than the fare.** Delay Repay paid plus the refund never passes what the ticket cost. Each payout reads that total again in the transaction that pays.
 * **One ending.** An `issued` ticket becomes `refunded`, `partially_refunded` or `exchanged`, for good. None of those takes Delay Repay, a refund or a change. A ticket that has had any payout cannot be changed.
 * **The old ticket lasts until the new one is real.** A change holds the new seat and signs the new barcode first. A full train or a signing outage leaves the passenger with the ticket they had.

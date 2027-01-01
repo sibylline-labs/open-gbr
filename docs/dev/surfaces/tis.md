@@ -61,7 +61,8 @@ ledger.
 **Why it kills:** allows forged internal requests or cross-tenant ledger access to issue tickets or
 drain refunds.
 
-**Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification or
+**Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification
+(`requireAttestation` in `apps/tis/src/attestation.ts`, called by the `change` and `refund` doors) or
 bypassing tenant routing on `TisLedger`.
 
 **Typical severity:** critical.

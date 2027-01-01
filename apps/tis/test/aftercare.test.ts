@@ -9,7 +9,7 @@ import type { TisEnv } from "../src/tis-ledger.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { TenantDurableObject } = await import("@sibylline-labs/hera");
-const { OPEN_GBR_DEFAULT_ORG_ID, TIS_LEDGER_MIGRATIONS, TisEntrypoint, TisLedger } = await import("../src/index.ts");
+const { attestTicketRequest, OPEN_GBR_DEFAULT_ORG_ID, TIS_LEDGER_MIGRATIONS, TisEntrypoint, TisLedger } = await import("../src/index.ts");
 
 const ENV = { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv;
 const TRAIN = "GW:2027-01-20:PAD-CDF";
@@ -355,9 +355,41 @@ describe("the entrypoint", () => {
     expect(await entry(ENV).verifyEticket(barcode233)).toMatchObject({ ok: false, status: 503 });
 
     expect(await tis.quoteRefund(OPEN_GBR_DEFAULT_ORG_ID, refundOf("ENT000001"))).toMatchObject({ ok: true });
-    expect(await tis.refund(OPEN_GBR_DEFAULT_ORG_ID, refundOf("ENT000001"))).toMatchObject({ ok: true });
+    const signed = await Effect.runPromise(
+      attestTicketRequest(ENV.TIS_ATTESTATION_KEY, "refund", OPEN_GBR_DEFAULT_ORG_ID, refundOf("ENT000001")),
+    );
+    expect(await tis.refund(OPEN_GBR_DEFAULT_ORG_ID, signed)).toMatchObject({ ok: true });
     expect(await tis.verifyEticket(barcode233)).toMatchObject({ ok: false, status: 409 });
     expect(await tis.fulfilEticket(drawn)).toMatchObject({ ok: false, status: 409 });
+  });
+
+  // admits: boundary-io: the request arrives over RPC, so no type can say the gateway signed it, for this door, and left it alone.
+  test("refuses a refund or change the gateway did not sign as sent, before it opens the ledger", async () => {
+    const tis = entry(ENV);
+    const key = ENV.TIS_ATTESTATION_KEY;
+    const org = OPEN_GBR_DEFAULT_ORG_ID;
+    const refund = refundOf("ATT000001");
+    const change = changeOf("ATT000001", "ATT000002");
+    const signed = await Effect.runPromise(attestTicketRequest(key, "refund", org, refund));
+    const signedChange = await Effect.runPromise(attestTicketRequest(key, "change", org, change));
+    const foreign = await Effect.runPromise(attestTicketRequest("another-key", "refund", org, refund));
+    const refused = await Promise.all([
+      tis.refund(org, refund as never),
+      tis.refund(org, { ...signed, attestation: "" }),
+      tis.refund(org, foreign),
+      tis.refund(org, { ...signed, mandate: { ...signed.mandate, maxPence: 99_999 } }),
+      tis.refund(org, { ...signed, circumstance: "disruption" }),
+      tis.refund(org, signedChange as never),
+      tis.change(org, change as never),
+      tis.change(org, { ...signedChange, departed: true }),
+    ]);
+    expect(refused.map((reply) => !reply.ok && reply.status)).toEqual(Array(8).fill(403));
+    expect(await entry({}).refund(org, signed)).toMatchObject({ ok: false, status: 503, code: "secret_unconfigured" });
+
+    // Past the check, this environment has no ledger. Field order does not matter.
+    const reordered = { attestation: signed.attestation, ...Object.fromEntries(Object.entries(refund).toReversed()) };
+    expect(await tis.refund(org, reordered as never)).toMatchObject({ ok: false, status: 503 });
+    expect(await tis.change(org, signedChange)).toMatchObject({ ok: false, status: 503 });
   });
 
   // admits: boundary-io: the org id arrives over RPC from another Worker, so no type can say it is the one served here.

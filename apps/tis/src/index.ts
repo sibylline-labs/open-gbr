@@ -10,9 +10,11 @@ import {
 } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
+import { requireAttestation } from "./attestation.ts";
 import type { Rsps3001DecodedBarcode } from "../../../packages/rail-core/src/index.ts";
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
+  type Attested,
   type ChangeQuote,
   type ChangeQuoteRequest,
   type ChangeTicketRequest,
@@ -35,9 +37,10 @@ import {
   type TisDelayRepayBinding,
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
-import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort } from "./ports.ts";
+import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
+export * from "./attestation.ts";
 export * from "./contract.ts";
 export * from "./ports.ts";
 export * from "./lennon.ts";
@@ -176,10 +179,16 @@ const tis = Hera.createWorker<TisEnv>()(
     issue: ({ env }) => Effect.succeed(issueOperations(env)),
     delayRepay: ({ env }, request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) =>
       settleDelayRepay(env, request),
-    change: ({ env }, request: ChangeTicketRequest): Effect.Effect<TicketExchangeReceipt, HeraError> =>
-      Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.changeTicketRpc(request))),
-    refund: ({ env }, request: RefundTicketRequest): Effect.Effect<TicketRefundReceipt, HeraError> =>
-      Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
+    change: ({ env }, request: Attested<ChangeTicketRequest>): Effect.Effect<TicketExchangeReceipt, HeraError | TisMandateError> =>
+      Effect.andThen(
+        requireAttestation(env.TIS_ATTESTATION_KEY, "change", OPEN_GBR_DEFAULT_ORG_ID, request),
+        Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.changeTicketRpc(request))),
+      ),
+    refund: ({ env }, request: Attested<RefundTicketRequest>): Effect.Effect<TicketRefundReceipt, HeraError | TisMandateError> =>
+      Effect.andThen(
+        requireAttestation(env.TIS_ATTESTATION_KEY, "refund", OPEN_GBR_DEFAULT_ORG_ID, request),
+        Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
+      ),
   },
   {
     // `TisLedger` makes every rail call, in step with its own writes. Each factory names the port it calls.
@@ -241,7 +250,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
 
   change(
     orgId: OrgId,
-    request: ChangeTicketRequest,
+    request: Attested<ChangeTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<TicketExchangeReceipt>> {
     return Hera.rpcMethod({
@@ -253,7 +262,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
 
   refund(
     orgId: OrgId,
-    request: RefundTicketRequest,
+    request: Attested<RefundTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<TicketRefundReceipt>> {
     return Hera.rpcMethod({

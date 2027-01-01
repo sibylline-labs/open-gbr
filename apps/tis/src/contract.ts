@@ -190,6 +190,9 @@ export interface DarwinDelayRepayBatchReceipt {
   readonly receipts: readonly DelayRepayClaimReceipt[];
 }
 
+/** A request with the gateway's signature over it. `attestTicketRequest` makes one. */
+export type Attested<Request> = Request & { readonly attestation: string };
+
 /** A spend Mandate the gateway verified for one ticket. */
 export interface VerifiedTicketMandate {
   readonly mandateId: string;
@@ -345,16 +348,16 @@ export interface TisBinding {
     request: DelayRepayClaimRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DelayRepayClaimReceipt>>;
-  /** Moves money. Needs a verified `rail:ticket_change` Mandate. */
+  /** Moves money. Needs a verified `rail:ticket_change` Mandate and the gateway's attestation. */
   change(
     orgId: OrgId,
-    request: ChangeTicketRequest,
+    request: Attested<ChangeTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<TicketExchangeReceipt>>;
-  /** Moves money. Needs a verified `rail:ticket_refund` Mandate. */
+  /** Moves money. Needs a verified `rail:ticket_refund` Mandate and the gateway's attestation. */
   refund(
     orgId: OrgId,
-    request: RefundTicketRequest,
+    request: Attested<RefundTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<TicketRefundReceipt>>;
   quoteChange(orgId: OrgId, request: ChangeQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<ChangeQuote>>;
