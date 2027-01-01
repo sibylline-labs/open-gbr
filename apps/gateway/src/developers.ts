@@ -10,7 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Hera } from "@sibylline-labs/hera";
 import { AppDetails, ClientId, ContactCode, GithubReturn } from "../../clients/src/contract.ts";
-import { type AccountsEnv, count, presentedSession } from "./accounts.ts";
+import { type AccountsEnv, count } from "./accounts.ts";
+import { presentedSession } from "./session.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 

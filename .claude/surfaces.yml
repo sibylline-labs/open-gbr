@@ -283,5 +283,5 @@ surfaces:
       V4. `public-scrub` blocks retired config files (`wrangler.*`, `eris.yaml`, `pragma.yaml`),
       private planning directories (`thoughts/`), and private tracker keys.
       V5. `scripts/deploy.ts` refuses mismatched passkey/OAuth domains, dev-OTP flags in hosted
-      deploys, and unsafe gateway upgrade order; `packages/threat-sim` keeps all 7 attacks blocked
-      and all 7 negative mutants killed.
+      deploys, and unsafe gateway upgrade order; `packages/threat-sim` keeps all 8 attacks blocked
+      and all 8 negative mutants killed.

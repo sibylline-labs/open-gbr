@@ -33,22 +33,22 @@ function collectTsFiles(dir: string, acc: string[] = []): string[] {
 }
 
 describe("@open-gbr/threat-sim", () => {
-  // admits: integration: executes all 7 rail-retail attacks and 7 negative-mutant kill proofs end-to-end across WebCrypto, 1,000-seed Hera DST, Mandate, LENNON, and Pragma 2.0.
-  test("runs full 7-scenario threat simulation suite (7/7 attacks blocked, 7/7 mutants killed, 1,000 DST seeds)", async () => {
+  // admits: integration: executes all 8 rail-retail attacks and 8 negative-mutant kill proofs end-to-end across WebCrypto, 1,000-seed Hera DST, Mandate, LENNON, and Pragma 2.0.
+  test("runs full 8-scenario threat simulation suite (8/8 attacks blocked, 8/8 mutants killed, 1,000 DST seeds)", async () => {
     const report = await runThreatSimSuite({ dstSeeds: 1000 });
     expect(report.version).toBe("threat-sim@1");
-    expect(report.scenarios).toHaveLength(7);
+    expect(report.scenarios).toHaveLength(8);
     expect(report.summary.passed).toBe(true);
-    expect(report.summary.attacksBlocked).toBe(7);
-    expect(report.summary.mutantsKilled).toBe(7);
+    expect(report.summary.attacksBlocked).toBe(8);
+    expect(report.summary.mutantsKilled).toBe(8);
     expect(report.summary.dstSeedsPerSuite).toBe(1000);
     expect(report.summary.totalDstSeedsRun).toBe(2000);
     expect(report.summary.headline).toBe(
-      "7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds",
+      "8/8 attacks blocked · 8/8 negative mutants killed · 1,000 DST seeds",
     );
 
     const rendered = formatThreatSimScorecard(report);
-    expect(rendered).toContain("7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds");
+    expect(rendered).toContain("8/8 attacks blocked · 8/8 negative mutants killed · 1,000 DST seeds");
     expect(rendered).not.toContain("BREACH!");
     expect(rendered).not.toContain("ALIVE!");
 
@@ -123,13 +123,13 @@ describe("@open-gbr/threat-sim", () => {
 
   // admits: algorithmic: proves scorecard gate fails closed on unblocked attack, surviving negative mutant, or truncated suite and kills security-theater mutant.
   test("S7 fails closed on surviving negative mutant or spoofed report", async () => {
-    const base = (await runThreatSimSuite({ dstSeeds: 50 })).scenarios.slice(0, 6);
+    const base = (await runThreatSimSuite({ dstSeeds: 50 })).scenarios.filter(({ id }) => id !== "S7-scorecard-integrity-gate");
     const res = runScenario7ScorecardIntegrity(base);
     expect(res.attackBlocked).toBe(true);
     expect(res.mutantKilled).toBe(true);
 
     const surviving = base.map((s, i) => (i === 0 ? { ...s, mutantKilled: false } : s));
-    const verdict = evaluateScorecardGate(surviving, 6);
+    const verdict = evaluateScorecardGate(surviving, 7);
     expect(verdict.passed).toBe(false);
     expect(verdict.exitCode).toBe(1);
     expect(verdict.reason).toBe("mutant_survived");

@@ -1,11 +1,11 @@
 ---
 title: Run Threat Simulation
-description: Execute Open GBR's 7-vector adversarial threat simulator, 1,000-seed deterministic simulation suites, and static Pragma 2.0 boundary checks to prove defences catch real bugs.
+description: Execute Open GBR's 8-vector adversarial threat simulator, 1,000-seed deterministic simulation suites, and static Pragma 2.0 boundary checks to prove defences catch real bugs.
 pillar: Agents & Verification
 tier: guide
 ---
 
-Ordinary unit tests prove a happy path works; they rarely prove that a concurrency race, floating-point leak, or skipped verifier would actually fail CI. Open GBR pairs every core security and financial invariant with **1,000-seed deterministic simulation (`HeraDst`)**, **7 adversarial attack vectors**, and **7 deliberate bug mutants** (`packages/threat-sim`) — proving both that attacks fail closed on hardened code **and** that breaking any guard immediately breaks CI.
+Ordinary unit tests prove a happy path works; they rarely prove that a concurrency race, floating-point leak, or skipped verifier would actually fail CI. Open GBR pairs every core security and financial invariant with **1,000-seed deterministic simulation (`HeraDst`)**, **8 adversarial attack vectors**, and **7 deliberate bug mutants** (`packages/threat-sim`) — proving both that attacks fail closed on hardened code **and** that breaking any guard immediately breaks CI.
 
 ## The Seven Threat-Sim Vectors
 
@@ -18,9 +18,10 @@ Ordinary unit tests prove a happy path works; they rarely prove that a concurren
 | **S5** | Penny-rounding salami drift | Integer `Pence` branded arithmetic + double-entry `LENNON` conservation | Float GBP mutant (leaks £13.75 / 1,375p) |
 | **S6** | Boundary & secret leak | Pragma 2.0 `pragma.ts` estate gates + `ast-grep` rules | Toothless boundary-policy shim mutant |
 | **S7** | Scorecard tampering | Strict fail-closed scorecard gate | Permissive gate mutant ignoring failures |
+| **S8** | Prompt injection at the AI concierge | Read-only tools, capped offers, session-only vault, spend caps, cite-or-abstain | One broken seam for each of the five |
 
 :::steps
-#### Step 1: Run the full 7-vector adversarial scorecard
+#### Step 1: Run the full 8-vector adversarial scorecard
 
 ```bash
 bun run threat-sim
@@ -35,7 +36,8 @@ Open GBR Adversarial Threat-Sim Scorecard
   PASS  S5  Penny-rounding salami drift        (blocked · mutant caught)
   PASS  S6  Boundary & secret leak             (blocked · mutant caught)
   PASS  S7  Scorecard tampering                (blocked · mutant caught)
-Scorecard: 7/7 attacks blocked · 7/7 bug mutants caught
+  PASS  S8  Concierge prompt injection          (blocked · mutant caught)
+Scorecard: 8/8 attacks blocked · 8/8 bug mutants caught
 ```
 
 Pass `--json` (`bun run threat-sim --json`) for machine-readable CI telemetry.

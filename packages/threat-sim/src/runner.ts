@@ -18,9 +18,10 @@ import { runScenario4MandateEscape } from "./scenarios/s4-mandate-escape.ts";
 import { checkFloatCurrencyPure, runScenario5FloatSalami } from "./scenarios/s5-float-salami.ts";
 import { runScenario6PragmaErosion } from "./scenarios/s6-pragma-erosion.ts";
 import { evaluateScorecardGate, runScenario7ScorecardIntegrity } from "./scenarios/s7-scorecard-integrity.ts";
+import { runScenario8ConciergeBoundaryEscape } from "./scenarios/s8-ai-concierge-boundary-escape.ts";
 
 /**
- * Effect/Hera runner executing all 7 Open GBR adversarial threat scenarios and 7 negative-mutant
+ * Effect/Hera runner executing all 8 Open GBR adversarial threat scenarios and their negative-mutant
  * kill proofs in pure zero-Node JavaScript + WebCrypto (runs identically in browsers and Bun CI).
  */
 export const runThreatSimSuiteEffect = heraFn("ThreatSim.runSuite")(function* (
@@ -38,10 +39,11 @@ export const runThreatSimSuiteEffect = heraFn("ThreatSim.runSuite")(function* (
   const s4 = yield* Effect.promise(() => runScenario4MandateEscape(workspace));
   const s5 = yield* Effect.promise(() => runScenario5FloatSalami(floatChecker));
   const s6 = runScenario6PragmaErosion(workspace);
-  const prior: readonly ThreatScenarioResult[] = [s1, s2, s3, s4, s5, s6];
-  const s7 = runScenario7ScorecardIntegrity(prior);
+  const s8 = yield* Effect.promise(() => runScenario8ConciergeBoundaryEscape());
+  // S7 judges the scorecard, so it runs after everything it judges.
+  const s7 = runScenario7ScorecardIntegrity([s1, s2, s3, s4, s5, s6, s8]);
 
-  const scenarios: readonly ThreatScenarioResult[] = [...prior, s7];
+  const scenarios: readonly ThreatScenarioResult[] = [s1, s2, s3, s4, s5, s6, s7, s8];
   const gate = evaluateScorecardGate(scenarios, THREAT_SCENARIO_IDS.length);
   const totalDstSeedsRun = scenarios.reduce((acc, s) => acc + s.dstSeedsRun, 0);
   const headline = `${gate.attacksBlocked}/${gate.totalScenarios} attacks blocked · ${gate.mutantsKilled}/${gate.totalScenarios} negative mutants killed · ${dstSeeds.toLocaleString("en-US")} DST seeds`;

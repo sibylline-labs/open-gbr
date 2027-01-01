@@ -16,10 +16,10 @@ interface Copy {
   readonly split: (trip: { from: string; to: string; date: string; total: string; via: string; saving: string | null }) => string;
   readonly noTrains: (at: string) => string;
   readonly board: (at: string) => string;
-  readonly train: (row: { due: string; to: string; now: string; platform: string | null }) => string;
   readonly fare: (fare: { from: string; to: string; price: string; ticket: string }) => string;
   readonly noRepay: string;
-  readonly repay: (row: { due: string; minutes: number; refund: string }) => string;
+  readonly repay: (late: number) => string;
+  readonly policy: (abstained: boolean) => string;
   readonly stations: (names: string) => string;
   readonly noStations: string;
   readonly ticketOk: (date: string) => string;
@@ -43,11 +43,14 @@ const COPY: Readonly<Record<Locale, Copy>> = {
     split: ({ from, to, date, total, via, saving }) =>
       `The cheapest I found from ${from} to ${to} on ${date} is ${total}${via === "" ? "" : `, split at ${via}`}${saving === null ? "" : `. That saves ${saving}`}. There is no booking fee.`,
     noTrains: (at) => `No trains are listed from ${at}.`,
-    board: (at) => `Next from ${at}:`,
-    train: ({ due, to, now, platform }) => `${due} to ${to}: ${now}${platform === null ? "" : `, platform ${platform}`}.`,
+    board: (at) => `The next trains from ${at} are on the board.`,
     fare: ({ from, to, price, ticket }) => `The lowest fare from ${from} to ${to} is ${price} (${ticket}).`,
     noRepay: "None of the trains listed now is late enough for Delay Repay on that ticket.",
-    repay: ({ due, minutes, refund }) => `The ${due} is ${minutes} minutes late. Delay Repay would be about ${refund}.`,
+    repay: (late) => `${late === 1 ? "One train is" : `${late} trains are`} late enough for Delay Repay. The card shows what each would pay.`,
+    policy: (abstained) =>
+      abstained
+        ? "I cannot settle that from what I can check. The card has a summary you can give to station staff."
+        : "The card shows what the rules say, and the clause it comes from.",
     stations: (names) => `I found ${names}.`,
     noStations: "I found no station by that name.",
     ticketOk: (date) => `The barcode is genuine, and is a test ticket for ${date}. It is not valid for travel.`,
@@ -69,11 +72,14 @@ const COPY: Readonly<Record<Locale, Copy>> = {
     split: ({ from, to, date, total, via, saving }) =>
       `Y rhataf a gefais o ${from} i ${to} ar ${date} yw ${total}${via === "" ? "" : `, wedi'i hollti yn ${via}`}${saving === null ? "" : `. Mae hynny'n arbed ${saving}`}. Nid oes ffi archebu.`,
     noTrains: (at) => `Nid oes trenau wedi'u rhestru o ${at}.`,
-    board: (at) => `Nesaf o ${at}:`,
-    train: ({ due, to, now, platform }) => `${due} i ${to}: ${now}${platform === null ? "" : `, platfform ${platform}`}.`,
+    board: (at) => `Mae'r trenau nesaf o ${at} ar y bwrdd.`,
     fare: ({ from, to, price, ticket }) => `Y pris isaf o ${from} i ${to} yw ${price} (${ticket}).`,
     noRepay: "Nid oes yr un o'r trenau a restrir nawr yn ddigon hwyr ar gyfer Ad-daliad Oedi ar y tocyn hwnnw.",
-    repay: ({ due, minutes, refund }) => `Mae trên ${due} ${minutes} munud yn hwyr. Byddai'r Ad-daliad Oedi tua ${refund}.`,
+    repay: (late) => `Trenau sy'n ddigon hwyr am Ad-daliad Oedi: ${late}. Mae'r cerdyn yn dangos faint.`,
+    policy: (abstained) =>
+      abstained
+        ? "Ni allaf benderfynu hynny o'r hyn y gallaf ei wirio. Mae crynodeb ar y cerdyn i'w roi i staff yr orsaf."
+        : "Mae'r cerdyn yn dangos beth mae'r rheolau'n ei ddweud, ac o ba gymal.",
     stations: (names) => `Cefais hyd i ${names}.`,
     noStations: "Ni chefais hyd i orsaf o'r enw hwnnw.",
     ticketOk: (date) => `Mae'r cod bar yn ddilys, ac yn docyn prawf ar gyfer ${date}. Nid yw'n ddilys i deithio.`,
@@ -92,14 +98,28 @@ const Stations = Schema.Struct({ stations: Schema.Array(Schema.Struct({ crs: Sch
 
 const MOST_ROWS = 5;
 
-function describe(answer: ToolAnswer & { readonly ok: true }, copy: Copy): string {
+/** A feed may shout a station's name. */
+const named = (station: string): string =>
+  station === station.toUpperCase() ? station.toLowerCase().replace(/(^|[\s(-])(\p{L})/gu, (_, gap: string, first: string) => gap + first.toUpperCase()) : station;
+
+const DAYS: Readonly<Record<Locale, Intl.DateTimeFormat>> = {
+  "en-GB": new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }),
+  "cy-GB": new Intl.DateTimeFormat("cy-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }),
+};
+const day = (iso: string, locale: Locale): string => {
+  const at = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) ? iso : DAYS[locale].format(at);
+};
+
+function describe(answer: ToolAnswer & { readonly ok: true }, locale: Locale): string {
+  const copy = COPY[locale];
   switch (answer.tool) {
     case "rail_search_split_tickets": {
       const { data } = answer as ToolAnswer<"rail_search_split_tickets"> & { readonly ok: true };
       return copy.split({
-        from: data.fromName,
-        to: data.toName,
-        date: data.date,
+        from: named(data.fromName),
+        to: named(data.toName),
+        date: day(data.date, locale),
         total: data.totalDisplay,
         via: data.splitStations.join(", "),
         saving: data.savingsPence > 0 ? data.savingsDisplay : null,
@@ -107,39 +127,28 @@ function describe(answer: ToolAnswer & { readonly ok: true }, copy: Copy): strin
     }
     case "rail_live_departures": {
       const { data } = answer as ToolAnswer<"rail_live_departures"> & { readonly ok: true };
-      if (data.services.length === 0) return copy.noTrains(data.stationName);
-      const rows = data.services.slice(0, MOST_ROWS).map((service) =>
-        copy.train({
-          due: service.scheduledDeparture,
-          to: service.destination ?? "?",
-          now: service.expectedDeparture ?? "?",
-          platform: service.platform,
-        }),
-      );
-      return [copy.board(data.stationName), ...rows].join("\n");
+      return data.services.length === 0 ? copy.noTrains(named(data.stationName)) : copy.board(named(data.stationName));
     }
     case "rail_check_delay_repay": {
       const { data } = answer as ToolAnswer<"rail_check_delay_repay"> & { readonly ok: true };
-      const owed = data.services.flatMap(({ scheduledDeparture, delay, delayRepay }) =>
-        delay !== null && delayRepay?.eligible
-          ? [copy.repay({ due: scheduledDeparture, minutes: delay.minutes, refund: delayRepay.refundDisplay })]
-          : [],
-      );
-      return owed.length === 0 ? copy.noRepay : owed.slice(0, MOST_ROWS).join("\n");
+      const late = data.services.filter(({ delay, delayRepay }) => delay !== null && delayRepay?.eligible).length;
+      return late === 0 ? copy.noRepay : copy.repay(late);
     }
     case "rail_inspect_eticket":
-      return copy.ticketOk((answer as ToolAnswer<"rail_inspect_eticket"> & { readonly ok: true }).data.startDateIso);
+      return copy.ticketOk(day((answer as ToolAnswer<"rail_inspect_eticket"> & { readonly ok: true }).data.startDateIso, locale));
     case "rail_get_fares": {
       const found = Option.getOrNull(Schema.decodeUnknownOption(Fares)(answer.data));
       const [lowest] = (found?.fares ?? []).toSorted((a, b) => a.amountPence - b.amountPence);
       if (found === null || lowest === undefined || !isPence(lowest.amountPence)) return copy.shown;
-      return copy.fare({ from: found.from.name, to: found.to.name, price: formatGbp(lowest.amountPence), ticket: lowest.ticket.description });
+      return copy.fare({ from: named(found.from.name), to: named(found.to.name), price: formatGbp(lowest.amountPence), ticket: lowest.ticket.description });
     }
     case "rail_search_stations": {
       const found = Option.getOrNull(Schema.decodeUnknownOption(Stations)(answer.data))?.stations ?? [];
       if (found.length === 0) return copy.noStations;
       return copy.stations(found.slice(0, MOST_ROWS).map(({ name, crs }) => `${name} (${crs})`).join(", "));
     }
+    case "rail_lookup_policy":
+      return copy.policy((answer as ToolAnswer<"rail_lookup_policy"> & { readonly ok: true }).data.abstained);
     default:
       return copy.shown;
   }
@@ -149,7 +158,8 @@ function describe(answer: ToolAnswer & { readonly ok: true }, copy: Copy): strin
 export function say(answer: ToolAnswer, locale: Locale | undefined, offers: number): string {
   const copy = copyFor(locale);
   if (!answer.ok) return copy.failed(answer.message);
-  // A barcode is checked against its own signature, so there is no feed to doubt.
-  const caveat = answer.provenance === "live" || answer.tool === "rail_inspect_eticket" ? [] : [copy.caveat[answer.provenance]];
-  return [describe(answer, copy), ...caveat, ...(offers > 0 ? [copy.sign] : [])].join("\n");
+  // A barcode is checked against its own signature, and a rule warns of its own sources.
+  const feedless = answer.tool === "rail_inspect_eticket" || answer.tool === "rail_lookup_policy";
+  const caveat = answer.provenance === "live" || feedless ? [] : [copy.caveat[answer.provenance]];
+  return [describe(answer, locale ?? "en-GB"), ...caveat, ...(offers > 0 ? [copy.sign] : [])].join("\n");
 }

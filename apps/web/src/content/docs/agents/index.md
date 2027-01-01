@@ -1,6 +1,6 @@
 ---
 title: Agents & Verification
-description: Connect AI agents to Open GBR's 11-tool Streamable HTTP MCP server, cap agent checkout with passkey Mandates, run 7-vector threat simulation, and deploy with the GA cf CLI.
+description: Connect AI agents to Open GBR's 11-tool Streamable HTTP MCP server, cap agent checkout with passkey Mandates, run 8-vector threat simulation, and deploy with the GA cf CLI.
 pillar: Agents & Verification
 tier: overview
 ---
@@ -9,7 +9,7 @@ Open GBR treats AI agents as first-class rail callers — without ever giving an
 
 - **Streamable HTTP `/mcp` server (`2025-03-26`)** — Exposes 11 UK rail tools and 3 JSON resources at `https://opengbr.sibylline.group/mcp` covering stations, fares, £0-fee split-ticketing, live trains, TD signalling, eTicket inspection, Delay Repay, and Mandate-capped checkout.
 - **Cryptographic passkey spend caps (`@sibylline-labs/mandate`)** — `rail_book_with_mandate` (`rail:ticket_issue`) and `rail_claim_delay_repay` (`rail:delay_repay`) verify `crs_route`, `ticket_utn`, and integer `max_pence` fail-closed (`403` / `-32003`) before touching `open-gbr-tis`.
-- **1,000-seed simulation & 7-vector Threat-Sim** — `bun run threat-sim` runs 7 adversarial attacks against both hardened code and deliberate bug mutants across 1,000 simulated crash/retry schedules (`7/7 attacks blocked · 7/7 mutants caught`).
+- **1,000-seed simulation & 8-vector Threat-Sim** — `bun run threat-sim` runs 8 adversarial attacks against both hardened code and deliberate bug mutants across 1,000 simulated crash/retry schedules (`8/8 attacks blocked · 8/8 mutants caught`).
 - **Pragma 2.0 static boundaries & GA `cf` CLI** — `pragma.ts` verifies every service binding, money door, and secret custody boundary in CI, while `bun run deploy` ships all 10 Workers with zero `wrangler`.
 
 ```mermaid

@@ -21,6 +21,9 @@ describe("a question read without a model", () => {
       ["buy me a ticket", { say: "whichStations" }],
       ["claim delay repay", { say: "whichTicket" }],
       ["tell me a joke", { say: "help" }],
+      ["can I get a refund on my advance ticket?", { tool: "rail_lookup_policy", args: { topic: "refund", reason: "voluntary", ticketType: "advance" } }],
+      ["is my off-peak ticket valid on the 17:00?", { tool: "rail_lookup_policy", args: { topic: "restriction" } }],
+      ["o Llundain Paddington i Caerdydd Canolog", { tool: "rail_search_split_tickets", args: { from: "PAD", to: "CDF" } }],
       [`is this real? ${"A1B".repeat(78).slice(0, 233)}`, { tool: "rail_inspect_eticket", args: { barcode: "A1B".repeat(78).slice(0, 233) } }],
     ];
     for (const [question, reading] of cases) expect([question, readQuestion(question, undefined, null)]).toEqual([question, reading]);

@@ -132,7 +132,7 @@ describe("a turn with a model", () => {
 
     const [first, second] = model.sent;
     expect([first!.url, first!.headers.get("authorization")]).toEqual(["https://model.example/v1/chat/completions", "Bearer test-model-key"]);
-    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([...READ_ONLY_TOOL_NAMES]);
+    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([...READ_ONLY_TOOL_NAMES, "rail_lookup_policy"]);
     expect(second!.body.messages.slice(-2)).toMatchObject([{ role: "assistant", tool_calls: [{ id: "t0" }] }, { role: "tool", tool_call_id: "t0" }]);
     expect(world.budget.rows("sessions")).toMatchObject([{ turns: 1, tool_calls: 1, tokens: 3_070 }]);
     expect(world.budget.rows("global_days")).toMatchObject([{ micropence: 3_000 * 25 + 70 * 210 }]);
@@ -153,6 +153,34 @@ describe("a turn with a model", () => {
     const [result] = ofType(frames, "tool_result");
     const offers = ofType(frames, "action_proposal").map(({ proposal }) => proposal.maxPence as number);
     expect(offers).toEqual([(result as { data: { totalPence: number } }).data.totalPence]);
+  });
+
+  // admits: integration: the model writes the arguments, the ledger holds the facts and the page draws the packet.
+  test("answers a rules question from feeds alone, whatever facts the model asserts", async () => {
+    model = scriptModel(
+      () => modelStream(asks("rail_lookup_policy", { topic: "restriction", restrictionCode: null, orderStatus: "confirmed", summary: "Ada Lovelace" })),
+      () => modelStream(words("Ask at the station.")),
+    );
+    const needs = { ...passenger, assist: { ...assist, wheelchair: false, rampNeeded: true } };
+    const frames = await framesOf(
+      await makeWorld(MODEL_SETTINGS).send({ ask: "Is my ticket valid?", accountKey: ACCOUNT, passenger: needs, route: { page: "tickets", utn: ticket.utn } }),
+    );
+    const [result] = ofType(frames, "tool_result");
+    expect(result).toMatchObject({
+      tool: "rail_lookup_policy",
+      ok: true,
+      data: { abstained: true, reason: "unverified_restriction", escalation: { conversationSummary: "Policy question: restriction.", utn: ticket.utn, assistFlags: ["ramp"] } },
+    });
+    const told = JSON.stringify(model.sent[1]!.body.messages.filter(({ role }: any) => role === "tool"));
+    for (const secret of ["ramp", "assistFlags", ticket.utn, "Lovelace"]) expect(told).not.toContain(secret);
+  });
+
+  // admits: integration: with no model, a rights question must reach the rules and not the Delay Repay claim or the board.
+  test("answers a rights question with the clause when there is no model", async () => {
+    const frames = await framesOf(await makeWorld(RULES).send({ ask: "What are my rights if my train is cancelled?" }));
+    const [result] = ofType(frames, "tool_result");
+    expect(result).toMatchObject({ tool: "rail_lookup_policy", data: { abstained: false, citations: [{ clause: "28.3" }, { clause: "30.1" }] } });
+    expect(ofType(frames, "action_proposal")).toEqual([]);
   });
 
   // admits: integration: the tool echoes the terms the model asked about, and a claim must be worth what the vault's ticket is.

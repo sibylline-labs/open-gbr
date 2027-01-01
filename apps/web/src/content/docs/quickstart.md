@@ -1,13 +1,13 @@
 ---
 title: Quickstart
-description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
+description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 8-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
 pillar: Start Here
 tier: quickstart
 ---
 
 Requires [Bun](https://bun.sh) `>= 1.4`, [Node.js](https://nodejs.org) `>= 22.19` (for `cf build` and `workerd` E2E), and [`ast-grep`](https://ast-grep.github.io) (for full `bun run ci`). Building the live train engine container also requires a running Docker daemon. No Cloudflare account or rail API keys are required locally.
 
-**End state:** You have Open GBR's local journey & split-ticket API answering on `http://localhost:8788`, the passenger web app running locally, and the 7-vector adversarial threat simulator passing 7/7 attacks blocked and 7/7 bug mutants caught.
+**End state:** You have Open GBR's local journey & split-ticket API answering on `http://localhost:8788`, the passenger web app running locally, and the 8-vector adversarial threat simulator passing 8/8 attacks blocked and 8/8 bug mutants caught.
 
 :::steps
 #### Step 1: Clone and install dependencies
@@ -66,7 +66,7 @@ bun run --cwd apps/web dev
 
 Visit the local URL to test journey search (`/`), live train replay (`/live`), interactive RSPS3001 barcode tampering and Mandate attack proofs (`/proofs`), live Pragma 2.0 topology (`/architecture`), and the itemised DFTO `069/25` cost model (`/cost-of-ownership`).
 
-#### Step 4: Run the 7-vector threat simulator and static architecture gates [agent]
+#### Step 4: Run the 8-vector threat simulator and static architecture gates [agent]
 
 ```bash
 bun run threat-sim
@@ -82,7 +82,8 @@ Open GBR Adversarial Threat-Sim Scorecard
   PASS  S5  Penny-rounding salami drift        (blocked · mutant caught)
   PASS  S6  Boundary & secret leak             (blocked · mutant caught)
   PASS  S7  Scorecard tampering                (blocked · mutant caught)
-Scorecard: 7/7 attacks blocked · 7/7 bug mutants caught
+  PASS  S8  Concierge prompt injection          (blocked · mutant caught)
+Scorecard: 8/8 attacks blocked · 8/8 bug mutants caught
 ```
 :::
 

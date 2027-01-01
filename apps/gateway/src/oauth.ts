@@ -21,7 +21,8 @@ import {
   type TokenError,
   TokenForm,
 } from "../../clients/src/contract.ts";
-import { type AccountsEnv, count, presentedSession } from "./accounts.ts";
+import { type AccountsEnv, count } from "./accounts.ts";
+import { presentedSession } from "./session.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 

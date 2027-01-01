@@ -21,14 +21,15 @@ blank, malformed or zero `CHAT_DAILY_BUDGET_PENCE` lets a turn through (unset is
 
 ## H2: Concierge reaches money or a mutating tool
 
-**Shape:** a client, binding or RPC to `open-gbr-tis`, a money door on the chat Worker, or a tenth
-tool, or a tool that changes something, in `ReadOnlyToolName`.
+**Shape:** a client, binding or RPC to `open-gbr-tis`, a money door on the chat Worker, or a tool
+beyond `CHAT_TOOLS`, or a tool that changes something.
 
 **Why it kills:** text written by a stranger, or returned by a tool, could then spend a passenger's
 money with no signature.
 
 **Fingerprint:** `apps/chat/pragma.ts`, `apps/chat/cloudflare.config.ts` or
-`packages/rail-tools/src/catalog.ts` gaining a binding or tool, or a widened dispatcher type.
+`packages/rail-tools/src/catalog.ts` or `apps/chat/src/tool-names.ts` gaining a binding or tool, or a widened dispatcher
+type.
 
 **Typical severity:** critical.
 

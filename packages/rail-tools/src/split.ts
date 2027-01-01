@@ -34,6 +34,8 @@ export interface SplitSearchResult {
   readonly to: CrsCode;
   readonly toName: string;
   readonly date: string;
+  /** Journey's own word for where its timetable and fares came from. */
+  readonly dataSource?: string;
   readonly crsRoute: string;
   readonly departureTime: string | null;
   readonly arrivalTime: string | null;
@@ -90,6 +92,7 @@ interface JourneySearchWireResponse {
   readonly from: { readonly crs: string; readonly name: string };
   readonly to: { readonly crs: string; readonly name: string };
   readonly date: string;
+  readonly dataSource?: string;
   readonly journeys: ReadonlyArray<JourneySearchWireItem>;
 }
 
@@ -227,6 +230,7 @@ export const queryCorridorSplit = Hera.fn("RailTools.queryCorridorSplit")(functi
     to: input.to,
     toName: payload.to.name,
     date: payload.date,
+    ...(payload.dataSource === undefined ? {} : { dataSource: payload.dataSource }),
     crsRoute: `${input.from}-${input.to}`,
     departureTime: bestJourney.departure.time,
     arrivalTime: bestJourney.arrival.time,

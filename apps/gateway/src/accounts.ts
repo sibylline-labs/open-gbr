@@ -12,7 +12,6 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Hera, type HeraRateLimitBinding, HeraRateLimit } from "@sibylline-labs/hera";
 import {
-  AccountsCodes,
   AssistProfile,
   CommuteInput,
   ConsentChange,
@@ -21,12 +20,12 @@ import {
   EmailVerify,
   PasskeyAssertion,
   PasskeyRegistration,
-  presentBearer,
   RailcardCode,
   RailcardInput,
   TicketImport,
 } from "../../accounts/src/contract.ts";
 import { ClientId } from "../../clients/src/contract.ts";
+import { presentedSession } from "./session.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -71,13 +70,6 @@ export const count = (
     `${route}:${clientNetwork(request.headers.get("cf-connecting-ip"))}`,
     { onUnavailable: "refuse", retryAfterSeconds: LIMIT_PERIOD_SECONDS },
   );
-
-/** The claim in a request's bearer, for the accounts Worker to check. */
-export const presentedSession = Hera.fn("Gateway.presentedSession")(function* (request: Request) {
-  const bearer: PresentedBearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
-  const claim = yield* Effect.promise(() => presentBearer(bearer));
-  return claim ?? (yield* AccountsCodes.make("unauthenticated"));
-});
 
 /** Public sign-in routes, and account routes that need `Authorization: Bearer`. */
 export function makeAccountsRoutes({
