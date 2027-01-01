@@ -48,14 +48,14 @@ const RETRIES_MS = [500, 1_500] as const;
 
 /**
  * Sends a signed request again when its reply was lost. The gateway answers one Mandate with one receipt, and for a change
- * that receipt holds the passenger's only copy of the new ticket.
+ * that receipt holds the passenger's only copy of the new ticket. A `conflict` may be the first request still at work.
  */
 async function postSigned<T>(path: string, body: unknown): Promise<T> {
   for (const wait of RETRIES_MS) {
     try {
       return (await postApi<T>(path, body)).data;
     } catch (reason) {
-      if (reason instanceof ApiError && reason.status < 500) throw reason;
+      if (reason instanceof ApiError && reason.status < 500 && reason.code !== "conflict") throw reason;
       await new Promise((resume) => setTimeout(resume, wait));
     }
   }

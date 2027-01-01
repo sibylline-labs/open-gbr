@@ -77,7 +77,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
     appDir: "apps/tis",
     workerName: "open-gbr-tis",
-    secrets: [{ name: "TIS_ATTESTATION_KEY", shared: true }],
+    secrets: [{ name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 }],
   },
   {
     appDir: "apps/journey",
@@ -122,7 +122,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     secrets: [
       { name: "SESSION_SIGNING_KEY" },
       // Signs refunds and changes for `open-gbr-tis`, which refuses them under any other value.
-      { name: "TIS_ATTESTATION_KEY", shared: true },
+      { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
       // Opens the routes that suspend an app. Without it they refuse everyone.
       { name: "OPERATOR_ADMIN_TOKEN", optional: true, minLength: 32 },
       { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
