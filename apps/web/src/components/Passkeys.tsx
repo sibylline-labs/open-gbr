@@ -88,97 +88,97 @@ export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysPro
       ) : (
         <ul className="mt-2 grid list-none divide-y divide-hairline p-0">
           {account.passkeys.map(({ id, label: name, createdAt }) => (
-            <li key={id} className="grid gap-3 py-3 text-row">
-              <div className="flex items-start gap-3">
-                <KeyRound aria-hidden="true" className="mt-1 size-4 shrink-0 text-ink-3" />
-                <span className="grid min-w-0">
+            <li key={id} className="flex items-start gap-3 py-3 text-row">
+              <KeyRound aria-hidden="true" className="mt-1 size-4 shrink-0 text-ink-3" />
+              <div className="grid min-w-0 flex-1 gap-3">
+                <span className="grid">
                   <span className="wrap-anywhere text-ink">{name}</span>
                   <span className="text-ui text-ink-2">
                     {t(locale, "account.added", { date: dated.format(new Date(createdAt)) })}
                   </span>
                 </span>
+                {open?.id !== id && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={action.busy}
+                      aria-label={t(locale, "account.passkeyRenameNamed", { name })}
+                      onClick={() => show(id, "rename", name)}
+                    >
+                      <Pencil aria-hidden="true" />
+                      {t(locale, "account.passkeyRename")}
+                    </Button>
+                    {!onlyWayIn && (
+                      <Button
+                        size="sm"
+                        disabled={action.busy}
+                        aria-label={t(locale, "saved.removeNamed", { name })}
+                        onClick={() => show(id, "remove", name)}
+                      >
+                        <Trash2 aria-hidden="true" />
+                        {t(locale, "saved.remove")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {open?.id === id && open.to === "rename" && (
+                  <form noValidate onSubmit={(event) => rename(event, id)} className="grid justify-items-start gap-4">
+                    <Field
+                      label={t(locale, "account.label")}
+                      error={nameless ? t(locale, "account.passkeyNameNeeded") : undefined}
+                      className="w-full"
+                    >
+                      <Input
+                        autoFocus
+                        autoComplete="off"
+                        maxLength={64}
+                        value={label}
+                        onChange={(e) => {
+                          setLabel(e.currentTarget.value);
+                          setNameless(false);
+                        }}
+                      />
+                    </Field>
+                    {problem}
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" size="sm" disabled={action.busy}>
+                        {t(locale, "account.passkeySave")}
+                      </Button>
+                      <Button size="sm" disabled={action.busy} onClick={close}>
+                        {t(locale, "account.passkeyCancel")}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+                {open?.id === id && open.to === "remove" && (
+                  <div role="group" aria-labelledby="remove-passkey-heading" className="grid justify-items-start gap-4">
+                    <h4
+                      id="remove-passkey-heading"
+                      tabIndex={-1}
+                      ref={takeFocus}
+                      className="min-w-0 max-w-full text-row font-semibold wrap-anywhere text-ink"
+                    >
+                      {t(locale, "account.passkeyRemoveHeading", { name })}
+                    </h4>
+                    <p className="text-row text-ink-2">{t(locale, "account.passkeyRemoveNote")}</p>
+                    {problem}
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={action.busy}
+                        onClick={() => change(() => removePasskey(id), t(locale, "account.passkeyRemoved", { name }))}
+                      >
+                        <Trash2 aria-hidden="true" />
+                        {t(locale, "account.passkeyRemoveConfirm")}
+                      </Button>
+                      <Button size="sm" disabled={action.busy} onClick={close}>
+                        {t(locale, "account.passkeyKeep")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
-              {open?.id !== id && (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    disabled={action.busy}
-                    aria-label={t(locale, "account.passkeyRenameNamed", { name })}
-                    onClick={() => show(id, "rename", name)}
-                  >
-                    <Pencil aria-hidden="true" />
-                    {t(locale, "account.passkeyRename")}
-                  </Button>
-                  {!onlyWayIn && (
-                    <Button
-                      size="sm"
-                      disabled={action.busy}
-                      aria-label={t(locale, "saved.removeNamed", { name })}
-                      onClick={() => show(id, "remove", name)}
-                    >
-                      <Trash2 aria-hidden="true" />
-                      {t(locale, "saved.remove")}
-                    </Button>
-                  )}
-                </div>
-              )}
-              {open?.id === id && open.to === "rename" && (
-                <form noValidate onSubmit={(event) => rename(event, id)} className="grid justify-items-start gap-4">
-                  <Field
-                    label={t(locale, "account.label")}
-                    error={nameless ? t(locale, "account.passkeyNameNeeded") : undefined}
-                    className="w-full"
-                  >
-                    <Input
-                      autoFocus
-                      autoComplete="off"
-                      maxLength={64}
-                      value={label}
-                      onChange={(e) => {
-                        setLabel(e.currentTarget.value);
-                        setNameless(false);
-                      }}
-                    />
-                  </Field>
-                  {problem}
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="submit" size="sm" disabled={action.busy}>
-                      {t(locale, "account.passkeySave")}
-                    </Button>
-                    <Button size="sm" disabled={action.busy} onClick={close}>
-                      {t(locale, "account.passkeyCancel")}
-                    </Button>
-                  </div>
-                </form>
-              )}
-              {open?.id === id && open.to === "remove" && (
-                <div role="group" aria-labelledby="remove-passkey-heading" className="grid justify-items-start gap-4">
-                  <h4
-                    id="remove-passkey-heading"
-                    tabIndex={-1}
-                    ref={takeFocus}
-                    className="min-w-0 max-w-full text-row font-semibold wrap-anywhere text-ink"
-                  >
-                    {t(locale, "account.passkeyRemoveHeading", { name })}
-                  </h4>
-                  <p className="text-row text-ink-2">{t(locale, "account.passkeyRemoveNote")}</p>
-                  {problem}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      disabled={action.busy}
-                      onClick={() => change(() => removePasskey(id), t(locale, "account.passkeyRemoved", { name }))}
-                    >
-                      <Trash2 aria-hidden="true" />
-                      {t(locale, "account.passkeyRemoveConfirm")}
-                    </Button>
-                    <Button size="sm" disabled={action.busy} onClick={close}>
-                      {t(locale, "account.passkeyKeep")}
-                    </Button>
-                  </div>
-                </div>
-              )}
             </li>
           ))}
         </ul>

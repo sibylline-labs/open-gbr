@@ -71,8 +71,6 @@ surfaces:
       the same transaction as withdrawal; SQLite triggers keep `consent_events` append-only.
       A6. Account erasure requires sign-in within 15 minutes, ends every session immediately,
       releases email/passkey identities, and retries alarm-driven vault purge until complete.
-      A7. Removing a passkey requires sign-in within 15 minutes, ends every other session, never
-      removes the last way in, and owes its `IdentityDO` release until it is answered.
 
   clients:
     paths:
