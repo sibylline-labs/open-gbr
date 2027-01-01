@@ -35,7 +35,7 @@ CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy -- --dry-run
 
 ```text title="Example output"
 ==> Building all 10 Workers via cf build (preflight)
-  OK: built 8/10 Workers (zero wrangler)
+  OK: built 10/10 Workers (zero wrangler)
   OK: passkeys are for https://rail.yourdomain.example
 ==> Ensuring Cloudflare Queues (US jurisdiction)
   [dry-run] would create queue rail-events-dlq (jurisdiction: us)

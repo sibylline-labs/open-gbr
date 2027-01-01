@@ -142,6 +142,28 @@ describe("the concierge in workerd", () => {
     for (const secret of [WORDS, "cheaper way", "Splitting at Didcot", KEY]) expect(log).not.toContain(secret);
   }, 120_000);
 
+  // admits: integration: a passenger who leaves is known to the web Worker first, and the chat Worker has to hear of it to stop the model.
+  test("ends the turn when the passenger leaves", async () => {
+    const { ask } = await site({
+      secrets: { CHAT_LLM_API_KEY: KEY, CHAT_LLM_BASE_URL: "https://model.example/v1" },
+      outbound: (request) =>
+        new URL(request.url).hostname === "model.example"
+          ? new Response(
+              new ReadableStream({
+                start: (controller) => controller.enqueue(sse({ choices: [{ delta: { content: "Splitting at Didcot " } }] })),
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            )
+          : undefined,
+    });
+    const reader = (await ask(WORDS)).body!.pipeThrough(new TextDecoderStream()).getReader();
+    for (let text = ""; !text.includes("Splitting at Didcot"); ) text += (await reader.read()).value ?? "";
+    expect(isLogged(JSON.stringify(topology!.tailEvents()))).toBe(false);
+    await reader.cancel();
+    const events = await topology!.waitForTail((seen) => isLogged(JSON.stringify(seen)), 20_000);
+    expect(JSON.stringify(events)).toContain("cancelled");
+  }, 120_000);
+
   // admits: integration: both switches are settings of the built Worker, and neither may reach a model.
   test("refuses with no key, and with a budget of 0", async () => {
     const unset = await site({});
