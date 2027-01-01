@@ -125,16 +125,20 @@ sale whose code, class or kind is not the fare's.
 **Check mode:** hybrid. `apps/gateway/test/aftercare.test.ts`, `packages/threat-sim` (S3, S4) and
 `tests/e2e/public-door.e2e.test.ts` pin known bypasses; new request fields require review.
 
-## G8: An order's status read by someone who does not hold its key
+## G8: An order's ticket collected by someone who did not buy it
 
-**Shape:** `/v1/orders/*` is served by the public `fetch()` door, an order can be found by anything but its
-full `reconcileKey`, or the key is logged or cached at the edge.
+**Shape:** `/v1/orders/*` is served by the public `fetch()` door; a ticket, barcode or UTN is in the answer to a
+`reconcileKey` alone; the pickup secret is in an address, a log or an edge cache; or either route, or
+`rail_check_order_status`, asks the ledger before it has counted the caller's network.
 
-**Why it kills:** the reply carries the ticket's barcode, so whoever finds the key can use the ticket.
+**Why it kills:** the key is in the accounts and the operator's queue, so whoever reads those could travel on the
+ticket. An uncounted route lets anyone load the one ledger.
 
-**Fingerprint:** `apps/gateway/src/orders.ts` dropping `no-store` or loosening `OrderKey`, `/v1/orders` added
-to `READS` in `apps/gateway/src/reads.ts`, or a `reconcileKey` field in `log.ts`.
+**Fingerprint:** `apps/gateway/src/orders.ts` dropping `no-store`, `counted` or `closedStruct`, a pickup by `GET`,
+`/v1/orders` added to `READS` in `apps/gateway/src/reads.ts`, a `reconcileKey` or `pickupSecret` field in `log.ts`,
+or a proxy in `apps/web/src/server/gateway.ts` that drops `cf-connecting-ip`.
 
 **Typical severity:** high.
 
-**Check mode:** hybrid. `tests/e2e/recovery.e2e.test.ts`; new log fields require review.
+**Check mode:** hybrid. `apps/gateway/test/mcp.test.ts` and `tests/e2e/recovery.e2e.test.ts`; new log fields
+require review.
