@@ -147,6 +147,7 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
 
       await press(page, named("account.passkeyRenameNamed", "Phone"));
       const field = passkey(page, "Phone").getByLabel(copy["account.label"]);
+      expect(await field.inputValue()).toBe("Phone");
       await field.fill(" ");
       await press(page, copy["account.passkeySave"]);
       await main(page).getByText(copy["account.passkeyNameNeeded"]).waitFor();
@@ -155,7 +156,8 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await field.fill(long);
       await field.press("Enter");
       await main(page).getByText(copy["account.passkeyRenamed"]).waitFor();
-      expect(await focused(page)).toBe(copy["account.passkeys"]);
+      expect(await focused(page)).toBe(copy["account.passkeyRename"]);
+      expect(await main(page).getByText(copy["account.passkeyAdded"], { exact: true }).count()).toBe(0);
 
       await press(page, named("saved.removeNamed", long));
       const asked = copy["account.passkeyRemoveHeading"].replace("{name}", long);

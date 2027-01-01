@@ -17,6 +17,8 @@ export interface PasskeysProps {
   readonly account: Account;
   /** The session ended somewhere else. */
   readonly onOver: () => Promise<unknown>;
+  /** A change is about to be made, which what the page last said was before. */
+  readonly onChange: () => void;
   /** Ends the session, so that signing in again makes it a fresh one. */
   readonly onSignInAgain: () => void;
 }
@@ -24,10 +26,12 @@ export interface PasskeysProps {
 const takeFocus = (node: HTMLElement | null) => node?.focus();
 
 /** The passkeys on an account, each with a way to rename it and, while something else signs in, to remove it. */
-export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysProps) {
+export function Passkeys({ locale, account, onOver, onChange, onSignInAgain }: PasskeysProps) {
   const queryClient = useQueryClient();
   const action = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
+  /** The passkey whose Rename button takes the focus when it comes back. */
+  const closed = useRef<string | null>(null);
   const [open, setOpen] = useState<{ readonly id: string; readonly to: "rename" | "remove" } | null>(null);
   const [label, setLabel] = useState("");
   const [nameless, setNameless] = useState(false);
@@ -38,16 +42,16 @@ export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysPro
 
   const show = (id: string, to: "rename" | "remove", name: string) => {
     action.clear();
+    onChange();
     setDone(null);
     setNameless(false);
     setLabel(name);
     setOpen({ id, to });
   };
-  /** What was pressed goes away, so the heading takes the focus. */
   const close = () => {
     action.clear();
+    closed.current = open?.id ?? null;
     setOpen(null);
-    heading.current?.focus();
   };
   const change = (ask: () => Promise<Account>, said: string) =>
     action.run(async () => {
@@ -58,6 +62,7 @@ export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysPro
         await onOver();
         return;
       }
+      if (open?.to === "remove") heading.current?.focus();
       close();
       setDone(said);
       await queryClient.invalidateQueries({ queryKey: signersQuery.queryKey });
@@ -102,6 +107,11 @@ export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysPro
                     <Button
                       size="sm"
                       disabled={action.busy}
+                      ref={(node: HTMLElement | null) => {
+                        if (node === null || closed.current !== id) return;
+                        closed.current = null;
+                        node.focus();
+                      }}
                       aria-label={t(locale, "account.passkeyRenameNamed", { name })}
                       onClick={() => show(id, "rename", name)}
                     >
@@ -121,6 +131,7 @@ export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysPro
                     )}
                   </div>
                 )}
+                {onlyWayIn && <p className="text-ui text-ink-2">{t(locale, "account.passkeyOnly")}</p>}
                 {open?.id === id && open.to === "rename" && (
                   <form noValidate onSubmit={(event) => rename(event, id)} className="grid justify-items-start gap-4">
                     <Field
@@ -183,7 +194,6 @@ export function Passkeys({ locale, account, onOver, onSignInAgain }: PasskeysPro
           ))}
         </ul>
       )}
-      {onlyWayIn && <p className="text-ui text-ink-2">{t(locale, "account.passkeyOnly")}</p>}
       {done !== null && (
         <Status live tone="good" className="mt-3 min-w-0 wrap-anywhere">
           {done}

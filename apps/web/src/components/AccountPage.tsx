@@ -283,6 +283,7 @@ function SignedIn({ locale, account, onOver }: SignedInProps) {
           locale={locale}
           account={account}
           onOver={() => onOver("refusal.unauthenticated")}
+          onChange={() => setAdded(false)}
           onSignInAgain={() => void leave()}
         />
         {leaving.refusal !== null && <Problem locale={locale} error={leaving.refusal} />}
