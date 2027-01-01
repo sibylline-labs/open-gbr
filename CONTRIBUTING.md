@@ -25,13 +25,13 @@ This repo is built on three open-source Sibylline Labs foundations. Keep their l
 $ bun test packages/rail-twins/test/rars2-twin.test.ts
 bun test v1.5.0 (9749a871a)
 
- 8 pass
+ 11 pass
  0 fail
- 30 expect() calls
-Ran 8 tests across 1 file. [618.00ms]
+ 40 expect() calls
+Ran 11 tests across 1 file. [618.00ms]
 ```
 
-Those 8 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-node Delay Repay 15/30 payouts, and `LENNON` double-entry integer-pence conservation — plus 9 deliberate negative mutants that must fail and shrink to minimal counterexamples.
+Those 11 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-node Delay Repay 15/30 payouts, `LENNON` double-entry integer-pence conservation, and refunds and changes racing Delay Repay — plus 15 deliberate negative mutants that must fail and shrink to minimal counterexamples.
 
 ### Pragma 2.0 (`@sibylline-labs/pragma` — Typed `pragma.ts` Architecture & Financial Gates)
 
@@ -48,11 +48,11 @@ $ bunx pragma lint . --strict
 pragma: clean (0 findings)
 
 $ bunx pragma inspect open-gbr-tis
-service open-gbr-tis (apps/tis/pragma.ts:19)
+service open-gbr-tis (apps/tis/pragma.ts:31)
 archetype FinancialWorker · tenant OrgTenant
-owns objects=[RailTicket, TisSettlement] dos=[TisLedger:us]
+owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
-doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money)
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
 
 $ bunx pragma graph . --format mermaid
