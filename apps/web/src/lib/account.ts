@@ -24,7 +24,7 @@ import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
 const ES256 = -7;
 
 const ACCOUNT_KEY = ["account"] as const;
-const readAccount = async () => (await callApi<{ readonly account: Account | null }>("/api/account")).data.account;
+const readAccount = async (init?: RequestInit) => (await callApi<{ readonly account: Account | null }>("/api/account", init)).data.account;
 
 /** Counts the sessions a client has seen end, so a reply can tell whether the one it was asked in is still the one. */
 const sessions = new WeakMap<QueryClient, number>();
@@ -40,10 +40,11 @@ const dropVault = (client: QueryClient): void => {
 export const accountQuery = queryOptions({
   queryKey: ACCOUNT_KEY,
   staleTime: 0,
-  queryFn: async ({ client }) => {
-    const account = await readAccount();
+  queryFn: async ({ client, signal }) => {
+    const account = await readAccount({ signal });
     const known = client.getQueryData<Account | null>(ACCOUNT_KEY);
-    if (known !== undefined && known?.userId !== account?.userId) dropVault(client);
+    // A read that a newer one replaced may answer after it, and what it says is about a session already over.
+    if (!signal.aborted && known !== undefined && known?.userId !== account?.userId) dropVault(client);
     return account;
   },
 });
@@ -64,46 +65,49 @@ export const vaultWriter = <T>(client: QueryClient, key: DataTag<QueryKey, T, Er
 
 /**
  * Taken when the first of two requests is sent, and asked before the second, which goes out under whatever session the
- * browser holds by then. It asks the service too, since a tab is not always told what another one did.
+ * browser holds by then. It asks the service too, since a tab is not always told what another one did. With no passenger
+ * known there is nobody to compare with, so the answer is no.
  */
 export const sessionCheck = (client: QueryClient) => {
   const asked = sessionOf(client);
   const passenger = client.getQueryData(accountQuery.queryKey)?.userId;
   return async (): Promise<boolean> => {
-    if (sessionOf(client) !== asked) return false;
+    if (passenger === undefined || sessionOf(client) !== asked) return false;
     const account = await readAccount();
     if (sessionOf(client) !== asked) return false;
     if (account?.userId === passenger) return true;
-    await sessionOver(client);
+    await sessionChanged(client);
     return false;
   };
 };
 
 /**
- * Asks again who is signed in. What was known goes first, with any read still on its way: a passkey prompt starts one by
- * taking the focus, and it was sent before the change. It never fails, since the change itself worked: the query keeps
- * the failure.
+ * Asks again who is signed in: after a change, on trying again, or when a refusal says the session is over. What was known
+ * goes first, with any read still on its way: a passkey prompt starts one by taking the focus, and it was sent before the
+ * change. It never fails, since the change itself worked: the query keeps the failure.
  */
-const sessionOver = (client: QueryClient): Promise<void> => {
+export const sessionChanged = (client: QueryClient): Promise<void> => {
   dropVault(client);
   return client.resetQueries({ queryKey: accountQuery.queryKey });
 };
 
-/** Tabs share the session cookie, so a change in one is a change in all of them. */
-const otherTabs = new WeakMap<QueryClient, BroadcastChannel>();
+/** The page's line to the other tabs, which share its session cookie. */
+let otherTabs: BroadcastChannel | undefined;
 
-/** Ends the session in this tab when it changes in another. Called once for each client, in a browser. */
+/** Ends the session in this tab when another one changes the cookie. Called once, in a browser. */
 export const followOtherTabs = (client: QueryClient): void => {
-  const channel = new BroadcastChannel("open-gbr:session");
-  channel.addEventListener("message", () => void sessionOver(client));
-  otherTabs.set(client, channel);
+  otherTabs = new BroadcastChannel("open-gbr:session");
+  otherTabs.addEventListener("message", () => void sessionChanged(client));
 };
 
-/** Called after this tab has signed in, signed out or deleted the account. */
-export const sessionChanged = (client: QueryClient): Promise<void> => {
-  otherTabs.get(client)?.postMessage(null);
-  return sessionOver(client);
-};
+/**
+ * Waits for a request that changes the session cookie, then tells the other tabs. Only these requests tell them, because
+ * being told costs a tab whatever is half typed in it.
+ */
+async function changingCookie(request: Promise<unknown>): Promise<void> {
+  await request;
+  otherTabs?.postMessage(null);
+}
 
 export const signInMethodsQuery = queryOptions({
   queryKey: ["sign-in-methods"],
@@ -160,7 +164,7 @@ async function makePasskey(creation: PasskeyCreation, name: string) {
 
 export async function signUpWithPasskey(name: string): Promise<void> {
   const { data: creation } = await postApi<PasskeyCreation>("/api/auth/passkey/register/start", {});
-  await postApi("/api/auth/passkey/register/finish", await makePasskey(creation, name));
+  await changingCookie(postApi("/api/auth/passkey/register/finish", await makePasskey(creation, name)));
 }
 
 export async function signInWithPasskey(): Promise<void> {
@@ -171,13 +175,15 @@ export async function signInWithPasskey(): Promise<void> {
     }),
   );
   const response = credential.response as AuthenticatorAssertionResponse;
-  await postApi("/api/auth/passkey/verify", {
-    challenge: request.challenge,
-    id: credential.id,
-    clientDataJSON: encode(response.clientDataJSON),
-    authenticatorData: encode(response.authenticatorData),
-    signature: encode(response.signature),
-  });
+  await changingCookie(
+    postApi("/api/auth/passkey/verify", {
+      challenge: request.challenge,
+      id: credential.id,
+      clientDataJSON: encode(response.clientDataJSON),
+      authenticatorData: encode(response.authenticatorData),
+      signature: encode(response.signature),
+    }),
+  );
 }
 
 export const startEmail = async (email: string): Promise<EmailStarted> =>
@@ -185,7 +191,7 @@ export const startEmail = async (email: string): Promise<EmailStarted> =>
 
 export async function verifyEmail(email: string, code: string): Promise<void> {
   try {
-    await postApi("/api/auth/email/verify", { email, code });
+    await changingCookie(postApi("/api/auth/email/verify", { email, code }));
   } catch (error) {
     // Unlike a passkey's, this refusal can be put right by typing again.
     if (error instanceof ApiError && error.code === "sign_in_refused") throw new ApiError(error.status, "code_refused", error.message);
@@ -199,7 +205,7 @@ export async function addPasskey(name: string, label: string): Promise<void> {
   await postApi("/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
 }
 
-export const signOut = () => postApi("/api/auth/sign-out", {});
+export const signOut = () => changingCookie(postApi("/api/auth/sign-out", {}));
 
 /** The tickets the vault holds. Only a signed-in passenger has any to read. */
 export const vaultTicketsQuery = queryOptions({
@@ -261,7 +267,7 @@ export const recordConsent = (change: ConsentChange) => postApi("/api/account/co
 export const EXPORT_PATH = "/api/account/export";
 
 /** Needs a sign-in from the last 15 minutes. Every session ends, and the browser drops its cookie. */
-export const deleteAccount = () => deleteApi("/api/account");
+export const deleteAccount = () => changingCookie(deleteApi("/api/account"));
 
 /** The version of the text shown beside a consent, kept with the passenger's record of agreeing to it. */
 export const ASSIST_CONSENT_VERSION = "assist-profile-2027-01";

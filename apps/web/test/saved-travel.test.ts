@@ -43,13 +43,14 @@ async function signIn(page: Page, locale: Locale, email: string) {
   await main(page).getByRole("heading", { name: text["account.signedIn"], exact: true }).waitFor();
 }
 
-/** Signs in and lets the needs form load, which clears what was typed before it had. */
-async function arrive(page: Page, email: string) {
+/** Waits for the needs form to load on a page that `act` signs in, since loading clears what was typed before it. */
+async function needsLoaded(page: Page, act: () => Promise<void>) {
   const read = page.waitForResponse((reply) => reply.url().endsWith("/api/account/assist-profile") && reply.request().method() === "GET");
-  await signIn(page, "en-GB", email);
+  await act();
   await (await read).finished();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
 }
+const arrive = (page: Page, email: string) => needsLoaded(page, () => signIn(page, "en-GB", email));
 
 /** Waits for something the page does out of sight, such as a request that reaches a held route. */
 async function until(done: () => boolean) {
@@ -89,14 +90,15 @@ async function handOver(page: Page, email: string, ending: Ending) {
   if (tab !== page) await tab.close();
 }
 
-async function addRailcard(page: Page, code: "DIS" | "YNG") {
+async function sendRailcard(page: Page, code: "DIS" | "YNG") {
   const railcards = region(page, EN["saved.railcards.heading"]);
   await railcards.getByRole("combobox", { name: EN["search.railcardLabel"], exact: true }).click();
   await page.getByRole("option", { name: EN[`railcard.${code}`], exact: true }).click();
   await railcards.getByLabel(EN["saved.railcards.label"], { exact: true }).fill(`My ${code}`);
   await railcards.getByRole("button", { name: EN["saved.railcards.save"], exact: true }).click();
-  await railcards.getByText(EN["saved.railcards.saved"]).waitFor();
+  return railcards.getByText(EN["saved.railcards.saved"]);
 }
+const addRailcard = async (page: Page, code: "DIS" | "YNG") => (await sendRailcard(page, code)).waitFor();
 
 async function fillNeeds(page: Page, notes: string) {
   const assist = region(page, EN["saved.assist.heading"]);
@@ -406,6 +408,78 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
       await page.waitForTimeout(250);
       expect(await railcards.innerText()).toContain(EN["saved.railcards.none"]);
       expect(await typed.inputValue()).toBe("");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a tab asks who is signed in once for each thing it is told, and only a browser with both tabs open shows an answer that comes after a newer one.
+  test(
+    "an answer about the last session that comes late does not end the next passenger's",
+    async () => {
+      const { context, page } = await open("/account");
+      await arrive(page, "leaver-late@example.com");
+      const late: Array<() => Promise<void>> = [];
+      await page.route("**/api/account", async (route) => {
+        if (late.length > 0) return route.fallback();
+        const reply = await route.fetch();
+        expect(await reply.json()).toEqual({ account: null });
+        // The page may have given up on this one by the time it is let go.
+        late.push(() => route.fulfill({ response: reply }).catch(() => {}));
+      });
+
+      const other = await context.newPage();
+      await other.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await main(other).getByRole("button", { name: EN["account.signOut"], exact: true }).click();
+      await until(() => late.length === 1);
+      await needsLoaded(page, () => arrive(other, "arrival-late@example.com"));
+      await main(page).getByText("arrival-late@example.com").waitFor();
+
+      // The next passenger's saves are on their way when the old answer comes in.
+      const held = [await holdReplies(page, "PUT", "railcards"), await holdReplies(page, "POST", "consents")];
+      const cardSaved = await sendRailcard(page, "DIS");
+      await fillNeeds(page, "Meet me at the barrier");
+      await until(() => held.every(({ length }) => length === 1));
+      await late[0]!();
+      await page.waitForTimeout(250);
+      await Promise.all(held.flat().map((release) => release()));
+      await cardSaved.waitFor();
+      await region(page, EN["saved.assist.heading"]).getByText(EN["saved.assist.saved"]).waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      expect(await needsNotes(page)).toBe("Meet me at the barrier");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: what one tab tells another crosses a browser channel, and what it costs the other is a form on a screen.
+  test.each(["/developers", "/oauth/consent?request=eA", "/ceremony?intent=01JGBR00000000000000000000", "/account"] as const)(
+    "trying again or finding the session over on %s leaves another tab's work alone",
+    async (path) => {
+      const { context, page } = await open("/account");
+      await arrive(page, `worker${path.replaceAll(/\W+/g, "-")}@example.com`);
+      const held = await holdReplies(page, "PUT", "railcards");
+      const cardSaved = await sendRailcard(page, "DIS");
+      await until(() => held.length === 1);
+      await region(page, EN["saved.assist.heading"]).getByLabel(EN["saved.assist.notes"]).fill("Half typed");
+
+      const other = await context.newPage();
+      const refused = path === "/account" ? "**/api/account/passkeys/start" : "**/api/account";
+      await other.route(refused, (route) =>
+        route.fulfill(path === "/account" ? { status: 401, json: { code: "unauthenticated" } } : { status: 429, json: { code: "rate_limited" } }),
+      );
+      await other.goto(`${base()}${path}`, { waitUntil: "networkidle" });
+      const again = main(other).getByRole("button", { name: EN[path === "/account" ? "account.add" : "account.retry"], exact: true });
+      await again.waitFor();
+      if (path !== "/account") await other.unroute(refused);
+      const asked = other.waitForResponse((reply) => reply.url().endsWith("/api/account"));
+      await again.click();
+      await asked;
+
+      await page.waitForTimeout(250);
+      expect(await needsNotes(page)).toBe("Half typed");
+      await held[0]!();
+      await cardSaved.waitFor();
       await leave(context);
     },
     TIMEOUT_MS,
