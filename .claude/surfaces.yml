@@ -1,0 +1,256 @@
+# Tier-1 surface registry for /posture-check and `eris gate check`.
+# A one-way change touching a path below requires a passing adversarial review before merge.
+# Tests exercise a surface; they are not part of the surface itself.
+
+surfaces:
+  gateway:
+    paths:
+      - "apps/gateway/src/**"
+      - "apps/gateway/limits.ts"
+      - "apps/gateway/pragma.ts"
+      - "apps/gateway/eris.config.ts"
+      - "apps/gateway/cloudflare.config.ts"
+    class_taxonomy: docs/dev/surfaces/gateway.md
+    severity_floor: medium
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    entrypoints:
+      - srn:door:open-gbr-gateway/api
+    description: |
+      The public API edge and internal gateway (`open-gbr-gateway`, `EdgeGateway`): dual-door
+      isolation between `InternalGatewayEntrypoint` (for `open-gbr-web` only) and public `fetch()`
+      (for registered third-party apps), Mandate verification, exact-origin CORS, OAuth bearer
+      verification, edge caching, rate limits and daily quotas, Streamable HTTP `/mcp`, and
+      operator suspension endpoints.
+
+      Load-bearing invariants:
+      G1. Public `fetch()` drops cookies, refuses unauthenticated requests (`401`) except
+      `/oauth/token`, API discovery docs, and operator routes, and never exposes `/mcp` or
+      direct ticket issuance routes.
+      G2. `verifyMandate` + `checkCeremonyProof` fail closed (`403` / JSON-RPC `-32003`) before
+      `TIS` is ever called; `SESSION_SIGNING_KEY` (< 16 bytes -> `503`) signs the gateway HMAC
+      attestation.
+      G3. `Access-Control-Allow-Origin` is written only by `apps/gateway/src/cors.ts` from a
+      branded `RegisteredOrigin` verified against `open-gbr-clients`, applied last after the edge
+      cache and every refusal, never `*` (`no-wildcard-cors`, `no-unvalidated-origin-reflect`).
+      G4. `authenticateToken` verifies ES256 against `open-gbr-clients` JWKS, re-checks active
+      app standing within 4.5s, enforces `spa`/`bff` passenger-subject parity, and binds any
+      request `Origin` to the token's own app.
+      G5. `edge-cache.ts` caches body and content-type alone so caller-specific headers never leak;
+      limiters (`PUBLIC_LIMIT`, `APP_LIMIT`, daily DO quota) fail closed on absence or outage.
+      G6. `OPERATOR_ADMIN_TOKEN` (>= 32 chars, constant-time compare) is required for operator
+      actions, never returns CORS headers, and invalidates isolate caches before replying.
+
+  accounts:
+    paths:
+      - "apps/accounts/src/**"
+      - "apps/accounts/passkey-site.ts"
+      - "apps/accounts/pragma.ts"
+      - "apps/accounts/eris.config.ts"
+      - "apps/accounts/cloudflare.config.ts"
+    class_taxonomy: docs/dev/surfaces/accounts.md
+    severity_floor: high
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      Passwordless passenger identity and private EU vaults (`open-gbr-accounts`, `DomainWorker`
+      under `PassengerTenant`): `CeremonyDO`, `IdentityDO`, and `PassengerVaultDO`, reachable only
+      over `AccountsEntrypoint` from `open-gbr-gateway`.
+
+      Load-bearing invariants:
+      A1. Every Durable Object is addressed through `euNamespace` in Cloudflare's EU jurisdiction.
+      A2. Session bearers and 6-digit email codes are stored only as SHA-256 hashes (peppered with
+      `OTP_PEPPER` >= 32 chars); raw bearers are returned once at sign-in and never logged.
+      A3. Challenges and email codes are marked spent in the same transaction before opening a
+      session; requesting a code returns an identical answer regardless of account existence.
+      A4. `ACCOUNTS_ALLOW_DEV_OTP` works only on loopback `PASSKEY_ORIGIN`; unset `EMAIL_FROM` or
+      `OTP_PEPPER` fails closed (`503`) for email sign-in while passkeys remain usable.
+      A5. `assist_profile` health data requires active `assist_profile` consent and is deleted in
+      the same transaction as withdrawal; SQLite triggers keep `consent_events` append-only.
+      A6. Account erasure requires sign-in within 15 minutes, ends every session immediately,
+      releases email/passkey identities, and retries alarm-driven vault purge until complete.
+
+  clients:
+    paths:
+      - "apps/clients/src/**"
+      - "apps/clients/pragma.ts"
+      - "apps/clients/eris.config.ts"
+      - "apps/clients/cloudflare.config.ts"
+    class_taxonomy: docs/dev/surfaces/clients.md
+    severity_floor: high
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      Developer app registry, OAuth 2.1 authorization server, and third-party checkout intents
+      (`open-gbr-clients`, `DomainWorker` under `ClientTenant`): `ClientRegistryDO`,
+      `OAuthGrantsDO`, and `CheckoutIntentDO` in the EU, reachable only over `ClientsEntrypoint`
+      from `open-gbr-gateway`.
+
+      Load-bearing invariants:
+      C1. Every Durable Object is created in Cloudflare's EU jurisdiction (`withJurisdiction`).
+      C2. Registered origins and redirect URIs require exact `https://` origin matches (loopback
+      http only in local dev); wildcards and private keys submitted in JWK registration are
+      refused without echoing the key material.
+      C3. Deleted apps enter `deleted_retired`, wiping contact/keys/origins in one transaction
+      while keeping the tombstone so the `client_id` is never reused.
+      C4. OAuth 2.1 authorization codes, refresh tokens, and `private_key_jwt` assertions are
+      hashed at rest, checked completely before spending, and spent atomically; replaying a code
+      or refresh token revokes the entire grant. Unset `OAUTH_JWT_SIGNING_KEY` fails closed (`503`)
+      and JWKS publishes public coordinates only.
+      C5. Checkout intents transition `open` -> `spent` in one atomic transaction before ticketing;
+      `/ceremony/return` reads the redirect URL from the settled intent and verifies the app is
+      still active and still registers that redirect URI.
+      C6. Outbound workload-OIDC JWKS fetches refuse redirects, cap response size, and drop GitHub
+      OAuth tokens immediately after reading account metadata.
+
+  tis:
+    paths:
+      - "apps/tis/src/**"
+      - "apps/tis/pragma.ts"
+      - "apps/tis/eris.config.ts"
+      - "apps/tis/cloudflare.config.ts"
+      - "packages/rail-core/src/money.ts"
+      - "packages/rail-core/src/rsps3001.ts"
+      - "packages/rail-core/src/rsps3030.ts"
+      - "packages/rail-core/src/aztec.ts"
+      - "packages/rail-core/src/delay-repay.ts"
+    class_taxonomy: docs/dev/surfaces/tis.md
+    severity_floor: high
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      Financial ticketing ledger, integer-pence accounting, and RSPS3001/RSPS3030 barcode
+      fulfilment (`open-gbr-tis`, `FinancialWorker` under `OrgTenant`, plus money and barcode
+      primitives in `packages/rail-core`).
+
+      Load-bearing invariants:
+      T1. `issue` and `delayRepay` are RPC-only money doors on `TisEntrypoint` and
+      `TisDelayRepayEntrypoint` with no HTTP money routes; `fetch()` serves only `/healthz` and
+      discovery JSON.
+      T2. Every fare, discount, split saving, settlement entry, and Delay Repay payout uses
+      integer minor units (`Pence` from `packages/rail-core/src/money.ts`) with zero floats or
+      raw casts (`no-float-currency-literal`, `no-raw-pence-cast`).
+      T3. External settlement rails (`rars2`, `tod`, `lennonExport`) run with `maxRetries: 0`
+      under idempotent keys, transactional outbox, and double-entry LENNON conservation verified
+      across 1,000 `HeraDst` seeds and negative mutants.
+      T4. Delay Repay verifies the claimed route against the ticket's stored leg and reads delay
+      strictly from Darwin rather than caller-supplied minutes.
+      T5. Unaccredited `RSPS3001` Type 06 barcodes enforce `IssuingSystemID = "ZZ"`, reject live
+      TOC issuer codes fail-closed unless explicitly opted in, and force the
+      `TEST / UNACCREDITED ISSUER` watermark across Aztec SVG, RSPS3030 PDF 1.4, and `.pkpass`.
+
+  web:
+    paths:
+      - "apps/web/src/server/**"
+      - "apps/web/src/server.ts"
+      - "apps/web/pragma.ts"
+      - "apps/web/eris.config.ts"
+      - "apps/web/cloudflare.config.ts"
+    class_taxonomy: docs/dev/surfaces/web.md
+    severity_floor: medium
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    entrypoints:
+      - srn:door:open-gbr-web/app
+    description: |
+      Public TanStack Start BFF (`open-gbr-web`, `Bff`): owns the sole passenger origin,
+      `__Host-open-gbr-session` cookie custody, same-origin CSRF enforcement, security headers
+      and framing protection, `/mcp` proxy, and `/oauth/authorize` & `/ceremony/return` handlers.
+
+      Load-bearing invariants:
+      W1. Session bearers live exclusively in `__Host-open-gbr-session` (`HttpOnly; Secure;
+      SameSite=Lax; Path=/`), never returned in response JSON; only sign-in sets it and only
+      sign-out or confirmed account erasure drops it.
+      W2. Every non-GET route on `/api/auth/*`, `/api/account*`, `/api/developers*`, `/api/oauth/*`,
+      and `/api/checkout/*` requires `request.headers.get("origin") === url.origin` (`403
+      cross_site_request`).
+      W3. `withSecurityHeaders` attaches `X-Frame-Options: DENY`, `frame-ancestors 'none'` CSP,
+      `nosniff`, and restrictive `Permissions-Policy` to every non-WebSocket response.
+      W4. `/api/tickets/*` and `/mcp` cap request bodies at 65,536 bytes, forward only explicit
+      header allowlists, and fail closed (`503 gateway_unbound`) when `GATEWAY` is unbound.
+      W5. `/oauth/authorize` only redirects to `/oauth/consent`, `/ceremony/return` redirects only
+      to the `back` URL returned by a settled intent, and `/api/live/*` strips `cookie` before
+      forwarding.
+
+  live-and-feeds:
+    paths:
+      - "apps/darwin-ingest/src/**"
+      - "apps/darwin-ingest/pragma.ts"
+      - "apps/darwin-ingest/eris.config.ts"
+      - "apps/darwin-ingest/cloudflare.config.ts"
+      - "apps/live-ingest/src/**"
+      - "apps/live-ingest/engine/**"
+      - "apps/live-ingest/pragma.ts"
+      - "apps/live-ingest/eris.config.ts"
+      - "apps/live-ingest/cloudflare.config.ts"
+      - "apps/journey/src/dataset.ts"
+      - "apps/journey/pragma.ts"
+      - "apps/journey/eris.config.ts"
+      - "apps/journey/cloudflare.config.ts"
+      - "packages/rail-core/src/snapshot.ts"
+    class_taxonomy: docs/dev/surfaces/live-and-feeds.md
+    severity_floor: medium
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      National Rail and Network Rail feed ingestion, live train engine container, and live RDM
+      timetable/fares snapshot loading (`open-gbr-darwin-ingest`, `open-gbr-live-ingest`,
+      `open-gbr-journey` dataset loader, and `packages/rail-core/src/snapshot.ts`).
+
+      Load-bearing invariants:
+      L1. `LIVE_INGEST_ENABLED` must equal `"true"` exactly; any other value stops the container
+      and refuses reads with `live_ingest_disabled`.
+      L2. `apps/live-ingest` stores zero history in Durable Object SQLite, KV, or R2
+      (`no-persistence-in-live-ingest`), enforces bounded viewer caps (2,000 global / 10 per IP,
+      `429` + `X-Live-Fallback: poll`), and gives the container read-only `timetable/` access via
+      an outbound intercept with no bucket credentials.
+      L3. Partitioned RDM snapshots verify 64-bit FNV-1a hashes and publish `manifest.json` last;
+      when `RDM_SNAPSHOT_R2` or `RDM_SNAPSHOT_KV` is bound, missing or corrupt shards fail closed
+      (`503`) without falling back to the seed pack.
+      L4. `darwin.delay` queue events carry band-keyed idempotent `eventId`s; cancelled or
+      unestimated trains return `delay: null` and `delayRepay: null` (never `0` or ineligible).
+
+  governance:
+    paths:
+      - ".claude/surfaces.yml"
+      - ".github/**"
+      - "checks/**"
+      - "eris.config.ts"
+      - "gates.yaml"
+      - "pragma.ts"
+      - "REVIEW.md"
+      - "rules/**"
+      - "sgconfig.yml"
+      - "scripts/**"
+      - "packages/threat-sim/src/**"
+      - ".oxlintrc.json"
+      - ".npmrc"
+      - "bunfig.toml"
+    class_taxonomy: docs/dev/surfaces/governance.md
+    severity_floor: medium
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      What enforces architecture, security invariants, public repository hygiene, and deployment
+      safety across Open GBR.
+
+      Load-bearing invariants:
+      V1. Every gate in `scripts/ci.ts`, `gates.yaml`, and `checks/open-gbr-governance.yaml` fails
+      closed: missing tools, orphan rule-tests, stale snapshots/OpenAPI/docs bundles, or dirty
+      working trees fail the run.
+      V2. External fork pull requests never execute on self-hosted `sib-*` runners in
+      `.github/workflows/*.yml`; all GitHub Actions are SHA-pinned.
+      V3. `.npmrc` (`ignore-scripts=true`, `minimum-release-age`, `audit-level`) and `bunfig.toml`
+      supply-chain protections are never weakened.
+      V4. `public-scrub` blocks retired config files (`wrangler.*`, `eris.yaml`, `pragma.yaml`),
+      private planning directories (`thoughts/`), and private tracker keys.
+      V5. `scripts/deploy.ts` refuses mismatched passkey/OAuth domains, dev-OTP flags in hosted
+      deploys, and unsafe gateway upgrade order; `packages/threat-sim` keeps all 7 attacks blocked
+      and all 7 negative mutants killed.
