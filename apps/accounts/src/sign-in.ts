@@ -8,6 +8,7 @@
  */
 import { Hera } from "@sibylline-labs/hera";
 import { sha256Hex } from "@sibylline-labs/hera/core";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Clock, Effect } from "effect";
 import {
   AccountsCodes,
@@ -19,7 +20,7 @@ import {
   type PasskeyRegistration,
   type Presented,
   type SignInMethods,
-  type UserId,
+  UserId,
   formatBearer,
 } from "./contract.ts";
 import { type AccountsEnv, setting } from "./env.ts";
@@ -27,10 +28,10 @@ import { log, misconfigured } from "./log.ts";
 import { codeRoute, sendCode } from "./mail.ts";
 import { ceremony, identity, vault } from "./namer.ts";
 import { relyingParty, verifyRegistration } from "./passkeys.ts";
-import { mintUserId, randomSecret, usablePepper, userHandle } from "./secrets.ts";
+import { randomSecret, usablePepper, userHandle } from "./secrets.ts";
 
 const identityOf = (...args: Parameters<typeof identity>) => Effect.promise(() => identity(...args));
-const newUserId = Effect.map(Clock.currentTimeMillis, mintUserId);
+const newUserId = Effect.map(Clock.currentTimeMillis, (now) => UserId.make(HeraSchema.mintUlid(now)));
 
 const mintBearer = (userId: UserId) =>
   Effect.promise(async () => {
