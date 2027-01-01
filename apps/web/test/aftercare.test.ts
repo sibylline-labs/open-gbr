@@ -6,7 +6,10 @@ import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
-const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: "reduce" } as const;
+/** `UI_DESK=1` runs the journey at a desk's width, for filming. */
+const SCREEN = process.env.UI_DESK
+  ? ({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" } as const)
+  : ({ viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: "reduce" } as const);
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 const browser = await launchBrowser();
@@ -27,14 +30,14 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
     await topology?.dispose();
   }, TIMEOUT_MS);
 
-  for (const locale of ["en-GB", "cy-GB"] as const) {
+  for (const [locale, bought] of [["en-GB", "type=open_return&fare=SOR"], ["cy-GB", "type=single&fare=SDS"]] as const) {
     const T = DICTIONARIES[locale];
 
     // admits: integration: quote, signature, ledger, wallet storage and focus after the pressed button goes only join up in a browser over all the Workers.
     test(
       `a passenger changes one ticket and refunds another, in ${locale}`,
       async () => {
-        const context = await browser!.newContext(PHONE);
+        const context = await browser!.newContext(SCREEN);
         await dismissBackfill(context);
         await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
         context.setDefaultTimeout(15_000);
@@ -43,7 +46,7 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
         const tickets = main(page).getByRole("article");
         const press = (name: string | RegExp) => tickets.first().getByRole("button", typeof name === "string" ? { name, exact: true } : { name }).click();
 
-        await page.goto(`${topology.url}/results?from=PAD&to=CDF&date=${inDays(7)}&time=10:00&adults=1&children=0&type=single&fare=SDS`);
+        await page.goto(`${topology.url}/results?from=PAD&to=CDF&date=${inDays(7)}&time=10:00&adults=1&children=0&${bought}`);
         await main(page).getByRole("link", { name: T["results.continue"] }).click();
         await main(page).getByRole("button", { name: T["checkout.test"] }).click();
         await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
@@ -71,7 +74,12 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
 
         // The ticket the change gave is a real one: it is refunded in its turn.
         await press(T["refund.heading"]);
+        if (locale === "en-GB") await tickets.first().getByRole("checkbox", { name: T["refund.outwardUsed"] }).click();
+        // Their train let them down, by the sample board's account, so there is no fee.
+        await tickets.first().getByRole("combobox", { name: T["aftercare.reason"] }).click();
+        await page.getByRole("option").nth(1).click();
         await press(T["refund.check"]);
+        await tickets.first().getByText(T["aftercare.noFee"]).waitFor();
         await tickets.first().getByText(T["refund.youGet"], { exact: true }).waitFor();
         expect(await sweep(page)).toEqual(ALL_CLEAN);
         await press(new RegExp(`^${until(T["refund.button"])}£`));

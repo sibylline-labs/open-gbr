@@ -81,7 +81,7 @@ export const QuoteLines = ({ lines }: { readonly lines: readonly (readonly [labe
       >
         <dt>{label}</dt>
         <dd className="font-mono tabular-nums text-ink">
-          {minus && "\u2212"}
+          {minus && amount > 0 && "\u2212"}
           {formatGbp(amount)}
         </dd>
       </div>
