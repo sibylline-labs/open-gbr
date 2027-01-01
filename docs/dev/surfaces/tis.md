@@ -51,7 +51,7 @@ key, or failing `HeraDst` conservation invariants.
 **Typical severity:** critical.
 
 **Check mode:** deterministic. `packages/rail-twins/test/rars2-twin.test.ts` (1,000 `HeraDst` seeds
-+ 19 negative mutants) and `bunx pragma lint . --strict`.
++ 25 negative mutants) and `bunx pragma lint . --strict`.
 
 ## T4: Gateway attestation or tenant isolation bypassed
 
@@ -135,4 +135,5 @@ money with nobody told.
 
 **Typical severity:** critical.
 
-**Check mode:** deterministic. `apps/tis/test/recovery.test.ts` and `tests/e2e/recovery.e2e.test.ts`.
+**Check mode:** deterministic. `packages/rail-twins/src/recovery-dst.ts`, `apps/tis/test/recovery.test.ts` and
+`tests/e2e/recovery.e2e.test.ts`.
