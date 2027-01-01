@@ -736,6 +736,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       changeMandate: () => issue.change(org, { ...change, mandate: { ...change.mandate, ...extra } }),
       refund: () => issue.refund(org, { ...refund, ...extra }),
       refundMandate: () => issue.refund(org, { ...refund, mandate: { ...refund.mandate, ...extra } }),
+      resolve: () => issue.resolveOrder(org, { reconcileKey: "sale:k", action: "agreed_refund", note: "n", attestation: "a", ...extra }),
     };
     const statuses = await Promise.all(
       Object.entries(calls).map(async ([name, call]) => {

@@ -353,8 +353,12 @@ describe("an operator", () => {
     const sign = (request: ReturnType<typeof resolve>) =>
       Effect.runPromise(attestTicketRequest(ENV.TIS_ATTESTATION_KEY, "recovery", org, request));
     const signed = await sign(resolve(key, "agreed_refund"));
-    for (const forged of [resolve(key, "agreed_refund"), { ...signed, action: "safe_retry" }, { ...signed, note: "other" }, null]) {
+    for (const forged of [{ ...signed, action: "safe_retry" }, { ...signed, note: "other" }]) {
       expect(await tis.resolveOrder(org, forged as never)).toMatchObject({ ok: false, status: 403 });
+    }
+    // Not the shape of a signed decision at all.
+    for (const unsigned of [resolve(key, "agreed_refund"), null]) {
+      expect(await tis.resolveOrder(org, unsigned as never)).toMatchObject({ ok: false, status: 400 });
     }
     expect(await tis.resolveOrder(HeraTest.SAMPLE_IDS.orgId, signed)).toMatchObject({ ok: false, status: 403 });
     for (const odd of [resolve(key, "agreed_refund", " "), resolve(key, "agreed_refund", "x".repeat(501)), resolve(key, "erase" as never)]) {

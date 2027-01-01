@@ -45,7 +45,7 @@ import {
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
 import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
-import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket } from "./requests.ts";
+import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket, ResolveOrder } from "./requests.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
 export * from "./attestation.ts";
@@ -382,7 +382,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "resolveOrder",
       service: service.name,
-      handler: () => Effect.flatMap(openRecoveryFor(orgId, this.env), (door) => door.resolve(request)),
+      input: ResolveOrder,
+      handler: (input) => Effect.flatMap(openRecoveryFor(orgId, this.env), (door) => door.resolve(input)),
     })(request, meta);
   }
 
