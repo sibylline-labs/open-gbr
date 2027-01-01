@@ -3,6 +3,7 @@
  *
  * Invariants:
  *  - It lives in this page's memory, above both, so closing the drawer neither loses an answer nor offers a signed purchase again.
+ *  - It ends with the session it was held in, since it can name that passenger's tickets.
  *  - A signature goes from `signForTrip` or `signForClaim` straight to the ticket route. It is never part of a question.
  *  - When no reply comes to a signed request, the same signature is sent again and no new one is made.
  */
@@ -56,12 +57,22 @@ export function useConcierge(): Concierge {
 const isUnanswered = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
 
 export function ConciergeProvider({ children }: { readonly children: ReactNode }) {
-  const { locale, saveTicket } = useApp();
+  const { locale, saveTicket, signedIn } = useApp();
   const [turns, setTurns] = useState<readonly Turn[]>([]);
   const [deals, setDeals] = useState<Readonly<Record<string, Deal>>>({});
   const [mode, setMode] = useState<Mode | null>(null);
   const [turnsLeft, setTurnsLeft] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const [wasSignedIn, setWasSignedIn] = useState(signedIn);
+  if (wasSignedIn !== signedIn) {
+    setWasSignedIn(signedIn);
+    if (!signedIn) {
+      setTurns([]);
+      setDeals({});
+      setTurnsLeft(null);
+      setDraft("");
+    }
+  }
   const session = useRef<string | null>(null);
   const running = useRef<AbortController | null>(null);
   const settling = useRef(new Set<string>());

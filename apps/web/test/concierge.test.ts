@@ -179,7 +179,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
 
   // admits: integration: an account's passkey, its vault, the barcode in the wallet and the claim meet only in a browser with an authenticator.
   test(
-    "a signed-in passenger claims Delay Repay on a ticket with the account's own passkey",
+    "a signed-in passenger claims Delay Repay with the account's own passkey, and signing out ends the conversation",
     async () => {
       const { page, context, asked } = await visit(RESULTS);
       const cdp = await context.newCDPSession(page);
@@ -207,6 +207,20 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await offer.getByText(/^Paid £/).waitFor();
       expect(JSON.parse((await sent).postData()!).mandate.root.webauthn.rpId).toBe("localhost");
       for (const body of asked) expect(body).not.toMatch(/mandate|webauthn|signature|barcode/i);
+
+      // By links and not by address, since a new page would have forgotten the conversation anyway.
+      await drawer(page).getByRole("button", { name: EN["chat.close"] }).click();
+      await page.getByRole("button", { name: EN["a11y.menu"], exact: true }).click();
+      await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.account"], exact: true }).click();
+      const signOut = page.getByRole("main").getByRole("button", { name: EN["account.signOut"], exact: true });
+      await signOut.waitFor();
+      await openHelp(page);
+      expect(await drawer(page).locator("[data-turn]").count()).toBe(1);
+      await page.keyboard.press("Escape");
+      await signOut.click();
+      await page.getByRole("main").getByRole("button", { name: EN["account.create"], exact: true }).waitFor();
+      await openHelp(page);
+      expect(await drawer(page).locator("[data-turn]").count()).toBe(0);
       await leave(context);
     },
     TIMEOUT_MS,
