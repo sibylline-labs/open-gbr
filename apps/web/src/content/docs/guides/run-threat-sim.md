@@ -13,8 +13,8 @@ Ordinary unit tests prove a happy path works; they rarely prove that a concurren
 |---|---|---|---|
 | **S1** | Forged or escalated barcode | `RSPS3001` RSA-1024 + SHA-256 seal + `ZZ` issuer guard | Verifier skipping signature & issuer checks |
 | **S2** | Seat oversell race (`RARS2`) | Serialized reservation lock across 1,000 crash/retry schedules | Check-then-write race mutant (shrunk to 1 step) |
-| **S3** | Double Delay Repay drain | Deterministic idempotency key & 100% leg cap across 1,000 schedules | Non-idempotent refund mutant (shrunk to 2 steps) |
-| **S4** | AI agent spend-cap escape | Gateway Mandate `crs_route` + `max_pence` check before `tis` | Ticketing door skipping Mandate verification |
+| **S3** | Double Delay Repay or refund drain | Deterministic idempotency key & 100% fare cap on Delay Repay plus refunds across 1,000 schedules | Non-idempotent refund mutant (shrunk to 2 steps) |
+| **S4** | AI agent spend-cap escape | Gateway Mandate `crs_route`, `ticket_utn` + `max_pence` check before `tis` | Ticketing door skipping Mandate verification |
 | **S5** | Penny-rounding salami drift | Integer `Pence` branded arithmetic + double-entry `LENNON` conservation | Float GBP mutant (leaks £13.75 / 1,375p) |
 | **S6** | Boundary & secret leak | Pragma 2.0 `pragma.ts` estate gates + `ast-grep` rules | Toothless boundary-policy shim mutant |
 | **S7** | Scorecard tampering | Strict fail-closed scorecard gate | Permissive gate mutant ignoring failures |

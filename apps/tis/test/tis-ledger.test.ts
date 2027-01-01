@@ -630,9 +630,12 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       issue.issue(stranger, {} as never),
       issue.delayRepay(stranger, {} as never),
       issue.exportNightlyLennon(stranger, {} as never),
+      issue.ticketRecord(stranger, ""),
+      issue.quoteChange(stranger, {} as never),
+      issue.quoteRefund(stranger, {} as never),
       repay.delayRepay(stranger, {} as never),
     ]);
-    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([403, 403, 403, 403]);
+    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual(Array(7).fill(403));
     expect(opened).toBe(0);
   });
 

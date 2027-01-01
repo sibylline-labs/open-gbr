@@ -67,6 +67,7 @@ export function makeRealTisHarness(options?: {
     },
     change: (...args) => realEntrypoint.change(...args),
     refund: (...args) => realEntrypoint.refund(...args),
+    ticketRecord: (...args) => realEntrypoint.ticketRecord(...args),
     quoteChange: (...args) => realEntrypoint.quoteChange(...args),
     quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
     fulfilEticket(request, meta) {

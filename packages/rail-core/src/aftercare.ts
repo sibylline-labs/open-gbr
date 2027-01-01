@@ -64,6 +64,24 @@ export function evaluateRefundability(input: RefundabilityInput): Refundability 
   return { refundable: true, grossPence, adminFeePence, netPence };
 }
 
+/**
+ * What the outward half of a part-used return cost, for everyone it was bought for.
+ *
+ * The ledger knows what was paid but not for how many, so one adult's single is scaled by what was paid over one
+ * adult's return. It rounds up and never goes below the single, since a low figure would refund too much.
+ */
+export function usedOutwardPence(fares: {
+  readonly paidPence: Pence;
+  readonly singlePence: Pence;
+  readonly returnPence: Pence;
+}): Pence {
+  const { paidPence, singlePence, returnPence } = fares;
+  if (returnPence === ZERO_PENCE) return paidPence;
+  const per = BigInt(returnPence);
+  const scaled = pence(Number((BigInt(paidPence) * BigInt(singlePence) + per - 1n) / per));
+  return scaled > singlePence ? scaled : singlePence;
+}
+
 export interface TicketChangeInput {
   readonly oldFarePence: Pence;
   readonly newFarePence: Pence;

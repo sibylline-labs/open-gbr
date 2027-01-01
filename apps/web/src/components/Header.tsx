@@ -59,7 +59,7 @@ export function Header({ pathname }: { readonly pathname: string }) {
           <Link to="/tickets" className={buttonVariants({ variant: "secondary" })}>
             <Wallet aria-hidden="true" className="text-accent" />
             <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
-            <span className="font-mono text-micro tabular-nums">{tickets?.length ?? 0}</span>
+            <span className="font-mono text-micro tabular-nums">{tickets?.filter(({ ended }) => ended === undefined).length ?? 0}</span>
           </Link>
         }
       />
