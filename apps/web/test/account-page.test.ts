@@ -174,8 +174,27 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
 
-      // The device still holds the key it was removed from, and signing in with it opens nothing.
+      // A reply that comes after the passenger has signed out must not put their account back on the page.
+      const [answered, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      await page.route("**/api/account/passkeys/*", async (route) => {
+        const response = await route.fetch();
+        answered.resolve();
+        await held.promise;
+        await route.fulfill({ response });
+      });
+      await press(page, named("account.passkeyRenameNamed", "Passkey"));
+      const late = page.waitForResponse("**/api/account/passkeys/*");
+      await press(page, copy["account.passkeySave"]);
+      await answered.promise;
       await press(page, copy["account.signOut"]);
+      await heading(page, copy["account.signIn"]).waitFor();
+      held.resolve();
+      await (await late).finished();
+      await page.waitForTimeout(200);
+      expect(await heading(page, copy["account.signedIn"]).count()).toBe(0);
+      await page.unroute("**/api/account/passkeys/*");
+
+      // The device still holds the key it was removed from, and signing in with it opens nothing.
       await press(page, copy["account.signInPasskey"]);
       await main(page).getByText(copy["refusal.sign_in_refused"]).waitFor();
       expect(noise.filter((line) => !/status of 40[13]/.test(line))).toEqual([]);

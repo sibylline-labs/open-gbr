@@ -53,10 +53,12 @@ export function Passkeys({ locale, account, onOver, onChange, onSignInAgain }: P
     closed.current = open?.id ?? null;
     setOpen(null);
   };
-  const change = (ask: () => Promise<Account>, said: string) =>
+  const change = (ask: () => Promise<unknown>, said: string) =>
     action.run(async () => {
       try {
-        queryClient.setQueryData(accountQuery.queryKey, await ask());
+        await ask();
+        // Read again and not taken from the reply: by now the passenger may have signed out.
+        await queryClient.invalidateQueries({ queryKey: accountQuery.queryKey });
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
         await onOver();
