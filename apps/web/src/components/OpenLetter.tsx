@@ -53,6 +53,7 @@ function VerificationPanel({ locale, verified, onVerified, onReset }: Verificati
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
+  const [attempt, setAttempt] = useState("");
   const [devCode, setDevCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -70,6 +71,7 @@ function VerificationPanel({ locale, verified, onVerified, onReset }: Verificati
           onClick={() => {
             setCode("");
             setCodeSent(false);
+            setAttempt("");
             setDevCode(null);
             setError(null);
             onReset();
@@ -88,6 +90,7 @@ function VerificationPanel({ locale, verified, onVerified, onReset }: Verificati
     try {
       const res = await startEmailVerification(email.trim(), "participate");
       setCodeSent(true);
+      setAttempt(res.attempt);
       setDevCode(res.devCode ?? null);
     } catch (err) {
       setError(err);
@@ -101,7 +104,7 @@ function VerificationPanel({ locale, verified, onVerified, onReset }: Verificati
     setError(null);
     setBusy(true);
     try {
-      const confirmed = await confirmEmailVerification(email.trim(), code.trim(), "participate");
+      const confirmed = await confirmEmailVerification(email.trim(), code.trim(), "participate", attempt);
       onVerified(confirmed);
     } catch (err) {
       setError(err);
@@ -185,6 +188,7 @@ function WithdrawSection({
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
+  const [attempt, setAttempt] = useState("");
   const [devCode, setDevCode] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -197,6 +201,7 @@ function WithdrawSection({
     try {
       const res = await startEmailVerification(email.trim(), "withdraw");
       setSent(true);
+      setAttempt(res.attempt);
       setDevCode(res.devCode ?? null);
     } catch (err) {
       setError(err);
@@ -210,7 +215,7 @@ function WithdrawSection({
     setError(null);
     setBusy(true);
     try {
-      const confirmed = await confirmEmailVerification(email.trim(), code.trim(), "withdraw");
+      const confirmed = await confirmEmailVerification(email.trim(), code.trim(), "withdraw", attempt);
       await withdrawOpenLetterSignature(confirmed.token);
       setDone(true);
       setSent(false);

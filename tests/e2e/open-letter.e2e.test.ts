@@ -230,4 +230,28 @@ describe("Open Letter & MP lookup E2E in workerd", () => {
       data: { withdrawn: true, signatoriesCount: 0, constituenciesCount: 0 },
     });
   }, 30_000);
+
+  // admits: integration: the limit turns on the network the site passes on through three Workers, and only real storage shows whose code a stranger's requests and guesses reach.
+  test("nobody on another network can stop a supporter verifying", async () => {
+    const email = "supporter@example.com";
+    const from = (network: string) => async (path: string, body: object) => {
+      const response = await topology.fetch(`/api/open-letter/verify/${path}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json", "cf-connecting-ip": network },
+        body: JSON.stringify({ email, purpose: "participate", ...body }),
+      });
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    const [supporter, stranger, train] = [from("203.0.113.7"), from("198.51.100.9"), from("192.0.2.44")];
+    const { attempt, devCode: code } = (await supporter("start", {})).body.data;
+
+    const asked: number[] = [];
+    for (let ask = 0; ask < 6; ask += 1) asked.push((await stranger("start", {})).status);
+    expect(asked).toEqual([200, 200, 200, 200, 200, 429]);
+    const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+    for (let guess = 0; guess < 6; guess += 1) expect((await stranger("confirm", { code: wrong })).status).toBe(401);
+
+    // The code held all along still works, on whatever network the supporter has moved to.
+    expect(await train("confirm", { code, attempt })).toMatchObject({ status: 200, body: { data: { purpose: "participate" } } });
+  }, 30_000);
 });
