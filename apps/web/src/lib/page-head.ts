@@ -30,6 +30,7 @@ export type PageRoutePath =
   | "/proofs"
   | "/architecture"
   | "/cost-of-ownership"
+  | "/open-letter"
   | "/docs";
 
 export interface PageHead {
@@ -304,6 +305,28 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
         { value: "\u00a3500m+", label: "still unexplained" },
       ],
       footerNote: "Primary-source TCO breakdown",
+    },
+  },
+  "/open-letter": {
+    path: "/open-letter",
+    title: "Open Letter and Write to Your MP | Open GBR",
+    description:
+      "Look up your UK MP by postcode, send them the receipts on DFTO 069/25\u2019s \u00a3804m rail retail tender, and sign the public open letter for open-source Great British Railways software.",
+    image: "/og/open-letter.png",
+    imageAlt:
+      "Open GBR Open Letter. Public money, public code for UK rail. Look up your local MP, email the DFTO 069/25 receipts, and add your verified name to the open letter.",
+    card: {
+      badge: "DFTO 069/25 · Open Letter",
+      line1: "Public money,",
+      line2Prefix: "",
+      line2Emphasis: "public code for UK rail",
+      subtitle: "Look up your MP, send the £804m tender receipts & sign the open letter",
+      stats: [
+        { value: "650 MPs", label: "live Parliament lookup" },
+        { value: "£804m", label: "DFTO 069/25 ceiling" },
+        { value: "MIT £0", label: "working open reference" },
+      ],
+      footerNote: "Constituent letter & open record",
     },
   },
   "/docs": {

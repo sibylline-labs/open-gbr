@@ -35,10 +35,13 @@ export default defineConfig(({ mode }) => {
         PUBLIC_LIMIT: bindings.rateLimit({ namespace: "6904", simple: { limit: PER_MINUTE.network, period: 60 } }),
         /** Calls by one app, wherever they come from. */
         APP_LIMIT: bindings.rateLimit({ namespace: "6905", simple: { limit: PER_MINUTE.app, period: 60 } }),
+        /** Open letter lookups and writes from one network. */
+        CAMPAIGN_LIMIT: bindings.rateLimit({ namespace: "6906", simple: { limit: 30, period: 60 } }),
         DARWIN: bindings.worker({ worker: "open-gbr-darwin-ingest", exportName: "DarwinEntrypoint" }),
         JOURNEY: bindings.worker({ worker: "open-gbr-journey", exportName: "JourneyEntrypoint" }),
         TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisEntrypoint" }),
         LIVE_INGEST: bindings.worker({ worker: "open-gbr-live-ingest" }),
+        CAMPAIGN: bindings.worker({ worker: "open-gbr-campaign", exportName: "CampaignEntrypoint" }),
       },
     },
   };

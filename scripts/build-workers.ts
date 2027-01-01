@@ -31,6 +31,7 @@ export const WORKER_APPS = [
   "apps/tis",
   "apps/accounts",
   "apps/clients",
+  "apps/campaign",
   "apps/live-ingest",
 ] as const;
 

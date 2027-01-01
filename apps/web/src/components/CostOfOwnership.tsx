@@ -1,4 +1,5 @@
-import { ArrowUpRight } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRight, Mail } from "lucide-react";
 import { useState } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import {
@@ -15,6 +16,7 @@ import { useApp } from "./AppState.tsx";
 import { ScrollRegion } from "./ScrollRegion.tsx";
 import { SectionHeading } from "./SectionHeading.tsx";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Disclosure } from "@/components/ui/disclosure";
 import { MetricStrip } from "@/components/ui/metric-strip";
@@ -418,6 +420,19 @@ export function CostOfOwnership() {
               ))}
             </ul>
           </Disclosure>
+
+          <Card render={<aside />} aria-labelledby="tco-protest-heading" className="mt-8 border-accent">
+            <h3 id="tco-protest-heading" className="type-h3 text-ink">
+              {t(locale, "tco.protestHeading")}
+            </h3>
+            <p className="mt-2 max-w-copy text-row text-ink-2">{t(locale, "tco.protestBody")}</p>
+            <div className="mt-4">
+              <Link to="/open-letter" className={buttonVariants()}>
+                <Mail aria-hidden="true" className="size-4" />
+                {t(locale, "tco.protestCta")}
+              </Link>
+            </div>
+          </Card>
         </div>
       </section>
     </>

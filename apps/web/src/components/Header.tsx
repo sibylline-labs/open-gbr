@@ -4,7 +4,6 @@ import { t } from "../lib/i18n.ts";
 import { currentNav, NAV_ROUTES } from "../lib/nav.ts";
 import { useApp } from "./AppState.tsx";
 import { BrandMark } from "./BrandMark.tsx";
-import { Banner } from "@/components/ui/banner";
 import { buttonVariants } from "@/components/ui/button";
 import { NavHeader } from "@/components/ui/nav-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -35,13 +34,7 @@ export function Header({ pathname }: { readonly pathname: string }) {
 
   return (
     <div className="site-masthead sticky top-0 z-40">
-      <Banner label={t(locale, "demo.label")}>
-        <strong className="font-semibold">{t(locale, "demo.lead")}</strong> {t(locale, "demo.message")}{" "}
-        <Link to="/architecture" className="whitespace-nowrap">
-          {t(locale, "demo.why")}
-        </Link>
-      </Banner>
-      {/* Six links and these controls do not share one row, so on a desktop they take a row of their own. */}
+      {/* Navigation links and preference controls stay cleanly separated on desktop. */}
       <div className="reg-masthead hidden border-b-0 lg:block">
         <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">{preferences}</div>
       </div>

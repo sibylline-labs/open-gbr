@@ -58,6 +58,7 @@ import {
   type FareBand,
 } from "../lib/corridors.ts";
 import { CEREMONY_RETURN_PATH, GITHUB_CALLBACK_PATH, handleAccount, handleCeremonyReturn, handleGithubReturn, isAccountRoute } from "./account.ts";
+import { handleCampaign, isCampaignRoute } from "./campaign.ts";
 import { handleOAuth, isOAuthPath } from "./oauth.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 import { getDocMarkdownByPath, getLlmsFullTxt, getLlmsOverviewText, getLlmsTxt } from "../lib/docs/registry.ts";
@@ -66,13 +67,23 @@ export type { WebEnv };
 
 export const appDoor = defineDoor({
   door: "srn:door:open-gbr-web/app",
-  accepts: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
+  accepts: [
+    "srn:obj:journey/query#raw",
+    "srn:obj:accounts/session#presented",
+    "srn:obj:campaign/mp-query#raw",
+    "srn:obj:campaign/signature#presented",
+  ],
   open: { because: "public UK national rail journey planner web application, with optional passenger sign-in" },
 });
 
 export const gatewayClient = defineClient({
   to: "srn:door:open-gbr-gateway/internal",
-  in: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
+  in: [
+    "srn:obj:journey/query#raw",
+    "srn:obj:accounts/session#presented",
+    "srn:obj:campaign/mp-query#raw",
+    "srn:obj:campaign/signature#presented",
+  ],
 });
 
 const CRS_RE = /^[A-Z]{3}$/;
@@ -708,6 +719,10 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
 
   if (isAccountRoute(url.pathname)) {
     return handleAccount(request, env, url);
+  }
+
+  if (isCampaignRoute(url.pathname)) {
+    return handleCampaign(request, env, url);
   }
 
   if (TICKET_ACTIONS.has(url.pathname)) {
