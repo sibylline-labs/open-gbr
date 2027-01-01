@@ -106,6 +106,7 @@ export const followOtherTabs = (client: QueryClient): void => {
  */
 async function changingCookie(request: Promise<unknown>): Promise<void> {
   await request;
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a channel reaches this site's own tabs alone
   otherTabs?.postMessage(null);
 }
 
