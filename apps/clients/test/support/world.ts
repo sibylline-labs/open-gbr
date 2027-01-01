@@ -18,8 +18,8 @@ const quiet: Hook = () => undefined;
 const GRANTS = "grants/";
 type Method = (...args: unknown[]) => unknown;
 
-export function makeWorld(settings: Partial<ClientsEnv> = {}) {
-  let now = Date.UTC(2027, 0, 4, 9);
+export function makeWorld(settings: Partial<ClientsEnv> = {}, from = Date.UTC(2027, 0, 4, 9)) {
+  let now = from;
   /** Throwing before a call is an object that never heard it. Throwing after is an answer that was lost. */
   let hook = quiet;
   const mail: { to: string; subject: string }[] = [];
@@ -39,6 +39,7 @@ export function makeWorld(settings: Partial<ClientsEnv> = {}) {
         return namespace;
       },
       idFromName: (name: string) => prefix + name,
+      getByName: (name: string) => namespace.get(prefix + name),
       get: (name: string) =>
         new Proxy(
           {},
@@ -92,6 +93,7 @@ export function makeWorld(settings: Partial<ClientsEnv> = {}) {
       const tables = sql?.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray() ?? [];
       return JSON.stringify(tables.map((table) => sql!.exec(`SELECT * FROM "${String(table.name)}"`).toArray()));
     },
+    sql: (name: string) => objects.get(name)!.sql,
     names: () => [...objects.keys()],
     /** Moves every clock, then fires the alarms that are due, until none is. */
     async settle(ms = 1000) {

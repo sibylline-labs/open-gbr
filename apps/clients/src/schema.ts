@@ -55,6 +55,15 @@ export const REGISTRY_MIGRATIONS = [
       "CREATE TABLE notices (kind TEXT NOT NULL PRIMARY KEY, owed_at INTEGER NOT NULL, sent INTEGER NOT NULL CHECK (sent IN (0, 1)))",
     ],
   },
+  {
+    version: 4,
+    name: "grant_holders_retry",
+    // client: when each passenger of a retired app is next to be told, so that one who fails holds up no other.
+    sql: [
+      "ALTER TABLE grant_holders ADD COLUMN next_try_at INTEGER NOT NULL DEFAULT 0",
+      "CREATE INDEX grant_holders_due ON grant_holders (next_try_at)",
+    ],
+  },
 ] as const;
 
 export const GRANTS_MIGRATIONS = [

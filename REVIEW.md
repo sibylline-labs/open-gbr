@@ -20,7 +20,7 @@ Check every change against these bars. [`.claude/surfaces.yml`](./.claude/surfac
 ## Identity, Auth, CORS & Secrets
 
 - `open-gbr-gateway` isolates `InternalGatewayEntrypoint` (web BFF only) from public `fetch()` (registered third-party apps; drops cookies, never exposes `/mcp` or direct ticketing).
-- `Access-Control-Allow-Origin` is written solely in `apps/gateway/src/cors.ts` from a registry-verified `RegisteredOrigin`, applied last after the edge cache and refusals, never `*` (`rules/no-wildcard-cors.yml`, `rules/no-unvalidated-origin-reflect.yml`).
+- `Access-Control-Allow-Origin` is written solely by Hera's `withCors` (`@sibylline-labs/hera/edge`) from a registry-verified `RegisteredOrigin`, applied last after the edge cache and refusals, never `*` (the CORS rules of Pragma's `EdgeGateway`, run by `pragma lint . --strict`).
 - Passenger sessions live exclusively in `__Host-open-gbr-session` (`HttpOnly; Secure; SameSite=Lax; Path=/`), never in response JSON; all mutating BFF routes enforce `Origin === url.origin` and security/framing headers (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
 - Accounts and clients Durable Objects stay in Cloudflare's EU jurisdiction; bearers, OTPs, OAuth codes, and refresh tokens are hashed at rest, checked before spending, and spent atomically; replaying an OAuth code or refresh token revokes the grant.
 - `OPERATOR_ADMIN_TOKEN`, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, `SESSION_SIGNING_KEY`, and `ACCOUNTS_ALLOW_DEV_OTP` fail closed; no credential, OTP, email address, or barcode reaches logs, error bodies, or the edge cache.

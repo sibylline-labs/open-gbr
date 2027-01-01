@@ -13,6 +13,7 @@ import {
   type CheckoutSettled,
   type ClientRef,
   ClientsCodes,
+  type ClientStanding,
   type ConsentDecision,
   type ConsentRequest,
   type ContactProof,
@@ -33,8 +34,10 @@ import * as oauth from "./oauth.ts";
 import { type PlatformKeySets, platformKeySets } from "./proof.ts";
 
 const findClient = Hera.fn("Clients.client")(function* (env: ClientsEnv, { clientId }: ClientRef) {
-  const app = yield* registeredClient(env, clientId).standing({});
-  return app === null || app.status === "deleted_retired" ? yield* ClientsCodes.make("invalid_client") : app;
+  const app = yield* registeredClient(env, clientId).credentials({});
+  if (app === null) return yield* ClientsCodes.make("invalid_client");
+  const { status, details } = app;
+  return { clientId, mode: details.mode, status, origins: details.mode === "spa" ? details.origins : [] } satisfies ClientStanding;
 });
 
 /** An origin's own list can be a moment old, so each app on it is asked, until one says yes. */
@@ -44,7 +47,7 @@ const findOrigin = Hera.fn("Clients.originStanding")(function* (env: ClientsEnv,
   const held = yield* Effect.promise(() => registeredOrigin(env, origin));
   for (const clientId of yield* held.listed({})) {
     const app = yield* registeredClient(env, clientId).standing({});
-    if (app?.status === "active" && app.origins.includes(origin)) return { registered: true };
+    if (app?.status === "active" && (app.origins as readonly string[]).includes(origin)) return { registered: true };
   }
   return unknown;
 });
@@ -78,8 +81,8 @@ const operations = (
   checkoutView: (body: typeof ByCheckout.Type) => checkout.checkoutView(env, body),
   spendCheckout: (body: typeof ByCheckout.Type) => checkout.spendCheckout(env, body),
   settleCheckout: (body: typeof CheckoutSettled.Type) => checkout.settleCheckout(env, body),
-  suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).suspend({}),
-  reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).reinstate({}),
+  suspendApp: (ref: ClientRef) => Effect.andThen(registeredClient(env, ref.clientId).suspend({}), findClient(env, ref)),
+  reinstateApp: (ref: ClientRef) => Effect.andThen(registeredClient(env, ref.clientId).reinstate({}), findClient(env, ref)),
   purgeApp: (ref: ClientRef) => developers.purgeApp(env, ref),
 });
 

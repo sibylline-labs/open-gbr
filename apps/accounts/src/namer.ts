@@ -6,6 +6,7 @@
  *   ceremony:<challenge>   one single-use challenge
  */
 import { sha256Hex } from "@sibylline-labs/hera/core";
+import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
 import { Option } from "effect";
 import { UserId } from "./contract.ts";
 import type { AccountsEnv } from "./env.ts";
@@ -22,26 +23,11 @@ export const CONFIRM_AFTER_MS = 60 * 1000;
 const USER = "user:";
 const IDENTITY = /^(email|passkey):[0-9a-f]{64}$/;
 const CEREMONY = /^ceremony:[A-Za-z0-9_-]{43}$/;
-const UNIMPLEMENTED = "Jurisdiction restrictions are not implemented";
-
-/**
- * Local workerd implements no jurisdiction and throws. The bare namespace is used only when it threw that error and
- * the `HERA_LOCAL_WORKERD` test binding is `"1"`, so a deployed Worker never stores an account outside the EU.
- */
-// lift-candidate: do-namespace-jurisdiction — Hera has this as `withJurisdiction` but does not export it
-export function euNamespace<T extends Rpc.DurableObjectBranded | undefined>(
+/** A deployed Worker never stores an account outside the EU: only local workerd, marked by `HERA_LOCAL_WORKERD`, has no jurisdictions. */
+export const euNamespace = <T extends Rpc.DurableObjectBranded | undefined>(
   namespace: DurableObjectNamespace<T>,
   env: Readonly<Record<string, unknown>>,
-): DurableObjectNamespace<T> {
-  try {
-    return namespace.jurisdiction("eu");
-  } catch (error) {
-    if (error instanceof Error && error.message.includes(UNIMPLEMENTED) && env.HERA_LOCAL_WORKERD === "1") {
-      return namespace;
-    }
-    throw error;
-  }
-}
+): DurableObjectNamespace<T> => withJurisdiction(namespace, { jurisdiction: "eu", env });
 
 function named<T extends Rpc.DurableObjectBranded | undefined>(
   namespace: DurableObjectNamespace<T>,

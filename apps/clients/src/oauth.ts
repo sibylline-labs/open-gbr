@@ -10,6 +10,7 @@
  *  - Everything that can refuse a request runs before its code, refresh token or assertion is spent.
  */
 import { Hera } from "@sibylline-labs/hera";
+import type { HeraGrantOutcome } from "@sibylline-labs/hera/oauth";
 import { Effect, Option, Schema } from "effect";
 import { loopbackAllowed } from "./developers.ts";
 import {
@@ -32,10 +33,8 @@ import {
   type TokenRequest,
 } from "./contract.ts";
 import type { ClientsEnv } from "./env.ts";
-import { base64UrlSha256 } from "./keys.ts";
 import { log } from "./log.ts";
 import { grantsOf, registeredClient } from "./namer.ts";
-import type { Outcome } from "./oauth-grants-do.ts";
 import { checkProof, type PlatformKeySets, spendAssertion } from "./proof.ts";
 import { type CredentialKind, mintCredential, oauthSite, readCredential, signAccess, signerOf } from "./tokens.ts";
 
@@ -135,7 +134,7 @@ export const decideConsent = Hera.fn("clients.decideConsent")(function* (
   if (reading.kind === "refused") return yield* ClientsCodes.make("consent_refused");
   const { clientId, redirectUri, challenge, scopes, answer } = reading.asked;
   if (!allow) return { to: answer({ error: "access_denied" }) };
-  yield* registeredClient(env, clientId).addHolder({ passenger });
+  yield* registeredClient(env, clientId).addHolder({ holder: passenger });
   const code = yield* mintCredential("code", passenger);
   yield* grantsOf(env, passenger).storeCode({ code: code.hash, clientId, redirectUri, challenge, scopes });
   return { to: answer({ code: code.value }) };
@@ -148,7 +147,7 @@ export const connectedApps = Hera.fn("clients.connectedApps")(function* (
   env: ClientsEnv,
   { passenger }: typeof ByPassenger.Type,
 ) {
-  const { grants } = yield* grantsOf(env, passenger).listGrants({});
+  const { grants } = yield* grantsOf(env, passenger).listApps({});
   const held = new Map<ClientId, (typeof grants)[number][]>();
   for (const grant of grants) held.set(grant.clientId, [...(held.get(grant.clientId) ?? []), grant]);
   const apps = yield* Effect.forEach(
@@ -174,7 +173,7 @@ export const revokeApp = Hera.fn("clients.revokeApp")(function* (
   env: ClientsEnv,
   { passenger, clientId }: typeof GrantRevocation.Type,
 ) {
-  yield* grantsOf(env, passenger).forget({ clientId });
+  yield* grantsOf(env, passenger).revokeClient({ clientId });
   return { revoked: true as const };
 });
 
@@ -192,7 +191,7 @@ const issueForPassenger = Hera.fn("clients.issueForPassenger")(function* (
   spend: (
     grants: ReturnType<typeof grantsOf>,
     by: { readonly hash: string; readonly clientId: ClientId; readonly next: string },
-  ) => Effect.Effect<Outcome, unknown>,
+  ) => Effect.Effect<HeraGrantOutcome<Scope>, unknown>,
 ) {
   if (!ClientId.is(form.client_id)) return NO_APP;
   const clientId = form.client_id;
@@ -228,11 +227,10 @@ const exchangeCode = Hera.fn("clients.exchangeCode")(function* (env: ClientsEnv,
   const { code, code_verifier: verifier, redirect_uri: redirectUri = null } = request.form;
   if (code === undefined || verifier === undefined) return no("invalid_request", "code and code_verifier are needed");
   if (!VERIFIER.test(verifier)) return NO_GRANT;
-  const challenge = yield* Effect.promise(() => base64UrlSha256(verifier));
   // The passenger agreed to the scopes already, so naming some here would mean nothing.
   const { scope: _, ...form } = request.form;
   return yield* issueForPassenger(env, { ...request, form }, { kind: "code", raw: code }, (grants, { hash, clientId, next }) =>
-    grants.redeem({ code: hash, clientId, redirectUri, challenge, next }),
+    grants.redeem({ code: hash, clientId, redirectUri, verifier, next }),
   );
 });
 
@@ -278,7 +276,7 @@ const issueForServer = Hera.fn("clients.issueForServer")(function* (
   if ((form.resource ?? site.api) !== site.api) return no("invalid_target", `Tokens are only for ${site.api}`);
 
   const signer = yield* signerOf(env);
-  if (proof !== null && !(yield* spendAssertion(env, clientId, proof.jti))) {
+  if (proof !== null && !(yield* spendAssertion(env, clientId, proof))) {
     yield* log.warn("clients.assertion_reused", { client_id: clientId });
     return NO_APP;
   }

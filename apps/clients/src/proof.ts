@@ -7,13 +7,12 @@
  *    out many times, so it works until it expires.
  *  - A platform's keys are fetched only from the address the app registered. No redirect is followed.
  */
-import { Hera } from "@sibylline-labs/hera";
+import { Hera, HeraOidc } from "@sibylline-labs/hera";
 import { sha256Hex } from "@sibylline-labs/hera/core";
 import { HeraHttp } from "@sibylline-labs/hera/http";
 import { Clock, Effect, Option, Schema } from "effect";
 import type { AppAuth, ClientId } from "./contract.ts";
 import type { ClientsEnv } from "./env.ts";
-import { checkJwt, KeySet, makeKeySets } from "./jwt.ts";
 import { log } from "./log.ts";
 import { assertionsOf } from "./namer.ts";
 
@@ -25,12 +24,12 @@ const TOLERANCE_MS = 30 * SECOND;
 export const REPLAY_WINDOW_MS = ASSERTION_LIFE_MS + 2 * TOLERANCE_MS;
 
 /** The key sets of apps' platforms, declared as `clients.keySets` in `pragma.ts`. */
-export const platformKeySets = makeKeySets({
+export const platformKeySets = HeraOidc.makeKeySets({
   lookup: (jwksUri: string) =>
     HeraHttp.request({
       url: jwksUri,
       headers: { accept: "application/json" },
-      schema: KeySet,
+      schema: HeraOidc.KeySet,
       redirect: "refuse",
       timeoutMs: 5 * SECOND,
       maxBytes: 131_072,
@@ -55,7 +54,7 @@ export interface Proof {
   readonly issuer: string;
 }
 
-/** The hash of the assertion's one-time id, null for a platform's token, or `refused`. Nothing is spent here. */
+/** The hash of the assertion's one-time id and when it stops passing, null for a platform's token, or `refused`. Nothing is spent here. */
 export const checkProof = Hera.fn("clients.checkProof")(function* (
   keySets: PlatformKeySets,
   { clientId, auth, assertion, issuer }: Proof,
@@ -74,7 +73,7 @@ export const checkProof = Hera.fn("clients.checkProof")(function* (
       .pipe(Effect.as(null), Effect.catch(() => Effect.succeed("refused" as const)));
   }
   const checked = yield* Effect.option(
-    checkJwt(assertion, { keys: auth.keys.map((key) => ({ ...key })) }, {
+    HeraOidc.checkJwt(assertion, { keys: auth.keys.map((key) => ({ ...key })) }, {
       claims: none,
       algorithms: ["ES256"],
       issuer: clientId,
@@ -85,13 +84,13 @@ export const checkProof = Hera.fn("clients.checkProof")(function* (
     }),
   );
   if (Option.isNone(checked)) return "refused" as const;
-  const { aud, exp = 0, jti = "" } = checked.value.registeredClaims;
+  const { aud, exp = 0, jti = "" } = checked.value.registered;
   const latest = (yield* Clock.currentTimeMillis) + ASSERTION_LIFE_MS + TOLERANCE_MS;
   // One made out to several servers could be sent on by any of them.
   if ((Array.isArray(aud) && aud.length !== 1) || exp * SECOND > latest || jti === "") return "refused" as const;
-  return { jti: yield* Effect.promise(() => sha256Hex(jti)) };
+  return { jti: yield* Effect.promise(() => sha256Hex(jti)), expiresAt: Math.ceil(exp * SECOND) + TOLERANCE_MS };
 });
 
 /** Whether this is the assertion's first use. */
-export const spendAssertion = (env: ClientsEnv, clientId: ClientId, jti: string) =>
-  Effect.map(assertionsOf(env, clientId).spendAssertion({ jti }), ({ first }) => first);
+export const spendAssertion = (env: ClientsEnv, clientId: ClientId, used: { readonly jti: string; readonly expiresAt: number }) =>
+  Effect.map(assertionsOf(env, clientId).spendAssertion(used), ({ first }) => first);
