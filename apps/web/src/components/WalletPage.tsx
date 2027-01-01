@@ -169,7 +169,7 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
           {failure !== null && <Problem locale={locale} error={failure} />}
           {trip ? <TripFacts locale={locale} trip={trip} /> : <p className="text-row text-ink-2">{t(locale, "wallet.specimen")}</p>}
           {trip && ended === undefined && (
-            <div className="grid gap-3">
+            <div>
               <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />
               <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
               <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />

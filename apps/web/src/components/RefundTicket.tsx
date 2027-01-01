@@ -31,7 +31,7 @@ export function RefundTicket({ locale, ticket, end }: AftercareProps) {
     });
 
   return (
-    <Disclosure summary={t(locale, "refund.heading")}>
+    <Disclosure summary={t(locale, "refund.heading")} className="border-t-0">
       <div className="grid justify-items-start gap-5">
         <p className="max-w-copy">{t(locale, "refund.lead")}</p>
         {ticket.trip.couponType === "return" && (

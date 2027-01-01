@@ -72,7 +72,7 @@ export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
     });
 
   return (
-    <Disclosure summary={t(locale, "change.heading")}>
+    <Disclosure summary={t(locale, "change.heading")} className="border-t-0">
       <div className="grid justify-items-start gap-5">
         <p className="max-w-copy">{t(locale, "change.lead")}</p>
         <DisruptedTrain

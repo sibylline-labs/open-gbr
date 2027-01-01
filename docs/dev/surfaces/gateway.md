@@ -7,7 +7,7 @@ What to check on a change to the `gateway` surface in `.claude/surfaces.yml`. Ea
 ## G1: Internal and public doors conflated
 
 **Shape:** a route intended only for `open-gbr-web` (`/mcp`, `/v1/tickets/issue`,
-`/v1/tickets/delay-repay`, `/v1/auth/*`, `/v1/account*`) becomes reachable through `fetch()`, or
+`/v1/tickets/delay-repay`, `/v1/tickets/{refund,change}`, `/v1/auth/*`, `/v1/account*`) becomes reachable through `fetch()`, or
 `fetch()` reads a browser `Cookie` header.
 
 **Why it kills:** third-party origins or unauthenticated callers bypass the BFF's `__Host-` cookie
@@ -40,14 +40,14 @@ and `tests/e2e/public-door.e2e.test.ts`.
 
 ## G3: Mandate or ceremony check skipped before TIS call
 
-**Shape:** a ticketing or Delay Repay handler calls `TIS` without a passing `verifyMandate` (and
+**Shape:** a ticketing, Delay Repay, refund or change handler calls a `TIS` money door without a passing `verifyMandate` (and
 `checkCeremonyProof` for third-party checkout), or accepts a blank/short `SESSION_SIGNING_KEY` or
-caller-supplied price/delay.
+caller-supplied price, delay, circumstance or used fare.
 
 **Why it kills:** an unapproved, expired, replayed, delegated, or over-cap request issues a ticket
-or triggers a Delay Repay payout past the passenger's signed authority.
+or triggers a payout past the passenger's signed authority.
 
-**Fingerprint:** `booking.ts`, `checkout.ts`, or `mcp.ts` invoking `clients.tis` before
+**Fingerprint:** `booking.ts`, `aftercare.ts`, `checkout.ts`, or `mcp.ts` invoking `clients.tis` before
 `verifyMandate` + `signGatewayAttestation`, `verifyMandate` returning success when `expectedRpId`
 or `expectedOrigin` mismatches, or `mcp.ts` returning HTTP 200 instead of HTTP 403 / `-32003` on
 Mandate refusal.
