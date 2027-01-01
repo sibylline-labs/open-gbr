@@ -11,7 +11,7 @@ Every route below is served on `open-gbr-gateway` under `/v1/*` (and mirrored on
 
 | Method & Path | Upstream Worker | Public API Scope | Purpose |
 |---|---|---|---|
-| `GET /v1/stations` | `open-gbr-journey` | `rail:read` | Autocomplete and look up GB stations across all 2,632 stations by CRS code, name, or alias. |
+| `GET /v1/stations` | `open-gbr-journey` | `rail:read` | Autocomplete and look up GB stations across all 2,632 stations by CRS code, name, or alias, and 15 cities with several stations. |
 | `GET /v1/fares` | `open-gbr-journey` | `rail:read` | `RSPS5045` fare table for one origin–destination pair with Railcard discounts and exclusion reasons. |
 | `GET /v1/journeys/search` | `open-gbr-journey` | `rail:read` | Journey planner with £0-fee Condition 19 split-tickets, party pricing, restriction validity, and `dataSource`. |
 | `GET /v1/stations/:crs/departures` | `open-gbr-darwin-ingest` | `rail:read` | Live Darwin `LDBWS` board (`source: "live"`), R2 published timetable + live overlay, or labelled fixture. |
@@ -29,11 +29,13 @@ Every route below is served on `open-gbr-gateway` under `/v1/*` (and mirrored on
 | `q` | string (`2–40` chars) | required | Station name fragment, alias, or 3-letter CRS code. |
 | `limit` | integer (`1–50`) | `15` | Maximum number of matching stations returned. |
 
+A city such as London comes before its stations in the results. Its entry has `kind: "group"`, its id in `crs`, its stations in `memberCrs`, their names in `description` and its Welsh name in `nameCy`.
+
 ### `GET /v1/fares`
 
 | Parameter | Format | Default | Description |
 |---|---|---|---|
-| `from`, `to` | `^[A-Z]{3}$` | required | Origin and destination 3-letter CRS codes. |
+| `from`, `to` | `^[A-Z]{3}$` or a city id | required | Origin and destination 3-letter CRS codes, or cities such as `GRP:LONDON`. |
 | `date` | `YYYY-MM-DD` | required | Travel date used for calendar and July/August Railcard exemptions. |
 | `departAt` | `HH:MM` (24h) | `10:00` | Departure time used for morning minimum fare and peak restriction checks. |
 | `railcard` / `railcards` | `YNG\|TSU\|2TR\|NEW\|SRN\|FAM\|DIS` | none | Single code (`railcard`) or comma-separated list up to 9 (`railcards`). |
@@ -50,6 +52,12 @@ Accepts all `GET /v1/fares` parameters plus:
 | `limit` | integer (`1–20`) | `5` | Maximum itineraries evaluated. |
 | `returnDate` | `YYYY-MM-DD` | none | Return travel date (must be on or after `date`, else `400 invalid_request`). |
 | `returnTime` | `HH:MM` (24h) | none | Earliest return departure time. |
+
+## Searching by City
+
+Send a city id as `from`, `to` or both when any of the city's stations will do. The planner searches the quickest pairs of stations, at most four, and keeps each journey that no other beats on time, changes and price. A slower train from London Marylebone stays beside a faster, dearer one from London Euston.
+
+The reply holds the city in `from` and `to`. The real stations are in each journey's `legs[0].from` and `legs.at(-1).to`, and on each entry of `fares`. Buy a ticket between those. Ticket, Mandate and departure board routes take station codes only, and refuse a city id.
 
 ### `GET /v1/stations/:crs/departures` & `/delay-repay`
 
