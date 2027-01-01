@@ -413,7 +413,7 @@ sequenceDiagram
 * **Spend is reserved before it happens.** Before each model round and each batch of tools, one transaction checks three limits and counts against all of them: a conversation (20 turns, 40,000 tokens, 16 tool calls), an account (100,000 tokens a day) and the whole site (`CHAT_DAILY_BUDGET_PENCE`, 500 by default). What a round did not use is given back. A reply that is lost stays charged.
 * **Kill switch.** `CHAT_DAILY_BUDGET_PENCE=0` refuses every turn with `429`. A value that is not a whole number of pence also refuses.
 * **No key, no guess.** Without `CHAT_LLM_API_KEY` and `CHAT_LLM_BASE_URL` a turn answers `503 chat_model_unconfigured`. `CHAT_MODE=deterministic` answers common questions from the tools with no model and no key, which is how `cf dev` runs.
-* **Little is shared, and nothing is kept.** The model sees the conversation, the page's route and the passenger's Railcards. Ticket numbers, barcodes and accessibility needs stay out of its prompt. The budget ledger holds hashes and counts, and the log holds no message.
+* **Little is shared, and nothing is kept.** The model sees the conversation, the page's route, and the passenger's Railcards and the journeys, dates and fares of their latest tickets. Ticket numbers, barcodes and accessibility needs stay out of its prompt. The budget ledger holds hashes and counts, and the log holds no message.
 
 Set both model secrets once. `CHAT_LLM_BASE_URL` is a secret because a Cloudflare AI Gateway address holds an account id:
 
