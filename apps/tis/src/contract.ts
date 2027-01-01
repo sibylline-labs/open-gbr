@@ -98,6 +98,8 @@ export interface QuotedTicketInput {
   readonly ticketCode?: string;
   /** Whose refund and change rules the ticket follows. A ticket sold without one follows Advance rules. */
   readonly ticketBand?: TicketBand;
+  /** When the train it was sold for is due out, HH:MM. Says whose cancellation counts, and when a change is too late. */
+  readonly departureTime?: string;
   readonly legs: readonly SplitTicketLegInput[];
   readonly seatReservation?: {
     readonly holdId: string;
@@ -203,6 +205,26 @@ export interface VerifiedTicketMandate {
 export interface VerifiedChangeMandate extends VerifiedTicketMandate {
   readonly allowedOriginCrs: string;
   readonly allowedDestinationCrs: string;
+}
+
+/** What the ledger holds about a ticket, whether or not it is still good. */
+export interface TicketRecord {
+  readonly utn: string;
+  readonly status: "issued" | "partially_refunded" | "refunded" | "exchanged";
+  readonly originCrs: string;
+  readonly destinationCrs: string;
+  readonly totalPence: Pence;
+  readonly isReturn: boolean;
+  /** `null` when the sale did not record one. */
+  readonly band: TicketBand | null;
+  readonly delayRepayScheme: DelayRepayScheme;
+  readonly ticketCode: string | null;
+  readonly travelClass: Rsps3001TravelClass;
+  readonly travelDate: string;
+  /** `null` when the sale did not record a train. */
+  readonly departureTime: string | null;
+  /** Delay Repay and refunds already paid on it. */
+  readonly paidBackPence: Pence;
 }
 
 export interface RefundQuoteRequest {
@@ -360,6 +382,8 @@ export interface TisBinding {
     request: Attested<RefundTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<TicketRefundReceipt>>;
+  /** Checks the barcode's signature and reads its ticket. Unlike `verifyEticket`, it answers for a dead one too. */
+  ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>>;
   quoteChange(orgId: OrgId, request: ChangeQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<ChangeQuote>>;
   quoteRefund(orgId: OrgId, request: RefundQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RefundQuote>>;
   exportNightlyLennon(

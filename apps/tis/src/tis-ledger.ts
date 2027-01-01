@@ -27,8 +27,10 @@ import {
   isTicketVoid,
   quoteChange,
   quoteRefund,
+  readTicketFacts,
   refundTicket,
   settleVoidTicket,
+  type TicketFacts,
   VoidTicket,
 } from "./aftercare.ts";
 import type {
@@ -396,6 +398,12 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
       )`,
     ],
   },
+  {
+    // A ticket sold before this has no train on record, and is treated as if it could be any.
+    version: 3,
+    name: "003_tis_booked_train",
+    sql: ["ALTER TABLE tis_tickets ADD COLUMN departure_time TEXT"],
+  },
 ];
 
 interface ClaimRow {
@@ -631,6 +639,10 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
   quoteChangeRpc(request: ChangeQuoteRequest): Promise<HeraRpcResult<ChangeQuote>> {
     return this.answer(quoteChange(this.db, request));
+  }
+
+  ticketFactsRpc(utn: string): Promise<HeraRpcResult<TicketFacts>> {
+    return this.answer(readTicketFacts(this.db, utn));
   }
 
   /** Whether a barcode with a good signature belongs to a ticket that was refunded or changed. */

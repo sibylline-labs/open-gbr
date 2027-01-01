@@ -27,6 +27,7 @@ import type {
   ReservedExchangePayload,
   ReservedRefundPayload,
   TicketExchangeReceipt,
+  TicketRecord,
   TicketRefundReceipt,
   VerifiedTicketMandate,
 } from "./contract.ts";
@@ -156,6 +157,33 @@ const requireOwnKey = Hera.fn("Tis.requireOwnKey")(function* (
     return yield* new TisLedgerError({ reason: "reconcile_key_reused" });
   }
   return held?.status === "pending";
+});
+
+/** A ticket as the ledger alone knows it. The signed barcode holds the rest of its record. */
+export type TicketFacts = Omit<TicketRecord, "travelClass" | "travelDate"> & { readonly travelDate: string | null };
+
+/** What is on record about a ticket, dead ones included. */
+export const readTicketFacts = Hera.fn("Tis.readTicketFacts")(function* (db: HeraSqlClient, utn: string) {
+  const rows = db.isInitialized()
+    ? yield* db.query<TicketRow>(`SELECT ${TICKET_COLUMNS} FROM tis_tickets WHERE utn = ?`, [utn])
+    : [];
+  const ticket = rows[0];
+  if (!ticket) return yield* new TisLedgerError({ reason: "ticket_not_found" });
+  const { delayRepayPence, refundedPence } = yield* readPayouts(db, utn);
+  return {
+    utn: ticket.utn,
+    status: ticket.status,
+    originCrs: ticket.origin_crs,
+    destinationCrs: ticket.destination_crs,
+    totalPence: yield* mintPence(ticket.total_pence),
+    isReturn: ticket.is_return === 1,
+    band: ticket.ticket_band,
+    delayRepayScheme: ticket.delay_repay_scheme === "dr30" ? "dr30" : "dr15",
+    ticketCode: ticket.ticket_code,
+    travelDate: ticket.travel_date,
+    departureTime: ticket.departure_time,
+    paidBackPence: yield* mintPence(delayRepayPence + refundedPence),
+  } satisfies TicketFacts;
 });
 
 const readTicket = Hera.fn("Tis.readTicket")(function* (db: HeraSqlClient, utn: string) {
