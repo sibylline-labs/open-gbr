@@ -43,6 +43,11 @@ export interface WalletTicket {
   readonly trip?: StoredTrip;
   /** What the barcode of a specimen does not say about it. */
   readonly specimen?: Pick<StoredTrip, "ticketName" | "legs">;
+  /** Set once the ticket is void. The gateway knows that it ended and not always how, so `ended` stands for either. */
+  readonly ended?: {
+    readonly how: "refunded" | "changed" | "ended";
+    readonly paidBackPence?: Pence;
+  };
 }
 
 const STORAGE_KEY = "open-gbr:offline-tickets:v1";
@@ -71,8 +76,11 @@ export async function saveOfflineTicket(
   ticket: WalletTicket,
 ): Promise<readonly WalletTicket[]> {
   if (typeof window === "undefined") return [];
-  const existing = readOfflineTickets().filter((t) => t.utn !== ticket.utn);
-  const next = [ticket, ...existing].slice(0, 12);
+  const existing = readOfflineTickets();
+  // A ticket saved again keeps its place, so that one marked as changed stays below the one that replaced it.
+  const next = existing.some(({ utn }) => utn === ticket.utn)
+    ? existing.map((held) => (held.utn === ticket.utn ? ticket : held))
+    : [ticket, ...existing].slice(0, 12);
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
