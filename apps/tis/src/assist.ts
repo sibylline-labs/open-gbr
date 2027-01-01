@@ -2,8 +2,8 @@
  * Passenger Assist: help at the station for one leg of a ticket.
  *
  * Invariants:
- *  - The ledger commits first and owes the desk a message, which the alarm retries. The message holds the request's id and
- *    revision alone, because a stored message outlives a cancel and must not keep what the passenger needed.
+ *  - The ledger commits first and owes the desk a message, which the alarm retries. The message holds the request's id
+ *    alone, because a stored message outlives a cancel and must not keep what the passenger needed.
  *  - An answer counts for the revision it was given to. A request the passenger has changed since waits for a new one.
  *  - A leg has one live request, and a dead ticket has none.
  *  - Silence is never taken for a yes: past its deadline a request says that nobody answered, until somebody does.
@@ -25,8 +25,8 @@ const NOTICE_MS = 2 * HOUR_MS;
 const MAX_REQUESTS_PER_TICKET = 20;
 const MAX_REVISIONS = 50;
 
-/** What the desk is owed: this revision of a request, or that it is cancelled. */
-export const AssistMessage = Schema.Struct({ requestId: Schema.String, revision: Schema.Int });
+/** Which request the desk is owed word of. What to say is read from its row when the message goes. */
+export const AssistMessage = Schema.Struct({ requestId: Schema.String });
 
 interface AssistRow {
   readonly request_id: string;
@@ -100,12 +100,12 @@ const londonInstant = (date: string, time: string): number => {
 const newestFirst = (sql: Pick<HeraSyncTx, "query">, utn: string) =>
   sql.query<AssistRow>("SELECT * FROM tis_assist_requests WHERE utn = ? ORDER BY created_at DESC, rowid DESC", [utn]);
 
-const oweMessage = (tx: HeraSyncTx, message: typeof AssistMessage.Type) =>
+const oweMessage = (tx: HeraSyncTx, requestId: string, revision: number) =>
   tx.enqueueOperation<typeof AssistMessage.Type>({
     channel: "assist",
-    id: `${message.requestId}:${message.revision}`,
+    id: `${requestId}:${revision}`,
     op: "tellAssistDesk",
-    payload: message,
+    payload: { requestId },
   });
 
 /** Checks an ask against the ticket it is for, inside the transaction that keeps it, and answers its deadline. */
@@ -153,7 +153,7 @@ export const requestAssist = Hera.fn("Tis.requestAssist")(function* (db: HeraSql
       ...columnsOf(ask, deadlineMs, nowMs),
     } as const;
     yield* ASSISTS.insert(tx, { ...row, created_at: nowMs });
-    yield* oweMessage(tx, { requestId, revision: 1 });
+    yield* oweMessage(tx, requestId, 1);
     return view(row);
   });
 });
@@ -182,7 +182,7 @@ export const amendAssist = Hera.fn("Tis.amendAssist")(function* (
     if (revision > MAX_REVISIONS) return yield* AssistCodes.make("assist_limit");
     const changes = { revision, ...columnsOf(ask, deadlineMs, nowMs) };
     yield* ASSISTS.transition(tx, requestId, { from: ["submitted", "confirmed", "amended"], to: "amended", set: changes });
-    yield* oweMessage(tx, { requestId, revision });
+    yield* oweMessage(tx, requestId, revision);
     return view({ ...row, ...changes, status: "amended" });
   });
 });
@@ -196,7 +196,7 @@ const endRequest = (tx: HeraSyncTx, row: AssistRow, nowMs: number) =>
       to: "cancelled",
       set: { revision, ...blank, updated_at: nowMs },
     });
-    yield* oweMessage(tx, { requestId: row.request_id, revision });
+    yield* oweMessage(tx, row.request_id, revision);
     return { ...row, ...blank, revision, status: "cancelled" } satisfies AssistRow;
   });
 
@@ -231,10 +231,10 @@ const book = (row: AssistRow) =>
     });
   });
 
-/** Sends the desk a request as it now stands. A message the passenger has overtaken is left to the newer one. */
+/** Sends the desk a request as it now stands, so a message that was overtaken says what the newer one will. */
 export const tellAssistDesk = Hera.fn("Tis.tellAssistDesk")(function* (db: HeraSqlClient, message: typeof AssistMessage.Type) {
   const [row] = yield* db.query<AssistRow>("SELECT * FROM tis_assist_requests WHERE request_id = ?", [message.requestId]);
-  if (row === undefined || row.revision !== message.revision) return null;
+  if (row === undefined) return null;
   if (row.status === "cancelled") yield* (yield* PassengerAssistPort).cancel(row.request_id);
   else yield* book(row);
   return null;
@@ -247,11 +247,11 @@ const askDesk = Hera.fn("Tis.askDesk")(function* (row: AssistRow) {
   return held !== null && held.revision >= row.revision ? held : yield* book(row);
 });
 
-/** Keeps an answer, or the lack of one, unless the passenger changed the request while the desk was being asked. */
+/** Keeps an answer, or the lack of one. The request may have been changed while the desk was being asked. */
 const settle = (db: HeraSqlClient, asked: AssistRow, answer: AssistAnswer | null, nowMs: number) =>
   db.transactSync(function* (tx) {
     const row = yield* requireRequest(tx, asked.utn, asked.request_id);
-    if (row.revision !== asked.revision || row.status === "confirmed" || row.status === "cancelled") return;
+    if (row.status === "confirmed" || row.status === "cancelled") return;
     const heard = answer !== null && answer.revision === row.revision ? answer.acknowledged : [];
     const trains = trainsOf(row).map((train, at) => ({ ...train, acknowledged: train.acknowledged || heard[at] === true }));
     const set = { legs_json: JSON.stringify(trains), updated_at: nowMs };

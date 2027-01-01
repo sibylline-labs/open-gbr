@@ -139,6 +139,15 @@ describe("Passenger Assist", () => {
     expect(desk.bookings().map(({ revision, notes }) => [revision, notes])).toEqual([[2, "Two bags"]]);
     passes(10_000);
     expect((await latest(ledger, utn, whileAnswering(ports, () => ledger.cancelAssistRpc(utn, requestId)))).status).toBe("cancelled");
+
+    // The desk hears of the cancel first, and then of the booking a slower read was about to make.
+    const again = value(await ledger.requestAssistRpc(utn, ask()));
+    const overtaken = whileAnswering(ports, async () => {
+      await ledger.cancelAssistRpc(utn, again.requestId);
+      await harness.triggerAlarm();
+    });
+    expect((await latest(ledger, utn, overtaken)).status).toBe("cancelled");
+    expect(desk.bookings()).toEqual([]);
   });
 
   // admits: integration: what a passenger needed may sit in the row, in a stored message or at the desk, and a cancel has to clear them all.

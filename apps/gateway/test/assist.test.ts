@@ -65,13 +65,13 @@ async function station() {
     });
     return body.error ?? body.result.structuredContent;
   };
-  return { ask, tool, saved, other };
+  return { ask, tool, saved, other, ledger };
 }
 
 describe("Passenger Assist at the gateway", () => {
   // admits: integration: a guest's barcode has to open its own ticket through the route, the ticketing entrypoint and the ledger, and no other.
   test("lets a guest with the barcode ask, read, change and cancel, and nobody else", async () => {
-    const { ask, saved, other } = await station();
+    const { ask, saved, other, ledger } = await station();
     const made = await ask("/v1/assist", { ticket: other, body: ASK });
     expect([made.status, made.body.data.status, made.body.data.utn]).toEqual([200, "submitted", "ZZOTHER0001"]);
     const at = `/v1/assist/${made.body.data.requestId}`;
@@ -86,6 +86,10 @@ describe("Passenger Assist at the gateway", () => {
     expect((await ask(`${at}/cancel`, { ticket: other, body: {} })).body.data).toMatchObject({ status: "cancelled", notes: "" });
     expect((await ask(at, { ticket: other })).body.data.status).toBe("cancelled");
     expect((await ask("/v1/assist", { ticket: other })).body.data).toHaveLength(1);
+
+    const mandate = { mandateId: "m-refund", maxPence: 9_000, ticketUtn: "ZZOTHER0001" };
+    await ledger.refundTicket({ refundReconcileKey: "r-1", utn: "ZZOTHER0001", circumstance: "disruption", mandate });
+    expect((await ask(at, { ticket: other })).status).toBe(409);
   });
 
   // admits: integration: a ticket's number opens it only through a session whose vault holds that ticket.

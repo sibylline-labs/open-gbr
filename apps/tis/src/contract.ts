@@ -2,10 +2,13 @@
  * Shared RPC contract & canonical Mandate verbs for `open-gbr-tis`.
  *
  * Zero `cloudflare:workers` imports so callers (`apps/gateway`, `apps/darwin-ingest`,
- * and pure unit tests) can import types and constants directly.
+ * the page and pure unit tests) can import types and constants directly.
  */
 import * as Schema from "effect/Schema";
-import { HeraError, HeraSchema, type HeraRpcInvokeMeta, type HeraRpcResult, type OrgId } from "@sibylline-labs/hera";
+import type { OrgId } from "@sibylline-labs/hera";
+import { HeraError } from "@sibylline-labs/hera/errors";
+import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera/rpc";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import type {
   AftercareCircumstance,
   CouponType,
@@ -30,6 +33,8 @@ import type {
   TocRevenueAllocation,
   TocWeightShare,
 } from "../../../packages/rail-twins/src/index.ts";
+
+export { UNKNOWN_OPERATOR } from "../../../packages/rail-twins/src/passenger-assist-twin.ts";
 
 /** Canonical 2-segment Mandate v1 verb for UK rail ticket issuance. */
 export const RAIL_TICKET_ISSUE_DOMAIN = "rail" as const;

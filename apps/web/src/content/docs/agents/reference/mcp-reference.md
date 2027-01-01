@@ -1,6 +1,6 @@
 ---
 title: MCP Tools & Resources
-description: Complete schema reference for all 15 UK rail tools and 3 JSON resources exposed by Open GBR's Streamable HTTP MCP server at https://opengbr.sibylline.group/mcp.
+description: Complete schema reference for all 17 UK rail tools and 3 JSON resources exposed by Open GBR's Streamable HTTP MCP server at https://opengbr.sibylline.group/mcp.
 pillar: Agents & Verification
 tier: reference
 ---
@@ -9,7 +9,7 @@ Endpoint: **`POST https://opengbr.sibylline.group/mcp`** (and `DELETE` to close 
 
 Every tool validates inputs with an Effect `Schema` (`additionalProperties: false`; invalid arguments return JSON-RPC `-32602`). Every monetary field is exact integer `Pence`.
 
-## All 15 MCP Tools
+## All 17 MCP Tools
 
 | Tool Name | Required Inputs | Optional Inputs | Behaviour & Authority |
 |---|---|---|---|
@@ -28,6 +28,8 @@ Every tool validates inputs with an Effect `Schema` (`additionalProperties: fals
 | `rail_refund_ticket` | `barcode233` | `serviceId`, `outwardUsed`, `mandate` | Verifies a `rail:ticket_refund` Mandate (`ticket_utn` + `max_pence`), then refunds and ends the ticket. The same Mandate again returns the same receipt. |
 | `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `serviceId` | What moving to another train on the route would cost. Moves nothing and holds no seat. |
 | `rail_change_ticket` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `serviceId`, `mandate` | Verifies a `rail:ticket_change` Mandate (`ticket_utn` + `crs_route` + `max_pence`), then swaps the ticket. The same Mandate again returns the same new ticket. |
+| `rail_request_assist` | `leg` (`outward`\|`return`), `date`, `trains` (`1–8` of `from`, `to`, `operator`, `departs`), `needs` (`wheelchair`, `rampNeeded`, `visualAid`, `hearingAid`), `notes` (max 280 chars) | `barcode233`, or `utn` with a passenger's `Authorization: Bearer` (one of the two) | Asks every train company on the leg for help at the station. The same call again returns the same request. Moves no money, so it needs no Mandate. |
+| `rail_get_assist_status` | *(none)* | `barcode233` or `utn` (one of the two), `requestId` | The ticket's requests, newest first: `submitted`, `confirmed`, `amended`, `pending_timeout` or `cancelled`. An unanswered one carries `turnUpAndGo`, the passenger's right to help without booking. |
 
 ## All 3 MCP Resources (`resources/list`, `resources/read`)
 
@@ -37,7 +39,7 @@ All resources return `mimeType: "application/json"`:
 |---|---|---|
 | `open-gbr://live/health` | Live feed health | Current `{ at, feed }` provenance from `open-gbr-live-ingest`. |
 | `open-gbr://railcards` | Railcards | All 7 supported Railcard codes with adult/child permille discounts, minimum fares, weekday start times, and network-area flags. |
-| `open-gbr://capabilities` | Server capabilities | Protocol version, all 15 tool names, all 3 resource URIs, connected backend flags (`journey`, `darwin`, `tis`, `liveIngest`), and `mandateTools`. |
+| `open-gbr://capabilities` | Server capabilities | Protocol version, all 17 tool names, all 3 resource URIs, connected backend flags (`journey`, `darwin`, `tis`, `liveIngest`), and `mandateTools`. |
 
 ## Supported JSON-RPC Methods
 
