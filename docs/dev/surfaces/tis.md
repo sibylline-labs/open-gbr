@@ -1,0 +1,101 @@
+# Defect classes: tis
+
+What to check on a change to the `tis` surface in `.claude/surfaces.yml`. Each class traces to
+[`docs/ARCHITECTURE.md`](../../ARCHITECTURE.md), `packages/rail-twins/` 1,000-seed `HeraDst` suites,
+and `packages/threat-sim/`.
+
+## T1: Money route exposed over HTTP or outside declared callers
+
+**Shape:** `open-gbr-tis` exposes ticket issuance, Delay Repay, or LENNON settlement over `fetch()`
+instead of RPC entrypoints (`TisEntrypoint`, `TisDelayRepayEntrypoint`), or widens `allowedCallers`
+beyond `open-gbr-gateway` (and `open-gbr-darwin-ingest` for `delayRepay`).
+
+**Why it kills:** bypasses gateway Mandate verification and Pragma `FinancialWorker` isolation.
+
+**Fingerprint:** `apps/tis/src/worker.ts` or `apps/tis/src/index.ts` handling money mutations in
+`fetch()`, or `apps/tis/pragma.ts` changing door exposure from `binding` or removing `money: true`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `bunx pragma lint . --strict` and `tests/e2e/topology.e2e.test.ts`.
+
+## T2: Floating-point currency arithmetic or raw Pence cast
+
+**Shape:** fares, Railcard discounts, split savings, Delay Repay payouts, or LENNON entries use
+floating-point GBP literals/math or cast an unchecked `number` to `Pence` (`as Pence`).
+
+**Why it kills:** penny rounding drift breaks double-entry LENNON conservation and allows
+under-charging or over-refunding.
+
+**Fingerprint:** `as Pence` casts or float currency literals outside `packages/rail-core/src/money.ts`
+(`pence()`, `mintPence`, `addPence`), or non-integer math in `delay-repay.ts` / `lennon.ts`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `rules/no-float-currency-literal.yml`, `rules/no-raw-pence-cast.yml`,
+and `packages/rail-twins/test/rars2-twin.test.ts`.
+
+## T3: Double spend, duplicate rail call, or broken conservation
+
+**Shape:** an external rail port (`rars2`, `tod`, `lennonExport`) retries automatically
+(`maxRetries > 0`), writes ledger state outside one atomic transaction with its outbox, or violates
+double-entry integer-pence conservation or seat quota bounds under concurrent/faulted schedules.
+
+**Why it kills:** double-books seats, double-pays Delay Repay refunds, or corrupts nightly LENNON
+settlement totals.
+
+**Fingerprint:** `apps/tis/src/tis-ledger.ts`, `ports.ts`, or `lennon.ts` dropping idempotency keys,
+adding retries on non-idempotent rail calls, or failing `HeraDst` conservation invariants.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `packages/rail-twins/test/rars2-twin.test.ts` (1,000 `HeraDst` seeds
++ 9 negative mutants) and `bunx pragma lint . --strict`.
+
+## T4: Gateway attestation or tenant isolation bypassed
+
+**Shape:** `TisEntrypoint` accepts a money call without verifying the gateway HMAC attestation
+(`TIS_ATTESTATION_KEY`) or accepts an `orgId` outside the single-tenant boundary / another tenant's
+ledger.
+
+**Why it kills:** allows forged internal requests or cross-tenant ledger access to issue tickets or
+drain refunds.
+
+**Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification or
+bypassing tenant routing on `TisLedger`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `apps/tis/test/` and `packages/threat-sim`.
+
+## T5: Delay Repay trusts caller delay or mismatched ticket leg
+
+**Shape:** `delayRepay` accepts delay minutes from the caller instead of Darwin, skips verifying
+that the claimed route matches the ticket's stored leg, or allows a duplicate payout on the same
+UTN.
+
+**Why it kills:** allows fabricated Delay Repay claims or repeated refunds on a single ticket.
+
+**Fingerprint:** `apps/tis/src/tis-ledger.ts` or `apps/gateway/src/booking.ts` trusting request
+delay values, skipping stored-leg equality, or missing UTN idempotency checks.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `packages/rail-twins/test/rars2-twin.test.ts` and `packages/threat-sim`.
+
+## T6: Unaccredited eTicket loses `ZZ` issuer or test watermark
+
+**Shape:** `RSPS3001` Type 06 encoding/decoding accepts a live TOC `IssuingSystemID` without explicit
+opt-in (`allowNonTestIssuer: true`), or Aztec SVG / RSPS3030 PDF 1.4 / `.pkpass` fulfilment omits
+the `TEST / UNACCREDITED ISSUER` watermark.
+
+**Why it kills:** produces counterfeit-looking National Rail barrier barcodes without RSP TIS
+accreditation.
+
+**Fingerprint:** `packages/rail-core/src/rsps3001.ts`, `rsps3030.ts`, `aztec.ts`, or
+`apps/tis/src/eticket.ts` loosening `ZZ` issuer checks or removing forced watermark rendering.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `packages/rail-core/test/rsps3001.test.ts`,
+`apps/tis/test/tis-eticket.test.ts`, and `packages/threat-sim`.

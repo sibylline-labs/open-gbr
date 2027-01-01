@@ -20,6 +20,12 @@ Always consult the live public documentation before authoring new services, door
 6. **Keep `README.md`, `NOTICE.md`, and `CONTRIBUTING.md` current** and linked to live Hera & Pragma 2.0 docs whenever new surfaces land.
 7. **Supply-chain hardening:** Never weaken `.npmrc` or `bunfig.toml`.
 
+## Review, Surfaces & Gates
+
+* **`REVIEW.md`:** Authoritative PR review criteria and synced public Socrates Load-Bearing Decisions (`eris socrates export-review --project "Open GBR — Taxpayer Rail Retail Reference (DFTO 069/25)" --public --check --out REVIEW.md`).
+* **`.claude/surfaces.yml` & `docs/dev/surfaces/`:** Tier-1 risk surfaces, public Pragma door ownership, and defect-class taxonomies for `/posture-check` and merge gates.
+* **`gates.yaml` & `checks/open-gbr-governance.yaml`:** Composable Gates v2 policy enforced by `.github/workflows/gates.yml`.
+
 ## Verification
 
 ```bash
