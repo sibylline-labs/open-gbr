@@ -43,7 +43,12 @@ export class ModelFailedError extends Data.TaggedError("ModelFailedError")<{
 
 export interface ChatModelPort {
   /** Passes on words as they arrive, and answers when the reply has ended. */
-  readonly reply: (call: ModelCall, onText: (delta: string) => Effect.Effect<unknown>) => Effect.Effect<ModelReply, ModelFailedError>;
+  readonly reply: (
+    call: ModelCall,
+    onText: (delta: string) => Effect.Effect<unknown>,
+    /** Aborting it hangs up on the service, which stops it writing. */
+    signal: AbortSignal,
+  ) => Effect.Effect<ModelReply, ModelFailedError>;
   /** The most one call can use, in tokens, and what tokens cost in millionths of a penny. */
   readonly ceiling: (call: ModelCall) => { readonly input: number; readonly output: number };
   readonly cost: (used: { readonly input: number; readonly output: number }) => number;
@@ -149,7 +154,7 @@ export function modelSettings(env: ChatEnv): Result.Result<ModelSettings, string
 export function openAiCompatible(settings: ModelSettings, fetcher?: typeof fetch): ChatModelPort {
   const { url, model, apiKey, inputPencePerMillion, outputPencePerMillion } = settings;
 
-  const reply: ChatModelPort["reply"] = (call, onText) =>
+  const reply: ChatModelPort["reply"] = (call, onText, signal) =>
     Effect.gen(function* () {
       const response = yield* HeraHttp.stream({
         url,
@@ -157,6 +162,7 @@ export function openAiCompatible(settings: ModelSettings, fetcher?: typeof fetch
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify(wireBody(model, call)),
         redirect: "refuse",
+        signal,
         ...(fetcher === undefined ? {} : { fetch: fetcher }),
       }).pipe(Effect.mapError(failure));
 
@@ -166,7 +172,7 @@ export function openAiCompatible(settings: ModelSettings, fetcher?: typeof fetch
       const requests = new Map<number, { id: string; name: string; arguments: string }>();
 
       const frames = Stream.fromAsyncIterable(
-        HeraHttp.sseRead(response, { maxFrameBytes: MAX_FRAME_BYTES, maxBytes: MAX_REPLY_BYTES, sentinel: "[DONE]" }),
+        HeraHttp.sseRead(response, { maxFrameBytes: MAX_FRAME_BYTES, maxBytes: MAX_REPLY_BYTES, sentinel: "[DONE]", signal }),
         broken,
       );
       yield* Stream.runForEach(frames, (frame) =>

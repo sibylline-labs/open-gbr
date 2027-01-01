@@ -97,10 +97,10 @@ export const MODEL_SETTINGS = {
 /** Stands in for the model's address until `restore`, and keeps what was sent to it. */
 export function scriptModel(...replies: readonly (() => Response | Promise<Response>)[]) {
   const real = globalThis.fetch;
-  const sent: { readonly url: string; readonly headers: Headers; readonly body: any }[] = [];
+  const sent: { readonly url: string; readonly headers: Headers; readonly body: any; readonly signal: AbortSignal }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
-    sent.push({ url: request.url, headers: request.headers, body: JSON.parse(await request.text()) });
+    sent.push({ url: request.url, headers: request.headers, body: JSON.parse(await request.text()), signal: init!.signal! });
     const reply = replies[sent.length - 1];
     if (reply === undefined) throw new Error("the model was called more often than the test expects");
     return reply();

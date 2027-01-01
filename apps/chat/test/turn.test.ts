@@ -3,11 +3,14 @@ import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
 import { ACCOUNT, asks, framesOf, makeWorld, MODEL_SETTINGS, modelStream, ofType, scriptModel, used, words } from "./support/world.ts";
 
 const { READ_ONLY_TOOL_NAMES } = await import("@open-gbr/rail-tools");
+const { encodeRsps3001Type06, RSPS3001_POSITIVE_TEST_VECTORS, RspTestSigner } = await import("@open-gbr/rail-core");
+const { Effect } = await import("effect");
+const { proposalsFrom } = await import("../src/proposal.ts");
 const { buildDelayRepayScope, buildRailTicketScope } = await import("../../gateway/src/mandate.ts");
 
-const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020 };
+const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
 const assist = { wheelchair: true, rampNeeded: false, visualAid: false, hearingAid: false };
-const passenger = { railcards: ["YNG"], tickets: [ticket], assist };
+const passenger = { railcards: ["YNG"], tickets: [ticket], delayRepayScheme: "dr15", assist } as const;
 const RULES = { CHAT_MODE: "deterministic" } as const;
 const SPLIT = { from: "PAD", to: "CDF", date: "2027-01-12" };
 
@@ -16,6 +19,31 @@ afterEach(() => {
   model?.restore();
   model = undefined;
 });
+
+/** What is offered when the model asks about a claim on `terms`. */
+const claimWith = async (terms: object) => {
+  model = scriptModel(
+    () => modelStream(asks("rail_check_delay_repay", { crs: "PAD", to: "CDF", ...terms })),
+    () => modelStream(words("There it is.")),
+  );
+  const world = makeWorld(MODEL_SETTINGS);
+  const frames = await framesOf(await world.send({ ask: "My train was late, can I claim?", accountKey: ACCOUNT, passenger }));
+  model.restore();
+  return ofType(frames, "action_proposal").map(({ proposal }) => proposal);
+};
+
+/** Each offer's estimate and cap, for one train `minutes` late. The tool was asked about a return at a penny. */
+const estimate = (minutes: number, held: Partial<typeof ticket>, delayRepayScheme: "dr15" | "dr30" = "dr15") => {
+  const service = { serviceId: "S1", alightingCrs: "CDF", scheduledDeparture: "09:00", delay: { minutes } };
+  const answer = {
+    ok: true,
+    tool: "rail_check_delay_repay",
+    provenance: "sample",
+    data: { crs: "PAD", source: "fixture", generatedAt: "2027-01-12T09:00:00Z", services: [service], ticket: { singleLegPence: 1, isReturnTicket: true, scheme: "dr15" } },
+  };
+  const holder = { ...passenger, tickets: [{ ...ticket, ...held }], delayRepayScheme };
+  return proposalsFrom("claim", {}, answer as never, holder).map((offer) => ("estimatedRefundPence" in offer ? [offer.estimatedRefundPence, offer.maxPence] : []));
+};
 
 describe("a turn with no model", () => {
   // admits: integration: the setting, the error and the route are apart, and a half-set site must refuse and not answer by rule.
@@ -127,12 +155,56 @@ describe("a turn with a model", () => {
     expect(offers).toEqual([(result as { data: { totalPence: number } }).data.totalPence]);
   });
 
+  // admits: integration: the tool echoes the terms the model asked about, and a claim must be worth what the vault's ticket is.
+  test("works out a claim from the passenger's own ticket, whatever terms the model asked about", async () => {
+    const honest = await claimWith({ farePence: ticket.farePence, ticket: "single", scheme: "dr15" });
+    expect(honest.length).toBeGreaterThan(0);
+    for (const offer of honest) {
+      expect(offer).toMatchObject({ ticketUtn: ticket.utn, maxPence: 6_020, scope: buildDelayRepayScope({ utn: ticket.utn, maxPence: offer.maxPence }) });
+    }
+    expect(await claimWith({ farePence: 1, ticket: "return", scheme: "dr30" })).toEqual(honest);
+  });
+
   // admits: integration: the budget, the loop and the stream each have to hear that the money ran out between two calls.
   test("stops when the day's money runs out part-way, and calls the model no more", async () => {
     model = scriptModel(() => modelStream(asks("rail_search_stations", { q: "Cardiff" }), used(30_000, 1_000)));
     const frames = await framesOf(await makeWorld({ ...MODEL_SETTINGS, CHAT_DAILY_BUDGET_PENCE: "1" }).send({ ask: "Where is Cardiff?" }));
     expect(ofType(frames, "done")).toMatchObject([{ finish: "budget" }]);
     expect(model.sent).toHaveLength(1);
+  });
+
+  // admits: integration: a page that leaves is heard by the stream, and the service goes on writing, and charging, until it is told.
+  test("hangs up on the model when the page goes away", async () => {
+    let wasDropped = false;
+    const hello = new TextEncoder().encode(`data: ${JSON.stringify(words("Hello "))}\n\n`);
+    model = scriptModel(
+      () =>
+        new Response(new ReadableStream({ start: (controller) => controller.enqueue(hello), cancel: () => void (wasDropped = true) }), {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    );
+    const world = makeWorld(MODEL_SETTINGS);
+    const reader = (await world.send({})).body!.getReader();
+    for (let text = ""; !text.includes("Hello "); ) text += new TextDecoder().decode((await reader.read()).value);
+    expect(model.sent[0]!.signal.aborted).toBe(false);
+    await reader.cancel();
+    await Bun.sleep(0);
+    expect([model.sent[0]!.signal.aborted, wasDropped]).toEqual([true, true]);
+    expect(Number(world.budget.rows("sessions")[0]!.tokens)).toBeGreaterThan(1_000);
+  });
+
+  // admits: boundary-io: a runtime follows a redirect by itself, and would take the conversation and the key along.
+  test("does not follow the model's address anywhere else", async () => {
+    const reached: string[] = [];
+    const elsewhere = Bun.serve({ port: 0, fetch: (request) => (reached.push(request.url), modelStream(words("Hello"))) });
+    const moved = Bun.serve({ port: 0, fetch: () => Response.redirect(`http://127.0.0.1:${elsewhere.port}/v1/chat/completions`, 307) });
+    try {
+      const world = makeWorld({ ...MODEL_SETTINGS, CHAT_LLM_BASE_URL: `http://127.0.0.1:${moved.port}/v1` });
+      expect((await framesOf(await world.send({}))).at(-1)).toMatchObject({ error: { code: "chat_model_unavailable" } });
+      expect(reached).toEqual([]);
+    } finally {
+      await Promise.all([moved.stop(true), elsewhere.stop(true)]);
+    }
   });
 
   // admits: boundary-io: a service that is down, or cut off part-way, says so in different places, and only one of them was paid for.
@@ -149,6 +221,21 @@ describe("a turn with a model", () => {
     model = scriptModel(() => new Response(`data: ${JSON.stringify(words("Half an ans"))}\n\n`, { headers: { "content-type": "text/event-stream" } }));
     expect((await framesOf(await cut.send({}))).at(-1)).toMatchObject({ error: { code: "chat_model_unavailable" } });
     expect(Number(cut.budget.rows("sessions")[0]!.tokens)).toBeGreaterThan(1_000);
+  });
+
+  // admits: integration: a genuine ticket opens, so its number and barcode come back in the tool's answer and not only in the question.
+  test("keeps what identifies a genuine ticket out of the model's next prompt", async () => {
+    const [{ payload, issuingSystemId }] = RSPS3001_POSITIVE_TEST_VECTORS as readonly [(typeof RSPS3001_POSITIVE_TEST_VECTORS)[number]];
+    const issued = await Effect.runPromise(encodeRsps3001Type06({ issuingSystemId, payload, signer: new RspTestSigner() }));
+    model = scriptModel(
+      () => modelStream(asks("rail_inspect_eticket", { barcode: "BARCODE-1" })),
+      () => modelStream(words("It is a test ticket.")),
+    );
+    const frames = await framesOf(await makeWorld(MODEL_SETTINGS).send({ ask: `Is ${issued.barcode} real?` }));
+    expect(ofType(frames, "tool_result")).toMatchObject([{ ok: true }]);
+    const told = JSON.stringify(model.sent[1]!.body);
+    for (const shown of [issued.utn, issued.ubi, payload.utnSequence9]) expect(JSON.stringify(frames)).toContain(shown);
+    for (const secret of [issued.barcode, issued.utn, issued.ubi, payload.utnSequence9]) expect(told).not.toContain(secret);
   });
 
   // admits: integration: the prompt, the tool's answer and the log are three ways out for what identifies a passenger.
@@ -176,6 +263,17 @@ describe("a turn with a model", () => {
     const written = lines.join("\n");
     expect(written).toContain("chat.turn");
     for (const secret of [barcode, ticket.utn, "Lovelace", "genuine", "test-model-key", "YNG"]) expect(written).not.toContain(secret);
+  });
+});
+
+describe("what a claim is worth", () => {
+  // admits: algorithmic: a return pays by the leg until two hours, then whole, and half an odd fare rounds up past what was paid.
+  test("follows the ticket and the passenger's scheme, and is never more than the fare", () => {
+    expect(estimate(125, {})).toEqual([[6_020, 6_020]] as never);
+    expect(estimate(65, { isReturn: true })).toEqual([[3_010, 6_020]] as never);
+    expect(estimate(125, { isReturn: true, farePence: 6_021 })).toEqual([[6_021, 6_021]] as never);
+    expect(estimate(20, {})).toEqual([[1_505, 6_020]] as never);
+    expect(estimate(20, {}, "dr30")).toEqual([]);
   });
 });
 

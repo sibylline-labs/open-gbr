@@ -1,5 +1,5 @@
 /** Reads a passenger's question without a model: what they want, and between which stations. English first, and common Welsh. */
-import { type GbStation, getGbStation, searchGbStations } from "@open-gbr/rail-core";
+import { type GbStation, getGbStation, pence, type Pence, searchGbStations } from "@open-gbr/rail-core";
 import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
 import type { PassengerContext, RouteContext } from "./contract.ts";
 
@@ -31,7 +31,13 @@ function stationCalled(name: string): GbStation | null {
   return best !== undefined && (starts(best.name) || (best.aliases ?? []).some(starts)) ? best : null;
 }
 
+/** What one leg of a ticket cost: half of a return, rounded up as the ledger rounds it. */
+export const legFare = ({ farePence, isReturn }: PassengerContext["tickets"][number]): Pence =>
+  pence(isReturn ? Math.floor((farePence + 1) / 2) : farePence);
+
 const MOST_WORDS = 5;
+/** Each one looks through every station, several times over. */
+const MOST_JOINS = 6;
 /** The longest run of words at one end of `text` that names a station. */
 function stationAt(text: string, end: "start" | "end"): GbStation | null {
   const words = text.split(/[^\p{L}\p{N}'&-]+/u).filter((word) => word !== "");
@@ -49,10 +55,12 @@ export interface Trip {
 /** What the question names, and for the rest what the page shows. */
 export function tripIn(question: string, route: RouteContext | undefined): Trip {
   const between = /^(.*?)\s+(?:to|i)\s+(.*)$/isu;
-  let rest = question;
+  let rest = question.replace(/\s+/gu, " ");
   let before = "";
   // "I want to go from Cardiff to London" has two: the first that has a station on each side is the one.
-  for (let parts = between.exec(rest); parts !== null; parts = between.exec(rest)) {
+  let joins = 0;
+  for (let parts = between.exec(rest); parts !== null && joins < MOST_JOINS; parts = between.exec(rest)) {
+    joins += 1;
     before = `${before} ${parts[1]!}`;
     rest = parts[2]!;
     const [from, to] = [stationAt(before, "end"), stationAt(rest, "start")];
@@ -88,7 +96,13 @@ export function readQuestion(
       held.find((saved) => saved.from === from && saved.to === to) ??
       (held.length === 1 ? held[0] : undefined);
     if (ticket === undefined) return { say: "whichTicket" };
-    return use("rail_check_delay_repay", { crs: ticket.from, to: ticket.to, farePence: ticket.farePence });
+    return use("rail_check_delay_repay", {
+      crs: ticket.from,
+      to: ticket.to,
+      farePence: legFare(ticket),
+      ticket: ticket.isReturn ? "return" : "single",
+      scheme: passenger?.delayRepayScheme ?? "dr15",
+    });
   }
   if (WORDS.assist.test(question)) return { say: "assist" };
   if (WORDS.signals.test(question)) {

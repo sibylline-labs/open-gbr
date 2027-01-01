@@ -19,7 +19,7 @@ export interface ChatEnv extends Record<string, unknown> {
   readonly CHAT_LLM_API_KEY?: string;
   readonly CHAT_LLM_INPUT_PENCE_PER_MILLION?: string;
   readonly CHAT_LLM_OUTPUT_PENCE_PER_MILLION?: string;
-  /** Whole pence for a UTC day. Unset is 500, and `0` refuses every turn. */
+  /** Whole pence for a UTC day. Unset is 500, `0` refuses every turn, and so does a blank. */
   readonly CHAT_DAILY_BUDGET_PENCE?: string;
 }
 
@@ -35,8 +35,8 @@ const MOST_DAILY_BUDGET = 1_000_000;
 
 /** The day's cap, or null when what is set is not a whole number of pence, which turns the concierge off. */
 export function dailyBudget(env: Pick<ChatEnv, "CHAT_DAILY_BUDGET_PENCE">): Pence | null {
-  const raw = setting(env.CHAT_DAILY_BUDGET_PENCE);
-  if (raw === null) return DEFAULT_DAILY_BUDGET;
-  const cap = parsePenceDigits(raw);
+  // Blank is not unset: someone meant to write a number, so it is refused like any other that cannot be read.
+  if (env.CHAT_DAILY_BUDGET_PENCE === undefined) return DEFAULT_DAILY_BUDGET;
+  const cap = parsePenceDigits(env.CHAT_DAILY_BUDGET_PENCE.trim());
   return cap !== null && cap <= MOST_DAILY_BUDGET ? cap : null;
 }

@@ -56,6 +56,8 @@ interface Turn {
   readonly budget: ChatBudget;
   readonly tally: Tally;
   readonly emit: (event: ChatEvent) => Effect.Effect<unknown>;
+  /** Aborted when the page has gone or the turn has run out of time. */
+  readonly signal: AbortSignal;
 }
 
 const keys = ({ sessionKey, accountKey }: ChatTurnInput) => ({ sessionKey, accountKey });
@@ -72,7 +74,7 @@ const lookUp = Hera.fn("Chat.lookUp")(function* (turn: Turn, id: string, tool: R
       ? { type: "tool_result", id, tool, ok: true, provenance: answer.provenance, data: forCard(answer.data) }
       : { type: "tool_result", id, tool, ok: false, code: answer.code, message: answer.message },
   );
-  const offers = proposalsFrom(question, args, answer, input.passenger?.tickets ?? []);
+  const offers = proposalsFrom(question, args, answer, input.passenger);
   for (const proposal of offers) yield* emit({ type: "action_proposal", proposal });
   return { answer, offers: offers.length };
 });
@@ -106,7 +108,7 @@ const ceilingOf = (model: ChatModelPort, call: ModelCall) => {
 
 /** Makes one reserved call and settles it for what it used. */
 const callModel = Hera.fn("Chat.callModel")(function* (
-  { budget, emit, tally }: Turn,
+  { budget, emit, tally, signal }: Turn,
   model: ChatModelPort,
   call: ModelCall,
   reservationId: string | null,
@@ -123,7 +125,7 @@ const callModel = Hera.fn("Chat.callModel")(function* (
   };
   const held = ceilingOf(model, call);
   tally.rounds += 1;
-  const reply: ModelReply = yield* model.reply(call, (delta) => emit({ type: "text", delta })).pipe(
+  const reply: ModelReply = yield* model.reply(call, (delta) => emit({ type: "text", delta }), signal).pipe(
     Effect.tapError(({ reason, billable }) =>
       Effect.andThen(log.error("chat.model_failed", { reason }), billable ? settle(held.tokens, held.micropence) : settle(0, 0)),
     ),
@@ -197,7 +199,7 @@ export const answerTurn = Hera.fn("Chat.answerTurn")(function* (
 
   const tally: Tally = { rounds: 0, model_units: 0, micropence: 0, tools: [] };
   const { journey, darwin, live } = clients;
-  const events = Stream.callback<ChatEvent, unknown>((queue) => {
+  const events = (signal: AbortSignal) => Stream.callback<ChatEvent, unknown>((queue) => {
     const emit = (event: ChatEvent) => Queue.offer(queue, event);
     const turn: Turn = {
       input,
@@ -206,6 +208,7 @@ export const answerTurn = Hera.fn("Chat.answerTurn")(function* (
       budget,
       tally,
       emit,
+      signal,
     };
     return Effect.gen(function* () {
       yield* emit({ type: "open", mode: model === null ? "deterministic" : "model", signedIn: input.accountKey !== null });

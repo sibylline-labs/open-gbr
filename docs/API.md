@@ -207,7 +207,7 @@ The passenger site calls it as `POST /api/chat/stream`, from its own pages only.
   "sessionId": "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11",
   "messages": [{ "role": "user", "content": "Cheapest way from Paddington to Cardiff on Tuesday morning?" }],
   "locale": "en-GB",
-  "route": { "page": "/results", "from": "PAD", "to": "CDF" }
+  "route": { "page": "results", "from": "PAD", "to": "CDF" }
 }
 ```
 

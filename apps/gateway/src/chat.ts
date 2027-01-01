@@ -10,6 +10,8 @@
  */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Hera, HeraError, type HeraRateLimitBinding } from "@sibylline-labs/hera";
 import { sha256Hex } from "@sibylline-labs/hera/core";
 import { AccountsCodes, type Presented } from "../../accounts/src/contract.ts";
@@ -41,13 +43,19 @@ interface KnownPassenger {
   readonly context: PassengerContext;
 }
 
+/** The one thing wanted of the notes a browser keeps with a ticket. */
+const TicketNotes = Schema.fromJsonString(Schema.Struct({ trip: Schema.Struct({ couponType: Schema.String }) }));
+/** Notes that cannot be read count as a return, since half a fare never promises too much. */
+const isReturn = (meta: string): boolean =>
+  Option.match(Schema.decodeUnknownOption(TicketNotes)(meta), { onNone: () => true, onSome: ({ trip }) => trip.couponType === "return" });
+
 const readPassenger = Hera.fn("Gateway.readPassenger")(function* (
   { accounts }: Pick<GatewayClients, "accounts">,
   claim: Presented,
 ) {
   const { userId } = yield* accounts.account(claim);
-  const [railcards, tickets, assist] = yield* Effect.all(
-    [accounts.railcards(claim), accounts.tickets(claim), accounts.assistProfile(claim)],
+  const [railcards, tickets, assist, delayRepay] = yield* Effect.all(
+    [accounts.railcards(claim), accounts.tickets(claim), accounts.assistProfile(claim), accounts.delayRepay(claim)],
     { concurrency: "unbounded" },
   );
   const today = new Date(yield* Clock.currentTimeMillis).toISOString().slice(0, 10);
@@ -59,7 +67,15 @@ const readPassenger = Hera.fn("Gateway.readPassenger")(function* (
     tickets: tickets
       .toSorted((a, b) => b.travelDate.localeCompare(a.travelDate))
       .slice(0, MOST_TICKETS)
-      .map(({ utn, originCrs, destCrs, travelDate, farePence }) => ({ utn, from: originCrs, to: destCrs, travelDate, farePence })),
+      .map(({ utn, originCrs, destCrs, travelDate, farePence, meta }) => ({
+        utn,
+        from: originCrs,
+        to: destCrs,
+        travelDate,
+        farePence,
+        isReturn: isReturn(meta),
+      })),
+    delayRepayScheme: delayRepay?.scheme ?? "dr15",
     assist:
       assist === null
         ? null

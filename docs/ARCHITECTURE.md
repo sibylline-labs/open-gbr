@@ -408,10 +408,10 @@ sequenceDiagram
 ```
 
 * **It cannot buy.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to the nine read-only tools, so a tenth does not compile. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
-* **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare.
+* **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare, and its estimate uses that ticket and the passenger's own scheme.
 * **Who is asking comes from the vault.** The gateway reads the account again on every request. The body cannot name a passenger: unknown fields are dropped in the web Worker and again in the gateway. An ended session is a guest; an account that cannot be read refuses the turn, so an outage never lifts a limit.
 * **Spend is reserved before it happens.** Before each model round and each batch of tools, one transaction checks three limits and counts against all of them: a conversation (20 turns, 40,000 tokens, 16 tool calls), an account (100,000 tokens a day) and the whole site (`CHAT_DAILY_BUDGET_PENCE`, 500 by default). What a round did not use is given back. A reply that is lost stays charged.
-* **Kill switch.** `CHAT_DAILY_BUDGET_PENCE=0` refuses every turn with `429`. A value that is not a whole number of pence also refuses.
+* **Kill switch.** `CHAT_DAILY_BUDGET_PENCE=0` refuses every turn with `429`. A blank, or a value that is not a whole number of pence, also refuses. Unset is 500.
 * **No key, no guess.** Without `CHAT_LLM_API_KEY` and `CHAT_LLM_BASE_URL` a turn answers `503 chat_model_unconfigured`. `CHAT_MODE=deterministic` answers common questions from the tools with no model and no key, which is how `cf dev` runs.
 * **Little is shared, and nothing is kept.** The model sees the conversation, the page's route, and the passenger's Railcards and the journeys, dates and fares of their latest tickets. Ticket numbers, barcodes and accessibility needs stay out of its prompt. The budget ledger holds hashes and counts, and the log holds no message.
 
