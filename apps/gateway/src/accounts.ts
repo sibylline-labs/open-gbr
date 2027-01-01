@@ -18,10 +18,12 @@ import {
   AssistProfile,
   CommuteInput,
   ConsentChange,
+  CredentialId,
   DelayRepayPreference,
   EmailStart,
   EmailVerify,
   PasskeyAssertion,
+  PasskeyName,
   PasskeyRegistration,
   presentBearer,
   RailcardCode,
@@ -62,7 +64,7 @@ export function clientNetwork(address: string | null): string {
   return `${prefix.map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
+export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
 
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
 export const count = (
@@ -115,6 +117,7 @@ export function makeAccountsRoutes({
   const post = { method: "POST", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
   const get = { method: "GET", service: SERVICE } as const;
   const put = { method: "PUT", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
+  const patch = { method: "PATCH", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
   const del = { method: "DELETE", service: SERVICE } as const;
 
   const router = Hera.router([
@@ -192,6 +195,31 @@ export function makeAccountsRoutes({
       handler: ({ request, body }) =>
         Effect.flatMap(presented(request), (claim) =>
           accounts.finishPasskeyEnrolment({ presented: claim, registration: body }),
+        ),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.removePasskey",
+      path: "/v1/account/passkeys/:id",
+      params: Schema.Struct({ id: CredentialId }),
+      handler: ({ request, params }) =>
+        Effect.andThen(
+          count(request, env.SIGN_IN_LIMIT, "/v1/account/passkeys"),
+          Effect.flatMap(presented(request), (claim) => accounts.removePasskey({ presented: claim, id: params.id })),
+        ),
+    }),
+    Hera.publicRoute({
+      ...patch,
+      name: "Gateway.renamePasskey",
+      path: "/v1/account/passkeys/:id",
+      params: Schema.Struct({ id: CredentialId }),
+      body: PasskeyName,
+      handler: ({ request, params, body }) =>
+        Effect.andThen(
+          count(request, env.SIGN_IN_LIMIT, "/v1/account/passkeys"),
+          Effect.flatMap(presented(request), (claim) =>
+            accounts.renamePasskey({ presented: claim, id: params.id, label: body.label }),
+          ),
         ),
     }),
     Hera.publicRoute({

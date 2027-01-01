@@ -11,9 +11,9 @@ import {
   type RecordMailto,
   type SendMpEmail,
   type SignOpenLetter,
-  type StartVerification,
+  type StartVerificationFrom,
   type VerificationStarted,
-  type VerifyCode,
+  type VerifyCodeFrom,
   type WithdrawSignature,
 } from "./contract.ts";
 import type { CampaignEnv } from "./env.ts";
@@ -40,14 +40,14 @@ const operations = (
       directSendEnabled: mailRoute(env, mailer) !== null && usablePepper(env.OTP_PEPPER) !== null,
     })),
 
-  startVerification: ({ email, purpose }: typeof StartVerification.Type) =>
+  startVerification: ({ email, purpose, network = "" }: typeof StartVerificationFrom.Type) =>
     Effect.gen(function* () {
       const route = mailRoute(env, mailer);
       if (route === null) return yield* misconfigured("EMAIL_FROM");
       const ledger = openLetterLedger(env);
-      const { id, code } = yield* ledger.issueCode({ email, purpose });
+      const { id, code } = yield* ledger.issueCode({ email, purpose, network });
       if (route.via === "caller") {
-        return { sent: true, devCode: code } satisfies VerificationStarted;
+        return { sent: true, attempt: id, devCode: code } satisfies VerificationStarted;
       }
       yield* sendVerificationCode(route.mailer, route.from, email, code, purpose).pipe(
         Effect.catch((name: string) =>
@@ -58,10 +58,11 @@ const operations = (
           }),
         ),
       );
-      return { sent: true } satisfies VerificationStarted;
+      return { sent: true, attempt: id } satisfies VerificationStarted;
     }),
 
-  verifyCode: (body: typeof VerifyCode.Type) => openLetterLedger(env).redeemCode(body),
+  verifyCode: ({ email, code, purpose, attempt, network = "" }: typeof VerifyCodeFrom.Type) =>
+    openLetterLedger(env).redeemCode({ email, code, purpose, network, ...(attempt === undefined ? {} : { attempt }) }),
 
   signLetter: (body: typeof SignOpenLetter.Type) =>
     Effect.gen(function* () {

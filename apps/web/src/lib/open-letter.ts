@@ -150,8 +150,14 @@ export async function confirmEmailVerification(
   email: string,
   code: string,
   purpose: VerificationPurpose,
+  attempt: string,
 ): Promise<VerificationConfirmed> {
-  const { data } = await postApi<VerificationConfirmed>("/api/open-letter/verify/confirm", { email, code, purpose });
+  const { data } = await postApi<VerificationConfirmed>("/api/open-letter/verify/confirm", {
+    email,
+    code,
+    purpose,
+    attempt,
+  });
   return data;
 }
 

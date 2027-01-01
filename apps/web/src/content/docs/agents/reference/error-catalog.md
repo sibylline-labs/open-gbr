@@ -43,7 +43,7 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 
 ## Accounts & Developer Portal Codes
 
-- **Auth & Vault (`apps/accounts`):** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403` — sign in again within 15 minutes), `cross_site_request` (`403`), `already_linked` (`409`), `consent_required` (`409` — grant `assist_profile` consent first), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`).
+- **Auth & Vault (`apps/accounts`):** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403` — sign in again within 15 minutes), `cross_site_request` (`403`), `passkey_not_found` (`404`), `already_linked` (`409`), `last_way_in` (`409` — add another passkey first), `consent_required` (`409` — grant `assist_profile` consent first), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`).
 - **Developer Registry (`apps/clients`):** `github_required` (`403`), `builder_closed` (`403`), `app_not_found` (`404`), `github_off` (`404`), `too_many_apps` (`409`), `mode_fixed` (`409`), `app_not_active` (`409`), `contact_confirmed` (`409`), `github_in_use` (`409`), `key_refused` (`422` — never include private `d` field), `loopback_refused` (`422`), `contact_refused` (`422`), `github_refused` (`422`).
 
 ## MCP JSON-RPC 2.0 Codes (`POST /mcp`)
