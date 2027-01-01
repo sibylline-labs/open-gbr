@@ -13,6 +13,7 @@
  *   - `POST /v1/tickets/delay-repay`
  *   - `POST /v1/tickets/{refund,change}` and `/quote` under each
  *   - `POST /v1/tickets/google-wallet`
+ *   - `GET  /v1/orders/:reconcileKey/status`
  *   - `/v1/auth/*`, `/v1/account*`, `/v1/oauth/*` and `/v1/checkout/*`, in `account.ts`, which holds the session cookie
  *   - `POST /v1/chat/stream`, in `chat.ts`
  *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
@@ -704,6 +705,7 @@ function handleLive(request: Request, env: WebEnv, url: URL): Promise<Response> 
   });
 }
 
+const ORDER_STATUS_RE = /^\/api\/orders\/[^/]{1,512}\/status$/;
 const STATION_SUBROUTE_RE = /^\/api\/stations\/([^/]+)\/(departures|delay-repay)$/;
 
 async function handleApiRequest(request: Request, env: WebEnv): Promise<Response> {
@@ -751,6 +753,13 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
       `GET is required for ${url.pathname}`,
       { allow: "GET" },
     );
+  }
+
+  if (ORDER_STATUS_RE.test(url.pathname)) {
+    if (!env.GATEWAY) {
+      return gatewayUnbound("Gateway binding required for orders", "An order's status requires the open-gbr-gateway service binding");
+    }
+    return proxyToGateway(env.GATEWAY, { method: "GET", pathAndQuery: url.pathname.replace(/^\/api\//, "/v1/") });
   }
 
   if (url.pathname === "/api/journeys/search") {

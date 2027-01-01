@@ -5,6 +5,7 @@ import { addDays, type PlannableSearch } from "./journey-search.ts";
 import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import { operatorName } from "./operators.ts";
+import { orderKey, sendOrder } from "./orders.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
@@ -73,7 +74,7 @@ export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, cho
   };
 }
 
-/** One signature covers every ticket in the basket. The first refusal stops the rest. */
+/** One signature covers every ticket in the basket. The first that is refused, or has no clear answer, stops the rest. */
 export async function buyTickets(
   request: CheckoutRequest,
   onIssued: (ticket: WalletTicket) => Promise<void>,
@@ -86,29 +87,32 @@ export async function buyTickets(
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
   const mandate = await signMandate(request.signer, scope, trips.length);
 
-  for (const trip of trips) {
-    const { data } = await postApi<IssuedTicket>("/api/tickets/issue", {
-      from: trip.from,
-      to: trip.to,
-      date: trip.date,
-      departAfter: trip.departure,
-      farePence: trip.farePence,
-      ticketCode: trip.ticketCode,
-      travelClass: trip.travelClass,
-      couponType: trip.couponType satisfies CouponType,
-      adults: trip.adults,
-      children: trip.children,
-      ...(trip.railcard ? { railcard: trip.railcard } : {}),
-      mandate,
-    });
-    await onIssued({
-      utn: data.eticket.utn,
-      corridorLabel: `${trip.from} -> ${trip.to}`,
-      fareDisplay: data.fareDisplay,
-      watermark: data.eticket.watermarkBanner,
-      payloadHex: data.eticket.barcode233,
-      savedAtIso: new Date().toISOString(),
-      trip,
+  for (const [at, trip] of trips.entries()) {
+    const notBought = trips[at + 1];
+    await sendOrder({ reconcileKey: await orderKey(mandate, trip), trip, ...(notBought ? { notBought } : {}) }, async () => {
+      const { data } = await postApi<IssuedTicket>("/api/tickets/issue", {
+        from: trip.from,
+        to: trip.to,
+        date: trip.date,
+        departAfter: trip.departure,
+        farePence: trip.farePence,
+        ticketCode: trip.ticketCode,
+        travelClass: trip.travelClass,
+        couponType: trip.couponType satisfies CouponType,
+        adults: trip.adults,
+        children: trip.children,
+        ...(trip.railcard ? { railcard: trip.railcard } : {}),
+        mandate,
+      });
+      await onIssued({
+        utn: data.eticket.utn,
+        corridorLabel: `${trip.from} -> ${trip.to}`,
+        fareDisplay: data.fareDisplay,
+        watermark: data.eticket.watermarkBanner,
+        payloadHex: data.eticket.barcode233,
+        savedAtIso: new Date().toISOString(),
+        trip,
+      });
     });
   }
 }

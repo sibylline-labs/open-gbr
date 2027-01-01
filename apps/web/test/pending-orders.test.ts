@@ -1,0 +1,149 @@
+/** An order with no clear answer, in real Chrome over the built Workers. See `ui-layout.test.ts` for what it needs to run. */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Page } from "playwright-core";
+import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+
+const TIMEOUT_MS = 90_000;
+const SEARCH = "from=PAD&to=CDF&date=2027-01-12&time=09:00";
+const ORDERS = "open-gbr:pending-orders:v1";
+
+const browser = await launchBrowser();
+let topology: TopologyHandle;
+const site = () => `http://localhost:${new URL(topology.url).port}`;
+const main = (page: Page) => page.getByRole("main");
+const said = (page: Page, words: string) => main(page).getByText(words, { exact: true }).first().waitFor();
+const shot = async (page: Page, name: string) => {
+  const dir = process.env.ORDER_SHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+};
+
+const open = async (locale: Locale) => {
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  await dismissBackfill(context);
+  await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+  context.setDefaultTimeout(15_000);
+  const page = await watched(context);
+  return { context, page, noise: listen(page) };
+};
+const toCheckout = async (page: Page, locale: Locale) => {
+  await page.goto(`${site()}/results?${SEARCH}&type=single`);
+  await main(page).getByRole("link", { name: DICTIONARIES[locale]["results.continue"] }).click();
+  await main(page).getByRole("heading", { name: DICTIONARIES[locale]["summary.heading"] }).waitFor();
+};
+const buy = async (page: Page, locale: Locale) => {
+  const T = DICTIONARIES[locale];
+  await main(page).getByRole("button", { name: T["checkout.test"] }).click();
+  await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
+  await page.waitForURL("**/tickets");
+};
+/** Answers the page's questions about its orders in place of the ticketing system. */
+const answer = (page: Page, status: string) =>
+  page.route("**/api/orders/**", (route) =>
+    route.fulfill({ json: { data: { reconcileKey: "k", status, updatedAt: "2027-01-12T09:00:00Z", ticket: null } } }),
+  );
+
+describe.skipIf(browser === null)("an order with no clear answer", () => {
+  beforeAll(async () => {
+    topology = await startWebTopology({ pinned: true });
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await browser?.close();
+    await topology?.dispose();
+  }, TIMEOUT_MS);
+
+  for (const locale of ["en-GB", "cy-GB"] as const) {
+    const T = DICTIONARIES[locale];
+    // admits: integration: the key worked out in the page, the lost reply and the ledger's ticket meet only in a browser over the real Workers.
+    test(
+      `a passenger whose reply was lost is told not to pay again, cannot, and then has the one ticket, in ${locale}`,
+      async () => {
+        const { context, page } = await open(locale);
+        let sent = 0;
+        await page.route("**/api/tickets/issue", async (route) => {
+          sent += 1;
+          // The ticket is sold, and the page never hears of it.
+          await route.fetch();
+          await route.abort();
+        });
+        await answer(page, "reconciling");
+        await toCheckout(page, locale);
+        await buy(page, locale);
+        await said(page, T["order.checking"]);
+        await said(page, T["order.checkingNote"]);
+        expect(await main(page).getByText(T["wallet.empty"]).count()).toBe(0);
+        expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+        await shot(page, `checking-${locale}`);
+
+        await toCheckout(page, locale);
+        await said(page, T["order.held"]);
+        expect(await main(page).getByRole("button", { name: T["checkout.test"] }).count()).toBe(0);
+        expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+        await shot(page, `held-${locale}`);
+        await main(page).getByRole("link", { name: T["order.heldLink"] }).click();
+        await said(page, T["order.checking"]);
+
+        // From here the ticketing system answers for itself.
+        await page.unroute("**/api/orders/**");
+        await main(page).getByRole("article").first().waitFor();
+        await said(page, T["order.arrived"]);
+        expect(await main(page).getByText(T["order.checking"], { exact: true }).count()).toBe(0);
+        await page.reload();
+        await main(page).getByRole("article").first().waitFor();
+        expect([await main(page).getByRole("article").count(), sent]).toEqual([1, 1]);
+        expect(await page.evaluate((key) => localStorage.getItem(key), ORDERS)).toBe("[]");
+        await leave(context);
+      },
+      TIMEOUT_MS,
+    );
+
+    // admits: integration: each ending has words of its own, and only the closed ones may be put away.
+    test(
+      `says when a person is looking, and when nothing was bought or the money is back, in ${locale}`,
+      async () => {
+        const { context, page, noise } = await open(locale);
+        await context.addInitScript(
+          ([key, kept]) => {
+            if (sessionStorage.getItem("kept") !== null) return;
+            sessionStorage.setItem("kept", "1");
+            localStorage.setItem(key!, kept!);
+          },
+          [
+            ORDERS,
+            JSON.stringify([
+              {
+                reconcileKey: "sale:abcdefghijklmnopqrstuvwx:PAD-CDF:6020:single",
+                savedAtIso: "2027-01-01T09:00:00.000Z",
+                trip: { from: "PAD", to: "CDF", date: "2027-01-12", departure: "09:18", farePence: 6020 },
+                notBought: { from: "CDF", to: "PAD" },
+              },
+            ]),
+          ],
+        );
+        for (const [status, words, closed] of [
+          ["needs_review", "order.review", false],
+          ["resolved_refund", "order.refunded", true],
+          ["refused", "order.refused", true],
+        ] as const) {
+          await answer(page, status);
+          await page.goto(`${site()}/tickets`);
+          await said(page, T[words]);
+          await said(page, T[`${words}Note`]);
+          expect(await main(page).getByRole("button", { name: T["order.dismiss"] }).count()).toBe(closed ? 1 : 0);
+          expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+          await shot(page, `${status}-${locale}`);
+          await page.unroute("**/api/orders/**");
+        }
+        // The ticketing system has never heard of this one, and it was sent long ago.
+        await page.goto(`${site()}/tickets`);
+        await said(page, T["order.refused"]);
+        await main(page).getByRole("button", { name: T["order.dismiss"] }).click();
+        await said(page, T["wallet.empty"]);
+        expect(noise.filter((line) => !/status of 404/.test(line))).toEqual([]);
+        await leave(context);
+      },
+      TIMEOUT_MS,
+    );
+  }
+});

@@ -5,6 +5,8 @@ import type { CheckoutView } from "../../../clients/src/contract.ts";
 import type { CheckoutReceipt } from "../../../gateway/src/checkout.ts";
 import { callApi, postApi } from "./api.ts";
 import { claimScope, issueScope, signMandate } from "./mandate-signer.ts";
+import { orderKey, sendOrder } from "./orders.ts";
+import type { StoredTrip } from "./pwa-wallet.ts";
 
 export type Purchase = Extract<CheckoutView, { kind: "ask" }>;
 
@@ -29,13 +31,40 @@ export const checkoutQuery = (intent: string) =>
 export const priceOf = ({ maxPence }: Purchase): Pence => pence(maxPence);
 export const displayPence = (amount: number): string => formatGbp(pence(amount));
 
+/** The journey as the gateway writes it on the ticket: one adult, in no particular seat. */
+const tripOf = (order: Extract<Purchase["order"], { kind: "ticket" }>, farePence: Pence): StoredTrip => {
+  const { from, to, date, departs, arrives, railcard, legs } = order;
+  const ticketType = legs[0]?.ticketType ?? "";
+  return {
+    from,
+    to,
+    date,
+    departure: departs,
+    arrival: arrives,
+    farePence,
+    ticketCode: ticketType,
+    ticketName: legs.length > 1 ? "Split tickets" : ticketType,
+    travelClass: "standard",
+    couponType: "single",
+    adults: 1,
+    children: 0,
+    ...(railcard === null ? {} : { railcard }),
+    passengerName: "",
+    seats: { quiet: false, table: false, window: false, power: false },
+    signer: "vault",
+  };
+};
+
 /** Asks the device for a passkey on the account, over this one purchase and its exact amount, and sends the proof. */
 export async function approve(intent: string, purchase: Purchase): Promise<CheckoutReceipt> {
   const { order } = purchase;
   const most = priceOf(purchase);
   const scope = order.kind === "ticket" ? issueScope([`${order.from}-${order.to}`], most) : claimScope(order.utn, most);
   const mandate = await signMandate("vault", scope, 1, intent);
-  return (await postApi<CheckoutReceipt>(`/api/checkout/intents/${intent}/ceremony`, { mandate })).data;
+  const send = async () => (await postApi<CheckoutReceipt>(`/api/checkout/intents/${intent}/ceremony`, { mandate })).data;
+  if (order.kind !== "ticket") return send();
+  const trip = tripOf(order, most);
+  return sendOrder({ reconcileKey: await orderKey(mandate, trip), trip }, send);
 }
 
 /** Leaves for the app by way of this site's Worker, which knows the address. */

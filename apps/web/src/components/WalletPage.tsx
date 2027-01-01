@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { downloadBytes } from "../lib/download.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { usePendingOrders } from "../lib/orders.ts";
 import { keepWalletPageOffline, type StoredTrip, type WalletTicket } from "../lib/pwa-wallet.ts";
 import { stationName } from "../lib/stations.ts";
 import { googleWalletJson, ticketDisplay, ticketGoogleWallet, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
@@ -14,6 +15,7 @@ import { DelayClaim } from "./DelayClaim.tsx";
 import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
+import { PendingOrders } from "./PendingOrders.tsx";
 import { Problem } from "./Problem.tsx";
 import { RefundTicket } from "./RefundTicket.tsx";
 import { SaveTickets } from "./SaveTickets.tsx";
@@ -208,12 +210,14 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
 export function WalletPage() {
   const { locale, tickets, clearTickets, isOffline, signedIn, vaultError } = useApp();
   const hasTickets = tickets !== null && tickets.length > 0;
+  const waiting = usePendingOrders().length > 0;
   useEffect(() => {
     if (hasTickets && !isOffline && navigator.onLine) void keepWalletPageOffline();
   }, [hasTickets, isOffline]);
   return (
     <Page title={t(locale, "nav.tickets")} lead={t(locale, signedIn ? "wallet.leadAccount" : "wallet.lead")}>
-      {tickets?.length === 0 && (
+      <PendingOrders locale={locale} />
+      {tickets?.length === 0 && !waiting && (
         <Card>
           <p className="text-body text-ink">{t(locale, "wallet.empty")}</p>
           <Link to="/" className={buttonVariants({ variant: "primary", className: "mt-5" })}>
