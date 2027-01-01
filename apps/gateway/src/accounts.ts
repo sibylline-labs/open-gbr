@@ -232,7 +232,7 @@ export function makeAccountsRoutes({
       params: Schema.Struct({ clientId: ClientId }),
       handler: ({ request, params }) =>
         Effect.andThen(
-          counted(request),
+          count(request, env.SIGN_IN_LIMIT, "/v1/account/apps"),
           Effect.flatMap(passengerOf(request), (passenger) =>
             registry.revokeGrant({ passenger, clientId: params.clientId }),
           ),

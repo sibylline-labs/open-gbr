@@ -243,6 +243,11 @@ describe("signing in to apps, in workerd", () => {
     });
     // An app's token opens neither the list nor the revoke.
     expect((await get("/v1/account/apps", first.access_token, ORIGIN)).status).toBe(404);
+    const revoked = await api(`/v1/account/apps/${kept}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${first.access_token}`, origin: ORIGIN },
+    });
+    expect(revoked.status).toBe(404);
 
     expect((await ada(`/api/account/apps/${dropped}`, undefined, "DELETE")).status).toBe(200);
     expect(told(await refresh(dropped, second.refresh_token))).toEqual([400, "invalid_grant"]);

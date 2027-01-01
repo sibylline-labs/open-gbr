@@ -209,6 +209,19 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(routes.length + 3);
   });
 
+  // admits: boundary-io: a path that names an app would give each app its own allowance.
+  test("counts revokes by network, whichever app they name", async () => {
+    const { ask, calls } = gateway();
+    const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+    expect((await revoke(USER)).status).toBe(200);
+    const asked = calls.length;
+    expect((await revoke("01JGBR0000000000000000000A")).status).toBe(429);
+    expect(calls).toHaveLength(asked);
+    const unlimited = gateway({ limited: false });
+    expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
+    expect(unlimited.calls).toEqual([]);
+  });
+
   // admits: integration: two Workers and an order between them; an account deleted with its apps still up can never come back for them.
   test("deletes an account only when its apps can go too", async () => {
     expect(await erase((method) => method === "builderPortal")).toMatchObject({ status: 503, asked: ["account", "builderPortal"] });
