@@ -132,7 +132,8 @@ opens is open to everyone who reads those.
 
 **Fingerprint:** in `apps/tis/src/`, a reconcile key written without `openOrder`, a ticket committed without
 `settleOrder` in its transaction, a case status written outside `RECOVERY`, an attempt that runs before
-`claimAttempt`, a barcode in `OrderStatus`, `collectOrder` without `pickup_hash` in its `WHERE`, or a dropped trigger in `RECOVERY_MIGRATION`.
+`claimAttempt`, a barcode in `OrderStatus`, `collectOrder` without `pickup_hash` in its `WHERE`, a
+repeat answered without `requireSameBuyer`, or a dropped trigger in `RECOVERY_MIGRATION`.
 
 **Typical severity:** critical.
 

@@ -498,7 +498,7 @@ stateDiagram-v2
 * **A repeat never buys again.** The same order sent again while it is open gets `409 order_reconciling`. After a refund it gets `409 order_refunded`.
 * **One ending.** The ticket, its `LENNON` lines and the order's status commit together, and only from the status the attempt started in. A late retry cannot put a ticket on a refunded order.
 * **A refund nets to zero.** Nothing was posted for an order with no ticket, so `agreed_refund` posts the purchase and its reversal together. The seat and the collection reference go back, and the alarm repeats that until the railway takes them.
-* **The key opens no ticket.** An order's `reconcileKey` is in the `LENNON` lines, the outbox and the operator's queue, so it answers only with a status. The ticket takes the buyer's pickup secret, worked out from the signed Mandate. The ledger keeps its hash, written with the order. See [Collecting the ticket](API.md#collecting-the-ticket).
+* **The key opens no ticket.** An order's `reconcileKey` is in the `LENNON` lines, the outbox and the operator's queue, so it answers only with a status. The ticket takes the buyer's pickup secret, worked out from the Mandate's signatures. The ledger keeps its hash, written with the order. See [Collecting the ticket](API.md#collecting-the-ticket).
 * **Simulated.** [`packages/rail-twins/src/recovery-dst.ts`](../packages/rail-twins/src/recovery-dst.ts) races repeats, the alarm and two operators over 1,000 seeds with crashes and lost replies.
 * **History that cannot change.** Each change of status adds a row to `tis_recovery_audit`, in the same transaction. Triggers refuse an update, a replacement or a delete. The stored request names no passenger, and is erased once the order is settled.
 

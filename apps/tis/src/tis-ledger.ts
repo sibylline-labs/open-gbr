@@ -110,6 +110,7 @@ import {
   recoverDueOrders,
   RECOVERY_MIGRATION,
   requireRepeatable,
+  requireSameBuyer,
   resolveOrder,
   type Resume,
   settleOrder,
@@ -563,6 +564,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           );
           const existing = existingRows[0];
           if (existing) {
+            yield* requireSameBuyer(db, quote);
             const mintedTotal = yield* mintPence(existing.total_pence);
             return {
               utn: existing.utn,

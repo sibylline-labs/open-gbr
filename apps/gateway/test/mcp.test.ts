@@ -1,12 +1,14 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import type { HeraRateLimitBinding } from "@sibylline-labs/hera";
 import { describe, expect, test } from "bun:test";
+import { computeProofChainDigest } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
   RSPS3001_BARCODE_LENGTH,
   tamperBase26PayloadChar,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   pence,
+  orderPickupSecret,
 } from "@open-gbr/rail-core";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import type { TisBinding, TisEnv } from "../../tis/src/index.ts";
@@ -431,7 +433,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
   // admits: integration: the key leaves with the failure and has to open the same order at the ledger.
   test("tells an agent what to ask about when a booking has no clear answer, and answers it", async () => {
     const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
-    const mandate = await auth.signRootProof({
+    const asked = {
       request_id: "req_mcp_held",
       iat: FIXED_NOW - 10,
       exp: FIXED_NOW + 600,
@@ -439,7 +441,8 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       max_uses: 1,
       scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(20_000) })],
       principal: { _tag: "member", member_id: "passenger_mcp_3" },
-    });
+    } as const;
+    const mandate = await auth.signRootProof(asked);
     const spy = makeRealTis();
     const twins = createRailTwinSuite({});
     Reflect.set(spy.ledger, "defaultPortsLayer", makeTestSignerTisPortsLayer(twins));
@@ -459,6 +462,18 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(await status()).toEqual({ reconcileKey, status: "issued", updatedAt: expect.any(String) });
     const collected = (await call("rail_check_order_status", { reconcileKey, pickupSecret })).result.structuredContent;
     expect(collected).toMatchObject({ status: "issued", ticket: { totalPence: 6020, barcode233: expect.stringMatching(/^.{233}$/) } });
+    // Whoever opened the purchase knows all of the request. Signed by another key it is good, has the same key, and gets nothing.
+    const copied = await (await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN })).signRootProof(asked);
+    expect(await computeProofChainDigest(copied)).toBe(await computeProofChainDigest(mandate));
+    expect(await orderPickupSecret(mandate, reconcileKey)).toBe(pickupSecret);
+    const copiedSecret = await orderPickupSecret(copied, reconcileKey);
+    const robbed = (await call("rail_check_order_status", { reconcileKey, pickupSecret: copiedSecret })).result;
+    expect(robbed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
+    const resold = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate: copied })).result;
+    expect(resold.isError).toBe(true);
+    expect(JSON.stringify(resold)).not.toContain(collected.ticket.barcode233);
+    const repeated = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate })).result;
+    expect(repeated.structuredContent.eticket.barcode233).toBe(collected.ticket.barcode233);
     const guessed = (await call("rail_check_order_status", { reconcileKey, pickupSecret: "A".repeat(43) })).result;
     expect(guessed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
 

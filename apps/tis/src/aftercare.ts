@@ -53,7 +53,7 @@ import {
   buildTicketRefundJournal,
 } from "./lennon.ts";
 import { TICKETS } from "./lifecycle.ts";
-import { closeFirstAttempt, isReconciling, openOrder, type OrderBook, requireRepeatable, type Resume, settleOrder } from "./recovery.ts";
+import { closeFirstAttempt, isReconciling, openOrder, type OrderBook, requireRepeatable, requireSameBuyer, type Resume, settleOrder } from "./recovery.ts";
 import { Rars2Port, RspSigningPort, TisLedgerError, TisMandateError, TisValidationError, TodPort } from "./ports.ts";
 
 const MAX_RECONCILE_KEY_LENGTH = 256;
@@ -395,6 +395,7 @@ export const changeTicket = Hera.fn("Tis.changeTicket")(function* (book: OrderBo
       )
     : [];
   if (done[0]) {
+    yield* requireSameBuyer(db, quote);
     const row = done[0];
     return {
       exchangeReconcileKey,

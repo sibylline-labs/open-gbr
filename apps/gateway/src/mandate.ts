@@ -424,6 +424,20 @@ export const verifyMandate = verifier(
     }),
 );
 
+const SignedParts = Schema.Struct({
+  root: Schema.Struct({ webauthn: Schema.Struct({ signature: Schema.String.check(Schema.isMinLength(1)) }) }),
+  links: Schema.Array(Schema.String),
+});
+const readSignatures = Schema.decodeUnknownOption(SignedParts);
+
+/** The signatures of the proof that `verifyMandate` took, from the body or else from the header it reads. */
+export const presentedSignatures = Hera.fn("Gateway.presentedSignatures")(function* (proof: PresentedMandate, request: Request | undefined) {
+  const header = request?.headers.get(MANDATE_PROOF_HEADER) ?? null;
+  const presented = proof ?? (header === null ? undefined : decodeProofHeader(header, DEFAULT_MAX_PROOF_HEADER_BYTES));
+  const parts = readSignatures(presented);
+  return Option.isSome(parts) ? parts.value : yield* failMandate("missing_proof", "format");
+});
+
 /** The parts of a proof that say whose it is and what for. `verifyMandate` checks that they were signed. */
 const CeremonyProof = Schema.Struct({
   root: Schema.Struct({

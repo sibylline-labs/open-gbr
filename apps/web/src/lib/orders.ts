@@ -83,9 +83,8 @@ export async function orderTokens(
   mandate: MandateOfflineProof,
   { from, to, farePence, couponType }: Pick<StoredTrip, "from" | "to" | "farePence"> & { readonly couponType: CouponType },
 ): Promise<CollectOrderRequest> {
-  const chainDigest = await computeProofChainDigest(mandate);
-  const reconcileKey = saleReconcileKey({ chainDigest, crsRoute: `${from}-${to}`, farePence, couponType });
-  return { reconcileKey, pickupSecret: await orderPickupSecret({ chainDigest, reconcileKey }) };
+  const reconcileKey = saleReconcileKey({ chainDigest: await computeProofChainDigest(mandate), crsRoute: `${from}-${to}`, farePence, couponType });
+  return { reconcileKey, pickupSecret: await orderPickupSecret(mandate, reconcileKey) };
 }
 
 /** A clear no: the order was not taken, and will not be. */

@@ -174,6 +174,19 @@ const audit = (tx: HeraSyncTx, { reconcileKey, actor, from, to, action, note, no
 const moved = (tx: HeraSyncTx, { matched }: { readonly matched: boolean }, move: Move) =>
   matched ? audit(tx, move) : tx.fail(new TisLedgerError({ reason: "order_moved" }));
 
+/**
+ * Refuses to answer a repeat with a ticket that another proof bought. A key covers what was asked for and not who signed
+ * it, so the same request signed by someone else has the same key.
+ */
+export const requireSameBuyer = Hera.fn("Tis.requireSameBuyer")(function* (db: HeraSqlClient, { reconcileKey, pickupHash }: QuotedTicketInput) {
+  const [held] = yield* db.query<{ readonly pickup_hash: string | null }>("SELECT pickup_hash FROM tis_recovery_cases WHERE reconcile_key = ?", [
+    reconcileKey,
+  ]);
+  if (held !== undefined && held.pickup_hash !== null && held.pickup_hash !== pickupHash) {
+    return yield* new TisLedgerError({ reason: "reconcile_key_reused" });
+  }
+});
+
 /** Refuses a repeat of an order that is still open or was refunded. One that was refused may try again. */
 export const requireRepeatable = Hera.fn("Tis.requireRepeatable")(function* (db: HeraSqlClient, reconcileKey: string) {
   const held = db.isInitialized() ? yield* readCase(db, reconcileKey) : null;

@@ -51,6 +51,7 @@ import { serveAtEdge } from "./edge.ts";
 import {
   formatCrsRoute,
   type PresentedMandate,
+  presentedSignatures,
   signGatewayAttestation,
   type VerifiedMandate,
   verifyMandate,
@@ -434,7 +435,8 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
     seats: 1,
   };
 
-  const pickupSecret = yield* Effect.promise(() => orderPickupSecret({ chainDigest: verified.chainDigest, reconcileKey }));
+  const signatures = yield* presentedSignatures(presented, options.httpRequest);
+  const pickupSecret = yield* Effect.promise(() => orderPickupSecret(signatures, reconcileKey));
   const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
   options.onOrder?.({ reconcileKey, pickupSecret });
   const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {

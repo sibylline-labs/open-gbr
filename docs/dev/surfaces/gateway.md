@@ -128,7 +128,8 @@ sale whose code, class or kind is not the fare's.
 ## G8: An order's ticket collected by someone who did not buy it
 
 **Shape:** `/v1/orders/*` is served by the public `fetch()` door; a ticket, barcode or UTN is in the answer to a
-`reconcileKey` alone; the pickup secret is in an address, a log or an edge cache; or either route, or
+`reconcileKey` alone; the pickup secret is in an address, a log or an edge cache, or is made of anything but the Mandate's signatures; or
+either route, or
 `rail_check_order_status`, asks the ledger before it has counted the caller's network.
 
 **Why it kills:** the key is in the accounts and the operator's queue, so whoever reads those could travel on the

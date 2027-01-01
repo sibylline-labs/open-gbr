@@ -19,12 +19,19 @@ const sha256 = async (text: string): Promise<string> => {
   return btoa(String.fromCharCode(...digest)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 };
 
+/** What a signed Mandate holds that nobody can work out without its private keys. */
+export interface ProofSignatures {
+  readonly root: { readonly webauthn: { readonly signature: string } };
+  readonly links: readonly string[];
+}
+
 /**
- * What collects an order's ticket: only someone with the signed proof can work it out. It takes the whole digest, and
- * the key shows a part, so the key does not give it away. It goes in a request's body, never in an address or a log.
+ * What collects an order's ticket: only someone with the signed proof can work it out. It is made from the signatures and
+ * not the proof's digest. The digest covers only what was asked for, and an app that opened the purchase can guess that.
+ * It goes in a request's body, never in an address or a log.
  */
-export const orderPickupSecret = ({ chainDigest, reconcileKey }: { readonly chainDigest: string; readonly reconcileKey: string }): Promise<string> =>
-  sha256(`open-gbr:order-pickup:v1:${chainDigest}:${reconcileKey}`);
+export const orderPickupSecret = ({ root, links }: ProofSignatures, reconcileKey: string): Promise<string> =>
+  sha256(JSON.stringify(["open-gbr:order-pickup:v1", reconcileKey, root.webauthn.signature, ...links]));
 
 /** All that the ledger keeps of a pickup secret. */
 export const orderPickupHash = (pickupSecret: string): Promise<string> => sha256(`open-gbr:order-pickup-hash:v1:${pickupSecret}`);

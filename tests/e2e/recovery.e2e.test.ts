@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { computeProofChainDigest } from "@sibylline-labs/mandate";
 import { orderPickupHash, orderPickupSecret } from "../../packages/rail-core/src/index.ts";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
@@ -94,7 +93,7 @@ describe("orders that were cut off, in workerd", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: "PAD", to: "CDF", date: "2027-01-12", mandate }),
     });
-    return { status: reply.status, body: (await reply.json()) as any, chainDigest: await computeProofChainDigest(mandate) };
+    return { status: reply.status, body: (await reply.json()) as any, mandate };
   };
   const collect = async (reconcileKey: string, pickupSecret: string) => {
     const reply = await fetch(`${topology.url}/api/orders/pickup`, {
@@ -134,7 +133,7 @@ describe("orders that were cut off, in workerd", () => {
     const { reconcileKey, eticket } = first.body.data;
     expect(await status(reconcileKey)).toEqual({ http: 200, cache: "private, no-store", reconcileKey, status: "issued", updatedAt: expect.any(String) });
     expect(await collect(reconcileKey, PICKUP)).toMatchObject({ http: 404, code: "order_not_found" });
-    const pickupSecret = await orderPickupSecret({ chainDigest: first.chainDigest, reconcileKey });
+    const pickupSecret = await orderPickupSecret(first.mandate, reconcileKey);
     expect(await collect(reconcileKey, pickupSecret)).toMatchObject({ http: 200, cache: "private, no-store", ticket: { barcode233: eticket.barcode233 } });
     expect(await status("sale:nobody-has-this-order")).toMatchObject({ http: 404, status: "order_not_found" });
     expect(await operator(`/v1/orders/${encodeURIComponent(reconcileKey)}/status`, null)).toMatchObject({ status: 401, cors: [] });
