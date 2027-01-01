@@ -37,6 +37,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
   "/api/auth/sign-out": { methods: { POST: "ends" } },
   "/api/account": { methods: { GET: "uses", DELETE: "erases" } },
   "/api/account/export": { methods: { GET: "uses" } },
+  "/api/account/apps": { methods: { GET: "uses" } },
   "/api/account/consents": { methods: { GET: "uses", POST: "uses" } },
   "/api/account/passkeys/start": { methods: { POST: "uses" } },
   "/api/account/passkeys/finish": { methods: { POST: "uses" } },
@@ -58,6 +59,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
 /** Routes that name one thing in the address: a saved Railcard or commute, or an app. Only the shapes the gateway takes get through. */
 const ITEM_ROUTES: readonly (readonly [RegExp, Route])[] = [
   [/^\/api\/account\/(?:railcards\/[0-9A-Z]{3}|commutes\/[0-9a-f]{8}-[0-9a-f-]{27})$/, { methods: { DELETE: "uses" } }],
+  [/^\/api\/account\/apps\/[0-9A-Z]{26}$/, { methods: { DELETE: "uses" } }],
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}$/, { methods: { PUT: "uses", DELETE: "uses" } }],
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}\/contact\/(?:start|verify)$/, { methods: { POST: "uses" } }],
   [/^\/api\/checkout\/intents\/[0-9A-Z]{26}$/, { methods: { GET: "uses" } }],

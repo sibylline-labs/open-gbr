@@ -27,6 +27,8 @@ All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) an
 | `GET` / `PUT /v1/account/delay-repay` | Session | `{ scheme: "dr15"\|"dr30", autoClaim, payout: "original_method"\|"bank_transfer"\|"rail_voucher" }`. |
 | `GET` / `POST /v1/account/consents` | Session | Append-only consent ledger (`terms`, `privacy`, `marketing`, `assist_profile`; `granted`\|`withdrawn`). |
 | `GET /v1/account/export` | Session | Full UK GDPR JSON export (`open-gbr-account-export.json` download on `/api/*`); no passkey secrets or session hashes. |
+| `GET /v1/account/apps` | Session | Apps that hold a working grant: `{ apps: [{ clientId, name, origins, scopes, grantedAt }] }`, at most 200 grants. |
+| `DELETE /v1/account/apps/{clientId}` | Session | `{ revoked: true }`; ends that app's grants, codes and refresh tokens at once. Access tokens it holds run out within 5 minutes. |
 | `DELETE /v1/account` | Session (`<= 15m` reauth) | `{ erasing: true }`; deletes sessions, developer apps, identities, and schedules full vault wipe. |
 
 ## Developer Portal Routes (`/v1/developers*`)

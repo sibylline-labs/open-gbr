@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { makeKey, s256 } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, shownCode, startWebTopology, watched } from "./browser.ts";
 
@@ -41,7 +42,8 @@ const arrival = async (page: Page) => {
 describe.skipIf(browser === null)("the consent page in Chrome", () => {
   let site: string;
   beforeAll(async () => {
-    topology = await startWebTopology();
+    const signing = await makeKey("v1");
+    topology = await startWebTopology({ clientSecrets: { OAUTH_JWT_SIGNING_KEY: `v1:${signing.pkcs8}` } });
     site = `http://localhost:${new URL(topology.url).port}`;
   }, TIMEOUT_MS);
   afterAll(async () => {
@@ -129,6 +131,41 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
       await context.clearCookies();
       await button(page, cy["consent.allow"]).click();
       await said(page, cy["refusal.unauthenticated"]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: only a browser renders the connected app in every skin and width, and the button's request is the page's own.
+  test(
+    "a passenger sees the app they let in and revokes it",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page, noise } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await signIn(page, "cleo@example.com", "en-GB");
+      await said(page, en["saved.apps.none"]);
+      const name = "W".repeat(64);
+      const clientId = await register(page, name);
+      const verifier = "a-verifier-long-enough-for-rfc-7636-0123456789";
+      await authorize(page, clientId, { code_challenge: await s256(verifier) });
+      await button(page, en["consent.allow"]).click();
+      const code = (await arrival(page)).get("code")!;
+      // A grant exists once the app has redeemed its code.
+      const redeemed = await topology.route("open-gbr-gateway", "/oauth/token", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "198.18.0.1", "content-type": "application/x-www-form-urlencoded", origin: APP },
+        body: new URLSearchParams({ grant_type: "authorization_code", client_id: clientId, code, code_verifier: verifier }).toString(),
+      });
+      expect(redeemed.status).toBe(200);
+
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      for (const words of [name, APP, en["consent.scope.tickets:read"]]) await said(page, words);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await button(page, t("en-GB", "saved.apps.revokeNamed", { name })).click();
+      await said(page, en["saved.apps.none"]);
+      await said(page, t("en-GB", "saved.apps.revoked", { name }));
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

@@ -26,6 +26,7 @@ import {
   RailcardInput,
   TicketImport,
 } from "../../accounts/src/contract.ts";
+import { ClientId } from "../../clients/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -102,6 +103,10 @@ export function makeAccountsRoutes({
     yield* registry.closeBuilder({ builder: userId }).pipe(Effect.retry({ times: 3, schedule: CLOSE_AGAIN }));
     return deleted;
   });
+
+  /** Whose grants these are comes from the live session, never from the request. */
+  const passengerOf = (request: Request) =>
+    Effect.flatMap(presented(request), (claim) => Effect.map(accounts.account(claim), ({ userId }) => userId));
 
   const post = { method: "POST", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
   const get = { method: "GET", service: SERVICE } as const;
@@ -213,6 +218,25 @@ export function makeAccountsRoutes({
       name: "Gateway.exportAccount",
       path: "/v1/account/export",
       handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.exportAccount(claim)),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.connectedApps",
+      path: "/v1/account/apps",
+      handler: ({ request }) => Effect.flatMap(passengerOf(request), (passenger) => registry.listGrants({ passenger })),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.revokeApp",
+      path: "/v1/account/apps/:clientId",
+      params: Schema.Struct({ clientId: ClientId }),
+      handler: ({ request, params }) =>
+        Effect.andThen(
+          counted(request),
+          Effect.flatMap(passengerOf(request), (passenger) =>
+            registry.revokeGrant({ passenger, clientId: params.clientId }),
+          ),
+        ),
     }),
     Hera.publicRoute({
       ...get,
