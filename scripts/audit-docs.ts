@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fileToDocRoute, renderDocsBundle } from "./sync-docs-bundle.ts";
+import { layoutMermaid } from "../apps/web/src/lib/docs/mermaid.ts";
 
 export interface AuditFinding {
   readonly rule: string;
@@ -367,6 +368,15 @@ function checkContent(rootDir: string, findings: AuditFinding[]) {
     const trackerHit = raw.match(PRIVATE_TRACKER_RE);
     if (trackerHit) {
       findings.push({ rule: "private-tracker-key", location: rel, message: `Private tracker key "${trackerHit[0]}" found in public docs.` });
+    }
+    for (const fence of body.matchAll(/```mermaid[^\n]*\n([\s\S]*?)```/gi)) {
+      if (layoutMermaid(fence[1] ?? "") === null) {
+        findings.push({
+          rule: "mermaid-unrenderable",
+          location: rel,
+          message: "Mermaid diagram block could not be parsed by the docs SVG renderer and would render as raw code.",
+        });
+      }
     }
   }
 
