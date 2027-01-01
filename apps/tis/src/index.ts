@@ -39,6 +39,7 @@ import {
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
 import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
+import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket } from "./requests.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
 export * from "./attestation.ts";
@@ -234,7 +235,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "issue",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(request)),
+      input: IssueTicket,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(input)),
     })(request, meta);
   }
 
@@ -256,7 +258,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(request)),
+      input: DelayRepayClaim,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(input)),
     })(request, meta);
   }
 
@@ -268,7 +271,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "change",
       service: service.name,
-      handler: () => Effect.andThen(servesTenant(orgId), tis.dispatch("change", { env: this.env, org: null }, request)),
+      input: ChangeTicket,
+      handler: (input) => Effect.andThen(servesTenant(orgId), tis.dispatch("change", { env: this.env, org: null }, input)),
     })(request, meta);
   }
 
@@ -280,7 +284,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "refund",
       service: service.name,
-      handler: () => Effect.andThen(servesTenant(orgId), tis.dispatch("refund", { env: this.env, org: null }, request)),
+      input: RefundTicket,
+      handler: (input) => Effect.andThen(servesTenant(orgId), tis.dispatch("refund", { env: this.env, org: null }, input)),
     })(request, meta);
   }
 
@@ -324,7 +329,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "exportNightlyLennon",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(request)),
+      input: ExportNightlyLennon,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(input)),
     })(request, meta);
   }
 
@@ -377,8 +383,9 @@ export class TisDelayRepayEntrypoint
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      handler: () =>
-        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, request)),
+      input: DelayRepayClaim,
+      handler: (input) =>
+        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, input)),
     })(request, meta);
   }
 }

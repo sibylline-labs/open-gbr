@@ -42,6 +42,7 @@ export default defineService("open-gbr-tis", {
     issue: defineDoor({
       door: "srn:door:open-gbr-tis/issue",
       entrypoint: "TisEntrypoint",
+      methods: ["issue", "delayRepay", "exportNightlyLennon", "fulfilEticket", "verifyEticket", "ticketRecord", "quoteChange", "quoteRefund"],
       accepts: ["srn:obj:tis/ticket#quoted", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,
@@ -50,6 +51,7 @@ export default defineService("open-gbr-tis", {
     delayRepay: defineDoor({
       door: "srn:door:open-gbr-tis/delay-repay",
       entrypoint: "TisDelayRepayEntrypoint",
+      methods: ["delayRepay"],
       accepts: [
         "srn:obj:tis/ticket#issued",
         "srn:obj:tis/mandate#verified",
@@ -62,6 +64,7 @@ export default defineService("open-gbr-tis", {
     change: defineDoor({
       door: "srn:door:open-gbr-tis/change",
       entrypoint: "TisEntrypoint",
+      methods: ["change"],
       accepts: ["srn:obj:tis/exchange#requested", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,
@@ -70,6 +73,7 @@ export default defineService("open-gbr-tis", {
     refund: defineDoor({
       door: "srn:door:open-gbr-tis/refund",
       entrypoint: "TisEntrypoint",
+      methods: ["refund"],
       accepts: ["srn:obj:tis/refund#requested", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,

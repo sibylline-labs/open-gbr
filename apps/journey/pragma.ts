@@ -1,4 +1,4 @@
-import { defineDoor, defineDurableObject, defineService } from "@sibylline-labs/pragma";
+import { defineDoor, defineService } from "@sibylline-labs/pragma";
 import { DomainWorker, OrgTenant } from "@sibylline-labs/pragma/arch";
 import { JourneyQuery } from "../../pragma.ts";
 
@@ -7,9 +7,6 @@ export default defineService("open-gbr-journey", {
   tenant: OrgTenant,
   owns: {
     objects: [JourneyQuery],
-    durableObjects: [
-      defineDurableObject({ binding: "JourneyStore", className: "JourneyStore", jurisdiction: "us" }),
-    ],
   },
   doors: {
     search: defineDoor({
