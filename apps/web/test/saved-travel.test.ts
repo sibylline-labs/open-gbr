@@ -42,6 +42,14 @@ async function signIn(page: Page, locale: Locale, email: string) {
   await main(page).getByRole("heading", { name: text["account.signedIn"], exact: true }).waitFor();
 }
 
+/** Waits for something the page does out of sight, such as a request that reaches a held route. */
+async function until(done: () => boolean) {
+  for (let tries = 0; !done(); tries++) {
+    if (tries > 200) throw new Error("timed out waiting for the held requests");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 async function pick(page: Page, field: Locator, query: string) {
   await field.click();
   const typed = page.locator("input:focus");
@@ -202,7 +210,7 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
       await assist.getByLabel(EN["saved.assist.notes"]).fill("Meet me at the barrier");
       await assist.getByRole("button", { name: EN["saved.assist.save"], exact: true }).click();
 
-      await expect.poll(() => writes.length).toBe(paths.length);
+      await until(() => writes.length === paths.length);
       await main(page).getByRole("button", { name: EN["account.signOut"], exact: true }).click();
       await main(page).getByRole("heading", { name: EN["account.signIn"], exact: true }).waitFor();
       holding = false;
@@ -216,7 +224,7 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
         });
       }
       await signIn(page, "en-GB", "arrival@example.com");
-      await expect.poll(() => reads.length).toBe(paths.length);
+      await until(() => reads.length === paths.length);
       // Only now do the first passenger's replies get through.
       await Promise.all(writes.map((release) => release()));
       await page.waitForTimeout(250);
