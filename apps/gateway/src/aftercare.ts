@@ -34,8 +34,6 @@ import {
   DelayRepayClaim,
   deriveSequence9,
   londonAt,
-  lookUpCorridor,
-  normalizeTocCode,
   readJsonBody,
   tisUnavailable,
   trainOnBoard,
@@ -43,7 +41,7 @@ import {
 } from "./booking.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
-import { journeyUnavailable } from "./journey.ts";
+import { journeyUnavailable, lookUpCorridor, normalizeTocCode } from "@open-gbr/rail-tools";
 import { formatCrsRoute, gatewaySigningKey, verifyMandate } from "./mandate.ts";
 
 const SERVICE = "open-gbr-gateway";
@@ -173,7 +171,7 @@ const priceUsedOutward = Hera.fn("Gateway.priceUsedOutward")(function* (
 ) {
   if (clients.journey === undefined) return yield* journeyUnavailable();
   const { from, to } = yield* routeOf(record);
-  const { train } = yield* lookUpCorridor({ clients }, {
+  const { train } = yield* lookUpCorridor(clients, {
     from,
     to,
     date: record.travelDate,
@@ -203,7 +201,7 @@ const priceReplacement = Hera.fn("Gateway.priceReplacement")(function* (
   const now = yield* londonNow;
   if (date < now.date || (date === now.date && departs <= now.time)) return yield* AftercareCodes.make("new_train_departed");
   const { from, to } = yield* routeOf(record);
-  const { split, train } = yield* lookUpCorridor({ clients }, {
+  const { split, train } = yield* lookUpCorridor(clients, {
     from,
     to,
     date,

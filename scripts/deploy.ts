@@ -1,5 +1,5 @@
 /**
- * Deploys the 8-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
+ * Deploys the 10-Worker Open GBR stack to Cloudflare Workers using the official GA `cf` CLI
  * (`cloudflare.config.ts`, zero `wrangler`), ensures US-jurisdiction queues exist, uploads
  * ephemeral test-only Worker signing secrets via stdin (never committed or logged), and runs
  * live HTTPS smoke verification against the deployed domain.
@@ -115,6 +115,15 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     appDir: "apps/campaign",
     workerName: "open-gbr-campaign",
     secrets: [{ name: "OTP_PEPPER", minLength: 32 }],
+  },
+  {
+    appDir: "apps/chat",
+    workerName: "open-gbr-chat",
+    secrets: [
+      // Without both, the concierge answers 503 and every other route is unaffected.
+      { name: "CHAT_LLM_API_KEY", optional: true },
+      { name: "CHAT_LLM_BASE_URL", optional: true },
+    ],
   },
   {
     appDir: "apps/gateway",

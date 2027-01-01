@@ -417,9 +417,9 @@ function checkGroundTruthDrift(rootDir: string, corpusText: string, findings: Au
   let documentedMcpResources = 0;
   let documentedPublicReads = 0;
 
-  const mcpCatalogPath = join(rootDir, "apps/gateway/src/mcp-catalog.ts");
-  if (existsSync(mcpCatalogPath)) {
-    const raw = readFileSync(mcpCatalogPath, "utf8");
+  const mcpCatalogPaths = ["packages/rail-tools/src/catalog.ts", "apps/gateway/src/mcp-catalog.ts"].map((rel) => join(rootDir, rel));
+  if (mcpCatalogPaths.every((path) => existsSync(path))) {
+    const raw = mcpCatalogPaths.map((path) => readFileSync(path, "utf8")).join("\n");
     const tools = [...raw.matchAll(/name:\s*"(rail_[a-z0-9_]+)"/g)].map((m) => m[1]!);
     const resources = [...raw.matchAll(/uri:\s*"(open-gbr:\/\/[^"]+)"/g)].map((m) => m[1]!);
     for (const tool of tools) {
@@ -428,7 +428,7 @@ function checkGroundTruthDrift(rootDir: string, corpusText: string, findings: Au
         findings.push({
           rule: "mcp-tool-undocumented",
           location: "apps/gateway/src/mcp-catalog.ts",
-          message: `MCP tool "${tool}" is exported in mcp-catalog.ts but missing from apps/web/src/content/docs/.`,
+          message: `MCP tool "${tool}" is in the MCP catalogue but missing from apps/web/src/content/docs/.`,
         });
       }
     }
@@ -438,7 +438,7 @@ function checkGroundTruthDrift(rootDir: string, corpusText: string, findings: Au
         findings.push({
           rule: "mcp-resource-undocumented",
           location: "apps/gateway/src/mcp-catalog.ts",
-          message: `MCP resource "${uri}" is exported in mcp-catalog.ts but missing from apps/web/src/content/docs/.`,
+          message: `MCP resource "${uri}" is in the MCP catalogue but missing from apps/web/src/content/docs/.`,
         });
       }
     }

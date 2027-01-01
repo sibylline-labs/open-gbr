@@ -1,10 +1,10 @@
 /**
- * Builds all 8 Open GBR Cloudflare Workers via the official `cf build` CLI
+ * Builds all 10 Open GBR Cloudflare Workers via the official `cf build` CLI
  * (`cloudflare.config.ts` + `@cloudflare/vite-plugin`, zero `wrangler` and zero `.wrangler*` writes)
  * and verifies that every Worker emitted a valid Cloudflare Build Output v1 bundle.
  *
  * Usage:
- *   bun scripts/build-workers.ts                # build and verify all 8 Workers
+ *   bun scripts/build-workers.ts                # build and verify all 10 Workers
  *   bun scripts/build-workers.ts apps/gateway   # build and verify only the Workers named
  *   bun scripts/build-workers.ts --check        # verify existing build outputs without rebuilding
  */
@@ -32,6 +32,7 @@ export const WORKER_APPS = [
   "apps/accounts",
   "apps/clients",
   "apps/campaign",
+  "apps/chat",
   "apps/live-ingest",
 ] as const;
 

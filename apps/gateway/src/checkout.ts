@@ -37,13 +37,13 @@ import {
   ClockTime,
   DelayRepayClaim,
   lateService,
-  lookUpCorridor,
   readJsonBody,
   sellQuoted,
   tisUnavailable,
   TravelDate,
   verifyEticketWithTis,
 } from "./booking.ts";
+import { lookUpCorridor } from "@open-gbr/rail-tools";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { log } from "./log.ts";
@@ -111,7 +111,7 @@ const priceTicket = Hera.fn("Gateway.priceTicket")(function* (
   clients: CheckoutDoor["clients"],
   { from, to, date, departAfter, railcard }: Asked<"ticket">,
 ) {
-  const { split: trip, train } = yield* lookUpCorridor({ clients }, {
+  const { split: trip, train } = yield* lookUpCorridor(clients, {
     from,
     to,
     date,

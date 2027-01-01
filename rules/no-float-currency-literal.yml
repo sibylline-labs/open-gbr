@@ -5,6 +5,8 @@ message: "Never use floating-point division/multiplication by 100 on money varia
 files:
   - "packages/rail-core/src/**/*.ts"
   - "apps/tis/src/**/*.ts"
+  - "apps/chat/src/**/*.ts"
+  - "packages/rail-tools/src/**/*.ts"
 rule:
   any:
     - pattern: $AMT / 100

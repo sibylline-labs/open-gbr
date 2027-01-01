@@ -6,6 +6,7 @@ import { type AccountsBinding, AccountsCodes } from "../../accounts/src/contract
 import { type CampaignBinding, CampaignCodes } from "../../campaign/src/contract.ts";
 import { type ClientsBinding, ClientsCodes } from "../../clients/src/contract.ts";
 import type { TisBinding } from "../../tis/src/contract.ts";
+import type { ChatBinding } from "./chat.ts";
 import type { JourneyBinding } from "./journey.ts";
 import type { LiveIngestBinding } from "./live.ts";
 
@@ -46,6 +47,11 @@ export const campaignClient = defineClient({
   in: ["srn:obj:campaign/mp-query#raw", "srn:obj:campaign/signature#presented"],
 });
 
+export const chatClient = defineClient({
+  to: "srn:door:open-gbr-chat/concierge",
+  in: ["srn:obj:chat/turn#raw"],
+});
+
 /** The service bindings the gateway calls through. */
 export interface GatewayBindings {
   /** Account routes answer 503 without it; every other route is unaffected. */
@@ -59,6 +65,8 @@ export interface GatewayBindings {
   readonly LIVE_INGEST?: LiveIngestBinding;
   /** Open letter & MP lookup routes answer 503 without it; every other route is unaffected. */
   readonly CAMPAIGN?: CampaignBinding;
+  /** The concierge answers 503 without it; every other route is unaffected. */
+  readonly CHAT?: ChatBinding;
 }
 
 /** `pragma lint` checks each factory against `pragma.ts`, and finds them by the name `clients`. */
@@ -100,6 +108,8 @@ export const clients = {
       },
       { service: "campaign", codes: [CampaignCodes], propagate: true },
     ),
+  /** The binding itself: its answer is a stream, which cannot travel over RPC. */
+  chat: (env: GatewayBindings) => env.CHAT,
 };
 
 export type GatewayClients = {

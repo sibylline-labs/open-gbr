@@ -267,18 +267,18 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
     path: "/architecture",
     title: "Architecture | Open GBR",
     description:
-      "How Open GBR fits together: eight Cloudflare Workers, the checks on every boundary and the real-world walls it does not cross.",
+      "How Open GBR fits together: ten Cloudflare Workers, the checks on every boundary and the real-world walls it does not cross.",
     image: "/og/architecture.png",
     imageAlt:
-      "Open GBR Architecture. Eight Workers, zero fluff, honest walls. Live Pragma 2.0 trust-boundary graph and the six walls to Euston\u2019s barriers.",
+      "Open GBR Architecture. Ten Workers, zero fluff, honest walls. Live Pragma 2.0 trust-boundary graph and the six walls to Euston\u2019s barriers.",
     card: {
-      badge: "Pragma 2.0 · 8 Workers",
-      line1: "Eight Workers, zero fluff,",
+      badge: "Pragma 2.0 · 10 Workers",
+      line1: "Ten Workers, zero fluff,",
       line2Prefix: "",
       line2Emphasis: "honest walls",
       subtitle: "Live Pragma 2.0 trust-boundary graph & the 6 walls to Euston\u2019s barriers",
       stats: [
-        { value: "8 Workers", label: "Cloudflare edge stack" },
+        { value: "10 Workers", label: "Cloudflare edge stack" },
         { value: "Pragma 2.0", label: "verified trust boundaries" },
         { value: "6 walls", label: "honest accreditation scope" },
       ],

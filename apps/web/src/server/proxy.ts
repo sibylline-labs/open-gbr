@@ -30,6 +30,7 @@ function createBoundGatewayClient(gateway: Fetcher) {
       "srn:obj:accounts/session#presented",
       "srn:obj:campaign/mp-query#raw",
       "srn:obj:campaign/signature#presented",
+      "srn:obj:chat/turn#raw",
     ],
     calls: {
       async forward(call: RawGatewayProxyCall): Promise<GatewayProxyReply> {

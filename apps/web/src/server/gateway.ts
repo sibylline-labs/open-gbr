@@ -14,6 +14,7 @@
  *   - `POST /v1/tickets/{refund,change}` and `/quote` under each
  *   - `POST /v1/tickets/google-wallet`
  *   - `/v1/auth/*`, `/v1/account*`, `/v1/oauth/*` and `/v1/checkout/*`, in `account.ts`, which holds the session cookie
+ *   - `POST /v1/chat/stream`, in `chat.ts`
  *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
  *
  * Fail-closed rules:
@@ -60,6 +61,7 @@ import {
 } from "../lib/corridors.ts";
 import { CEREMONY_RETURN_PATH, GITHUB_CALLBACK_PATH, handleAccount, handleCeremonyReturn, handleGithubReturn, isAccountRoute } from "./account.ts";
 import { handleCampaign, isCampaignRoute } from "./campaign.ts";
+import { handleChat, isChatRoute } from "./chat.ts";
 import { handleOAuth, isOAuthPath } from "./oauth.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 import { getDocMarkdownByPath, getLlmsFullTxt, getLlmsOverviewText, getLlmsTxt } from "../lib/docs/registry.ts";
@@ -73,6 +75,7 @@ export const appDoor = defineDoor({
     "srn:obj:accounts/session#presented",
     "srn:obj:campaign/mp-query#raw",
     "srn:obj:campaign/signature#presented",
+    "srn:obj:chat/turn#raw",
   ],
   open: { because: "public UK national rail journey planner web application, with optional passenger sign-in" },
 });
@@ -84,6 +87,7 @@ export const gatewayClient = defineClient({
     "srn:obj:accounts/session#presented",
     "srn:obj:campaign/mp-query#raw",
     "srn:obj:campaign/signature#presented",
+    "srn:obj:chat/turn#raw",
   ],
 });
 
@@ -728,6 +732,10 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
 
   if (isCampaignRoute(url.pathname)) {
     return handleCampaign(request, env, url);
+  }
+
+  if (isChatRoute(url.pathname)) {
+    return handleChat(request, env, url);
   }
 
   if (TICKET_ACTIONS.has(url.pathname)) {

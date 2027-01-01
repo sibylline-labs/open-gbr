@@ -23,7 +23,7 @@ export default defineService("open-gbr-darwin-ingest", {
       door: "srn:door:open-gbr-darwin-ingest/board",
       entrypoint: "DarwinEntrypoint",
       accepts: ["srn:obj:darwin/board-query#raw"],
-      allowedCallers: ["open-gbr-gateway"],
+      allowedCallers: ["open-gbr-gateway", "open-gbr-chat"],
     }),
     delays: defineDoor({
       door: "srn:door:open-gbr-darwin-ingest/delays",

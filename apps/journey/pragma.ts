@@ -13,7 +13,7 @@ export default defineService("open-gbr-journey", {
       door: "srn:door:open-gbr-journey/search",
       entrypoint: "JourneyEntrypoint",
       accepts: ["srn:obj:journey/query#raw"],
-      allowedCallers: ["open-gbr-gateway"],
+      allowedCallers: ["open-gbr-gateway", "open-gbr-chat"],
     }),
   },
 });

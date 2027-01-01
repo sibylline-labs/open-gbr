@@ -28,6 +28,7 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
 | `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
+| `POST /v1/chat/stream` | `open-gbr-chat` (`ChatEntrypoint`) | The AI concierge, as server-sent events. See [Concierge](#concierge-v1chatstream) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 15 tools and 3 resources |
 
 ---
@@ -197,6 +198,37 @@ curl https://api.opengbr.sibylline.group/v1/checkout/intents \
 * **Afterwards** the browser goes to `redirectUri` with `intent` and `utn` added. `utn` is the ticket's reference, or for a claim the reference of the ticket it was made on. Treat both as a hint from the browser: with `tickets:read`, `GET /v1/account/tickets` says what the passenger really holds.
 
 **Refusals:** `redirect_not_registered` (422), `insufficient_scope` (403), `app_not_active` (409), and the planner's own `not_found` when no train or fare fits.
+
+---
+
+## Concierge (`/v1/chat/stream`)
+
+The passenger site calls it as `POST /api/chat/stream`, from its own pages only. It is not on the public API. The shapes are the Effect schemas in [`apps/chat/src/contract.ts`](../apps/chat/src/contract.ts).
+
+```json
+{
+  "sessionId": "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11",
+  "messages": [{ "role": "user", "content": "Cheapest way from Paddington to Cardiff on Tuesday morning?" }],
+  "locale": "en-GB",
+  "route": { "page": "results", "from": "PAD", "to": "CDF" }
+}
+```
+
+Send 1 to 20 messages of up to 2,000 characters, the last from the user, in a body of up to 64 KiB. `locale` (`en-GB` or `cy-GB`) and `route` are optional. Any other field is dropped. A signed-in passenger's Railcards and tickets come from their account, never from the body.
+
+Each event is one `data:` line of JSON:
+
+| `type` | Carries |
+|---|---|
+| `open` | `mode` (`model` or `deterministic`) and `signedIn` |
+| `text` | `delta`, the next words of the answer |
+| `tool_call` & `tool_result` | A rail tool that ran, and its answer |
+| `action_proposal` | `proposal`: a ticket or Delay Repay claim to sign, with its Mandate `scope`, `maxPence` and where to submit it. Nothing is bought until the passenger signs |
+| `done` | `finish` and `turnsLeft` |
+
+The stream ends with `data: [DONE]`, or with `{"error":{"code","message"}}` if it failed part-way.
+
+**Refusals, before the stream:** `invalid_request` (400), `cross_site_request` (403), `rate_limited` (429, 20 a minute from one network), `chat_budget_exhausted` (429, with `Retry-After`), `chat_model_unconfigured` (503), `chat_unavailable` (503).
 
 ---
 

@@ -32,6 +32,15 @@
       "name": "@open-gbr/campaign",
       "version": "0.1.0",
     },
+    "apps/chat": {
+      "name": "@open-gbr/chat",
+      "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/darwin-ingest": "workspace:*",
+        "@open-gbr/rail-core": "workspace:*",
+        "@open-gbr/rail-tools": "workspace:*",
+      },
+    },
     "apps/clients": {
       "name": "@open-gbr/clients",
       "version": "0.1.0",
@@ -51,6 +60,7 @@
         "@open-gbr/darwin-ingest": "workspace:*",
         "@open-gbr/live-ingest": "workspace:*",
         "@open-gbr/rail-core": "workspace:*",
+        "@open-gbr/rail-tools": "workspace:*",
       },
     },
     "apps/journey": {
@@ -125,6 +135,15 @@
     "packages/rail-core": {
       "name": "@open-gbr/rail-core",
       "version": "0.1.0",
+    },
+    "packages/rail-tools": {
+      "name": "@open-gbr/rail-tools",
+      "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/darwin-ingest": "workspace:*",
+        "@open-gbr/live-ingest": "workspace:*",
+        "@open-gbr/rail-core": "workspace:*",
+      },
     },
     "packages/rail-twins": {
       "name": "@open-gbr/rail-twins",
@@ -336,6 +355,8 @@
 
     "@open-gbr/campaign": ["@open-gbr/campaign@workspace:apps/campaign"],
 
+    "@open-gbr/chat": ["@open-gbr/chat@workspace:apps/chat"],
+
     "@open-gbr/clients": ["@open-gbr/clients@workspace:apps/clients"],
 
     "@open-gbr/darwin-ingest": ["@open-gbr/darwin-ingest@workspace:apps/darwin-ingest"],
@@ -349,6 +370,8 @@
     "@open-gbr/live-rail": ["@open-gbr/live-rail@workspace:packages/live-rail"],
 
     "@open-gbr/rail-core": ["@open-gbr/rail-core@workspace:packages/rail-core"],
+
+    "@open-gbr/rail-tools": ["@open-gbr/rail-tools@workspace:packages/rail-tools"],
 
     "@open-gbr/rail-twins": ["@open-gbr/rail-twins@workspace:packages/rail-twins"],
 

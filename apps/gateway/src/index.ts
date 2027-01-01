@@ -7,6 +7,7 @@ import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts
 import { type AftercareEnv, isAftercarePath, makeAftercareRoutes } from "./aftercare.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { type CampaignGatewayEnv, isCampaignPath, makeCampaignRoutes } from "./campaign.ts";
+import { type ChatGatewayEnv, isChatPath, makeChatRoutes } from "./chat.ts";
 import { isCheckoutPath, makeCheckoutRoutes } from "./checkout.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
@@ -40,19 +41,14 @@ export {
 export {
   bookTicketWithMandate,
   claimDelayRepay,
-  DEFAULT_TRAVEL_DATE,
   IssueTicketRequest,
   makeBookingRoutes,
-  queryCorridorSplit,
   verifyEticketWithTis,
   type BookingDelayRepayStatus,
   type BookingDoor,
   type BookTicketOptions,
   type FulfilledEticketResponse,
-  type InspectedEticket,
   type IssuedTicketResponse,
-  type SplitLegSummary,
-  type SplitSearchResult,
 } from "./booking.ts";
 export { clientNetwork, isAccountsPath, makeAccountsRoutes, type AccountsEnv } from "./accounts.ts";
 export {
@@ -80,7 +76,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv, AftercareEnv, CampaignGatewayEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
+export interface GatewayEnv extends AccountsEnv, AftercareEnv, CampaignGatewayEnv, ChatGatewayEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -125,6 +121,7 @@ function route(
   if (isLivePath(pathname)) return makeLiveRoutes(() => clients.live)(request, requestId);
   if (isAccountsPath(pathname)) return makeAccountsRoutes(door)(request, requestId);
   if (isCampaignPath(pathname)) return makeCampaignRoutes(door)(request, requestId);
+  if (isChatPath(pathname)) return makeChatRoutes(door)(request, requestId);
   if (isConsentPath(pathname)) return makeConsentRoutes(door)(request, requestId);
   // The site serves these too: a client that is given only the issuer looks for them there.
   if (isDiscoveryPath(pathname)) return makeDiscoveryRoutes(door)(request, requestId);
@@ -170,6 +167,7 @@ export function createGatewayFetch(options: MandateOptions = {}) {
         accountsBound: Boolean(env.ACCOUNTS),
         clientsBound: Boolean(env.CLIENTS),
         campaignBound: Boolean(env.CAMPAIGN),
+        chatBound: Boolean(env.CHAT),
       });
     }
     return Hera.publicRoute({

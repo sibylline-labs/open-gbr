@@ -55,7 +55,7 @@ Every pillar exists to answer specific questions captured in [`eval/buyer-storie
 - **`OGBR-US-13` Connecting AI agents over Streamable HTTP MCP:** Provide copy-paste configs for Claude Code, OpenCode, Cursor, VS Code, and Codex pointing to `https://opengbr.sibylline.group/mcp`, listing all 15 tools and 3 resources with exact input schemas and example JSON-RPC calls.
 - **`OGBR-US-14` Bounding AI checkout with passkey Mandate caps:** Show how `rail_book_with_mandate` and `POST /v1/tickets/issue` verify `rail:ticket_issue` (`crs_route` + `max_pence`) fail-closed (`403`) before touching the ticketing core, preventing over-budget, wrong-route, or replayed agent purchases.
 - **`OGBR-US-15` Proving correctness with DST & 7-vector Threat-Sim:** Explain `bun run threat-sim`, the 7 attack/mutant pairs across 1,000 simulated crash/retry schedules, and static Pragma 2.0 boundary enforcement (`bunx pragma lint . --strict`).
-- **`OGBR-US-16` Self-hosting the 8-Worker stack with cf CLI:** Provide exact commands to boot locally in 30 seconds, deploy all 8 Workers in topological order via `bun run deploy` (`cf` CLI, zero `wrangler`), configure custom domains (`passkey-site.ts`), and rotate `OAUTH_JWT_SIGNING_KEY` with zero downtime.
+- **`OGBR-US-16` Self-hosting the 10-Worker stack with cf CLI:** Provide exact commands to boot locally in 30 seconds, deploy all 10 Workers in topological order via `bun run deploy` (`cf` CLI, zero `wrangler`), configure custom domains (`passkey-site.ts`), and rotate `OAUTH_JWT_SIGNING_KEY` with zero downtime.
 
 ---
 

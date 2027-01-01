@@ -33,7 +33,7 @@ x-content-type-options: nosniff
 
 ---
 title: Quickstart
-description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 8-Worker stack in under two minutes.
+description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
 pillar: Start Here
 tier: quickstart
 ---
@@ -45,5 +45,5 @@ The Open GBR repository enforces documentation quality in CI via `bun run audit:
 
 - Verifies the 3-zone sidebar, 5-slot pillar block grammar, single-line (`<= 24` char) badge-free labels, and live route resolution.
 - Verifies `/llms-overview.txt` remains inside its `8–32 KiB` single-fetch budget and every internal URL resolves to a live route.
-- Cross-checks every MCP tool and resource in `apps/gateway/src/mcp-catalog.ts` and every public read route in `apps/gateway/src/public.ts` against the published docs so documentation cannot silently drift from code.
+- Cross-checks every MCP tool and resource in `packages/rail-tools/src/catalog.ts` and `apps/gateway/src/mcp-catalog.ts`, and every public read route in `apps/gateway/src/public.ts` against the published docs so documentation cannot silently drift from code.
 - Evaluates reader discoverability against 16 canonical user stories (`eval/buyer-stories.json`) under a strict 5-fetch cold-reader protocol (`eval/cold-reader-protocol.md`).

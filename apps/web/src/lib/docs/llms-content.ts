@@ -11,7 +11,7 @@ export const API_URL = "https://api.opengbr.sibylline.group";
 
 export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 
-> MIT-licensed UK national rail retail reference implementation running across eight isolated Cloudflare Workers on Hera (Effect v4 LTS), Pragma 2.0, and Mandate.
+> MIT-licensed UK national rail retail reference implementation running across ten isolated Cloudflare Workers on Hera (Effect v4 LTS), Pragma 2.0, and Mandate.
 
 **External chat UIs & AI evaluators: fetch \`llms-overview.txt\` first.** It answers every core UK rail API, split-ticketing, RSPS3001/RSPS3030, live train streaming, OAuth 2.1, passenger account, MCP, Mandate, Threat-Sim, and accreditation question in one ~20 KB request before you follow deep links below.
 
@@ -66,7 +66,7 @@ export const LLMS_OVERVIEW = `# Open GBR Stack Overview
 
 ## What Open GBR Is (and Honest Scope)
 
-Built in public under the MIT licence in response to DfT Operator Limited tender \`DFTO 069/25\` (UK Find a Tender \`115137-2026\` / \`120045-2026\`, £670m ex-VAT / £804m inc-VAT over 5–10 years), Open GBR runs as **eight isolated Cloudflare Workers** on Hera (\`@sibylline-labs/hera\`, Effect v4 LTS), Pragma 2.0 (\`@sibylline-labs/pragma\`), and Mandate (\`@sibylline-labs/mandate\`), deployed strictly via the GA \`cf\` CLI (zero \`wrangler\`).
+Built in public under the MIT licence in response to DfT Operator Limited tender \`DFTO 069/25\` (UK Find a Tender \`115137-2026\` / \`120045-2026\`, £670m ex-VAT / £804m inc-VAT over 5–10 years), Open GBR runs as **ten isolated Cloudflare Workers** on Hera (\`@sibylline-labs/hera\`, Effect v4 LTS), Pragma 2.0 (\`@sibylline-labs/pragma\`), and Mandate (\`@sibylline-labs/mandate\`), deployed strictly via the GA \`cf\` CLI (zero \`wrangler\`).
 
 - **Honest accreditation boundary (Six Real Walls):** Every generated eTicket is signed with test keys (\`IssuingSystemID = "ZZ"\`) and watermarked \`TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL\`. They will never open station barriers. Open GBR separates software delivered today from three commercial/regulatory gates (**1.** RDG TIS accreditation & RSP signing keys, **2.** \`RARS2\` live Advance quotas / \`RCS\` / \`ToD\`, **3.** \`LENNON\` clearing & PCI card acquiring) and models three genuine UK rail engineering challenges openly (**4.** \`RSPS5045\`/\`5047\` fares & Routeing Guide, **5.** national disruption peak scale, **6.** GDS / WCAG 2.2 AA / Welsh \`cy-GB\` / offline PWA tunnels).
 - **Milestones to live barriers:** Free OGL v3.0 live data from Rail Data Marketplace (2 minutes, £0) -> accredited TIS API partner (weeks, £0 accreditation) -> direct RDG + RSP accreditation (~£75k–£85k, earns 4.5% statutory commission).
@@ -173,9 +173,9 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
   - 7 vectors (S1 forged barcode, S2 \`RARS2\` seat oversell race across 1,000 DST seeds, S3 double Delay Repay drain across 1,000 seeds, S4 AI agent spend-cap escape, S5 float GBP salami drift catching £13.75 leak, S6 boundary/secret leak, S7 scorecard tampering) — proves \`7/7 attacks blocked · 7/7 bug mutants caught\`.
   - Static boundary verification: \`bunx pragma lint . --strict\`, \`bunx pragma inspect <service>\`, \`bun run graph\`, \`bun run lint:rules\`.
   - Guide: https://opengbr.sibylline.group/docs/guides/run-threat-sim
-- **Self-hosting all 8 Workers with GA \`cf\` CLI (zero \`wrangler\`):**
+- **Self-hosting all 10 Workers with GA \`cf\` CLI (zero \`wrangler\`):**
   - Authenticate with \`bunx cf auth login\`, align custom domains in \`apps/web/cloudflare.config.ts\`, \`apps/gateway/cloudflare.config.ts\`, and \`apps/accounts/passkey-site.ts\`, then run \`CLOUDFLARE_ACCOUNT_ID=<32-hex> bun run deploy\` (\`--dry-run\`, \`--smoke-only\`, \`--rotate-secrets\`).
-  - Topological 8-Worker deploy order: \`1. open-gbr-tis\` -> \`2. open-gbr-journey\` -> \`3. open-gbr-live-ingest\` -> \`4. open-gbr-darwin-ingest\` -> \`5. open-gbr-accounts\` -> \`6. open-gbr-clients\` -> \`7. open-gbr-gateway\` -> \`8. open-gbr-web\`.
+  - Topological 10-Worker deploy order: \`1. open-gbr-tis\` -> \`2. open-gbr-journey\` -> \`3. open-gbr-live-ingest\` -> \`4. open-gbr-darwin-ingest\` -> \`5. open-gbr-accounts\` -> \`6. open-gbr-clients\` -> \`7. open-gbr-campaign\` -> \`8. open-gbr-chat\` -> \`9. open-gbr-gateway\` -> \`10. open-gbr-web\`.
   - Zero-downtime \`OAUTH_JWT_SIGNING_KEY\` rotation: set \`v1:<old>,v2:<new>\` on \`open-gbr-clients\`, wait 5 minutes, then drop \`v1\`.
   - Guides: https://opengbr.sibylline.group/docs/guides/self-host-cf-deploy · https://opengbr.sibylline.group/docs/platform/self-hosting
 `;

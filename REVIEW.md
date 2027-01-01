@@ -5,7 +5,7 @@ Check every change against these bars. [`.claude/surfaces.yml`](./.claude/surfac
 ## Architecture & Pragma 2.0 Boundaries
 
 - Every Worker boundary, domain object, key, door, and client is declared in `pragma.ts` using `@sibylline-labs/pragma`, `@sibylline-labs/pragma/arch`, and `@sibylline-labs/pragma/finance` (`bunx pragma lint . --strict`). Never add `eris.yaml`, `pragma.yaml`, `wrangler.*`, or home-rolled Pragma shims.
-- The seven internal Workers are built with `Hera.createWorker(service, handlers, { clients })` on Effect v4 LTS (`effect@4.2+`) — zero Effect v3 idioms (`Context.Tag`, `catchAll`, `fork`, `@effect/platform`).
+- The nine internal Workers are built with `Hera.createWorker(service, handlers, { clients })` on Effect v4 LTS (`effect@4.2+`) — zero Effect v3 idioms (`Context.Tag`, `catchAll`, `fork`, `@effect/platform`).
 - Public and webhook Pragma doors (`srn:door:open-gbr-gateway/api`, `srn:door:open-gbr-web/app`) stay claimed in `.claude/surfaces.yml` with a matching `docs/dev/surfaces/<surface>.md` taxonomy.
 - Pure packages (`packages/rail-core`, `packages/live-rail`, `packages/rail-twins/src`, `packages/threat-sim/src`) stay zero-I/O (no `node:*`, `cloudflare:*`, `bun:*`, `fetch`, `Date.now`, `new Date()`, or `Math.random`; enforced by `rules/no-io-in-pure-packages.yml`).
 
