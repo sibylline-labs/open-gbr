@@ -1,4 +1,4 @@
-/** Random values and the keyed hash of an emailed code. No state. */
+/** Random values and the keyed hash of an emailed code or a network. No state. */
 import { Base64Url, Hex } from "effect/encoding";
 import type { UserId } from "./contract.ts";
 import { setting } from "./env.ts";
@@ -27,10 +27,10 @@ export function usablePepper(pepper: string | undefined): string | null {
   return value !== null && value.length >= MIN_PEPPER_LENGTH ? value : null;
 }
 
-/** HMAC-SHA-256 of a code. `subject` is the object's name, so one code sent to two addresses has two hashes. */
-export async function hashCode(pepper: string, subject: string, code: string): Promise<string> {
+/** HMAC-SHA-256 of a code or a network. `subject` is the object's name, so one code sent to two addresses has two hashes. */
+export async function keyedHash(pepper: string, subject: string, text: string): Promise<string> {
   const algorithm = { name: "HMAC", hash: "SHA-256" };
   const key = await crypto.subtle.importKey("raw", encoder.encode(pepper), algorithm, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(`${subject}:${code}`)));
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(`${subject}:${text}`)));
   return Hex.encode(mac);
 }

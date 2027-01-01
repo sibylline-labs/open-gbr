@@ -4,6 +4,7 @@ import { presentBearer } from "../../apps/accounts/src/contract.ts";
 import { type SoftPasskey, softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { serviceDriver } from "./support/drivers.ts";
+import { siteWorkers } from "./support/site.ts";
 
 const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
 const REFUSED = { ok: false, status: 401, code: "sign_in_refused" };
@@ -112,7 +113,7 @@ describe("open-gbr-accounts in workerd", () => {
     expect(JSON.stringify(codes)).not.toContain(`"${code}"`);
 
     const [known, unknown] = [await accounts.startEmail({ email }), await accounts.startEmail({ email: "new@example.com" })];
-    const shape = { sent: true, devCode: expect.stringMatching(/^\d{6}$/) } as const;
+    const shape = { sent: true, attempt: expect.any(String), devCode: expect.stringMatching(/^\d{6}$/) } as const;
     expect(value(known)).toEqual(shape);
     expect(value(unknown)).toEqual(shape);
     // The same person reaches the same account whatever case or spacing they type.
@@ -176,8 +177,37 @@ test("as built for deploy, passkeys and email work without leaking devCode", asy
     expect(value(await accounts.verifyPasskeySignIn(assertion)).userId).toBe(userId);
     expect(await accounts.startEmail({ email: "ada@example.com" })).toEqual({
       ok: true,
-      value: { sent: true },
+      value: { sent: true, attempt: expect.any(String) },
     });
+  } finally {
+    await topology.dispose();
+  }
+});
+
+// admits: integration: the limit turns on the network the site passes on through three Workers, and only real storage shows whose code a stranger's request and guesses reach.
+test("nobody on another network can stop a passenger signing in by email", async () => {
+  const topology = await startTopology({ workers: siteWorkers() });
+  try {
+    const { origin } = new URL(topology.url);
+    const email = "ada@example.com";
+    const from = (network: string) => async (path: string, body: object) => {
+      const headers = { origin, "content-type": "application/json", "cf-connecting-ip": network };
+      const response = await fetch(`${origin}/api/auth/email/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    const [passenger, stranger, train] = [from("203.0.113.7"), from("198.51.100.9"), from("192.0.2.44")];
+    const { attempt, devCode: code } = (await passenger("start", { email })).body.data;
+
+    const asked: number[] = [];
+    for (let ask = 0; ask < 6; ask += 1) asked.push((await stranger("start", { email })).status);
+    expect(asked).toEqual([200, 200, 200, 200, 200, 429]);
+    const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+    for (let guess = 0; guess < 6; guess += 1) expect((await stranger("verify", { email, code: wrong })).status).toBe(401);
+
+    // The code held all along still works, on whatever network the passenger has moved to.
+    expect(await train("verify", { email, code, attempt })).toMatchObject({ status: 200, body: { signedIn: true } });
+    const { devCode: next } = (await passenger("start", { email })).body.data;
+    expect(await passenger("verify", { email, code: next })).toMatchObject({ status: 200, body: { signedIn: true } });
   } finally {
     await topology.dispose();
   }

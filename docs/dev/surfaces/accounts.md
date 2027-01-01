@@ -96,3 +96,18 @@ skipping identity/app release, or clearing the purge alarm before `deleteAll` su
 
 **Check mode:** hybrid. `tests/e2e/accounts.e2e.test.ts` checks reauth and erasure; alarm retry
 paths require review.
+
+## A7: A stranger can block a passenger's email sign-in
+
+**Shape:** `IdentityDO` counts, replaces or locks codes by address alone, or lets a caller name its own
+network.
+
+**Why it kills:** anyone who knows an address can keep its owner out by asking for codes or guessing
+wrong, at no cost.
+
+**Fingerprint:** `identity-do.ts` reading `email_codes` with neither the attempt nor the network, one
+network's cap as high as the address's, or `network` in a public body of `contract.ts`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.
