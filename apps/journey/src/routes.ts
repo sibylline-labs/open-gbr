@@ -22,6 +22,7 @@ import {
   quoteNationalFares,
   searchGbStations,
   searchStations,
+  trainsOf,
   type DataSourceProvenance,
   type FareMatrixTier,
   type FareQuote,
@@ -37,6 +38,7 @@ import {
   type RailDataset,
   type RailcardCode,
   type RailcardDiscountResult,
+  type StationTimetablePlanResult,
   type TicketOption,
   type TicketSearchType,
   addPence,
@@ -271,6 +273,37 @@ function journeyBody(
 }
 
 
+/** What the published timetable shows that a passenger should be told. */
+function advisoriesOf(
+  plan: StationTimetablePlanResult,
+  direction: "outward" | "return",
+  asked: { readonly from: string; readonly to: string },
+): NonNullable<(typeof JourneysReply.Type)["advisories"]> {
+  const place = gbStationResolver();
+  const last = plan.latest;
+  return [
+    ...plan.diversions.map(({ end, asked: crs, used, usuallyDirect }) => ({
+      code: usuallyDirect ? ("diverted" as const) : ("alternative_station" as const),
+      direction,
+      end,
+      asked: place(crs),
+      used: used.map(place),
+    })),
+    ...(last
+      ? [
+          {
+            code: "no_later_trains" as const,
+            direction,
+            end: "origin" as const,
+            asked: place(asked.from),
+            used: [place(trainsOf(last)[0]?.from ?? asked.from)],
+            lastDeparture: moment(last.departure),
+          },
+        ]
+      : []),
+  ];
+}
+
 function coverage({ validFrom, validTo }: RailDataset) {
   return { validFrom, validTo };
 }
@@ -297,16 +330,18 @@ const nationalJourneyBodies = heraFn("Journey.nationalJourneyBodies")(function* 
   const fares = yield* quoteNationalFares({ from: from.crs, to: to.crs, date });
   const bodies = [];
   for (const item of input.items) {
+    // A ticket is valid by the time of the train, not of the Tube to it.
+    const departureMinutes = trainsOf(item.journey)[0]?.departure ?? item.journey.departure;
     const ticketOptions = yield* priceTicketOptions({
       fares,
       date,
-      departureMinutes: item.journey.departure,
+      departureMinutes,
       passengers,
       originCrs: from.crs,
       inNetworkArea: isLseRegion(from) && isLseRegion(to),
       allows: (code) =>
         Effect.succeed(
-          isNationalRestrictionValid(code, date, item.journey.departure, DEFAULT_UK_BANK_HOLIDAYS),
+          isNationalRestrictionValid(code, date, departureMinutes, DEFAULT_UK_BANK_HOLIDAYS),
         ),
     });
     bodies.push(
@@ -781,6 +816,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
               passengers,
             });
 
+            const advisories = [...advisoriesOf(published, "outward", { from: gbFrom.crs, to: gbTo.crs })];
             let returnJourneys: readonly ReturnType<typeof journeyBody>[] | undefined;
             if (ticketType === "return" || returnDate !== undefined) {
               const retDate = returnDate ?? date;
@@ -795,6 +831,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
                 limit,
               });
               if (publishedRet !== null) {
+                advisories.push(...advisoriesOf(publishedRet, "return", { from: gbTo.crs, to: gbFrom.crs }));
                 const retItems: PlannedNationalJourneyItem[] = [];
                 for (const journey of publishedRet.journeys) {
                   retItems.push(
@@ -866,6 +903,7 @@ export function makeJourneyRoutes(getSource: () => JourneyDatasetSource) {
               },
               journeys: evaluatedJourneys,
               ...(returnJourneys !== undefined ? { returnJourneys } : {}),
+              ...(advisories.length > 0 ? { advisories } : {}),
               fares: fareList,
             };
           }

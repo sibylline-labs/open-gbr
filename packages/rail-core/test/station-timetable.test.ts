@@ -7,8 +7,11 @@ import {
   createStationTimetablePlanner,
   loadDayTrips,
   encodeBitmaskBase36,
+  evaluatePublishedJourneyWithModelFares,
+  getGbStation,
   memoryStationTimetableStore,
   toIsoDate,
+  type Journey,
   type StationShardTripWire,
   type StationTimetableManifest,
 } from "../src/index.ts";
@@ -170,6 +173,141 @@ describe("station-indexed published timetable planner", () => {
     if (Result.isFailure(failed)) {
       expect(failed.failure.httpStatus).toBe(503);
     }
+  });
+});
+
+const mask = (days: readonly number[]) => encodeBitmaskBase36(days.reduce((bits, day) => bits | (1n << BigInt(day)), 0n));
+const service = (uid: string, toc: string, bits: string, calls: readonly (readonly [crs: string, minute: number])[], isBus: 0 | 1 = 0): StationShardTripWire => [
+  uid,
+  toc,
+  isBus,
+  bits,
+  calls.map(([crs, minute], i) => [crs, minute, minute, null, i === calls.length - 1 ? 0 : 1, i === 0 ? 0 : 1]),
+];
+const priceFromPad = (legs: Journey["legs"], changes: number) =>
+  Effect.runPromise(
+    evaluatePublishedJourneyWithModelFares({
+      journey: { departure: legs[0]!.departure, arrival: legs.at(-1)!.arrival, changes, legs },
+      from: getGbStation("PAD")!,
+      to: getGbStation("BGN")!,
+      date: toIsoDate("2027-01-01")!,
+      passengers: { adults: 1, children: 0, railcards: [] },
+    }),
+  );
+
+/**
+ * Paddington shut for a day: its long-distance trains leave from Euston, South Western still runs to Reading,
+ * and only the Elizabeth line serves Paddington itself. Every other Friday the same trains use Paddington.
+ */
+describe("a terminal whose trains leave from another one", () => {
+  const SHUT = 2;
+  const FRIDAYS = [2, 9, 16, 23, 30, 37, 44];
+  const shut = mask([SHUT]);
+  const open = mask(FRIDAYS.filter((day) => day !== SHUT));
+  const trips = [
+    service("EAST1", "XR", shut, [["PAD", 577], ["LST", 587]]),
+    service("EAST2", "XR", shut, [["PAD", 1230], ["LST", 1240]]),
+    service("WEST1", "XR", shut, [["LST", 792], ["PAD", 803]]),
+    service("DOWN1", "GW", shut, [["EUS", 636], ["SWI", 740], ["CDF", 810], ["BGN", 837]]),
+    ...[696, 756, 816, 876, 936].map((minute, i) => service(`HOUR${i}`, "GW", shut, [["EUS", minute], ["BGN", minute + 201]])),
+    service("DOWN2", "GW", shut, [["EUS", 1252], ["SWI", 1390]]),
+    service("LOCAL", "GW", shut, [["RDG", 1399], ["SWI", 1441], ["BGN", 1518]]),
+    service("SOUTH", "SW", shut, [["WAT", 1299], ["RDG", 1383]]),
+    service("UP001", "GW", shut, [["BGN", 535], ["SWI", 630], ["EUS", 744]]),
+    service("USUAL", "GW", open, [["PAD", 648], ["SWI", 700], ["BGN", 778]]),
+    service("USUP1", "GW", open, [["BGN", 540], ["SWI", 620], ["PAD", 672]]),
+    service("STRAY", "GW", mask([9]), [["EUS", 900], ["BGN", 1090]]),
+    service("NORTH", "GR", mask(FRIDAYS), [["KGX", 600], ["YRK", 710], ["EDB", 860]]),
+    service("NORT2", "GR", mask(FRIDAYS), [["KGX", 660], ["EDB", 920]]),
+    service("WCOAS", "VT", mask(FRIDAYS), [["EUS", 645], ["EDB", 910]]),
+    service("COACH", "GW", shut, [["DID", 600], ["SWI", 650]], 1),
+  ];
+  const stations = new Set(trips.flatMap(([, , , , calls]) => calls.map(([crs]) => crs)));
+  const files = new Map<string, string | Uint8Array>([
+    [STATION_TIMETABLE_MANIFEST_KEY, JSON.stringify(makeManifest({ shardedStations: [], validTo: "2027-02-16", horizonDays: 49 }))],
+    ...[...stations].map((crs): [string, Uint8Array] => [
+      `timetable/s/${crs}.json.gz`,
+      Bun.gzipSync(JSON.stringify(trips.filter(([, , , , calls]) => calls.some(([at]) => at === crs)))),
+    ]),
+  ]);
+  const plan = async (from: string, to: string, departAfter: number, limit = 5, date = "2027-01-01") => {
+    const read: string[] = [];
+    const store = memoryStationTimetableStore(files);
+    const planner = createStationTimetablePlanner({ ...store, getBytes: (key) => (read.push(key), store.getBytes(key)) });
+    const result = await Effect.runPromise(planner.planJourneys({ from, to, date: toIsoDate(date)!, departAfter, limit }));
+    return { ...result!, read: read.map((key) => key.slice("timetable/s/".length, -".json.gz".length)) };
+  };
+  const shape = ({ journeys }: Awaited<ReturnType<typeof plan>>) =>
+    journeys.map(({ departure, arrival, changes, legs }) => [
+      departure,
+      arrival,
+      changes,
+      legs.map((leg) => `${leg.from}-${leg.to}:${leg.mode ?? leg.toc}`).join(" "),
+    ]);
+
+  // admits: algorithmic: whether the link beats riding away to Liverpool Street and back depends on the times and on how changes are counted.
+  test("starts with the link to the other terminal, not with a loop through a third one", async () => {
+    const found = await plan("PAD", "BGN", 480);
+    // 18 minutes by Tube and 15 to change at Euston, for the 10:36.
+    expect(shape(found).slice(0, 1)).toEqual([[603, 837, 1, "PAD-EUS:TUBE EUS-BGN:GW"]]);
+    expect(shape(found).filter(([, , , legs]) => String(legs).includes("LST"))).toEqual([]);
+    expect(found.diversions).toEqual([{ end: "origin", asked: "PAD", used: expect.arrayContaining(["EUS"]), usuallyDirect: true }]);
+  });
+
+  // admits: algorithmic: the sale prices the journey again with a limit of one, and must find the train the passenger chose.
+  test("finds a link and a change when no direct train is left, and finds the same one when asked for only one", async () => {
+    const found = await plan("PAD", "BGN", 1218);
+    // The Waterloo train leaves later than the Euston one and arrives with it.
+    expect(shape(found)).toEqual([[1264, 1518, 2, "PAD-WAT:TUBE WAT-RDG:SW RDG-BGN:GW"]]);
+    expect(shape(await plan("PAD", "BGN", 1264, 1))).toEqual(shape(found));
+    const direct = await plan("PAD", "BGN", 480);
+    for (const [i, journey] of direct.journeys.entries()) {
+      expect(shape(await plan("PAD", "BGN", journey.departure, 1))).toEqual([shape(direct)[i]!]);
+    }
+  });
+
+  // admits: algorithmic: the far end has its own arithmetic: the change comes before the link and the arrival after it.
+  test("ends with the link when trains arrive at another terminal", async () => {
+    const found = await plan("BGN", "PAD", 480);
+    expect(shape(found)).toEqual([[535, 777, 1, "BGN-EUS:GW EUS-PAD:TUBE"]]);
+    expect(found.diversions).toEqual([{ end: "destination", asked: "PAD", used: ["EUS"], usuallyDirect: true }]);
+  });
+
+  // admits: boundary-io: reading every terminal's file for an ordinary search would cost the Worker its memory.
+  test("reads two files for a route with its own trains, and leaves its results alone", async () => {
+    const found = await plan("KGX", "EDB", 480, 2);
+    expect(shape(found).map(([, , , legs]) => legs)).toEqual(["KGX-EDB:GR", "KGX-EDB:GR"]);
+    expect(found.diversions).toEqual([]);
+    expect(found.read.toSorted()).toEqual(["EDB", "KGX"]);
+  });
+
+  // admits: algorithmic: one stray train on another date is not proof that trains usually run, so the page must not call it a diversion.
+  test("calls it a diversion only when the asked terminal has direct trains on most such days", async () => {
+    const found = await plan("EUS", "BGN", 480, 5, "2027-01-08");
+    expect(shape(found)).toEqual([[615, 778, 1, "EUS-PAD:TUBE PAD-BGN:GW"], [900, 1090, 0, "EUS-BGN:GW"]]);
+    expect((await plan("EUS", "BGN", 480, 5, "2027-01-15")).diversions).toEqual([{ end: "origin", asked: "EUS", used: ["PAD"], usuallyDirect: false }]);
+  });
+
+  // admits: algorithmic: the page offers this train by name, so it must be the last of the day and say where it leaves from.
+  test("names the last journey of the day once none is left", async () => {
+    const found = await plan("PAD", "BGN", 1300);
+    expect(found.journeys).toEqual([]);
+    expect(found.latest?.legs.find(({ toc }) => toc !== null)).toMatchObject({ from: "WAT", departure: 1299 });
+  });
+
+  // admits: algorithmic: a ticket to or from London is good at any of its terminals, so the Tube at the start must not be priced as a crossing.
+  test("prices a diverted journey as the same ticket on the train it replaces", async () => {
+    const [diverted] = (await plan("PAD", "BGN", 480)).journeys;
+    const train = diverted!.legs[1]!;
+    const through = { ...train, from: "PAD", calls: train.calls.map((call, i) => (i === 0 ? { ...call, crs: "PAD" } : call)) };
+    const [linked, direct] = await Promise.all([priceFromPad(diverted!.legs, 1), priceFromPad([through], 0)]);
+    expect(linked.splitTicket).toEqual(direct.splitTicket);
+    expect(linked.journey).toEqual(diverted!);
+  });
+
+  // admits: algorithmic: a coach standing in for a train has to stay in the plan and be told apart from one.
+  test("keeps a rail replacement bus and marks it", async () => {
+    expect(shape(await plan("DID", "BGN", 480))).toEqual([[600, 837, 1, "DID-SWI:BUS SWI-BGN:GW"]]);
   });
 });
 

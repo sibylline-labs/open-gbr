@@ -267,6 +267,18 @@ const Journey = Schema.Struct({
   ticketOptions: Schema.Array(TicketOption),
 }).annotate({ identifier: "Journey" });
 
+const ServiceAdvisory = Schema.Struct({
+  code: Schema.Literals(["diverted", "alternative_station", "no_later_trains"]).annotate({
+    description:
+      "diverted: the station asked for has direct trains on most dates with this day of the week, has none on this one, and these trains use another station. alternative_station: these trains use another station, and that is not out of the ordinary. no_later_trains: nothing runs after the time asked for",
+  }),
+  direction: Schema.Literals(["outward", "return"]),
+  end: Schema.Literals(["origin", "destination"]).annotate({ description: "Which end of the journey it is about" }),
+  asked: Place,
+  used: Schema.Array(Place).annotate({ description: "The stations the trains use. A journey includes the way between them and the one asked for" }),
+  lastDeparture: Schema.optionalKey(Moment.annotate({ description: "With no_later_trains: when the day's last journey sets out" })),
+}).annotate({ identifier: "ServiceAdvisory" });
+
 export const JourneysReply = Schema.Struct({
   dataSource: DataSource,
   returnDataSource: Schema.optionalKey(DataSource),
@@ -278,5 +290,8 @@ export const JourneysReply = Schema.Struct({
   timetable: Schema.Struct({ validFrom: maybe(Schema.String), validTo: maybe(Schema.String) }),
   journeys: Schema.Array(Journey),
   returnJourneys: Schema.optionalKey(Schema.Array(Journey)),
+  advisories: Schema.optionalKey(
+    Schema.Array(ServiceAdvisory).annotate({ description: "What to tell a passenger about the stations or times found. Absent when there is nothing to say" }),
+  ),
   fares: Schema.Array(Fare),
 });

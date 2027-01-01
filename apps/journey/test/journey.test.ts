@@ -1,3 +1,4 @@
+import type { JourneysReply } from "../src/contract.ts";
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
@@ -91,6 +92,11 @@ async function ticketOptions(query: string) {
   };
   return new Map(body.journeys[0]!.ticketOptions.map((option) => [option.id, option]));
 }
+
+const daysMask = (...days: number[]) => encodeBitmaskBase36(days.reduce((all, day) => all | (1n << BigInt(day)), 0n));
+const gwTrain = (uid: string, days: string, ...calls: [string, number][]): StationShardTripWire => [
+  uid, "GW", 0, days, calls.map(([crs, at], i) => [crs, at, at, null, i === calls.length - 1 ? 0 : 1, i === 0 ? 0 : 1]),
+];
 
 describe("journey worker", () => {
   // admits: integration: feed text to HTTP body crosses the parsers, dataset, planner, fares, split-ticket optimizer and routes.
@@ -541,6 +547,50 @@ describe("journey worker", () => {
     const modelled = await ticketOptions("from=PNZ&to=INV&time=08:00");
     expect(modelled.get("ADV-00000")).toMatchObject({ band: "advance", validForDeparture: true });
     expect(modelled.get("SVR-00000")).toMatchObject({ kind: "return", validForDeparture: false });
+  });
+
+  // admits: integration: the planner's finding has to reach the reply in both directions, under names a passenger can read, with each train priced at its own time.
+  test("says which terminal the trains use when the one asked for has lost its own, and when the last one leaves", async () => {
+    const trips = [
+      gwTrain("DOWN1", daysMask(2), ["EUS", 636], ["SWI", 740], ["BGN", 837]),
+      gwTrain("UP001", daysMask(2), ["BGN", 1000], ["SWI", 1090], ["EUS", 1200]),
+      gwTrain("USUAL", daysMask(9, 16), ["PAD", 648], ["BGN", 778]),
+      gwTrain("USUP1", daysMask(9, 16), ["BGN", 540], ["PAD", 672]),
+    ];
+    const manifest: StationTimetableManifest = {
+      schemaVersion: STATION_TIMETABLE_SCHEMA_VERSION, feedVersion: "TEST", builtAt: "2026-12-30T13:00:00.000Z",
+      validFrom: "2026-12-30", validTo: "2027-01-19", horizonDays: 21, stationCount: 4, tripCount: 4, shardedStations: [],
+    };
+    const files = new Map<string, Uint8Array>([
+      [STATION_TIMETABLE_MANIFEST_KEY, Buffer.from(JSON.stringify(manifest))],
+      ...["PAD", "EUS", "SWI", "BGN"].map((crs): [string, Uint8Array] => [
+        `timetable/s/${crs}.json.gz`, Bun.gzipSync(JSON.stringify(trips.filter((trip) => trip[4].some(([at]) => at === crs)))),
+      ]),
+    ]);
+    const TIMETABLE_R2: R2BinaryBucketLike = {
+      get: async (key) => {
+        const bytes = files.get(key);
+        return bytes ? { text: async () => new TextDecoder().decode(bytes), arrayBuffer: async () => Uint8Array.from(bytes).buffer } : null;
+      },
+    };
+    const search = async (query: string) =>
+      (await (await get(`/v1/journeys/search?from=PAD&to=BGN&date=2027-01-01&${query}`, { TIMETABLE_R2 })).json()) as typeof JourneysReply.Type;
+
+    const PAD = { crs: "PAD", name: "London Paddington" };
+    const EUS = { crs: "EUS", name: "London Euston" };
+    const day = await search("time=08:00&returnDate=2027-01-01&returnTime=16:00");
+    expect(day.journeys[0]!.legs.map(({ mode, toc, from }) => [from.crs, mode ?? toc])).toEqual([["PAD", "TUBE"], ["EUS", "GW"]]);
+    expect(day.journeys[0]!.splitTicket.routeing).toMatchObject({ permitted: true, crossLondonTransfer: false });
+    expect(day.advisories).toEqual([
+      { code: "diverted", direction: "outward", end: "origin", asked: PAD, used: [EUS] },
+      { code: "diverted", direction: "return", end: "destination", asked: PAD, used: [EUS] },
+    ]);
+
+    const late = await search("time=20:00");
+    expect(late.journeys).toEqual([]);
+    expect(late.advisories).toEqual([
+      { code: "no_later_trains", direction: "outward", end: "origin", asked: PAD, used: [EUS], lastDeparture: { time: "10:03", dayOffset: 0 } },
+    ]);
   });
 
   // admits: integration: verifies TIMETABLE_R2 returns published National Rail timetables with honest modelled-fare provenance while empty TIMETABLE_R2 falls back cleanly.
