@@ -43,6 +43,7 @@ const PATHS = [
   `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
   PEAK_WITH_RAILCARD,
   `/checkout?${SEARCH}&type=single`,
+  "/support",
   "/no-such-page",
 ];
 const EN = DICTIONARIES["en-GB"];

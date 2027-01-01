@@ -1,0 +1,47 @@
+import { describe, expect, test } from "bun:test";
+import { readQuestion } from "../../chat/src/intent.ts";
+import { MAX_MESSAGES, messagesFor, newTurn, type Turn } from "../src/lib/chat.ts";
+import { quickQuestions, routeContext } from "../src/lib/chat-context.ts";
+import type { Locale } from "../src/lib/i18n.ts";
+import type { WalletTicket } from "../src/lib/pwa-wallet.ts";
+
+const turn = (question: string, text: string): Turn => ({ ...newTurn(question, question), text, state: "done" });
+const TICKET = { utn: "ZZP3BJ5QF5U", trip: { from: "PAD", to: "CDF", date: "2027-01-12" } } as WalletTicket;
+const SAVED = { railcards: [], assist: null, tickets: [{ utn: TICKET.utn, from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6020 }] };
+
+const readAll = (path: string, search: Record<string, unknown>, locale: Locale, signedIn = false) => {
+  const route = routeContext(path, search, [TICKET]);
+  return quickQuestions(route, signedIn, locale).map(({ text, route: about }) => {
+    const reading = readQuestion(text, about, signedIn ? SAVED : null);
+    return "say" in reading ? reading.say : [reading.tool, reading.args["crs"] ?? reading.args["from"], reading.args["to"]];
+  });
+};
+
+describe("what the page asks the concierge", () => {
+  // admits: algorithmic: the window is cut from the front, skips answers with no words and has to end on the passenger, or the Worker refuses it.
+  test("the window keeps the latest 20 messages and ends with the new question", () => {
+    const long = Array.from({ length: 15 }, (_, at) => turn(`q${at}`, `a${at}`));
+    const sent = messagesFor([...long, turn("lost", "  ")], "now");
+    expect(sent).toHaveLength(MAX_MESSAGES);
+    expect(sent.at(-1)).toEqual({ role: "user", content: "now" });
+    expect(sent.at(-2)).toEqual({ role: "assistant", content: "a14" });
+    expect(sent.some(({ content }) => content === "lost")).toBe(false);
+    expect(messagesFor([turn("q", "x".repeat(2_500))], "now")[1]!.content).toHaveLength(2_000);
+  });
+
+  for (const locale of ["en-GB", "cy-GB"] as const) {
+    // admits: integration: the page writes the question and another Worker's rules read it, in two languages; one they cannot read answers "help".
+    test(`every quick question in ${locale} is read as the look-up it promises`, () => {
+      const search = { from: "PAD", to: "CDF", date: "2027-01-12" };
+      const split = ["rail_search_split_tickets", "PAD", "CDF"];
+      const late = ["rail_live_departures", "PAD", "CDF"];
+      const next = ["rail_live_departures", "PAD", undefined];
+      expect(readAll("/results", search, locale)).toEqual([split, split, late]);
+      expect(readAll("/checkout", search, locale)).toEqual([split, split, late]);
+      expect(readAll("/", {}, locale)).toEqual([split, next, "assist"]);
+      expect(readAll("/live", { station: "PAD", to: "CDF" }, locale)).toEqual([next, late, "assist"]);
+      expect(readAll("/tickets", {}, locale)).toEqual([late, "assist"]);
+      expect(readAll("/tickets", {}, locale, true)).toEqual([["rail_check_delay_repay", "PAD", "CDF"], late, "assist"]);
+    });
+  }
+});

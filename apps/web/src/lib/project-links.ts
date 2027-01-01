@@ -5,7 +5,7 @@ export interface ProjectLink {
   readonly label: string;
 }
 
-const REPO = "https://github.com/sibylline-labs/open-gbr";
+export const REPO = "https://github.com/sibylline-labs/open-gbr";
 
 export const STACK_LINKS: readonly ProjectLink[] = [
   { href: "https://docs.sibylline.group/hera/", label: "Hera SDK (Effect v4 LTS)" },

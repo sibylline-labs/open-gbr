@@ -93,6 +93,7 @@
         "@fontsource-variable/playfair-display": "5.3.1",
         "@open-gbr/live-rail": "workspace:*",
         "@open-gbr/rail-core": "workspace:*",
+        "@open-gbr/rail-tools": "workspace:*",
         "@open-gbr/rail-twins": "workspace:*",
         "@open-gbr/threat-sim": "workspace:*",
         "@sibylline-labs/hera": "0.7.2",

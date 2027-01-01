@@ -49,7 +49,16 @@ export const launchBrowser = (): Promise<Browser | null> =>
 const PEPPER = "open-gbr-ui-otp-pepper-0123456789abc";
 
 /** `pinned` holds every Mandate to `localhost`, so the page must be opened there: an address given as an IP is not a site. */
-export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinned?: boolean; clientSecrets?: Record<string, string> } = {}): Promise<TopologyHandle> {
+export function startWebTopology({
+  pinned = false,
+  concierge = false,
+  clientSecrets = {},
+}: {
+  pinned?: boolean;
+  /** Runs the chat Worker too, answering by rule with no model. */
+  concierge?: boolean;
+  clientSecrets?: Record<string, string>;
+} = {}): Promise<TopologyHandle> {
   const port = freePort();
   return startTopology({
     port,
@@ -102,6 +111,7 @@ export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinne
         },
         secrets: { OTP_PEPPER: PEPPER },
       },
+      ...(concierge ? [{ appDir: "apps/chat", vars: { HERA_LOCAL_WORKERD: "1", CHAT_MODE: "deterministic" } }] : []),
     ],
   });
 }

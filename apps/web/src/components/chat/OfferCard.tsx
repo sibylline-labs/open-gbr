@@ -1,0 +1,170 @@
+/**
+ * An offer the passenger can sign.
+ *
+ * Invariants:
+ *  - What is signed is built from what this card shows. The offer's own `scope` and `submitTo` are not read.
+ *  - With no matching quote or wallet ticket there is nothing to sign with, so there is no button.
+ */
+import { Link } from "@tanstack/react-router";
+import { PenLine } from "lucide-react";
+import { useState } from "react";
+import { formatGbp, normalizeRailcardCode } from "@open-gbr/rail-core";
+import { signForClaim, signForTrip } from "../../lib/booking.ts";
+import type { Item } from "../../lib/chat.ts";
+import { t, type Locale } from "../../lib/i18n.ts";
+import type { SignerKind } from "../../lib/mandate-signer.ts";
+import type { StoredTrip, WalletTicket } from "../../lib/pwa-wallet.ts";
+import { stationName } from "../../lib/stations.ts";
+import { useVaultSigner } from "../../lib/use-vault-signer.ts";
+import { useApp } from "../AppState.tsx";
+import { claimOutcome } from "../DelayClaim.tsx";
+import { longDate } from "../JourneySummary.tsx";
+import { Problem } from "../Problem.tsx";
+import { type Receipt, useConcierge } from "./ConciergeState.tsx";
+import { ChatCard } from "./ToolCards.tsx";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Status } from "@/components/ui/status";
+
+type OfferItem = Extract<Item, { kind: "offer" }>;
+type BuyOffer = Extract<OfferItem["offer"], { kind: "rail:ticket_issue" }>;
+type Sign = (signer: SignerKind) => Promise<() => Promise<Receipt>>;
+
+const NO_SEATS = { quiet: false, table: false, window: false, power: false } as const;
+
+/** The trip as the wallet keeps it, or null when its train is not known. */
+function tripOf(offer: BuyOffer, quote: OfferItem["quote"]): Omit<StoredTrip, "signer"> | null {
+  const [first] = quote?.legs ?? [];
+  if (quote === null || first === undefined || quote.departureTime === null || quote.arrivalTime === null) return null;
+  const railcard = offer.railcard === null ? null : normalizeRailcardCode(offer.railcard);
+  return {
+    from: offer.from,
+    to: offer.to,
+    date: offer.date,
+    departure: quote.departureTime,
+    arrival: quote.arrivalTime,
+    farePence: offer.maxPence,
+    ticketCode: first.ticketType,
+    ticketName: quote.isSplit ? "Split tickets" : first.ticketType,
+    travelClass: "standard",
+    couponType: "single",
+    adults: 1,
+    children: 0,
+    ...(railcard ? { railcard } : {}),
+    passengerName: "",
+    seats: NO_SEATS,
+  };
+}
+
+/** How to sign an offer, or null when this page does not hold what it takes. */
+function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[] | null): Sign | null {
+  if (offer.kind === "rail:ticket_issue") {
+    const trip = tripOf(offer, quote);
+    if (trip === null) return null;
+    return async (signer) => {
+      const send = await signForTrip({ ...trip, signer });
+      return async () => ({ kind: "bought", ticket: await send() });
+    };
+  }
+  const ticket = tickets?.find(({ utn }) => utn === offer.ticketUtn);
+  const trip = ticket?.trip;
+  // The cap shown has to be the cap signed.
+  if (ticket === undefined || trip === undefined || trip.farePence !== offer.maxPence) return null;
+  return async (signer) => {
+    const send = await signForClaim({ ...ticket, trip }, offer.leg, offer.serviceId, signer);
+    return async () => ({ kind: "claimed", claim: await send() });
+  };
+}
+
+function Settled({ locale, receipt }: { readonly locale: Locale; readonly receipt: Receipt }) {
+  return (
+    <>
+      <Status tone="good">
+        {receipt.kind === "bought" ? t(locale, "chat.sign.bought", { utn: receipt.ticket.utn }) : claimOutcome(receipt.claim, locale)}
+      </Status>
+      <Link to="/tickets" className={buttonVariants({ className: "justify-self-start" })}>
+        {t(locale, "chat.sign.wallet")}
+      </Link>
+    </>
+  );
+}
+
+export function OfferCard({ locale, item }: { readonly locale: Locale; readonly item: OfferItem }) {
+  const { offer, quote, id } = item;
+  const { tickets, signedIn, isOffline } = useApp();
+  const { deals, settle } = useConcierge();
+  const hasVaultPasskey = useVaultSigner(signedIn);
+  const [chosen, setChosen] = useState<SignerKind | null>(null);
+  const signer = chosen ?? (hasVaultPasskey ? "vault" : "test");
+  const signers: readonly SignerKind[] = hasVaultPasskey ? ["vault", "passkey", "test"] : ["passkey", "test"];
+  const deal = deals[id];
+  const sign = signerFor(item, tickets);
+  const buying = offer.kind === "rail:ticket_issue";
+  const resending = deal?.state === "refused" && deal.signed;
+
+  const facts: readonly (readonly [string, string])[] = [
+    [t(locale, "chat.sign.journey"), t(locale, "home.route", { from: stationName(offer.from, locale), to: stationName(offer.to, locale) })],
+    ...(buying
+      ? [
+          [t(locale, "chat.sign.train"), [longDate(offer.date, locale), quote?.departureTime].filter(Boolean).join(", ")] as const,
+          ...(offer.railcard === null ? [] : [[t(locale, "chat.sign.railcard"), offer.railcard] as const]),
+        ]
+      : [
+          [t(locale, "chat.sign.ticket"), offer.ticketUtn] as const,
+          [t(locale, "chat.sign.train"), `${offer.scheduledDeparture}, ${t(locale, "darwin.late", { minutes: offer.delayMinutes })}`] as const,
+          [t(locale, "chat.sign.estimate"), formatGbp(offer.estimatedRefundPence)] as const,
+        ]),
+    [t(locale, "chat.sign.most"), formatGbp(offer.maxPence)],
+  ];
+
+  return (
+    <ChatCard title={t(locale, buying ? "chat.sign.buy" : "chat.sign.claim")}>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5">
+        {facts.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt>{label}</dt>
+            <dd className="m-0 min-w-0 wrap-anywhere text-ink">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {deal?.state === "settled" ? (
+        <Settled locale={locale} receipt={deal.receipt} />
+      ) : sign === null ? (
+        <p className="text-ink">{t(locale, buying ? "chat.sign.noQuote" : "chat.sign.noTicket")}</p>
+      ) : (
+        <>
+          <p className="text-ui font-semibold text-danger">{t(locale, "chat.sign.test")}</p>
+          {!resending && (
+            <>
+              <SegmentedControl
+                aria-label={t(locale, "chat.sign.with")}
+                value={signer}
+                onValueChange={setChosen}
+                options={signers.map((value) => ({ value, label: t(locale, `chat.sign.signer.${value}`) }))}
+              />
+              <p className="text-ui">{t(locale, `checkout.${signer}Note`)}</p>
+            </>
+          )}
+          {deal?.state === "refused" && (
+            <Problem locale={locale} error={deal.error}>
+              {deal.signed && <p>{t(locale, "chat.sign.resendNote")}</p>}
+            </Problem>
+          )}
+          <Button
+            variant="primary"
+            className="justify-self-start"
+            disabled={isOffline || deal?.state === "signing"}
+            onClick={() => settle(id, () => sign(signer))}
+          >
+            <PenLine aria-hidden="true" />
+            {resending
+              ? t(locale, "chat.sign.resend")
+              : buying
+                ? t(locale, "chat.sign.buyButton", { amount: formatGbp(offer.maxPence) })
+                : t(locale, "chat.sign.claimButton")}
+          </Button>
+        </>
+      )}
+    </ChatCard>
+  );
+}

@@ -1,16 +1,21 @@
 import { Link } from "@tanstack/react-router";
-import { Wallet } from "lucide-react";
+import { MessageCircleQuestionMark, Wallet } from "lucide-react";
 import { t } from "../lib/i18n.ts";
 import { currentNav, NAV_ROUTES } from "../lib/nav.ts";
 import { useApp } from "./AppState.tsx";
 import { BrandMark } from "./BrandMark.tsx";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { NavHeader } from "@/components/ui/nav-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SkinSwitcher } from "@/components/ui/skin-switcher";
 import { Status } from "@/components/ui/status";
 
-export function Header({ pathname }: { readonly pathname: string }) {
+export interface HeaderProps {
+  readonly pathname: string;
+  readonly onHelp: () => void;
+}
+
+export function Header({ pathname, onHelp }: HeaderProps) {
   const { locale, setLocale, tickets, isOffline } = useApp();
   const preferences = (
     <>
@@ -32,11 +37,23 @@ export function Header({ pathname }: { readonly pathname: string }) {
     </>
   );
 
+  const isHelpPage = pathname === "/support";
+  const help = (size: "sm" | "md", className: string) =>
+    !isHelpPage && (
+      <Button size={size} aria-haspopup="dialog" onClick={onHelp} className={className}>
+        <MessageCircleQuestionMark aria-hidden="true" className="text-accent" />
+        <span className="max-sm:sr-only">{t(locale, "chat.help")}</span>
+      </Button>
+    );
+
   return (
     <div className="site-masthead sticky top-0 z-40">
       {/* Navigation links and preference controls stay cleanly separated on desktop. */}
       <div className="reg-masthead hidden border-b-0 lg:block">
-        <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">{preferences}</div>
+        <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">
+          {preferences}
+          {help("sm", "")}
+        </div>
       </div>
       <NavHeader
         brand={
@@ -56,11 +73,14 @@ export function Header({ pathname }: { readonly pathname: string }) {
         closeLabel={t(locale, "a11y.closeMenu")}
         preferences={<div className="grid gap-3 lg:hidden">{preferences}</div>}
         actions={
-          <Link to="/tickets" className={buttonVariants({ variant: "secondary" })}>
-            <Wallet aria-hidden="true" className="text-accent" />
-            <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
-            <span className="font-mono text-micro tabular-nums">{tickets?.length ?? 0}</span>
-          </Link>
+          <>
+            {help("md", "max-sm:px-3 lg:hidden")}
+            <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "max-sm:px-3" })}>
+              <Wallet aria-hidden="true" className="text-accent" />
+              <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
+              <span className="font-mono text-micro tabular-nums">{tickets?.length ?? 0}</span>
+            </Link>
+          </>
         }
       />
     </div>
