@@ -132,7 +132,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
       { name: "SESSION_SIGNING_KEY" },
       // Signs refunds and changes for `open-gbr-tis`, which refuses them under any other value.
       { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
-      // Opens the routes that suspend an app. Without it they refuse everyone.
+      // Opens the routes that suspend an app or settle an order in review. Without it they refuse everyone.
       { name: "OPERATOR_ADMIN_TOKEN", optional: true, minLength: 32 },
       { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
       { name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", optional: true },
