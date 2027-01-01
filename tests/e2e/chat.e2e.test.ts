@@ -142,7 +142,7 @@ describe("the concierge in workerd", () => {
     for (const secret of [WORDS, "cheaper way", "Splitting at Didcot", KEY]) expect(log).not.toContain(secret);
   }, 120_000);
 
-  // admits: fail-closed: both switches are settings of the built Worker, and neither may reach a model.
+  // admits: integration: both switches are settings of the built Worker, and neither may reach a model.
   test("refuses with no key, and with a budget of 0", async () => {
     const unset = await site({});
     const refused = await unset.ask(WORDS);

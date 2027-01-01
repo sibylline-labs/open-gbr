@@ -79,7 +79,7 @@ describe("the concierge's route", () => {
     expect(door.sent[1]!.body.sessionKey).not.toBe(body.sessionKey);
   });
 
-  // admits: fail-closed: treating an outage as a guest would take the account's daily cap off it.
+  // admits: integration: treating an outage as a guest would take the account's daily cap off it.
   test("makes a guest of an ended session, and refuses when the vault cannot be read", async () => {
     const ended = gateway({ refusal: { account: failure(401, "unauthenticated") } });
     expect((await ended.ask(TURN, BEARER)).status).toBe(200);
@@ -91,7 +91,7 @@ describe("the concierge's route", () => {
     }
   });
 
-  // admits: fail-closed: a missing limiter or Worker must refuse, and not let turns through uncounted.
+  // admits: boundary-io: a missing limiter or Worker must refuse, and not let turns through uncounted.
   test("refuses over the limit, without a limiter, and without the Worker", async () => {
     const door = gateway({ allow: 1 });
     expect([(await door.ask()).status, (await door.ask()).status]).toEqual([200, 429]);
