@@ -55,6 +55,10 @@ function makeRealTis() {
     exportNightlyLennon(orgId, request, meta) {
       return realEntrypoint.exportNightlyLennon(orgId, request, meta);
     },
+    change: (...args) => realEntrypoint.change(...args),
+    refund: (...args) => realEntrypoint.refund(...args),
+    quoteChange: (...args) => realEntrypoint.quoteChange(...args),
+    quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
     fulfilEticket(request, meta) {
       return realEntrypoint.fulfilEticket(request, meta);
     },

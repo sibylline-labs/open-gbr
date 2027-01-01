@@ -5,7 +5,7 @@ pillar: Build & OAuth Apps
 tier: reference
 ---
 
-All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) and proxied by `open-gbr-web` under `/api/*` using the `HttpOnly` `__Host-open-gbr-session` cookie (with same-origin checks on every `POST`, `PUT`, and `DELETE`). Effect schemas live in `apps/accounts/src/contract.ts` and `apps/clients/src/contract.ts`.
+All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) and proxied by `open-gbr-web` under `/api/*` using the `HttpOnly` `__Host-open-gbr-session` cookie (with same-origin checks on every `POST`, `PUT`, `PATCH`, and `DELETE`). Effect schemas live in `apps/accounts/src/contract.ts` and `apps/clients/src/contract.ts`.
 
 ## Passenger Auth & Vault Routes (`/v1/auth/*`, `/v1/account*`)
 
@@ -16,11 +16,13 @@ All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) an
 | `POST /v1/auth/passkey/register/finish` | Registration payload | Creates account + session (`{ signedIn: true }` on `/api/*`). |
 | `POST /v1/auth/passkey/start` | None | `{ challenge, rpId }` for discoverable passkey sign-in. |
 | `POST /v1/auth/passkey/verify` | Signed assertion | Opens a 30-day session (rolling on use, at most once/day). |
-| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true }` unconditionally (5 codes/hour per address). |
-| `POST /v1/auth/email/verify` | `{ email, code }` | Opens a session (creates an account if new). |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }` unconditionally (5 codes/hour for an address from one network, 20 in all). |
+| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | Opens a session (creates an account if new). Without `attempt`, only the network that asked can use the code. |
 | `POST /v1/auth/sign-out` | Session | `{ signedOut: true }`; revokes session in vault and clears cookie. |
 | `GET /v1/account` | Session | `{ userId, email, passkeys }` (`{ account: null }` on `/api/account` when signed out). |
 | `POST /v1/account/passkeys/start` & `/finish` | Session (`<= 15m` reauth) | Enrols an additional WebAuthn passkey (`{ enrolled: true }`). |
+| `DELETE /v1/account/passkeys/{id}` | Session (`<= 15m` reauth) | `{ userId, email, passkeys }`; removes the passkey and ends every other session. `409 last_way_in` when nothing else signs in to the account. |
+| `PATCH /v1/account/passkeys/{id}` | Session, `{ label }` | `{ userId, email, passkeys }`; renames the passkey (max 64 chars). `404 passkey_not_found` if the account does not hold it. |
 | `GET` / `PUT` / `DELETE /v1/account/railcards[/{code}]` | Session | Saved Railcards (`YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM`, `DIS`); one per code, one default. |
 | `GET` / `PUT` / `DELETE /v1/account/commutes[/{id}]` | Session | Saved station pairs (max 10; `409 too_many_commutes`). |
 | `GET` / `PUT /v1/account/assist-profile` | Session + consent | `{ wheelchair, rampNeeded, visualAid, hearingAid, notes }` (max 500 chars); `409 consent_required` without `assist_profile` consent. |
@@ -49,5 +51,5 @@ Every route requires an active passenger session (internal door only):
 
 ## Refusal Codes (RFC 7807 `problem+json`)
 
-- **Accounts:** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403`), `cross_site_request` (`403`), `already_linked` (`409`), `consent_required` (`409`), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`), `rate_limited` (`429`, `Retry-After`), `unavailable` (`503`).
+- **Accounts:** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403`), `cross_site_request` (`403`), `passkey_not_found` (`404`), `already_linked` (`409`), `last_way_in` (`409`), `consent_required` (`409`), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`), `rate_limited` (`429`, `Retry-After`), `unavailable` (`503`).
 - **Developers:** `github_required` (`403`), `builder_closed` (`403`), `app_not_found` (`404`), `github_off` (`404`), `too_many_apps` (`409`), `mode_fixed` (`409`), `app_not_active` (`409`), `contact_confirmed` (`409`), `github_in_use` (`409`), `key_refused` (`422`), `loopback_refused` (`422`), `contact_refused` (`422`), `github_refused` (`422`).

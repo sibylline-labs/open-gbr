@@ -4,6 +4,7 @@ import { presentBearer } from "../../apps/accounts/src/contract.ts";
 import { type SoftPasskey, softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { serviceDriver } from "./support/drivers.ts";
+import { siteWorkers } from "./support/site.ts";
 
 const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
 const REFUSED = { ok: false, status: 401, code: "sign_in_refused" };
@@ -112,7 +113,7 @@ describe("open-gbr-accounts in workerd", () => {
     expect(JSON.stringify(codes)).not.toContain(`"${code}"`);
 
     const [known, unknown] = [await accounts.startEmail({ email }), await accounts.startEmail({ email: "new@example.com" })];
-    const shape = { sent: true, devCode: expect.stringMatching(/^\d{6}$/) } as const;
+    const shape = { sent: true, attempt: expect.any(String), devCode: expect.stringMatching(/^\d{6}$/) } as const;
     expect(value(known)).toEqual(shape);
     expect(value(unknown)).toEqual(shape);
     // The same person reaches the same account whatever case or spacing they type.
@@ -132,6 +133,32 @@ describe("open-gbr-accounts in workerd", () => {
       await expect(query(topology, "PassengerVaultDO", vault, sql)).rejects.toThrow("append-only");
     }
     expect(value(await accounts.consents(claim))).toHaveLength(1);
+  });
+
+  // admits: integration: the delete, the sessions and the pointer are in real objects with real alarms, and the id has to be free at once.
+  test("refuses a removed passkey, ends its sessions, and lets its id be enrolled again", async () => {
+    const [kept, lost] = [await softPasskey(SITE), await softPasskey(SITE)];
+    const user = await signUp(accounts, kept);
+    const claim = (await presentBearer(user.credential))!;
+    expect(await accounts.removePasskey({ presented: claim, id: kept.id })).toMatchObject({ ok: false, status: 409, code: "last_way_in" });
+    const enrol = async () => {
+      const { challenge } = value(await accounts.startPasskeyEnrolment(claim));
+      return accounts.finishPasskeyEnrolment({ presented: claim, registration: await lost.register(challenge) });
+    };
+    const signIn = async () =>
+      accounts.verifyPasskeySignIn(await lost.assert(value(await accounts.startPasskeySignIn()).challenge, 0));
+    expect(value(await enrol())).toEqual({ enrolled: true });
+    value(await accounts.renamePasskey({ presented: claim, id: lost.id, label: "Lost phone" }));
+    const held = (await presentBearer(value(await signIn()).credential))!;
+    expect(value(await accounts.account(held)).passkeys.map(({ label }) => label)).toContain("Lost phone");
+
+    const removals = await Promise.all([1, 2].map(() => accounts.removePasskey({ presented: claim, id: lost.id })));
+    for (const removal of removals) expect(value(removal).passkeys).toMatchObject([{ id: kept.id }]);
+    expect(await accounts.account(held)).toMatchObject({ ok: false, status: 401, code: "unauthenticated" });
+    expect(await signIn()).toMatchObject(REFUSED);
+    expect(await query(topology, "IdentityDO", `passkey:${await digest(lost.id)}`, "SELECT * FROM owner")).toEqual([]);
+    expect(value(await enrol())).toEqual({ enrolled: true });
+    expect(value(await signIn()).userId).toBe(user.userId);
   });
 
   // admits: integration: an account is spread over a vault and one object per email and passkey, and all of them must go, the append-only ledger too.
@@ -176,8 +203,37 @@ test("as built for deploy, passkeys and email work without leaking devCode", asy
     expect(value(await accounts.verifyPasskeySignIn(assertion)).userId).toBe(userId);
     expect(await accounts.startEmail({ email: "ada@example.com" })).toEqual({
       ok: true,
-      value: { sent: true },
+      value: { sent: true, attempt: expect.any(String) },
     });
+  } finally {
+    await topology.dispose();
+  }
+});
+
+// admits: integration: the limit turns on the network the site passes on through three Workers, and only real storage shows whose code a stranger's request and guesses reach.
+test("nobody on another network can stop a passenger signing in by email", async () => {
+  const topology = await startTopology({ workers: siteWorkers() });
+  try {
+    const { origin } = new URL(topology.url);
+    const email = "ada@example.com";
+    const from = (network: string) => async (path: string, body: object) => {
+      const headers = { origin, "content-type": "application/json", "cf-connecting-ip": network };
+      const response = await fetch(`${origin}/api/auth/email/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    const [passenger, stranger, train] = [from("203.0.113.7"), from("198.51.100.9"), from("192.0.2.44")];
+    const { attempt, devCode: code } = (await passenger("start", { email })).body.data;
+
+    const asked: number[] = [];
+    for (let ask = 0; ask < 6; ask += 1) asked.push((await stranger("start", { email })).status);
+    expect(asked).toEqual([200, 200, 200, 200, 200, 429]);
+    const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+    for (let guess = 0; guess < 6; guess += 1) expect((await stranger("verify", { email, code: wrong })).status).toBe(401);
+
+    // The code held all along still works, on whatever network the passenger has moved to.
+    expect(await train("verify", { email, code, attempt })).toMatchObject({ status: 200, body: { signedIn: true } });
+    const { devCode: next } = (await passenger("start", { email })).body.data;
+    expect(await passenger("verify", { email, code: next })).toMatchObject({ status: 200, body: { signedIn: true } });
   } finally {
     await topology.dispose();
   }

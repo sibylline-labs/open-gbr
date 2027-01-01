@@ -8,7 +8,8 @@ import {
   TEST_UNACCREDITED_WATERMARK_SHORT,
   type Pence,
 } from "../../packages/rail-core/src/index.ts";
-import type { TisLedgerSummary } from "../../apps/tis/src/contract.ts";
+import type { HeraRpcResult } from "@sibylline-labs/hera";
+import type { RefundTicketRequest, TicketRefundReceipt, TisLedgerSummary } from "../../apps/tis/src/contract.ts";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyWorkerHandle } from "../../scripts/e2e/harness.ts";
 import { insideGateway, internalGateway } from "./support/drivers.ts";
@@ -44,6 +45,7 @@ function buildDelayRepayScope(input: { readonly utn: string; readonly maxPence: 
 
 interface TisLedgerRpcHandle {
   getLedgerSummary(): Promise<TisLedgerSummary>;
+  refundTicketRpc(request: RefundTicketRequest): Promise<HeraRpcResult<TicketRefundReceipt>>;
   getPendingOutboxRecords(): Promise<readonly { readonly id: string; readonly type: string }[]>;
   getDeadLetteredOutboxRecords(): Promise<readonly { readonly id: string; readonly type: string }[]>;
 }
@@ -876,6 +878,21 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         cumulativePaidPence: 1505,
       });
 
+      // A refund of what Delay Repay left ends the ticket: its seat goes back, and /mcp stops vouching for its barcode.
+      const refundedUtn = mcpBookBody.result.structuredContent.eticket.utn;
+      const refund = await ledgerStub.refundTicketRpc({
+        refundReconcileKey: "refund:e2e",
+        utn: refundedUtn,
+        circumstance: "disruption",
+        mandate: { mandateId: "m-e2e-refund", maxPence: 6020, ticketUtn: refundedUtn },
+      });
+      expect(refund).toMatchObject({ ok: true, value: { status: "refunded", grossReversedPence: 4515, netRefundPence: 4515 } });
+      const inspectRefunded = await mcpCall(21, "tools/call", {
+        name: "rail_inspect_eticket",
+        arguments: { barcode: mcpBookBody.result.structuredContent.eticket.barcode233 },
+      });
+      expect(inspectRefunded.body.result).toMatchObject({ isError: true, structuredContent: { error: { status: 409 } } });
+
       // 7. Passenger sign-in through web -> gateway -> accounts.
       await signsPassengersIn(web, topology.url);
 
@@ -883,8 +900,8 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(finalSummary.ticketCount).toBe(2);
       expect(finalSummary.claimCount).toBe(2);
       expect(finalSummary.balanced).toBe(true);
-      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020 + 1505);
-      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020 + 1505);
+      expect(finalSummary.totalDebitPence).toBe(12910 + 6455 + 6020 + 1505 + 4515);
+      expect(finalSummary.totalCreditPence).toBe(12910 + 6455 + 6020 + 1505 + 4515);
 
       // Verify TisLedger DO alarm drained all staged outbox events to tis-events with zero failures.
       const pendingOutbox = await pollUntil(

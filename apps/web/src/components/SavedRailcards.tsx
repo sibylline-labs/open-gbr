@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import type { RailcardCode, SavedRailcard } from "../../../accounts/src/contract.ts";
-import { railcardsQuery, removeRailcard, saveRailcard } from "../lib/account.ts";
+import { railcardsQuery, removeRailcard, saveRailcard, vaultWriter } from "../lib/account.ts";
 import { RAILCARDS } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
@@ -33,12 +33,12 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
   const today = londonNow().date;
   const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
-  const keep = (next: readonly SavedRailcard[]) => queryClient.setQueryData(railcardsQuery.queryKey, next);
   const save = (event: FormEvent) => {
     event.preventDefault();
     setSaved(false);
+    const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () => {
-      keep(
+      const kept = keep(
         await saveRailcard({
           code,
           isDefault,
@@ -46,6 +46,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
           ...(expiresOn === "" ? {} : { expiresOn }),
         }),
       );
+      if (!kept) return;
       setLabel("");
       setExpiresOn("");
       setSaved(true);
@@ -54,6 +55,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
   };
   const makeDefault = (card: SavedRailcard) => {
     setSaved(false);
+    const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () =>
       keep(await saveRailcard({ code: card.code, label: card.label, isDefault: true, ...(card.expiresOn ? { expiresOn: card.expiresOn } : {}) })),
     );
@@ -102,6 +104,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
                       aria-label={t(locale, "saved.removeNamed", { name })}
                       onClick={() => {
                         setSaved(false);
+                        const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
                         void action.run(async () => keep(await removeRailcard(card.code)));
                       }}
                     >
