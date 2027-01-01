@@ -63,7 +63,7 @@ async function buy(page: Page, locale: Locale = "en-GB"): Promise<string> {
   const names = locale === "en-GB" ? TRIP : TRIP_CY;
   await openHelp(page, locale);
   await drawer(page, locale).getByRole("button", { name: t(locale, "chat.askBuy", names) }).click();
-  const offer = drawer(page, locale).getByRole("group", { name: T["chat.sign.buy"] });
+  const offer = drawer(page, locale).locator('[data-offer="rail:ticket_issue"]');
   await offer.getByRole("radio", { name: T["chat.sign.signer.test"] }).waitFor();
   await offer.getByRole("button", { name: new RegExp(T["chat.sign.buyButton"].split("{")[0]!) }).click();
   await offer.getByRole("link", { name: T["chat.sign.wallet"] }).waitFor();
@@ -102,6 +102,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         const board = sheet.getByRole("group", { name: T["chat.tool.rail_live_departures"] });
         await board.locator('[data-provenance="sample"]').waitFor();
         await page.locator('[data-turn="done"]').nth(1).waitFor();
+        expect(await page.locator('[data-turn="done"]').nth(1).evaluate((turn) => turn.getBoundingClientRect().top / innerHeight)).toBeLessThan(0.5);
         expect(asked.map((body) => JSON.parse(body))).toEqual([
           expect.objectContaining({ locale, route: { page: "results", from: "PAD", to: "CDF", date: "2027-01-12" } }),
           expect.objectContaining({ locale, messages: [expect.anything(), expect.objectContaining({ role: "assistant" }), expect.anything()] }),
@@ -145,7 +146,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       });
       await openHelp(page);
       await drawer(page).getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
-      const offer = drawer(page).getByRole("group", { name: EN["chat.sign.buy"] });
+      const offer = drawer(page).locator('[data-offer="rail:ticket_issue"]');
       await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
       await offer.getByText(EN["chat.sign.resendNote"]).waitFor();
       expect(await defectsBySkin(page)).toEqual(CLEAN);
@@ -198,13 +199,14 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await openHelp(page);
       await drawer(page).getByRole("button", { name: EN["chat.askClaim"] }).click();
       await drawer(page).getByRole("group", { name: EN["chat.tool.rail_check_delay_repay"] }).getByText(EN["chat.delay.unknown"]).first().waitFor();
-      const offer = drawer(page).getByRole("group", { name: EN["chat.sign.claim"] }).first();
+      const offer = drawer(page).locator('[data-offer="rail:delay_repay"]').first();
       await offer.getByText(utn).waitFor();
       expect(await offer.getByRole("radio", { name: EN["chat.sign.signer.vault"] }).isChecked()).toBe(true);
       expect(await defectsBySkin(page)).toEqual(CLEAN);
       const sent = page.waitForRequest("**/api/tickets/delay-repay");
       await offer.getByRole("button", { name: EN["chat.sign.claimButton"] }).click();
       await offer.getByText(/^Paid £/).waitFor();
+      expect(await offer.evaluate(isFocused)).toBe(true);
       expect(JSON.parse((await sent).postData()!).mandate.root.webauthn.rpId).toBe("localhost");
       for (const body of asked) expect(body).not.toMatch(/mandate|webauthn|signature|barcode/i);
 
@@ -294,7 +296,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       expect(await cards.first().innerText()).toContain("Gellir cyfuno tocynnau");
       expect(await cards.nth(1).innerText()).toContain(T["chat.policy.abstained"]);
       await main.getByRole("button", { name: T["chat.person.heading"] }).click();
-      await main.getByText("help, [email]").waitFor();
+      await main.getByText(/: help, \[email\]/).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await cards.nth(1).getByRole("button", { name: T["chat.person.copyJson"] }).click();
       expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual(escalation);

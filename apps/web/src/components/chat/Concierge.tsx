@@ -21,6 +21,13 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { Status } from "@/components/ui/status";
 import { Textarea } from "@/components/ui/textarea";
 
+interface TurnViewProps {
+  readonly locale: Locale;
+  readonly turn: Turn;
+  /** It is the last one, and there is no connection to answer it over. */
+  readonly noSignal: boolean;
+}
+
 /** What still helps with no signal: all of it is already in the page. */
 function OfflineHelp({ locale }: { readonly locale: Locale }) {
   const { tickets } = useApp();
@@ -57,19 +64,25 @@ function OfflineHelp({ locale }: { readonly locale: Locale }) {
   );
 }
 
-function Ending({ locale, turn }: { readonly locale: Locale; readonly turn: Turn }) {
+function Ending({ locale, turn, noSignal }: TurnViewProps) {
   if (turn.state === "answering") {
     return turn.text === "" ? <Status tone="busy">{t(locale, "chat.thinking")}</Status> : null;
   }
   if (turn.state === "stopped") return <p className="text-row text-ink-2">{t(locale, "chat.stopped")}</p>;
   if (turn.state === "failed") {
+    // The one reason to give is the one that stands now.
+    if (noSignal) return null;
     const spent = turn.error instanceof ApiError && turn.error.code === "chat_budget_exhausted";
     return (
       <Problem locale={locale} error={turn.error}>
         {spent && (
-          <a href={REPO} rel="noreferrer">
-            {t(locale, "chat.selfHost")}
-          </a>
+          <p>
+            {t(locale, "chat.openSource")}{" "}
+            <a href={REPO} rel="noreferrer">
+              {t(locale, "chat.selfHost")}
+            </a>
+            .
+          </p>
         )}
       </Problem>
     );
@@ -78,9 +91,9 @@ function Ending({ locale, turn }: { readonly locale: Locale; readonly turn: Turn
   return turn.finish === "length" ? <p className="text-row text-ink-2">{t(locale, "chat.cutShort")}</p> : null;
 }
 
-function TurnView({ locale, turn }: { readonly locale: Locale; readonly turn: Turn }) {
+function TurnView({ locale, turn, noSignal }: TurnViewProps) {
   return (
-    <div data-turn={turn.state} aria-busy={turn.state === "answering"} className="grid min-w-0 scroll-mt-24 gap-3">
+    <div data-turn={turn.state} tabIndex={-1} aria-busy={turn.state === "answering"} className="grid min-w-0 scroll-mt-24 gap-3 rounded-sm">
       <p className="ml-8 justify-self-end rounded-sm bg-segment px-4 py-2.5 whitespace-pre-line text-segment-ink wrap-anywhere">
         <span className="sr-only">{t(locale, "chat.you")}: </span>
         {turn.question}
@@ -88,7 +101,7 @@ function TurnView({ locale, turn }: { readonly locale: Locale; readonly turn: Tu
       {turn.items.map((item) => item.kind === "lookup" && <Lookup key={item.id} locale={locale} item={item} />)}
       {turn.text !== "" && <p className="whitespace-pre-line text-ink wrap-anywhere">{turn.text}</p>}
       {turn.items.map((item) => item.kind === "offer" && <OfferCard key={item.id} locale={locale} item={item} />)}
-      <Ending locale={locale} turn={turn} />
+      <Ending locale={locale} turn={turn} noSignal={noSignal} />
     </div>
   );
 }
@@ -103,10 +116,21 @@ export function Conversation({ route }: ConciergeProps) {
   const log = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
   const lastId = last?.id;
-  // A new question goes to the top of the view, and its answer fills in below.
+  // A new question goes to the top of the view, and its answer fills in below. The button that asked it is gone,
+  // so the question takes the focus, unless the passenger is still typing.
   useEffect(() => {
-    if (lastId !== undefined) log.current?.lastElementChild?.scrollIntoView({ block: "start" });
+    const newest = log.current?.lastElementChild;
+    if (lastId === undefined || !(newest instanceof HTMLElement)) return;
+    if (!(document.activeElement instanceof HTMLTextAreaElement)) newest.focus({ preventScroll: true });
+    newest.scrollIntoView({ block: "start" });
   }, [lastId]);
+  // There was no room under the question to bring it up until its answer came. A passenger who has read on past it
+  // is left where they are.
+  const ended = last !== undefined && last.state !== "answering";
+  useEffect(() => {
+    const newest = log.current?.lastElementChild;
+    if (ended && newest !== null && newest !== undefined && newest.getBoundingClientRect().top > 0) newest.scrollIntoView({ block: "start" });
+  }, [lastId, ended]);
   const noSignal = isOffline || (last?.state === "failed" && !(last.error instanceof ApiError));
 
   return (
@@ -114,7 +138,7 @@ export function Conversation({ route }: ConciergeProps) {
       {mode !== null && !noSignal && <p className="text-ui text-ink-2">{t(locale, mode === "model" ? "chat.byModel" : "chat.byRule")}</p>}
       <div ref={log} role="log" aria-live="polite" aria-label={t(locale, "chat.log")} className="grid gap-8 empty:hidden">
         {turns.map((turn) => (
-          <TurnView key={turn.id} locale={locale} turn={turn} />
+          <TurnView key={turn.id} locale={locale} turn={turn} noSignal={noSignal && turn === last} />
         ))}
       </div>
       {noSignal && <OfflineHelp locale={locale} />}
@@ -140,7 +164,7 @@ export function Conversation({ route }: ConciergeProps) {
           ))}
         </div>
       )}
-      {turns.length > 0 && !answering && <HandOver locale={locale} turns={turns} utn={route.utn} />}
+      {turns.length > 0 && !answering && <HandOver locale={locale} inView={route.utn} />}
     </div>
   );
 }

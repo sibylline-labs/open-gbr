@@ -7,7 +7,7 @@
  */
 import { Link } from "@tanstack/react-router";
 import { PenLine } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatGbp, normalizeRailcardCode } from "@open-gbr/rail-core";
 import { signForClaim, signForTrip } from "../../lib/booking.ts";
 import type { Item } from "../../lib/chat.ts";
@@ -17,10 +17,9 @@ import type { StoredTrip, WalletTicket } from "../../lib/pwa-wallet.ts";
 import { stationName } from "../../lib/stations.ts";
 import { useVaultSigner } from "../../lib/use-vault-signer.ts";
 import { useApp } from "../AppState.tsx";
-import { claimOutcome } from "../DelayClaim.tsx";
 import { longDate } from "../JourneySummary.tsx";
 import { Problem } from "../Problem.tsx";
-import { type Receipt, useConcierge } from "./ConciergeState.tsx";
+import { type Receipt, receiptText, useConcierge } from "./ConciergeState.tsx";
 import { ChatCard } from "./ToolCards.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -79,9 +78,7 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
 function Settled({ locale, receipt }: { readonly locale: Locale; readonly receipt: Receipt }) {
   return (
     <>
-      <Status tone="good">
-        {receipt.kind === "bought" ? t(locale, "chat.sign.bought", { utn: receipt.ticket.utn }) : claimOutcome(receipt.claim, locale)}
-      </Status>
+      <Status tone="good">{receiptText(receipt, locale)}</Status>
       <Link to="/tickets" className={buttonVariants({ className: "justify-self-start" })}>
         {t(locale, "chat.sign.wallet")}
       </Link>
@@ -100,6 +97,10 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
   const deal = deals[id];
   const sign = signerFor(item, tickets);
   const buying = offer.kind === "rail:ticket_issue";
+  const settled = deal?.state === "settled";
+  const held = buying ? undefined : tickets?.find(({ utn }) => utn === offer.ticketUtn)?.trip;
+  // The button pressed is soon gone, and the focus with it, so the card takes it first.
+  const card = useRef<HTMLDivElement>(null);
   const resending = deal?.state === "refused" && deal.signed;
 
   const facts: readonly (readonly [string, string])[] = [
@@ -114,57 +115,66 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
           [t(locale, "chat.sign.train"), `${offer.scheduledDeparture}, ${t(locale, "darwin.late", { minutes: offer.delayMinutes })}`] as const,
           [t(locale, "chat.sign.estimate"), formatGbp(offer.estimatedRefundPence)] as const,
         ]),
-    [t(locale, "chat.sign.most"), formatGbp(offer.maxPence)],
+    ...(settled ? [] : [[t(locale, buying ? "chat.sign.most" : "chat.sign.limit"), formatGbp(offer.maxPence)] as const]),
   ];
+  const title = settled ? (buying ? "chat.sign.boughtTitle" : "chat.sign.claimedTitle") : buying ? "chat.sign.buy" : "chat.sign.claim";
 
   return (
-    <ChatCard title={t(locale, buying ? "chat.sign.buy" : "chat.sign.claim")}>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5">
-        {facts.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt>{label}</dt>
-            <dd className="m-0 min-w-0 wrap-anywhere text-ink">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {deal?.state === "settled" ? (
-        <Settled locale={locale} receipt={deal.receipt} />
-      ) : sign === null ? (
-        <p className="text-ink">{t(locale, buying ? "chat.sign.noQuote" : "chat.sign.noTicket")}</p>
-      ) : (
-        <>
-          <p className="text-ui font-semibold text-danger">{t(locale, "chat.sign.test")}</p>
-          {!resending && (
-            <>
-              <SegmentedControl
-                aria-label={t(locale, "chat.sign.with")}
-                value={signer}
-                onValueChange={setChosen}
-                options={signers.map((value) => ({ value, label: t(locale, `chat.sign.signer.${value}`) }))}
-              />
-              <p className="text-ui">{t(locale, `checkout.${signer}Note`)}</p>
-            </>
-          )}
-          {deal?.state === "refused" && (
-            <Problem locale={locale} error={deal.error}>
-              {deal.signed && <p>{t(locale, "chat.sign.resendNote")}</p>}
-            </Problem>
-          )}
-          <Button
-            variant="primary"
-            className="justify-self-start"
-            disabled={isOffline || deal?.state === "signing"}
-            onClick={() => settle(id, () => sign(signer))}
-          >
-            <PenLine aria-hidden="true" />
-            {resending
-              ? t(locale, "chat.sign.resend")
-              : buying
-                ? t(locale, "chat.sign.buyButton", { amount: formatGbp(offer.maxPence) })
-                : t(locale, "chat.sign.claimButton")}
-          </Button>
-        </>
-      )}
-    </ChatCard>
+    <div ref={card} tabIndex={-1} data-offer={offer.kind} className="scroll-my-6 rounded-sm">
+      <ChatCard title={t(locale, title)}>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5">
+          {facts.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt>{label}</dt>
+              <dd className="m-0 min-w-0 wrap-anywhere text-ink">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {deal?.state === "settled" ? (
+          <Settled locale={locale} receipt={deal.receipt} />
+        ) : sign === null ? (
+          <p className="text-ink">{t(locale, buying ? "chat.sign.noQuote" : "chat.sign.noTicket")}</p>
+        ) : (
+          <>
+            {held !== undefined && !buying && held.departure !== offer.scheduledDeparture && (
+              <p className="text-ink">{t(locale, "chat.sign.otherTrain", { time: held.departure, date: longDate(held.date, locale) })}</p>
+            )}
+            <p className="text-ui font-semibold text-danger">{t(locale, "chat.sign.test")}</p>
+            {!resending && (
+              <>
+                <SegmentedControl
+                  aria-label={t(locale, "chat.sign.with")}
+                  value={signer}
+                  onValueChange={setChosen}
+                  options={signers.map((value) => ({ value, label: t(locale, `chat.sign.signer.${value}`) }))}
+                />
+                <p className="text-ui">{t(locale, `checkout.${signer}Note`)}</p>
+              </>
+            )}
+            {deal?.state === "refused" && (
+              <Problem locale={locale} error={deal.error}>
+                {deal.signed && <p>{t(locale, "chat.sign.resendNote")}</p>}
+              </Problem>
+            )}
+            <Button
+              variant="primary"
+              className="justify-self-start"
+              disabled={isOffline || deal?.state === "signing"}
+              onClick={() => {
+                card.current?.focus({ preventScroll: true });
+                return settle(id, () => sign(signer));
+              }}
+            >
+              <PenLine aria-hidden="true" />
+              {resending
+                ? t(locale, "chat.sign.resend")
+                : buying
+                  ? t(locale, "chat.sign.buyButton", { amount: formatGbp(offer.maxPence) })
+                  : t(locale, "chat.sign.claimButton")}
+            </Button>
+          </>
+        )}
+      </ChatCard>
+    </div>
   );
 }

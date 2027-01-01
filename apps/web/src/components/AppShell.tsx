@@ -36,7 +36,8 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
         {children}
       </main>
       <Footer locale={locale} />
-      <HelpDrawer open={helpOn === location.href} onOpenChange={(open) => setHelpOn(open ? location.href : null)} route={route} />
+      {/* A new one for each address, so the old one is not still fading over the page a link in it led to. */}
+      <HelpDrawer key={location.href} open={helpOn === location.href} onOpenChange={(open) => setHelpOn(open ? location.href : null)} route={route} />
       <BackfillNoticeModal />
     </div>
   );

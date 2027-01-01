@@ -13,11 +13,16 @@ import { ApiError } from "../../lib/api.ts";
 import type { ClaimReceipt } from "../../lib/booking.ts";
 import { askConcierge, messagesFor, type Mode, newTurn, type Turn, withEvent } from "../../lib/chat.ts";
 import type { WalletTicket } from "../../lib/pwa-wallet.ts";
+import { t, type Locale } from "../../lib/i18n.ts";
 import { useApp } from "../AppState.tsx";
+import { claimOutcome } from "../DelayClaim.tsx";
 
 export type Receipt =
   | { readonly kind: "bought"; readonly ticket: WalletTicket }
   | { readonly kind: "claimed"; readonly claim: ClaimReceipt };
+
+export const receiptText = (receipt: Receipt, locale: Locale): string =>
+  receipt.kind === "bought" ? t(locale, "chat.sign.bought", { utn: receipt.ticket.utn }) : claimOutcome(receipt.claim, locale);
 
 /** What became of an offer. `signed` says a signature was made and no answer to it is known. */
 export type Deal =

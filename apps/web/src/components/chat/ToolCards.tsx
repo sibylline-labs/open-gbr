@@ -55,7 +55,7 @@ const Row = ({ name, children }: { readonly name: ReactNode; readonly children: 
   </li>
 );
 const Rows = ({ children }: { readonly children: ReactNode }) => (
-  <ul className="grid list-none divide-y divide-hairline border-y border-hairline p-0">{children}</ul>
+  <ul className="grid list-none divide-y divide-hairline border-t border-hairline p-0">{children}</ul>
 );
 
 function SplitCard({ locale, quote }: { readonly locale: Locale; readonly quote: SplitSearchResult }) {
@@ -105,16 +105,25 @@ function SplitCard({ locale, quote }: { readonly locale: Locale; readonly quote:
 
 function running({ cancelled, delay, expectedDeparture }: Service, locale: Locale): string {
   if (cancelled) return t(locale, "darwin.cancelled");
-  if (delay !== null) return delay.minutes > 0 ? t(locale, "darwin.late", { minutes: delay.minutes }) : t(locale, "darwin.onTime");
+  if (delay !== null) {
+    if (delay.minutes === 0) return t(locale, "darwin.onTime");
+    return t(locale, delay.basis === "arrival" ? "chat.board.arrives" : "darwin.late", { minutes: delay.minutes });
+  }
   return expectedDeparture === "Delayed" ? t(locale, "darwin.delayed") : t(locale, "chat.board.noEstimate");
 }
 
-const ServiceName = ({ service, children }: { readonly service: Service; readonly children?: ReactNode }) => (
-  <>
-    <span className="font-mono tabular-nums">{service.scheduledDeparture}</span> {service.destination}
-    {children}
-  </>
-);
+/** When it is due to leave, and the new time when that has moved. How late it arrives is another figure. */
+function ServiceName({ locale, service, children }: { readonly locale: Locale; readonly service: Service; readonly children?: ReactNode }) {
+  const { scheduledDeparture, expectedDeparture } = service;
+  const moved = expectedDeparture !== null && /^\d\d:\d\d$/.test(expectedDeparture) && expectedDeparture !== scheduledDeparture;
+  return (
+    <>
+      <span className="font-mono tabular-nums">{scheduledDeparture}</span> {service.destination}
+      {moved && <span className="block text-ui text-ink-2">{t(locale, "chat.board.expected", { time: expectedDeparture })}</span>}
+      {children}
+    </>
+  );
+}
 
 function BoardCard({ locale, board }: { readonly locale: Locale; readonly board: Board }) {
   if (board.services.length === 0) return <p>{t(locale, "live.none")}</p>;
@@ -124,7 +133,7 @@ function BoardCard({ locale, board }: { readonly locale: Locale; readonly board:
         <Row
           key={service.serviceId}
           name={
-            <ServiceName service={service}>
+            <ServiceName locale={locale} service={service}>
               {service.platform !== null && (
                 <span className="block text-ui text-ink-2">{t(locale, "chat.board.platform", { platform: service.platform })}</span>
               )}
@@ -159,7 +168,7 @@ function DelayCard({ locale, board }: { readonly locale: Locale; readonly board:
             <Row
               key={service.serviceId}
               name={
-                <ServiceName service={service}>
+                <ServiceName locale={locale} service={service}>
                   <span className="block text-ui text-ink-2">{owed(service, locale)}</span>
                 </ServiceName>
               }
