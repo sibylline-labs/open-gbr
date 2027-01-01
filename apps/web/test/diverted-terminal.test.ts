@@ -136,6 +136,8 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       const copy = DICTIONARIES["en-GB"];
       const { page, context } = await open("time=08:00&type=single", "desktop", "en-GB");
       await main(page).getByRole("link", { name: copy["results.continue"] }).first().click();
+      // The results page shows this line twice, so look only once it has gone.
+      await main(page).getByRole("heading", { level: 1, name: copy["checkout.heading"] }).waitFor();
       await main(page).getByText("Tube to London Euston (18 min). Train leaves at 10:36").waitFor();
       const sale = page.waitForRequest((request) => request.url().endsWith("/api/tickets/issue"));
       await main(page).getByRole("button", { name: copy["checkout.test"] }).click();
