@@ -161,4 +161,34 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: the change's key and secret, worked out in the page, have to open what the ledger kept from the gateway.
+  test(
+    "a passenger whose change's reply was lost gets the new ticket, and the old one is marked changed",
+    async () => {
+      const T = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await toCheckout(page, "en-GB");
+      await buy(page, "en-GB");
+      const tickets = main(page).getByRole("article");
+      const press = (name: string) => tickets.first().getByRole("button", { name, exact: true }).click();
+      await tickets.first().waitFor();
+      await page.route("**/api/tickets/change", async (route) => {
+        // The ticket is changed, and the page never hears of it.
+        await route.fetch();
+        await route.abort();
+      });
+      await press(T["change.heading"]);
+      await tickets.first().getByLabel(T["change.date"]).fill("2027-01-13");
+      await press(T["change.find"]);
+      await press(T["change.check"]);
+      await tickets.first().getByRole("button", { name: new RegExp(`^${T["change.button"].split("{")[0]}£`) }).click();
+      await tickets.nth(1).getByText(T["wallet.changed"]).waitFor();
+      await tickets.first().getByText(T["wallet.replaces"]).waitFor();
+      expect(await tickets.count()).toBe(2);
+      expect(await page.evaluate((key) => localStorage.getItem(key), ORDERS)).toBe("[]");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

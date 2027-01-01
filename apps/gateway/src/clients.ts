@@ -99,7 +99,7 @@ export const clients = {
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),
   /** The two doors that take only requests this Worker has signed. */
   ticketChange: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "change">> | undefined =>
-    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),
   ticketRefund: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "refund">> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
   /** The orders that wait for an operator. It settles only what this Worker has signed. */

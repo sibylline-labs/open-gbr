@@ -4,7 +4,7 @@
  * Each is written down before it is sent, so a lost reply, a closed page or a slow railway leaves something to ask about.
  * It is removed when there is a ticket, or a clear answer that there is none.
  */
-import { computeProofChainDigest, type MandateOfflineProof } from "@sibylline-labs/mandate";
+import { computeProofChainDigest, type MandateOfflineProof, rootRequestDigest } from "@sibylline-labs/mandate";
 import { type CouponType, formatGbp, orderPickupSecret, pence, saleReconcileKey, TEST_UNACCREDITED_WATERMARK_BANNER } from "@open-gbr/rail-core";
 import { useSyncExternalStore } from "react";
 import type { CollectedOrder, CollectOrderRequest, OrderStatus } from "../../../tis/src/contract.ts";
@@ -17,6 +17,8 @@ export interface PendingOrder extends CollectOrderRequest {
   readonly trip: StoredTrip;
   /** The other direction of the same basket, which was not sent because this one had no answer. */
   readonly notBought?: Pick<StoredTrip, "from" | "to">;
+  /** For a change: the UTN of the ticket that the new one replaces. */
+  readonly replaces?: string;
 }
 
 /** The order may still become a ticket, and the passenger's tickets page says so. */
@@ -84,6 +86,12 @@ export async function orderTokens(
   { from, to, farePence, couponType }: Pick<StoredTrip, "from" | "to" | "farePence"> & { readonly couponType: CouponType },
 ): Promise<CollectOrderRequest> {
   const reconcileKey = saleReconcileKey({ chainDigest: await computeProofChainDigest(mandate), crsRoute: `${from}-${to}`, farePence, couponType });
+  return { reconcileKey, pickupSecret: await orderPickupSecret(mandate, reconcileKey) };
+}
+
+/** The same for a change, whose key is the one the gateway gives every change. */
+export async function changeTokens(mandate: MandateOfflineProof): Promise<CollectOrderRequest> {
+  const reconcileKey = `change:${await rootRequestDigest(mandate.root.request)}`;
   return { reconcileKey, pickupSecret: await orderPickupSecret(mandate, reconcileKey) };
 }
 

@@ -37,8 +37,8 @@ function standingOf(news: OrderNews | undefined, { savedAtIso }: PendingOrder): 
 }
 
 function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; readonly order: PendingOrder; readonly onIssued: () => void }) {
-  const { saveTicket } = useApp();
-  const { reconcileKey, trip, notBought } = order;
+  const { saveTicket, tickets } = useApp();
+  const { reconcileKey, trip, notBought, replaces } = order;
   const { data: news } = useQuery({
     queryKey: ["order", reconcileKey],
     queryFn: () => fetchOrder(order),
@@ -59,6 +59,8 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
         onIssued();
         // A device with no room keeps the order, which is all that can fetch the ticket again.
         if (!hasOfflineTicket(ticket.utn)) return;
+        const old = tickets?.find((held) => held.utn === replaces);
+        if (old) await saveTicket({ ...old, ended: { how: "changed", replacedBy: ticket.utn } });
       }
       forgetOrder(reconcileKey);
     })();

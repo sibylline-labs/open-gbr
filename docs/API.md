@@ -69,6 +69,8 @@ The answer is the order's status with `ticket`: `{ utn, barcode233, totalPence }
 
 `pickupSecret` is a SHA-256 over the `reconcileKey` and the signatures in the Mandate ([`order-key.ts`](../packages/rail-core/src/order-key.ts)). Only whoever holds the signed Mandate can work it out. An app that opened the purchase knows what was asked for, but not the signature. To repeat a purchase, send the same Mandate again. The same order signed again, by anyone, has another secret: it collects nothing and gets `409 conflict`, and the ledger keeps only its hash. Treat it like the barcode, and never put it in an address. A wrong one gets `404 order_not_found`, as an unknown order does.
 
+A ticket change is an order too. Its `reconcileKey` is `change:` and the digest of the Mandate's request, so its buyer can work out both values before sending it. If the change answers `409 order_reconciling`, do not sign another: send the same Mandate again, or collect the new ticket here once the status is `issued`.
+
 One network may ask 120 times a minute about orders, over both routes and `/mcp`. After that the answer is `429`. Without its limiter the gateway answers `503`. The routes are for the site and `/mcp`, and are not on the API host for other apps.
 
 ---

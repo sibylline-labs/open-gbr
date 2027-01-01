@@ -65,10 +65,11 @@ export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
   const sign = (agreed: ChangeQuote, selection: Selection) =>
     run(async () => {
       const signer = hasVaultPasskey ? "vault" : trip.signer;
-      const next = await changeTicket(ticket, { date: search!.date, selection, serviceId }, agreed, signer);
-      // The new one first: if anything stops here, the passenger has the ticket that is good.
-      await saveTicket(next);
-      await end({ how: "changed", replacedBy: next.utn });
+      await changeTicket(ticket, { date: search!.date, selection, serviceId }, agreed, signer, async (next) => {
+        // The new one first: if anything stops here, the passenger has the ticket that is good.
+        await saveTicket(next);
+        await end({ how: "changed", replacedBy: next.utn });
+      });
     });
 
   return (

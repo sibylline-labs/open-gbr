@@ -1,8 +1,9 @@
 /** Refunds and changes through the gateway, over the real ledger, journey service and Mandate verifier. */
 import "@sibylline-labs/hera/testing/bun-preload";
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { rootRequestDigest } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
-import { pence } from "@open-gbr/rail-core";
+import { orderPickupSecret, pence } from "@open-gbr/rail-core";
 import type { DarwinBoardBinding, DepartureService } from "../../darwin-ingest/src/contract.ts";
 import type { TicketRecord } from "../../tis/src/contract.ts";
 import type { TisBinding } from "../../tis/src/index.ts";
@@ -93,6 +94,7 @@ function open(services: readonly DepartureService[] = [], onRecord: Partial<Tick
     DARWIN,
     JOURNEY: Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding,
     TIS: tis,
+    ORDER_LIMIT: { limit: async () => ({ success: true }) },
   };
   const post = async (path: string, body: unknown, over: Partial<Record<keyof typeof env, string | undefined>> = {}) => {
     const reply = await createGatewayFetch({ now: seconds(), expectedRpId: RP_ID, expectedOrigin: ORIGIN })(
@@ -274,6 +276,18 @@ describe("changes", () => {
     expect(told(await post(`${CHANGE}/quote`, { barcode233, ...to }))).toEqual([409, "ticket_void"]);
     // The same Mandate cannot be turned to another train.
     expect(told(await post(CHANGE, { barcode233, ...to, departs: "09:18", mandate }))).toEqual([409, "ticket_void"]);
+  });
+
+  // admits: integration: the ledger may finish a change after the passenger has stopped listening, and the old ticket is then void.
+  test("gives the new ticket to whoever signed the change, without the change being sent again", async () => {
+    const { post, buy } = open();
+    const { barcode233, utn } = await buy();
+    const mandate = await changeMandate(utn, 9_430);
+    const reconcileKey = `change:${await rootRequestDigest(mandate.root.request)}`;
+    const sent = (await post(CHANGE, { barcode233, ...to, mandate })).body.data;
+    expect(sent.exchangeReconcileKey).toBe(reconcileKey);
+    const collected = await post("/v1/orders/pickup", { reconcileKey, pickupSecret: await orderPickupSecret(mandate, reconcileKey) });
+    expect(collected.body.data?.ticket).toMatchObject({ utn: sent.ticket.utn, barcode233: sent.ticket.barcode233 });
   });
 
   // admits: integration: each row gets past every layer but one, and the money door must not hear of any of them.
