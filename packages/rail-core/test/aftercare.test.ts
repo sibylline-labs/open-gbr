@@ -6,6 +6,7 @@ const ask = (over: Partial<RefundabilityInput>): Refundability =>
     band: "anytime",
     totalPence: pence(6020),
     alreadyPaidPence: pence(0),
+    valid: false,
     circumstance: "passenger_choice",
     ...over,
   });
@@ -28,6 +29,9 @@ describe("aftercare fare rules", () => {
     ["advance pays in full on disruption", { band: "advance", circumstance: "disruption" }, paid(6020, 0)],
     ["an unrecorded band follows advance", { band: null }, { refundable: false, reason: "advance_not_refundable" }],
     ["an unknown circumstance waives nothing", { band: "advance", circumstance: "other" as never }, { refundable: false, reason: "advance_not_refundable" }],
+    ["nothing by choice once the ticket is valid", { valid: true }, { refundable: false, reason: "ticket_already_valid" }],
+    ["disruption still pays on the day", { valid: true, circumstance: "disruption" }, paid(6020, 0)],
+    ["an unused return leg still pays on the day", { valid: true, usedLegPence: pence(4000) }, paid(2020, 500)],
     ["the used leg is kept back", { usedLegPence: pence(4000) }, paid(2020, 500)],
     ["a used leg worth the whole ticket leaves nothing", { usedLegPence: pence(7000) }, { refundable: false, reason: "nothing_to_refund" }],
     ["earlier payouts come off the cap", { circumstance: "disruption", alreadyPaidPence: pence(1505) }, paid(4515, 0)],

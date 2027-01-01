@@ -169,6 +169,11 @@ describe("ticket refunds", () => {
       "usedOutwardFarePence needs a return ticket and a fare above zero",
       "ticket_not_found",
     ]);
+    // From the first day it is valid, a whole ticket may have been used. 00:30 in London is that day in summer before it is in UTC.
+    await ledger.issueTicket(sale("REF000005", { validDate: "2027-07-20" }), ports);
+    setSystemTime(new Date("2027-07-19T23:30:00Z"));
+    expect(reason(await ledger.refundTicketRpc(refundOf("REF000005")))).toBe("ticket_already_valid");
+    setSystemTime(new Date("2027-01-12T09:00:00Z"));
     expect(await ledger.refundTicket(refundOf("REF000002", { circumstance: "disruption" }))).toMatchObject({ netRefundPence: 6020 });
     expect(await ledger.refundTicket(refundOf("REF000003"))).toMatchObject({ netRefundPence: 5520 });
   });

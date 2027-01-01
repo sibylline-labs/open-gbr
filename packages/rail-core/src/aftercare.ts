@@ -6,7 +6,7 @@ import type { TicketBand } from "./ticket-options.ts";
 export type AftercareCircumstance = "passenger_choice" | "disruption" | "abandoned_journey";
 
 export const DEFAULT_ADMIN_FEE_PENCE: Pence = pence(500);
-/** The most a retailer may charge to refund or change a ticket. */
+/** No fee above this is ever applied. National Rail allows at most £5 on a voluntary refund (condition 29.2), the default. */
 export const MAX_ADMIN_FEE_PENCE: Pence = pence(1000);
 
 /** Only the two named circumstances waive anything; an unknown one is treated as the passenger's choice. */
@@ -27,12 +27,14 @@ export interface RefundabilityInput {
   readonly usedLegPence?: Pence;
   /** Delay Repay and refunds already paid on this ticket. */
   readonly alreadyPaidPence: Pence;
+  /** True from the first day the ticket is valid for travel. */
+  readonly valid: boolean;
   readonly circumstance: AftercareCircumstance;
   readonly adminFeePence?: Pence;
 }
 
 export type Refundability =
-  | { readonly refundable: false; readonly reason: "advance_not_refundable" | "nothing_to_refund" }
+  | { readonly refundable: false; readonly reason: "advance_not_refundable" | "ticket_already_valid" | "nothing_to_refund" }
   | {
       readonly refundable: true;
       /** Fare value reversed. Counts towards the ticket's 100% payout cap. */
@@ -46,6 +48,10 @@ export function evaluateRefundability(input: RefundabilityInput): Refundability 
   const { band, totalPence, usedLegPence = ZERO_PENCE, alreadyPaidPence, circumstance } = input;
   if ((band === null || band === "advance") && !railwayAtFault(circumstance)) {
     return { refundable: false, reason: "advance_not_refundable" };
+  }
+  // Condition 29.1: from that day a whole ticket may have been travelled on. A part-used one pays for the leg that was.
+  if (input.valid && usedLegPence === ZERO_PENCE && !railwayAtFault(circumstance)) {
+    return { refundable: false, reason: "ticket_already_valid" };
   }
   const unusedPence = subtractPence(totalPence, usedLegPence);
   const unpaidPence = subtractPence(totalPence, alreadyPaidPence);

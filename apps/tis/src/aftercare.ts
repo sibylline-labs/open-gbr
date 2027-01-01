@@ -182,11 +182,13 @@ const priceRefund = Hera.fn("Tis.priceRefund")(function* (db: HeraSqlClient, req
   }
   const farePence = yield* mintPence(ticket.total_pence);
   const alreadyPaidPence = yield* mintPence(payouts.delayRepayPence + payouts.refundedPence);
+  const today = yield* Effect.sync(() => LONDON_DATE.format(Date.now()));
   const outcome = evaluateRefundability({
     band: ticket.ticket_band,
     totalPence: farePence,
     usedLegPence,
     alreadyPaidPence,
+    valid: ticket.travel_date === null || ticket.travel_date <= today,
     circumstance: request.circumstance,
   });
   return { ticket, payouts, outcome, quote: { ...outcome, utn: ticket.utn, farePence, alreadyPaidPence } satisfies RefundQuote };
