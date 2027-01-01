@@ -19,6 +19,7 @@ import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
 import { isConsentPath, isDiscoveryPath, makeConsentRoutes, makeDiscoveryRoutes, type OAuthEnv, tokenChallenge } from "./oauth.ts";
 import type { OperatorEnv } from "./operator.ts";
+import { isOrderPath, makeOrderRoutes } from "./orders.ts";
 import { answerPublic, type Authenticate, serveInPublic } from "./public.ts";
 import type { QuotaEnv } from "./quota.ts";
 
@@ -129,6 +130,7 @@ function route(
   if (isDevelopersPath(pathname)) return makeDevelopersRoutes(door)(request, requestId);
   if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
   if (isAftercarePath(pathname)) return makeAftercareRoutes(door, pinned(env, options))(request, requestId);
+  if (isOrderPath(pathname)) return makeOrderRoutes(door)(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
   if (isCheckoutPath(pathname)) return makeCheckoutRoutes(door, pinned(env, options))(request, requestId);
   if (pathname === "/mcp") return makeMcpHandler(door, pinned(env, options))(request, requestId);

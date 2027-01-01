@@ -32,6 +32,7 @@ import {
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
+import { OrderKey, orderStatus } from "./orders.ts";
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -98,7 +99,12 @@ function toolSuccess(structuredContent: unknown) {
   };
 }
 
-function toolFailure(error: { readonly code: string; readonly status: number; readonly message: string }) {
+function toolFailure(error: {
+  readonly code: string;
+  readonly status: number;
+  readonly message: string;
+  readonly reconcileKey?: string;
+}) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
     structuredContent: { error },
@@ -176,11 +182,17 @@ function invalidArguments(request: Request, id: JsonRpcId, sessionId: string | u
 const decodeArgs = <S extends Schema.Decoder<unknown>>(schema: S, args: unknown) =>
   HeraSchema.decode(schema, args === undefined ? {} : args).pipe(Effect.mapError(() => new InvalidToolArgumentsError({})));
 
+/** A failure that may still end in a ticket says what to ask about it with. After a clear no there is nothing to ask. */
+const openOrder = ({ code, status }: { readonly code: string; readonly status: number }, reconcileKey: string | undefined) =>
+  reconcileKey !== undefined && (status >= 500 || code === "order_reconciling") ? { reconcileKey } : {};
+
 function runToolEffect<A, E>(
   request: Request,
   id: JsonRpcId,
   sessionId: string | undefined,
   eff: Effect.Effect<A, E>,
+  /** The order the call placed, if it got that far. */
+  order?: () => string | undefined,
 ) {
   return eff.pipe(
     Effect.map((data) => mcpResponse(request, jsonRpcResult(id, toolSuccess(data)), 200, sessionId)),
@@ -202,14 +214,14 @@ function runToolEffect<A, E>(
           ),
         );
       }
-      return Effect.succeed(mcpResponse(request, jsonRpcResult(id, toolFailure(info)), 200, sessionId));
+      return Effect.succeed(mcpResponse(request, jsonRpcResult(id, toolFailure({ ...info, ...openOrder(info, order?.()) })), 200, sessionId));
     }),
   );
 }
 
 /**
  * Streamable HTTP MCP server mounted at `/mcp` (`POST`, `GET` 405, `DELETE` 204).
- * Wires all 15 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
+ * Wires all 16 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
   door: AftercareDoor & { readonly clients: Pick<GatewayClients, "live"> },
@@ -230,8 +242,22 @@ export function makeMcpHandler(
     if (isReadOnlyToolName(name)) return answer(runReadOnlyTool(ports, name, args));
     switch (name) {
       case "rail_book_with_mandate":
+      {
+        let order: string | undefined;
+        const onOrder = (reconcileKey: string) => {
+          order = reconcileKey;
+        };
+        return runToolEffect(
+          request,
+          id,
+          sessionId,
+          Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, { ...signed, onOrder })),
+          () => order,
+        );
+      }
+      case "rail_check_order_status":
         return answer(
-          Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, signed)),
+          Effect.flatMap(decodeArgs(HeraSchema.closedStruct({ reconcileKey: OrderKey }), args), (asked) => orderStatus(door, asked.reconcileKey)),
         );
       case "rail_claim_delay_repay":
         return answer(

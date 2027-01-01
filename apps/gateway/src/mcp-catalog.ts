@@ -46,6 +46,24 @@ const BOOK_WITH_MANDATE: McpToolDefinition = {
   },
 };
 
+const CHECK_ORDER_STATUS: McpToolDefinition = {
+  name: "rail_check_order_status",
+  description:
+    "Where a ticket order stands. Use it when rail_book_with_mandate answers order_reconciling or gives no clear answer, and do not book again meanwhile. pending and reconciling: the ticketing system is still asking the railway, for about three minutes at most. issued and resolved_retry: bought, with the ticket while it is good for travel. needs_review: a person is looking at it. resolved_refund: refunded, with no ticket. refused: nothing was sold. Read-only.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      reconcileKey: {
+        type: "string",
+        pattern: "^[A-Za-z0-9:_-]{16,256}$",
+        description: "The order's reconcileKey, from rail_book_with_mandate. Whoever holds it can read the ticket, so keep it private",
+      },
+    },
+    required: ["reconcileKey"],
+    additionalProperties: false,
+  },
+};
+
 const CLAIM_DELAY_REPAY: McpToolDefinition = {
   name: "rail_claim_delay_repay",
   description:
@@ -93,6 +111,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   LIVE_DEPARTURES!,
   BOOK_WITH_MANDATE,
   ...OTHER_READS,
+  CHECK_ORDER_STATUS,
   CLAIM_DELAY_REPAY,
   {
     name: "rail_quote_refund",

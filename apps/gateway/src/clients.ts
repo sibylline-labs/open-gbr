@@ -5,7 +5,7 @@ import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { type AccountsBinding, AccountsCodes } from "../../accounts/src/contract.ts";
 import { type CampaignBinding, CampaignCodes } from "../../campaign/src/contract.ts";
 import { type ClientsBinding, ClientsCodes } from "../../clients/src/contract.ts";
-import type { TisBinding } from "../../tis/src/contract.ts";
+import { OrderCodes, type TisBinding } from "../../tis/src/contract.ts";
 import type { ChatBinding } from "./chat.ts";
 import type { JourneyBinding } from "./journey.ts";
 import type { LiveIngestBinding } from "./live.ts";
@@ -37,6 +37,10 @@ export const changeClient = defineClient({
 export const refundClient = defineClient({
   to: "srn:door:open-gbr-tis/refund",
   in: ["srn:obj:tis/mandate#verified"],
+});
+export const recoveryClient = defineClient({
+  to: "srn:door:open-gbr-tis/recovery",
+  in: ["srn:obj:clients/operator#verified"],
 });
 export const liveClient = defineClient({
   to: "srn:door:open-gbr-live-ingest/live",
@@ -92,12 +96,15 @@ export const clients = {
   journey: (env: GatewayBindings) =>
     env.JOURNEY && Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
   tis: (env: GatewayBindings): HeraRpcClient<TisBinding> | undefined =>
-    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),
   /** The two doors that take only requests this Worker has signed. */
   ticketChange: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "change">> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
   ticketRefund: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "refund">> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+  /** The orders that wait for an operator. It settles only what this Worker has signed. */
+  recovery: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "recoveryQueue" | "resolveOrder">> | undefined =>
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),
   /** The binding itself: the live stream is a WebSocket, which cannot travel over RPC. */
   live: (env: GatewayBindings) => env.LIVE_INGEST,
   campaign: (env: GatewayBindings): HeraRpcClient<CampaignBinding> =>

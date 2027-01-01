@@ -19,6 +19,9 @@ import {
   RSPS3001_BARCODE_LENGTH,
   RSPS3001_SPEC_VERSION,
   type Rsps3030PassJson,
+  type StationGroupId,
+  saleReconcileKey,
+  TEST_ISSUING_SYSTEM_ID,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
   ticketBand,
@@ -181,6 +184,8 @@ export interface IssuedTicketResponse {
 }
 
 export interface BookTicketOptions {
+  /** Told the order's key just before the order is sent, so that a caller with no clear answer can ask about it. */
+  readonly onOrder?: (reconcileKey: string) => void;
   readonly httpRequest?: Request;
   readonly rawBody?: Uint8Array;
   readonly replayStore?: ReplayStore;
@@ -409,7 +414,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
 
   const seed = `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}:${travelDate}`;
   const sequence9 = yield* deriveSequence9(seed);
-  const reconcileKey = `sale:${verified.chainDigest.slice(0, 24)}:${crsRoute}:${farePence}:${couponType}`;
+  const reconcileKey = saleReconcileKey({ chainDigest: verified.chainDigest, crsRoute, farePence, couponType });
 
   const tisLegs: readonly SplitTicketLegInput[] = legs.map((leg) => ({
     originCrs: leg.from,
@@ -426,6 +431,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
     seats: 1,
   };
 
+  options.onOrder?.(reconcileKey);
   const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
     quote: {
       reconcileKey,
