@@ -117,6 +117,7 @@ surfaces:
       - "packages/rail-core/src/rsps3030.ts"
       - "packages/rail-core/src/aztec.ts"
       - "packages/rail-core/src/delay-repay.ts"
+      - "packages/rail-core/src/aftercare.ts"
     class_taxonomy: docs/dev/surfaces/tis.md
     severity_floor: high
     one_way_unlock:
@@ -128,7 +129,7 @@ surfaces:
       primitives in `packages/rail-core`).
 
       Load-bearing invariants:
-      T1. `issue` and `delayRepay` are RPC-only money doors on `TisEntrypoint` and
+      T1. `issue`, `delayRepay`, `change` and `refund` are RPC-only money doors on `TisEntrypoint` and
       `TisDelayRepayEntrypoint` with no HTTP money routes; `fetch()` serves only `/healthz` and
       discovery JSON.
       T2. Every fare, discount, split saving, settlement entry, and Delay Repay payout uses
@@ -142,6 +143,9 @@ surfaces:
       T5. Unaccredited `RSPS3001` Type 06 barcodes enforce `IssuingSystemID = "ZZ"`, reject live
       TOC issuer codes fail-closed unless explicitly opted in, and force the
       `TEST / UNACCREDITED ISSUER` watermark across Aztec SVG, RSPS3030 PDF 1.4, and `.pkpass`.
+      T7. Delay Repay plus refunds never exceed a ticket's fare; a refunded or changed ticket takes
+      no further payout and fails `verifyEticket`; a change keeps the old ticket valid until the
+      new one commits.
 
   web:
     paths:
