@@ -120,6 +120,7 @@ describe("orders that were cut off, in workerd", () => {
     const bought = await status(first.body.data.reconcileKey);
     expect(bought).toMatchObject({ http: 200, cache: "private, no-store", status: "issued", ticket: { barcode233: first.body.data.eticket.barcode233 } });
     expect(await status("sale:nobody-has-this-order")).toMatchObject({ http: 404, status: "order_not_found" });
+    expect(await operator(`/v1/orders/${encodeURIComponent(first.body.data.reconcileKey)}/status`, null)).toMatchObject({ status: 401, cors: [] });
 
     const cutOff = await leave(stored("E2E000001"), "pending", 0, 1);
     const hopeless = await leave(stored("E2E000002", 99), "reconciling", 2, 1);
