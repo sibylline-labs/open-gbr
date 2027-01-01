@@ -1,6 +1,6 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
 import type {
   Account,
   AssistProfile,
@@ -30,12 +30,30 @@ export const accountQuery = queryOptions({
   queryFn: async () => (await callApi<{ readonly account: Account | null }>("/api/account")).data.account,
 });
 
+/** Counts the sessions a client has seen end, so a reply can tell whether the one it was asked in is still the one. */
+const sessions = new WeakMap<QueryClient, number>();
+
+/**
+ * Taken when a save or removal is sent, and used when its reply arrives: the reply is stored only while the session it
+ * was asked in is still the session. One that arrives after sign-out belongs to the passenger who left, and the next one
+ * must not be shown it. Says whether the reply was kept.
+ */
+export const vaultWriter = (client: QueryClient) => {
+  const asked = sessions.get(client) ?? 0;
+  return <T>(key: QueryKey, data: T): boolean => {
+    if ((sessions.get(client) ?? 0) !== asked) return false;
+    client.setQueryData(key, data);
+    return true;
+  };
+};
+
 /**
  * Asks again who is signed in, after that has changed. What was known goes first, with any read still on its way: a
  * passkey prompt starts one by taking the focus, and it was sent before the change. It never fails, since the change
  * itself worked: the query keeps the failure.
  */
 export const sessionChanged = (client: QueryClient): Promise<void> => {
+  sessions.set(client, (sessions.get(client) ?? 0) + 1);
   // What the vault held belongs to the session that is over: the next one must not be shown it.
   client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
   return client.resetQueries({ queryKey: accountQuery.queryKey });

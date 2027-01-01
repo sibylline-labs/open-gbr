@@ -163,6 +163,75 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: a reply held across sign-out reaches the page's query cache only in a browser, and what the next passenger is shown before their own read answers is a rendered state.
+  test(
+    "a save that answers after sign-out is not shown to the next passenger, in any of the four places",
+    async () => {
+      const { context, page } = await open("/account");
+      await signIn(page, "en-GB", "leaver@example.com");
+
+      const paths = ["railcards", "commutes", "assist-profile", "delay-repay"] as const;
+      const writes: Array<() => Promise<void>> = [];
+      let holding = true;
+      for (const path of paths) {
+        await page.route(`**/api/account/${path}`, async (route) => {
+          if (!holding || route.request().method() !== "PUT") return route.fallback();
+          // The save reaches the service and is kept there; only its reply is held back.
+          const reply = await route.fetch();
+          writes.push(() => route.fulfill({ response: reply }));
+        });
+      }
+
+      const railcards = region(page, EN["saved.railcards.heading"]);
+      await railcards.getByRole("combobox", { name: EN["search.railcardLabel"], exact: true }).click();
+      await page.getByRole("option", { name: EN["railcard.DIS"], exact: true }).click();
+      await railcards.getByRole("button", { name: EN["saved.railcards.save"], exact: true }).click();
+
+      const commutes = region(page, EN["saved.commutes.heading"]);
+      await pick(page, commutes.getByRole("combobox", { name: EN["search.fromLabel"], exact: true }), "RDG");
+      await pick(page, commutes.getByRole("combobox", { name: EN["search.toLabel"], exact: true }), "PAD");
+      await commutes.getByRole("button", { name: EN["saved.commutes.save"], exact: true }).click();
+
+      const delay = region(page, EN["saved.delay.heading"]);
+      await delay.getByRole("radio", { name: EN["live.from30"], exact: true }).click();
+      await delay.getByRole("button", { name: EN["saved.delay.save"], exact: true }).click();
+
+      const assist = region(page, EN["saved.assist.heading"]);
+      await assist.getByRole("checkbox", { name: EN["saved.assist.ramp"], exact: true }).click();
+      await assist.getByRole("checkbox", { name: EN["saved.assist.consent"], exact: true }).click();
+      await assist.getByLabel(EN["saved.assist.notes"]).fill("Meet me at the barrier");
+      await assist.getByRole("button", { name: EN["saved.assist.save"], exact: true }).click();
+
+      await expect.poll(() => writes.length).toBe(paths.length);
+      await main(page).getByRole("button", { name: EN["account.signOut"], exact: true }).click();
+      await main(page).getByRole("heading", { name: EN["account.signIn"], exact: true }).waitFor();
+      holding = false;
+
+      // The next passenger's own reads are held too, so that only what the page already knew can be on show.
+      const reads: Array<() => Promise<void>> = [];
+      for (const path of paths) {
+        await page.route(`**/api/account/${path}`, async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          reads.push(() => route.fallback());
+        });
+      }
+      await signIn(page, "en-GB", "arrival@example.com");
+      await expect.poll(() => reads.length).toBe(paths.length);
+      // Only now do the first passenger's replies get through.
+      await Promise.all(writes.map((release) => release()));
+      await page.waitForTimeout(250);
+      const shown = await main(page).innerText();
+      expect(shown).not.toContain(EN["railcard.DIS"]);
+      expect(shown).not.toContain("Reading");
+      expect(await region(page, EN["saved.assist.heading"]).getByRole("checkbox", { name: EN["saved.assist.ramp"], exact: true }).getAttribute("aria-checked")).toBe("false");
+      expect(await region(page, EN["saved.assist.heading"]).getByLabel(EN["saved.assist.notes"]).inputValue()).toBe("");
+      expect(await region(page, EN["saved.delay.heading"]).getByRole("radio", { name: EN["live.from30"], exact: true }).getAttribute("aria-checked")).toBe("false");
+      await Promise.all(reads.map((release) => release()));
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: Welsh copy runs longer than English, and only a browser shows whether it fits and passes in every skin.
   test(
     "the saved travel page passes in Welsh",
