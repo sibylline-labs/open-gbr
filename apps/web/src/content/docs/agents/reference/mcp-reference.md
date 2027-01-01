@@ -13,7 +13,7 @@ Every tool validates inputs with an Effect `Schema` (`additionalProperties: fals
 
 | Tool Name | Required Inputs | Optional Inputs | Behaviour & Authority |
 |---|---|---|---|
-| `rail_search_split_tickets` | `from`, `to` (CRS) | `date`, `departAfter`, `limit` (`1–20`), `railcard`, `throughOnly`, `adults` (`1–9`), `children` (`0–9`), `railcards` (`1–9`), `ticketType` (`single`\|`return`\|`open_return`), `returnDate`, `returnTime` | Computes the cheapest £0-fee NRCoT Condition 19 split-ticket itinerary via `open-gbr-journey`. |
+| `rail_search_split_tickets` | `from`, `to` (CRS) | `date`, `departAfter`, `limit` (`1–20`), `railcard`, `throughOnly`, `adults` (`1–9`), `children` (`0–9`), `railcards` (`1–9`), `ticketType` (`single`\|`return`\|`open_return`), `returnDate`, `returnTime` | Computes the cheapest £0-fee NRCoT Condition 19 split-ticket itinerary via `open-gbr-journey`. `boardAt` and `alightAt` name the stations the trains use, and `advisories` report a diverted terminal. |
 | `rail_search_stations` | *(none)* | `q` (max 60 chars), `limit` (`1–50`, default `15`) | Autocomplete and station lookup across all 2,632 GB stations via `open-gbr-journey`. |
 | `rail_get_fares` | `from`, `to` (CRS) | `date`, `departAt`, `railcards`, `ticketType`, `adults`, `children` | Full `RSPS5045` fare table with Railcard-discounted pence, struck-through original pence, minimum-fare rules, and restriction codes. |
 | `rail_live_departures` | `crs` | `to`, `rows` (`1–20`, default `10`) | Live Darwin `LDBWS`, R2 published timetable + live overlay, or labelled fixture board via `open-gbr-darwin-ingest`. |

@@ -32,7 +32,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_search_split_tickets",
     description:
-      "Search UK rail corridors via open-gbr-journey (RSPS5045/5046/5047) and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence, for any party size, Railcards, and single, return or open return tickets.",
+      "Search UK rail corridors via open-gbr-journey (RSPS5045/5046/5047) and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence, for any party size, Railcards, and single, return or open return tickets. `boardAt` and `alightAt` name the stations the trains use, which differ from the ones asked for when a terminal is shut, and `advisories` say why.",
     inputSchema: {
       type: "object",
       properties: {

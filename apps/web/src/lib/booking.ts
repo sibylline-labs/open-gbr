@@ -2,7 +2,7 @@
 import { type CouponType, pence } from "@open-gbr/rail-core";
 import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
-import type { Selection } from "./journeys.ts";
+import { isReplacementBus, isRide, journeyEnds, type Selection } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import { operatorName } from "./operators.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
@@ -29,12 +29,13 @@ interface IssuedTicket {
   readonly eticket: { readonly utn: string; readonly barcode233: string; readonly watermarkBanner: string };
 }
 
-function toTrip(request: CheckoutRequest, chosen: Selection, direction: "outward" | "return"): StoredTrip {
+export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, chosen: Selection, direction: "outward" | "return"): StoredTrip {
   const { search } = request;
   const outward = direction === "outward";
-  const from = outward ? search.from : search.to;
-  const to = outward ? search.to : search.from;
   const { train, fare } = chosen;
+  const ends = journeyEnds(train);
+  const from = ends?.from.crs ?? (outward ? search.from : search.to);
+  const to = ends?.to.crs ?? (outward ? search.to : search.from);
   const day = outward ? search.date : (search.returnDate ?? search.date);
   return {
     from,
@@ -49,10 +50,10 @@ function toTrip(request: CheckoutRequest, chosen: Selection, direction: "outward
     couponType: search.type === "open_return" ? "return" : "single",
     ...(fare.restrictionCode ? { restrictionCode: fare.restrictionCode } : {}),
     legs: train.legs
-      .filter(({ mode }) => mode === undefined)
+      .filter(isRide)
       .map((leg) => ({
         departureTime: leg.departure.time,
-        tocName: operatorName(leg.toc),
+        tocName: isReplacementBus(leg) ? `${operatorName(leg.toc)} (rail replacement bus)` : operatorName(leg.toc),
         fromName: stationName(leg.from.crs, "en-GB"),
         toName: stationName(leg.to.crs, "en-GB"),
         fromCrs: leg.from.crs,

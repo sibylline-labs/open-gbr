@@ -176,6 +176,25 @@ describe("station-indexed published timetable planner", () => {
   });
 });
 
+const mask = (days: readonly number[]) => encodeBitmaskBase36(days.reduce((bits, day) => bits | (1n << BigInt(day)), 0n));
+const service = (uid: string, toc: string, bits: string, calls: readonly (readonly [crs: string, minute: number])[], isBus: 0 | 1 = 0): StationShardTripWire => [
+  uid,
+  toc,
+  isBus,
+  bits,
+  calls.map(([crs, minute], i) => [crs, minute, minute, null, i === calls.length - 1 ? 0 : 1, i === 0 ? 0 : 1]),
+];
+const priceFromPad = (legs: Journey["legs"], changes: number) =>
+  Effect.runPromise(
+    evaluatePublishedJourneyWithModelFares({
+      journey: { departure: legs[0]!.departure, arrival: legs.at(-1)!.arrival, changes, legs },
+      from: getGbStation("PAD")!,
+      to: getGbStation("BGN")!,
+      date: toIsoDate("2027-01-01")!,
+      passengers: { adults: 1, children: 0, railcards: [] },
+    }),
+  );
+
 /**
  * Paddington shut for a day: its long-distance trains leave from Euston, South Western still runs to Reading,
  * and only the Elizabeth line serves Paddington itself. Every other Friday the same trains use Paddington.
@@ -183,33 +202,25 @@ describe("station-indexed published timetable planner", () => {
 describe("a terminal whose trains leave from another one", () => {
   const SHUT = 2;
   const FRIDAYS = [2, 9, 16, 23, 30, 37, 44];
-  const mask = (days: readonly number[]) => encodeBitmaskBase36(days.reduce((bits, day) => bits | (1n << BigInt(day)), 0n));
   const shut = mask([SHUT]);
   const open = mask(FRIDAYS.filter((day) => day !== SHUT));
-  const run = (uid: string, toc: string, bits: string, calls: readonly (readonly [crs: string, minute: number])[], isBus: 0 | 1 = 0): StationShardTripWire => [
-    uid,
-    toc,
-    isBus,
-    bits,
-    calls.map(([crs, minute], i) => [crs, minute, minute, null, i === calls.length - 1 ? 0 : 1, i === 0 ? 0 : 1]),
-  ];
   const trips = [
-    run("EAST1", "XR", shut, [["PAD", 577], ["LST", 587]]),
-    run("EAST2", "XR", shut, [["PAD", 1230], ["LST", 1240]]),
-    run("WEST1", "XR", shut, [["LST", 792], ["PAD", 803]]),
-    run("DOWN1", "GW", shut, [["EUS", 636], ["SWI", 740], ["CDF", 810], ["BGN", 837]]),
-    ...[696, 756, 816, 876, 936].map((minute, i) => run(`HOUR${i}`, "GW", shut, [["EUS", minute], ["BGN", minute + 201]])),
-    run("DOWN2", "GW", shut, [["EUS", 1252], ["SWI", 1390]]),
-    run("LOCAL", "GW", shut, [["RDG", 1399], ["SWI", 1441], ["BGN", 1518]]),
-    run("SOUTH", "SW", shut, [["WAT", 1299], ["RDG", 1383]]),
-    run("UP001", "GW", shut, [["BGN", 535], ["SWI", 630], ["EUS", 744]]),
-    run("USUAL", "GW", open, [["PAD", 648], ["SWI", 700], ["BGN", 778]]),
-    run("USUP1", "GW", open, [["BGN", 540], ["SWI", 620], ["PAD", 672]]),
-    run("STRAY", "GW", mask([9]), [["EUS", 900], ["BGN", 1090]]),
-    run("NORTH", "GR", mask(FRIDAYS), [["KGX", 600], ["YRK", 710], ["EDB", 860]]),
-    run("NORT2", "GR", mask(FRIDAYS), [["KGX", 660], ["EDB", 920]]),
-    run("WCOAS", "VT", mask(FRIDAYS), [["EUS", 645], ["EDB", 910]]),
-    run("COACH", "GW", shut, [["DID", 600], ["SWI", 650]], 1),
+    service("EAST1", "XR", shut, [["PAD", 577], ["LST", 587]]),
+    service("EAST2", "XR", shut, [["PAD", 1230], ["LST", 1240]]),
+    service("WEST1", "XR", shut, [["LST", 792], ["PAD", 803]]),
+    service("DOWN1", "GW", shut, [["EUS", 636], ["SWI", 740], ["CDF", 810], ["BGN", 837]]),
+    ...[696, 756, 816, 876, 936].map((minute, i) => service(`HOUR${i}`, "GW", shut, [["EUS", minute], ["BGN", minute + 201]])),
+    service("DOWN2", "GW", shut, [["EUS", 1252], ["SWI", 1390]]),
+    service("LOCAL", "GW", shut, [["RDG", 1399], ["SWI", 1441], ["BGN", 1518]]),
+    service("SOUTH", "SW", shut, [["WAT", 1299], ["RDG", 1383]]),
+    service("UP001", "GW", shut, [["BGN", 535], ["SWI", 630], ["EUS", 744]]),
+    service("USUAL", "GW", open, [["PAD", 648], ["SWI", 700], ["BGN", 778]]),
+    service("USUP1", "GW", open, [["BGN", 540], ["SWI", 620], ["PAD", 672]]),
+    service("STRAY", "GW", mask([9]), [["EUS", 900], ["BGN", 1090]]),
+    service("NORTH", "GR", mask(FRIDAYS), [["KGX", 600], ["YRK", 710], ["EDB", 860]]),
+    service("NORT2", "GR", mask(FRIDAYS), [["KGX", 660], ["EDB", 920]]),
+    service("WCOAS", "VT", mask(FRIDAYS), [["EUS", 645], ["EDB", 910]]),
+    service("COACH", "GW", shut, [["DID", 600], ["SWI", 650]], 1),
   ];
   const stations = new Set(trips.flatMap(([, , , , calls]) => calls.map(([crs]) => crs)));
   const files = new Map<string, string | Uint8Array>([
@@ -286,20 +297,10 @@ describe("a terminal whose trains leave from another one", () => {
 
   // admits: algorithmic: a ticket to or from London is good at any of its terminals, so the Tube at the start must not be priced as a crossing.
   test("prices a diverted journey as the same ticket on the train it replaces", async () => {
-    const priced = (legs: Journey["legs"], changes: number) =>
-      Effect.runPromise(
-        evaluatePublishedJourneyWithModelFares({
-          journey: { departure: legs[0]!.departure, arrival: legs.at(-1)!.arrival, changes, legs },
-          from: getGbStation("PAD")!,
-          to: getGbStation("BGN")!,
-          date: toIsoDate("2027-01-01")!,
-          passengers: { adults: 1, children: 0, railcards: [] },
-        }),
-      );
     const [diverted] = (await plan("PAD", "BGN", 480)).journeys;
     const train = diverted!.legs[1]!;
     const through = { ...train, from: "PAD", calls: train.calls.map((call, i) => (i === 0 ? { ...call, crs: "PAD" } : call)) };
-    const [linked, direct] = await Promise.all([priced(diverted!.legs, 1), priced([through], 0)]);
+    const [linked, direct] = await Promise.all([priceFromPad(diverted!.legs, 1), priceFromPad([through], 0)]);
     expect(linked.splitTicket).toEqual(direct.splitTicket);
     expect(linked.journey).toEqual(diverted!);
   });
