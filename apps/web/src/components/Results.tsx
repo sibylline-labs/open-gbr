@@ -45,7 +45,7 @@ function StationNotices({ locale, advisories, nameOf }: NoticeProps) {
   const either = new Intl.ListFormat(locale, { type: "disjunction" });
   return advisories.map(({ code, end, asked, used }) =>
     code === "no_later_trains" ? null : (
-      <Status key={end} tone="ask" className="mt-4 items-start rounded-sm border border-ink bg-panel p-4 text-row font-semibold">
+      <Status key={end} tone="ask" className="mt-4 items-start rounded-sm bg-sunken p-4 text-row font-semibold">
         {t(locale, NOTICES[code][end], { asked: nameOf(asked.crs), used: either.format(used.map(({ crs }) => nameOf(crs))) })}
       </Status>
     ),
