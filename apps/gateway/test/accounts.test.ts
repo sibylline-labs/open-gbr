@@ -105,6 +105,20 @@ describe("passenger sign-in routes", () => {
     }
   });
 
+  // admits: boundary-io: a caller who could name its own network would have as many hours of codes as it liked.
+  test("asks for and redeems a code in the name of the caller's network, and takes none from the body", async () => {
+    const { ask, calls } = gateway();
+    const email = "ada@example.com";
+    const network = "2001:db8:0:0::/64";
+    for (const [path, body] of [["start", { email }], ["verify", { email, code: "123456" }]] as const) {
+      const ip = "2001:db8::1";
+      expect((await ask(`/v1/auth/email/${path}`, { ip, body })).status).toBe(200);
+      expect(calls.at(-1)![1]).toEqual({ ...body, network });
+      expect((await ask(`/v1/auth/email/${path}`, { ip: "2001:db8:1::1", body: { ...body, network } })).status).toBe(400);
+    }
+    expect(calls).toHaveLength(2);
+  });
+
   // admits: boundary-io: the header is the caller's text, and only a well-formed bearer's hash may go further.
   test("sends on the hash of a bearer and never the bearer, and refuses anything else", async () => {
     const { ask, calls } = gateway();

@@ -14,8 +14,8 @@ import {
   Consented,
   ConsentRecord,
   DelayRepaySave,
-  EmailStart,
-  EmailVerify,
+  EmailStartFrom,
+  EmailVerifyFrom,
   PasskeyAssertion,
   PasskeyEnrolment,
   PasskeyRegistration,
@@ -47,11 +47,11 @@ export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements
     return answerBare("signInMethods", () => passenger(this.env, (door) => door.signInMethods()), meta);
   }
   startEmail(input: Input<"startEmail">, meta?: HeraRpcInvokeMeta) {
-    return answer("startEmail", EmailStart, input, (body) =>
+    return answer("startEmail", EmailStartFrom, input, (body) =>
       passenger(this.env, (door) => door.startEmail(body)), meta);
   }
   verifyEmail(input: Input<"verifyEmail">, meta?: HeraRpcInvokeMeta) {
-    return answer("verifyEmail", EmailVerify, input, (body) =>
+    return answer("verifyEmail", EmailVerifyFrom, input, (body) =>
       passenger(this.env, (door) => door.verifyEmail(body)), meta);
   }
   startPasskeyRegister(meta?: HeraRpcInvokeMeta) {

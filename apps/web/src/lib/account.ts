@@ -119,9 +119,9 @@ export async function signInWithPasskey(): Promise<void> {
 export const startEmail = async (email: string): Promise<EmailStarted> =>
   (await postApi<EmailStarted>("/api/auth/email/start", { email })).data;
 
-export async function verifyEmail(email: string, code: string): Promise<void> {
+export async function verifyEmail(email: string, code: string, attempt: string): Promise<void> {
   try {
-    await postApi("/api/auth/email/verify", { email, code });
+    await postApi("/api/auth/email/verify", { email, code, attempt });
   } catch (error) {
     // Unlike a passkey's, this refusal can be put right by typing again.
     if (error instanceof ApiError && error.code === "sign_in_refused") throw new ApiError(error.status, "code_refused", error.message);

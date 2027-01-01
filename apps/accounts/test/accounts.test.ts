@@ -6,6 +6,7 @@ import { type SignedIn, presentBearer } from "../src/contract.ts";
 const EMAIL = "ada@example.com";
 const REFUSED = { ok: false, status: 401, code: "sign_in_refused" };
 const DOWN = { ok: false, status: 503, code: "unavailable" };
+const SENT = { ok: true, value: { sent: true, attempt: expect.stringMatching(/^[0-9a-f-]{36}$/) } } as const;
 const wrong = (code: string): string => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
 
 function value<A>(result: { readonly ok: true; readonly value: A } | { readonly ok: false; readonly code: string }): A {
@@ -20,7 +21,7 @@ async function presented({ credential }: SignedIn) {
 }
 
 async function mailedCode({ accounts, mail }: World, email = EMAIL): Promise<string> {
-  expect(await accounts.startEmail({ email })).toEqual({ ok: true, value: { sent: true } });
+  expect(await accounts.startEmail({ email })).toEqual(SENT);
   return mail.at(-1)?.subject.slice(0, 6) ?? "";
 }
 
@@ -74,6 +75,21 @@ describe("an emailed code", () => {
     await mailedCode(world);
   });
 
+  // admits: algorithmic: two sliding counts share one table, and a wait read from the wrong one sends a passenger away for too long or back too soon.
+  test("is capped at five an hour for each network and twenty for the address", async () => {
+    const world = makeWorld();
+    const ask = (network: string) => world.accounts.startEmail({ email: EMAIL, network });
+    for (let sent = 1; sent <= 20; sent += 1) {
+      expect(await ask(`198.51.100.${sent % 4}`)).toMatchObject({ ok: true });
+      world.pass(MINUTE);
+    }
+    expect(await ask("198.51.100.2")).toMatchObject({ status: 429, retryAfter: 41 * 60 });
+    expect(await ask("203.0.113.7")).toMatchObject({ status: 429, retryAfter: 40 * 60 });
+    expect(world.mail).toHaveLength(20);
+    world.pass(40 * MINUTE);
+    expect(await ask("203.0.113.7")).toMatchObject({ ok: true });
+  });
+
   // admits: boundary-io: a code that was never sent must not count against the hour.
   test("does not count when the mail fails", async () => {
     const world = makeWorld();
@@ -94,8 +110,8 @@ describe("an emailed code", () => {
     for (const PASSKEY_ORIGIN of ["https://open-gbr.example", "https://localhost.example", ""]) {
       expect(await start({ ...dev, PASSKEY_ORIGIN })).toMatchObject(DOWN);
     }
-    expect(await start({ ACCOUNTS_ALLOW_DEV_OTP: "true" })).toEqual({ ok: true, value: { sent: true } });
-    expect(await start(dev)).toEqual({ ok: true, value: { sent: true, devCode: expect.stringMatching(/^\d{6}$/) } });
+    expect(await start({ ACCOUNTS_ALLOW_DEV_OTP: "true" })).toEqual(SENT);
+    expect(await start(dev)).toEqual({ ok: true, value: { ...SENT.value, devCode: expect.stringMatching(/^\d{6}$/) } });
   });
 
   // admits: integration: the address of someone who never signed in must not stay behind.

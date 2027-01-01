@@ -11,9 +11,9 @@ import { sha256Hex } from "@sibylline-labs/hera/core";
 import { Clock, Effect } from "effect";
 import {
   AccountsCodes,
-  type EmailStart,
+  type EmailStartFrom,
   type EmailStarted,
-  type EmailVerify,
+  type EmailVerifyFrom,
   type PasskeyAssertion,
   type PasskeyEnrolment,
   type PasskeyRegistration,
@@ -55,13 +55,13 @@ export const signInMethods = (env: AccountsEnv, mailer: SendEmail | undefined) =
 export const startEmail = Hera.fn("accounts.startEmail")(function* (
   env: AccountsEnv,
   mailer: SendEmail | undefined,
-  { email }: typeof EmailStart.Type,
+  { email, network = "" }: typeof EmailStartFrom.Type,
 ) {
   const route = codeRoute(env, mailer);
   if (route === null) return yield* misconfigured("EMAIL_FROM");
   const address = yield* identityOf(env, "email", email);
-  const { id, code } = yield* address.issueCode();
-  if (route.via === "caller") return { sent: true, devCode: code } satisfies EmailStarted;
+  const { id, code } = yield* address.issueCode({ network });
+  if (route.via === "caller") return { sent: true, attempt: id, devCode: code } satisfies EmailStarted;
   yield* sendCode(route.mailer, route.from, email, code).pipe(
     Effect.catch((name: string) =>
       Effect.gen(function* () {
@@ -71,7 +71,7 @@ export const startEmail = Hera.fn("accounts.startEmail")(function* (
       }),
     ),
   );
-  return { sent: true } satisfies EmailStarted;
+  return { sent: true, attempt: id } satisfies EmailStarted;
 });
 
 /**
@@ -81,10 +81,10 @@ export const startEmail = Hera.fn("accounts.startEmail")(function* (
  */
 export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
   env: AccountsEnv,
-  { email, code }: typeof EmailVerify.Type,
+  { email, code, attempt, network = "" }: typeof EmailVerifyFrom.Type,
 ) {
   const address = yield* identityOf(env, "email", email);
-  yield* address.redeemCode({ code });
+  yield* address.redeemCode({ code, network, ...(attempt === undefined ? {} : { attempt }) });
   const userId = yield* address.claim({ userId: yield* newUserId });
   const { credential, hash } = yield* mintBearer(userId);
   const { expiresAt } = yield* vault(env, userId).openWithEmail({ hash, email });
