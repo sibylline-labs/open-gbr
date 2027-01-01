@@ -8,8 +8,8 @@ const TRAIN = "192.0.2.44";
 const REFUSED = { ok: false, status: 401, code: "verification_refused" };
 const wrong = (code: string): string => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
 
-// admits: integration: the limit turns on the network a request came from, which only the real Durable Object's storage and the entrypoint's schemas show.
 describe("an open letter verification code", () => {
+  // admits: algorithmic: two sliding counts share one table, and a limit read from the wrong one lets a network use up the hour or stops an address too soon.
   test("is capped at five an hour for each network and twenty for the address", async () => {
     const { campaign, mail, pass } = makeWorld();
     const ask = (network: string) => campaign.startVerification({ email: EMAIL, purpose: "participate", network });
@@ -24,6 +24,7 @@ describe("an open letter verification code", () => {
     expect(await ask("203.0.113.7")).toMatchObject({ ok: true });
   });
 
+  // admits: integration: whose code a stranger's requests and guesses reach turns on the real Durable Object's storage and the entrypoint's schemas.
   test("cannot be stopped, replaced or locked by another network", async () => {
     const { campaign, lastCode, pass } = makeWorld();
     const start = (network: string) => campaign.startVerification({ email: EMAIL, purpose: "participate", network });
