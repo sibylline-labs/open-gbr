@@ -26,7 +26,7 @@ export function ConnectedApps({ locale }: { readonly locale: Locale }) {
   };
 
   return (
-    <Card className="grid content-start gap-5" render={<section aria-labelledby="apps-heading" />}>
+    <Card className="grid content-start gap-5 lg:col-span-2" render={<section aria-labelledby="apps-heading" />}>
       <div>
         <h2 id="apps-heading" className="type-h3 text-ink">
           {t(locale, "saved.apps.heading")}
