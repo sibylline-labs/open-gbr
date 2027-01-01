@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { HeraError } from "@sibylline-labs/hera/core";
 import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
 import type {
+  HotlistReason,
   LennonBatchSubmitInput,
   LennonSettledBatch,
   RailTwinSuite,
@@ -12,6 +13,7 @@ import type {
   RcsCheckOutcome,
   RspSignInput,
   RspSignedBarcode,
+  RspSigningTwin,
   TodIssueInput,
   TodRecord,
 } from "../../../packages/rail-twins/src/index.ts";
@@ -94,6 +96,13 @@ export class RspSigningPortError extends HeraError.define("RspSigningPortError",
   },
 }) {}
 
+export class TicketVoidError extends HeraError.define("TicketVoidError", {
+  code: "conflict",
+  status: 409,
+  publicMessage: "This ticket was refunded or changed, and is no longer valid",
+  fields: {},
+}) {}
+
 export class LennonExportPortError extends HeraError.define("LennonExportPortError", {
   code: "lennon_unavailable",
   status: 503,
@@ -163,6 +172,9 @@ export class TodPort extends Context.Service<TodPort, TodPortShape>()("open-gbr/
 
 export interface RspSigningPortShape {
   readonly signType06Barcode: (input: RspSignInput) => Effect.Effect<RspSignedBarcode, RspSigningPortError>;
+  /** Stops a UTN ever scanning again. Safe to repeat. */
+  readonly hotlistBarcode: (utn: string, reason: HotlistReason) => Effect.Effect<void, RspSigningPortError>;
+  readonly isHotlisted: (utn: string) => Effect.Effect<boolean, RspSigningPortError>;
 }
 
 export class RspSigningPort extends Context.Service<RspSigningPort, RspSigningPortShape>()(
@@ -183,6 +195,20 @@ export class LennonExportPort extends Context.Service<LennonExportPort, LennonEx
 ) {}
 
 export type TisPorts = Rars2Port | RcsPort | TodPort | RspSigningPort | LennonExportPort;
+
+/** The hotlist half of `RspSigningPort`, shared by every signer. */
+export const twinHotlist = (
+  twin: Pick<RspSigningTwin, "hotlistBarcode" | "isHotlisted">,
+): Pick<RspSigningPortShape, "hotlistBarcode" | "isHotlisted"> => ({
+  hotlistBarcode: (utn, reason) =>
+    Effect.suspend(() => {
+      const res = twin.hotlistBarcode(utn, reason);
+      return res.ok
+        ? Effect.void
+        : Effect.fail(new RspSigningPortError({ reasonCode: res.code, retryable: res.retryable }));
+    }),
+  isHotlisted: (utn) => Effect.sync(() => twin.isHotlisted(utn)),
+});
 
 /**
  * Wires all five typed Pragma external rail ports to deterministic fault-injected Rail Twins
@@ -259,6 +285,7 @@ export function makeTwinBackedTisPortsLayer(
               ? Effect.succeed(res.value)
               : Effect.fail(new RspSigningPortError({ reasonCode: res.code, retryable: res.retryable }));
           }),
+        ...twinHotlist(twins.rspSigning),
       }),
     );
 
