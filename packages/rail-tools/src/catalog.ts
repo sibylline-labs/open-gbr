@@ -1,5 +1,5 @@
 /**
- * The nine rail tools that only read. The gateway serves them on `/mcp` beside the two a passenger signs for, and the chat
+ * The nine rail tools that only read. The gateway serves them on `/mcp` beside those that quote or change a passenger's ticket, and the chat
  * Worker can name no others.
  */
 export interface ToolDefinition<Name extends string = string> {

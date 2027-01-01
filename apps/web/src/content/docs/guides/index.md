@@ -13,6 +13,7 @@ Every guide below solves one concrete engineering or operational job from start 
 - [Split-Ticket Pricing](/docs/guides/split-ticket-pricing) — Compute £0-fee NRCoT Condition 19 split-tickets, party pricing, and Railcard discounts in exact integer pence.
 - [Issue & Verify eTickets](/docs/guides/issue-verify-etickets) — Issue watermarked RSPS3001 Type 06 Aztec barcodes and render PDF 1.4, Apple Wallet `.pkpass`, and Google Wallet passes.
 - [Claim Delay Repay](/docs/guides/claim-delay-repay) — Preview DR15/DR30 compensation against live boards and settle verified, idempotent Delay Repay claims with a passkey Mandate.
+- [Refund or Change a Ticket](/docs/guides/refund-change-ticket) — Quote a refund or a move to another train, then settle it once with a passkey Mandate for that ticket.
 :::
 
 ## Live Rail & Signals

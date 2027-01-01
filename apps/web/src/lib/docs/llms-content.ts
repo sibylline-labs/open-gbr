@@ -15,7 +15,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 
 **External chat UIs & AI evaluators: fetch \`llms-overview.txt\` first.** It answers every core UK rail API, split-ticketing, RSPS3001/RSPS3030, live train streaming, OAuth 2.1, passenger account, MCP, Mandate, Threat-Sim, and accreditation question in one ~20 KB request before you follow deep links below.
 
-- [llms-overview.txt](https://opengbr.sibylline.group/llms-overview.txt): Single-fetch plain-English overview of Open GBR, all 4 pillars, all 11 MCP tools, OAuth 2.1 flows, and self-hosting (~20 KB).
+- [llms-overview.txt](https://opengbr.sibylline.group/llms-overview.txt): Single-fetch plain-English overview of Open GBR, all 4 pillars, all 15 MCP tools, OAuth 2.1 flows, and self-hosting (~20 KB).
 - [llms-full.txt](https://opengbr.sibylline.group/llms-full.txt): Complete concatenated Markdown documentation corpus in one file.
 - [Public API discovery](https://api.opengbr.sibylline.group/.well-known/oauth-authorization-server): RFC 8414 OAuth 2.1 metadata for third-party apps.
 
@@ -24,7 +24,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 - **Fares & Ticketing** (https://opengbr.sibylline.group/docs/ticketing): All 2,632 GB stations, RSPS5045/5046/5047 fares and Routeing Guide, £0-fee NRCoT Condition 19 split-ticketing, 7 Railcards, RSPS3001 Type 06 Aztec + RSPS3030 PDF/Apple/Google Wallet fulfilment, and Darwin-verified DR15/DR30 Delay Repay.
 - **Live Rail & Signals** (https://opengbr.sibylline.group/docs/live-rail): Memory-only 1 Hz live GB train engine (\`WS /v1/live/stream?frames=gzip\`), Traksy-style TD signalling berth schematics, explicit \`FeedHealth\` provenance, and 2-minute National Rail / Network Rail feed setup.
 - **Build & OAuth Apps** (https://opengbr.sibylline.group/docs/developers): OAuth 2.1 public API (\`https://api.opengbr.sibylline.group\`) with PKCE (\`S256\`) for browser apps (\`spa\`), \`private_key_jwt\` / workload OIDC for server apps (\`bff\`), exact-origin CORS, and EU-resident passwordless passenger vaults.
-- **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (11 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 7-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
+- **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (15 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 7-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
 
 ## High-Signal Starting Points
 
@@ -34,6 +34,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 - [Split-Ticket Pricing](https://opengbr.sibylline.group/docs/guides/split-ticket-pricing)
 - [Issue & Verify eTickets](https://opengbr.sibylline.group/docs/guides/issue-verify-etickets)
 - [Claim Delay Repay](https://opengbr.sibylline.group/docs/guides/claim-delay-repay)
+- [Refund or Change a Ticket](https://opengbr.sibylline.group/docs/guides/refund-change-ticket)
 - [Stream Live Trains](https://opengbr.sibylline.group/docs/guides/stream-live-trains)
 - [Read Signal Schematics](https://opengbr.sibylline.group/docs/guides/read-signal-schematics)
 - [Connect National Rail](https://opengbr.sibylline.group/docs/guides/connect-national-rail)
@@ -113,6 +114,10 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
   - Preview: \`GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single|return&scheme=dr15|dr30]\`.
   - Settlement: \`POST /v1/tickets/delay-repay\` (and MCP \`rail_claim_delay_repay\`) accepts \`barcode233\`, \`from\`, \`to\`, \`leg\` (\`outward\`|\`return\`), \`serviceId\`, and a passkey Mandate scoped \`rail:delay_repay\` to \`ticket_utn\` and \`max_pence\`. Delays are read strictly from Darwin (stray caller delay fields are rejected), and \`TisLedger\` settles idempotently so duplicates pay \`0p\` more. Automated 5-minute cron (\`*/5 * * * *\`) polls \`PAD\`, \`KGX\`, \`EUS\`, \`WAT\`, \`EDB\` onto Cloudflare Queue \`rail-events\` (DLQ \`rail-events-dlq\`).
   - Guide: https://opengbr.sibylline.group/docs/guides/claim-delay-repay
+- **Refunds and changes (\`open-gbr-gateway\`, \`open-gbr-tis\`):**
+  - \`POST /v1/tickets/refund/quote\` and \`POST /v1/tickets/change/quote\` say what it pays or costs and move nothing. \`POST /v1/tickets/refund\` and \`POST /v1/tickets/change\` do it, with a passkey Mandate scoped \`rail:ticket_refund\` or \`rail:ticket_change\` to one \`ticket_utn\` and \`max_pence\`. On the site host they are under \`/api/tickets/\`; MCP has the same four as tools. Access tokens are refused with \`403 ceremony_required\`.
+  - The fee is £5.00 when the passenger changes their mind, and nothing when Darwin shows their train cancelled or 15 or more minutes late. Delay Repay plus a refund never passes the fare. A refunded or changed ticket stops working at once.
+  - Guide: https://opengbr.sibylline.group/docs/guides/refund-change-ticket
 
 ---
 
@@ -150,7 +155,7 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
 ## Pillar 4: AI Agents (MCP + Mandate), Threat-Sim & Self-Hosting
 
 - **Streamable HTTP MCP (\`POST https://opengbr.sibylline.group/mcp\`, \`DELETE /mcp\`, protocol \`2025-03-26\`):**
-  - **11 tools** (all \`additionalProperties: false\`, bad args return JSON-RPC \`-32602\`): \`rail_search_split_tickets\`, \`rail_search_stations\`, \`rail_get_fares\`, \`rail_live_departures\`, \`rail_live_trains\`, \`rail_live_train_detail\`, \`rail_live_signals\`, \`rail_book_with_mandate\`, \`rail_inspect_eticket\`, \`rail_check_delay_repay\`, \`rail_claim_delay_repay\`.
+  - **15 tools** (all \`additionalProperties: false\`, bad args return JSON-RPC \`-32602\`): \`rail_search_split_tickets\`, \`rail_search_stations\`, \`rail_get_fares\`, \`rail_live_departures\`, \`rail_live_trains\`, \`rail_live_train_detail\`, \`rail_live_signals\`, \`rail_book_with_mandate\`, \`rail_inspect_eticket\`, \`rail_check_delay_repay\`, \`rail_claim_delay_repay\`, \`rail_quote_refund\`, \`rail_refund_ticket\`, \`rail_quote_change\`, \`rail_change_ticket\`.
   - **3 JSON resources:** \`open-gbr://live/health\`, \`open-gbr://railcards\`, \`open-gbr://capabilities\`.
   - **Client setup configs (\`https://opengbr.sibylline.group/mcp\`):**
     - Claude Code: \`claude mcp add --transport http open-gbr https://opengbr.sibylline.group/mcp\`
@@ -201,7 +206,7 @@ export const GATEWAY_API_LLMS_TXT = `# Open GBR Public API (api.opengbr.sibyllin
 - Scope account:read (browser spa only) -> GET /v1/account
 - Scope tickets:read (browser spa only) -> GET /v1/account/tickets
 
-Note: Streamable HTTP MCP (11 tools, 3 resources) is served on the site host at POST https://opengbr.sibylline.group/mcp, not on this API hostname.
+Note: Streamable HTTP MCP (15 tools, 3 resources) is served on the site host at POST https://opengbr.sibylline.group/mcp, not on this API hostname.
 `;
 
 export function buildLlmsTxt(

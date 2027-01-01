@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { Hera, HeraError } from "@sibylline-labs/hera";
-import { type CrsCode, formatGbp, mintPence, type Pence } from "@open-gbr/rail-core";
+import { type CrsCode, formatGbp, mintPence, type Pence, type TicketOption } from "@open-gbr/rail-core";
 import type { RailReadPorts } from "./ports.ts";
 import { journeyUnavailable } from "./upstream.ts";
 
@@ -61,15 +61,18 @@ interface JourneySearchWireLeg {
   readonly from: { readonly crs: string; readonly name: string };
   readonly to: { readonly crs: string; readonly name: string };
   readonly amountPence: number;
-  readonly ticket: { readonly code: string; readonly description?: string };
+  readonly ticket: { readonly code: string; readonly description: string };
   readonly route?: { readonly code: string; readonly description: string };
   readonly toc: string;
 }
 
-interface JourneySearchWireItem {
+/** One train, as the journey service prices it. */
+export interface PricedTrain {
   readonly departure: { readonly time: string; readonly dayOffset: number };
   readonly arrival: { readonly time: string; readonly dayOffset: number };
   readonly legs: ReadonlyArray<{ readonly toc: string }>;
+  readonly ticketOptions?: ReadonlyArray<TicketOption>;
+  readonly groupPricing?: { readonly totalPence: number };
   readonly splitTicket: {
     readonly throughPence: number | null;
     readonly splitPence: number | null;
@@ -90,7 +93,7 @@ interface JourneySearchWireResponse {
   readonly from: { readonly crs: string; readonly name: string };
   readonly to: { readonly crs: string; readonly name: string };
   readonly date: string;
-  readonly journeys: ReadonlyArray<JourneySearchWireItem>;
+  readonly journeys: ReadonlyArray<PricedTrain>;
 }
 
 export function normalizeTocCode(raw: string | undefined, fallback?: string): string {
@@ -108,7 +111,7 @@ export function normalizeTocCode(raw: string | undefined, fallback?: string): st
  * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 19 split tickets.
  * Fails closed (`503`) if `JOURNEY` is unbound.
  */
-export const queryCorridorSplit = Hera.fn("RailTools.queryCorridorSplit")(function* (
+export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
   { journey }: Pick<RailReadPorts, "journey">,
   input: {
     readonly from: CrsCode;
@@ -173,7 +176,7 @@ export const queryCorridorSplit = Hera.fn("RailTools.queryCorridorSplit")(functi
     return yield* HeraError.notFound("No scheduled journeys found for that corridor and date");
   }
 
-  let bestJourney: JourneySearchWireItem | undefined;
+  let bestJourney: PricedTrain | undefined;
   let bestPrice = Number.POSITIVE_INFINITY;
   for (const candidate of payload.journeys) {
     const price = input.throughOnly
@@ -220,7 +223,7 @@ export const queryCorridorSplit = Hera.fn("RailTools.queryCorridorSplit")(functi
     }
   }
 
-  return {
+  const summary: SplitSearchResult = {
     source: "open-gbr-journey",
     from: input.from,
     fromName: payload.from.name,
@@ -244,5 +247,10 @@ export const queryCorridorSplit = Hera.fn("RailTools.queryCorridorSplit")(functi
     bookingFeeDisplay: formatGbp(bookingFeePence),
     routeing: split.routeing,
     journeysCount: payload.journeys.length,
-  } satisfies SplitSearchResult;
+  };
+  return { split: summary, train: bestJourney };
 });
+
+/** The cheapest way to make the trip, as callers see it. */
+export const queryCorridorSplit = (...asked: Parameters<typeof lookUpCorridor>) =>
+  Effect.map(lookUpCorridor(...asked), ({ split }) => split);

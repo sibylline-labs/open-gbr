@@ -289,11 +289,11 @@
       "pillar": "Agents & Verification",
       "slug": "connect-ai-agents-over-streamable-http-mcp",
       "persona": "AI Agent Engineer",
-      "story": "Connect Claude Code, OpenCode, Cursor, VS Code, or Codex to Open GBR's Streamable HTTP MCP server and discover all 11 tools and 3 resources.",
+      "story": "Connect Claude Code, OpenCode, Cursor, VS Code, or Codex to Open GBR's Streamable HTTP MCP server and discover all 15 tools and 3 resources.",
       "buyerQuestion": "How do I connect my coding agent or AI assistant to Open GBR's MCP server, and what tools and resources does it expose?",
       "passCriteria": [
         "Provides copy-paste MCP client configs for https://opengbr.sibylline.group/mcp (protocol 2025-03-26, POST/DELETE lifecycle)",
-        "Documents all 11 MCP tools and all 3 MCP resources (open-gbr://live/health, open-gbr://railcards, open-gbr://capabilities) with exact inputs",
+        "Documents all 15 MCP tools and all 3 MCP resources (open-gbr://live/health, open-gbr://railcards, open-gbr://capabilities) with exact inputs",
         "Explains single-fetch agent discovery (/llms-overview.txt, /llms.txt, /docs/*.md) and strict Schema validation (-32602)"
       ],
       "primaryRoutes": [

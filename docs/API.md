@@ -22,13 +22,14 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
+| `POST /v1/tickets/{refund,change}` & `/quote` under each | `open-gbr-tis` → `open-gbr-darwin-ingest` / `open-gbr-journey` → `verifyMandate` → `open-gbr-tis` | Gives money back on a ticket, or swaps it for another train on its route. See [Refunds and Changes](#refunds-and-changes-v1ticketsrefund--v1ticketschange) |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
 | `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
 | `POST /v1/chat/stream` | `open-gbr-chat` (`ChatEntrypoint`) | The AI concierge, as server-sent events. See [Concierge](#concierge-v1chatstream) |
-| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
+| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 15 tools and 3 resources |
 
 ---
 
@@ -173,7 +174,7 @@ Both hosts serve these. The gateway makes them from the schemas and the route ta
 
 ## Buying Through Another App (`/v1/checkout/intents`)
 
-An app cannot buy or claim by itself. `POST /v1/tickets/issue` and `POST /v1/tickets/delay-repay` answer every access token with `403 ceremony_required`, with a Mandate or without. The app opens a purchase, sends its visitor to the link in the answer, and gets them back with a reference:
+An app cannot buy or claim by itself. `POST /v1/tickets/issue`, `/delay-repay`, `/refund` and `/change` answer every access token with `403 ceremony_required`, with a Mandate or without. The app opens a purchase, sends its visitor to the link in the answer, and gets them back with a reference:
 
 ```bash
 curl https://api.opengbr.sibylline.group/v1/checkout/intents \
@@ -311,7 +312,38 @@ curl "http://localhost:8788/v1/journeys/search?from=KGX&to=DHM&date=2027-01-12&l
 
 ---
 
-## Streamable HTTP MCP Server (`/mcp` — 11 Tools, 3 Resources + Mandate)
+## Refunds and Changes (`/v1/tickets/refund` & `/v1/tickets/change`)
+
+Each has a `/quote` that says what it would pay or cost and moves nothing. The site's own pages reach them at `/api/tickets/*`, and agents through `/mcp`. The public API refuses them, as it does every ticketing route, so `docs/openapi.json` does not list them. The request shapes are the closed Effect schemas in [`apps/gateway/src/aftercare.ts`](../apps/gateway/src/aftercare.ts); a field that is not below is a `400`.
+
+| Path | Send | Answers |
+|---|---|---|
+| `POST /v1/tickets/refund/quote` | `barcode233`, `serviceId?`, `outwardUsed?` | `circumstance`, `farePence`, `alreadyPaidPence`, `usedOutwardPence`, `grossPence`, `adminFeePence`, `netPence`, `maxPence` |
+| `POST /v1/tickets/refund` | the same, and `mandate` | `status` (`refunded`\|`partially_refunded`), `grossReversedPence`, `adminFeePence`, `netRefundPence`, `duplicate` |
+| `POST /v1/tickets/change/quote` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | `crsRoute`, `circumstance`, `band`, `oldFarePence`, `newFarePence`, `fareDifferencePence`, `adminFeePence`, `totalDuePence`, `maxPence` |
+| `POST /v1/tickets/change` | the same, and `mandate` | the amounts, `oldUtn`, `duplicate`, and the new `ticket` with its `barcode233` |
+
+* **Nobody tells the gateway a price, a delay or a reason.** It reads the sale from the ledger, passengers and Railcard included, the new fare from the journey planner and the train from Darwin. `serviceId` only names the passenger's train. It waives the fee, and the Advance rule, when that train was cancelled or is 15 or more minutes late.
+* **Sign for `maxPence`.** The Mandate is `rail:ticket_refund` (`ticket_utn`, `max_pence`) or `rail:ticket_change` (`ticket_utn`, `crs_route`, `max_pence`), lasts at most 15 minutes and works once. Anything missing, expired, for another ticket or route, or a penny under is `403` before the ledger is asked to move money.
+* **Send it again after a lost reply.** The same Mandate brings back the same receipt, marked `duplicate`, and moves nothing more. For a change that receipt holds the new ticket.
+
+| `409` code | Meaning |
+|---|---|
+| `ticket_void` | already refunded or changed |
+| `advance_not_refundable` | an Advance ticket, and its train was not cancelled or late |
+| `ticket_already_valid` | a refund by choice has to be asked for before the first day the ticket is valid |
+| `nothing_to_refund` | the used half, Delay Repay and the fee leave nothing |
+| `already_departed`, `new_train_departed` | too late to change from, or to, that train |
+| `ticket_has_payouts` | a ticket that has paid money back cannot be changed |
+| `train_not_disrupted`, `other_train` | the train named was on time, or is not the ticket's |
+| `sale_record_incomplete` | the sale did not record the train or the passengers, as with tickets sold before this was kept |
+| `not_a_return`, `used_fare_unknown` | `outwardUsed` on a single, or a used half that cannot be priced |
+
+`no_such_fare` is a `404`: no train at that time sells that ticket.
+
+---
+
+## Streamable HTTP MCP Server (`/mcp` — 15 Tools, 3 Resources + Mandate)
 
 Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. Every tool validates its arguments with an Effect `Schema` (a bad argument is JSON-RPC `-32602`) and works in exact integer pence.
 
@@ -328,6 +360,10 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
 | `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg`, `serviceId`, `mandate` | Same settlement as `POST /v1/tickets/delay-repay`. The Mandate is scoped `rail:delay_repay` to the ticket's `ticket_utn` and capped by `max_pence`; the delay is read from Darwin. Any extra argument, such as a delay in minutes, is `-32602`. A missing, invalid, expired, other-ticket or over-cap Mandate is `403` before the ledger moves, and a repeated claim is reported as a `duplicate` and pays nothing more |
+| `rail_quote_refund` | `barcode233`, `serviceId?`, `outwardUsed?` | What `POST /v1/tickets/refund/quote` answers. Moves nothing |
+| `rail_refund_ticket` | the same, and `mandate` | Same refund as `POST /v1/tickets/refund`, under a `rail:ticket_refund` Mandate |
+| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | What `POST /v1/tickets/change/quote` answers. Moves nothing and holds no seat |
+| `rail_change_ticket` | the same, and `mandate` | Same change as `POST /v1/tickets/change`, under a `rail:ticket_change` Mandate |
 
 Resources (`resources/list`, `resources/read`, all `application/json`):
 

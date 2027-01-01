@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Download, FileText, Maximize2, Trash2, WalletCards } from "lucide-react";
+import { formatGbp } from "@open-gbr/rail-core";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { downloadBytes } from "../lib/download.ts";
@@ -8,11 +9,13 @@ import { keepWalletPageOffline, type StoredTrip, type WalletTicket } from "../li
 import { stationName } from "../lib/stations.ts";
 import { googleWalletJson, ticketDisplay, ticketGoogleWallet, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
 import { useApp } from "./AppState.tsx";
+import { ChangeTicket } from "./ChangeTicket.tsx";
 import { DelayClaim } from "./DelayClaim.tsx";
 import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
+import { RefundTicket } from "./RefundTicket.tsx";
 import { SaveTickets } from "./SaveTickets.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -46,13 +49,23 @@ function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: S
   );
 }
 
+const titleId = (utn: string): string => `ticket-${utn}`;
+
 function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly ticket: WalletTicket }) {
-  const { trip, utn, payloadHex } = ticket;
+  const { trip, utn, payloadHex, ended } = ticket;
+  const { saveTicket, tickets } = useApp();
+  const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
+  const end = async (how: NonNullable<WalletTicket["ended"]>) => {
+    await saveTicket({ ...ticket, ended: how });
+    // The button that was pressed goes away with its panel, and focus would go with it.
+    document.getElementById(titleId(how.replacedBy ?? utn))?.focus();
+  };
   const { data: eticket, error } = useQuery({
     queryKey: ["eticket", payloadHex],
     staleTime: Number.POSITIVE_INFINITY,
     networkMode: "always",
     queryFn: () => ticketDisplay(ticket),
+    enabled: ended === undefined,
   });
   const [failure, setFailure] = useState<unknown>(null);
   const [google, setGoogle] = useState<"idle" | "asking" | "unconfigured">("idle");
@@ -90,7 +103,9 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
     <Card render={<li />} className="list-none">
       <article aria-label={heading} className="grid gap-5">
         <div>
-          <h2 className="type-h3 text-ink">{heading}</h2>
+          <h2 id={titleId(utn)} tabIndex={-1} className="scroll-mt-28 type-h3 text-ink">
+            {heading}
+          </h2>
           {trip && (
             <p className="mt-1 text-row text-ink-2">
               {longDate(trip.date, locale)},{" "}
@@ -100,54 +115,69 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
             </p>
           )}
         </div>
+        <p role="status" className="text-body font-semibold text-ink empty:hidden">
+          {ended === undefined && replaces && t(locale, "wallet.replaces")}
+          {ended &&
+            (ended.paidBackPence === undefined
+              ? t(locale, `wallet.${ended.how}`)
+              : t(locale, "wallet.refundedAmount", { amount: formatGbp(ended.paidBackPence) }))}
+        </p>
         <p className="rounded-sm border border-danger/30 bg-danger/8 px-3 py-2 text-center text-ui font-semibold text-danger">
           {t(locale, "wallet.watermark")}
         </p>
-        {error && <Problem locale={locale} error={error} />}
-        {eticket && (
+        {error && ended === undefined && <Problem locale={locale} error={error} />}
+        {eticket && ended === undefined && (
           <div className="grid justify-center gap-3 md:grid-cols-[repeat(2,minmax(0,20rem))] md:gap-5">
             <EticketHeader {...eticket} barcodeAlt={barcodeAlt} />
             <EticketBlocks model={eticket.model} />
           </div>
         )}
         <div className="grid gap-4 border-t border-hairline pt-5">
-          <div className="flex flex-wrap gap-2">
-            {eticket && (
-              <Sheet
-                title={heading}
-                closeLabel={t(locale, "wallet.closeBarcode")}
-                className="w-screen"
-                trigger={
-                  <Button size="sm">
-                    <Maximize2 aria-hidden="true" />
-                    {t(locale, "wallet.fullScreen")}
-                  </Button>
-                }
-              >
-                <div className="grid justify-items-center">
-                  <EticketHeader {...eticket} barcodeAlt={barcodeAlt} barcodeFirst />
-                </div>
-              </Sheet>
-            )}
-            <Button size="sm" onClick={save(ticketPdf, "application/pdf", "pdf")}>
-              <FileText aria-hidden="true" />
-              {t(locale, "wallet.pdf")}
-            </Button>
-            <Button size="sm" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
-              <Download aria-hidden="true" />
-              {t(locale, "wallet.pkpass")}
-            </Button>
-            <Button size="sm" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
-              <WalletCards aria-hidden="true" />
-              {t(locale, "wallet.google")}
-            </Button>
-          </div>
+          {ended === undefined && (
+            <div className="flex flex-wrap gap-2">
+              {eticket && (
+                <Sheet
+                  title={heading}
+                  closeLabel={t(locale, "wallet.closeBarcode")}
+                  className="w-screen"
+                  trigger={
+                    <Button size="sm">
+                      <Maximize2 aria-hidden="true" />
+                      {t(locale, "wallet.fullScreen")}
+                    </Button>
+                  }
+                >
+                  <div className="grid justify-items-center">
+                    <EticketHeader {...eticket} barcodeAlt={barcodeAlt} barcodeFirst />
+                  </div>
+                </Sheet>
+              )}
+              <Button size="sm" onClick={save(ticketPdf, "application/pdf", "pdf")}>
+                <FileText aria-hidden="true" />
+                {t(locale, "wallet.pdf")}
+              </Button>
+              <Button size="sm" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
+                <Download aria-hidden="true" />
+                {t(locale, "wallet.pkpass")}
+              </Button>
+              <Button size="sm" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
+                <WalletCards aria-hidden="true" />
+                {t(locale, "wallet.google")}
+              </Button>
+            </div>
+          )}
           <p role="status" className="text-row text-ink-2 empty:hidden">
             {google === "unconfigured" && t(locale, "wallet.googleUnconfigured")}
           </p>
           {failure !== null && <Problem locale={locale} error={failure} />}
           {trip ? <TripFacts locale={locale} trip={trip} /> : <p className="text-row text-ink-2">{t(locale, "wallet.specimen")}</p>}
-          {trip && <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />}
+          {trip && ended === undefined && (
+            <div>
+              <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />
+              <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
+              <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
+            </div>
+          )}
         </div>
       </article>
     </Card>
