@@ -9,6 +9,10 @@
  *    direct MP letter) and is automatically pruned by a scheduled Hera job.
  *  - One email address can send at most one direct letter per MP, and each MP has a daily direct-send cap so
  *    parliament.uk can never be flooded from Open GBR.
+ *  - A verification code is reached by its id, which only whoever asked for it is told, or else from the network that asked.
+ *    So nobody on another network can spend, replace or lock a supporter's code. Each takes five guesses.
+ *  - Codes are counted for each network (5 an hour) under a cap on the address (20 an hour), so no network can use up the
+ *    hour for the others. A network is stored as a peppered hash, and goes with its code.
  */
 import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import { constantTimeEqual } from "@sibylline-labs/hera/core";
@@ -37,7 +41,8 @@ import { drawCode, hmacHex, mintId, randomSecret, usablePepper } from "./secrets
 const CODE_TTL_MS = 10 * 60 * 1000;
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 const CODE_WINDOW_MS = 60 * 60 * 1000;
-const CODES_PER_HOUR = 5;
+const CODES_PER_NETWORK = 5;
+const CODES_PER_ADDRESS = 20;
 const GUESSES_PER_CODE = 5;
 const MP_DAILY_CAP = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,6 +51,7 @@ const TOTAL_UK_CONSTITUENCIES = 650;
 const IssueCodeInput = HeraSchema.closedStruct({
   email: EmailAddress,
   purpose: VerificationPurpose,
+  network: Schema.String,
 });
 
 const WithdrawCodeInput = HeraSchema.closedStruct({
@@ -56,6 +62,8 @@ const RedeemCodeInput = HeraSchema.closedStruct({
   email: EmailAddress,
   code: Schema.String,
   purpose: VerificationPurpose,
+  network: Schema.String,
+  attempt: Schema.optionalKey(Schema.String),
 });
 
 const CommitSignatureInput = HeraSchema.closedStruct({
@@ -149,6 +157,11 @@ const Base = KeyedDurableObject.configure<CampaignEnv>({
           value INTEGER NOT NULL
         )`,
       ],
+    },
+    {
+      version: 2,
+      name: "code_network",
+      sql: ["ALTER TABLE email_codes ADD COLUMN network TEXT NOT NULL DEFAULT ''"],
     },
   ],
 });
@@ -260,31 +273,25 @@ export class OpenLetterDO extends Base {
       "open_letter.issueCode",
       IssueCodeInput,
       input,
-      ({ email, purpose }) =>
+      ({ email, purpose, network: from }) =>
         Effect.gen(function* () {
           const pepper = usablePepper(env.OTP_PEPPER);
           if (pepper === null) return yield* misconfigured("OTP_PEPPER");
           const emailHash = yield* Effect.promise(() => hmacHex(pepper, "email", email));
+          const network = yield* Effect.promise(() => hmacHex(pepper, `network:${emailHash}`, from));
           const code = drawCode();
           const codeHash = yield* Effect.promise(() => hmacHex(pepper, `code:${emailHash}:${purpose}`, code));
           const id = mintId(now);
           const issued = yield* db.transactSync((tx) =>
             tx.gen(function* () {
               yield* tx.exec("DELETE FROM email_codes WHERE issued_at <= ?", [now - CODE_WINDOW_MS]);
-              const [recent] = yield* tx.query<{ count: number }>(
-                "SELECT COUNT(*) AS count FROM email_codes WHERE email_hash = ? AND issued_at > ?",
+              const sent = yield* tx.query<{ network: string }>(
+                "SELECT network FROM email_codes WHERE email_hash = ? AND issued_at > ?",
                 [emailHash, now - CODE_WINDOW_MS],
               );
-              if ((recent?.count ?? 0) >= CODES_PER_HOUR) {
-                return { limited: true as const };
-              }
-              const pending = yield* tx.query<{ id: string }>(
-                "SELECT id FROM email_codes WHERE email_hash = ? AND purpose = ? AND status = 'pending'",
-                [emailHash, purpose],
-              );
-              for (const row of pending) {
-                yield* VERIFICATION_CODES.transition(tx, row.id, { from: ["pending"], to: "expired" });
-              }
+              const own = sent.filter((row) => row.network === network).length;
+              if (own >= CODES_PER_NETWORK) return { limited: true as const, limit: "network" };
+              if (sent.length >= CODES_PER_ADDRESS) return { limited: true as const, limit: "address" };
               yield* VERIFICATION_CODES.insert(tx, {
                 id,
                 email_hash: emailHash,
@@ -294,13 +301,14 @@ export class OpenLetterDO extends Base {
                 issued_at: now,
                 expires_at: now + CODE_TTL_MS,
                 status: "pending",
+                network,
               });
               yield* jobs.schedule("prune", now + CODE_WINDOW_MS);
               return { limited: false as const, id, code };
             }),
           );
           if (issued.limited) {
-            yield* log.warn("campaign.code_limited", { purpose });
+            yield* log.warn("campaign.code_limited", { purpose, limit: issued.limit });
             return yield* CampaignCodes.make("code_rate_limited");
           }
           return { id: issued.id, code: issued.code };
@@ -332,11 +340,12 @@ export class OpenLetterDO extends Base {
       "open_letter.redeemCode",
       RedeemCodeInput,
       input,
-      ({ email, code, purpose }) =>
+      ({ email, code, purpose, network: from, attempt }) =>
         Effect.gen(function* () {
           const pepper = usablePepper(env.OTP_PEPPER);
           if (pepper === null) return yield* misconfigured("OTP_PEPPER");
           const emailHash = yield* Effect.promise(() => hmacHex(pepper, "email", email));
+          const network = yield* Effect.promise(() => hmacHex(pepper, `network:${emailHash}`, from));
           const presentedHash = yield* Effect.promise(() => hmacHex(pepper, `code:${emailHash}:${purpose}`, code));
           const rawToken = randomSecret();
           const tokenHash = yield* Effect.promise(() => hmacHex(pepper, "token", rawToken));
@@ -345,8 +354,10 @@ export class OpenLetterDO extends Base {
           const outcome = yield* db.transactSync((tx) =>
             tx.gen(function* () {
               const [row] = yield* tx.query<CodeRow>(
-                "SELECT id, code_hash, guesses, expires_at FROM email_codes WHERE email_hash = ? AND purpose = ? AND status = 'pending' ORDER BY issued_at DESC LIMIT 1",
-                [emailHash, purpose],
+                `SELECT id, code_hash, guesses, expires_at FROM email_codes
+                 WHERE email_hash = ? AND purpose = ? AND status = 'pending' AND (id = ? OR (? IS NULL AND network = ?))
+                 ORDER BY issued_at DESC, rowid DESC LIMIT 1`,
+                [emailHash, purpose, attempt ?? null, attempt ?? null, network],
               );
               if (!row) return { ok: false as const, locked: false };
               if (row.expires_at <= now) {

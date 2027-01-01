@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fingerprint, LogOut, Mail, UserPlus } from "lucide-react";
 import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
-import type { Account } from "../../../accounts/src/contract.ts";
+import type { Account, EmailStarted } from "../../../accounts/src/contract.ts";
 import {
   accountQuery,
   addPasskey,
@@ -58,7 +58,7 @@ interface EmailSignInProps {
 function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, blocked, onSent, onSignedIn }: EmailSignInProps) {
   const busy = working || blocked;
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState<{ readonly devCode?: string } | null>(null);
+  const [sent, setSent] = useState<EmailStarted | null>(null);
   const [restarted, setRestarted] = useState(false);
   const [code, setCode] = useState("");
   const [invalid, setInvalid] = useState<string>();
@@ -91,7 +91,8 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
     }
     setInvalid(undefined);
     void run(async () => {
-      await verifyEmail(email, code);
+      if (sent === null) return;
+      await verifyEmail(email, code, sent.attempt);
       await onSignedIn();
     });
   };

@@ -16,8 +16,8 @@ All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) an
 | `POST /v1/auth/passkey/register/finish` | Registration payload | Creates account + session (`{ signedIn: true }` on `/api/*`). |
 | `POST /v1/auth/passkey/start` | None | `{ challenge, rpId }` for discoverable passkey sign-in. |
 | `POST /v1/auth/passkey/verify` | Signed assertion | Opens a 30-day session (rolling on use, at most once/day). |
-| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true }` unconditionally (5 codes/hour per address). |
-| `POST /v1/auth/email/verify` | `{ email, code }` | Opens a session (creates an account if new). |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }` unconditionally (5 codes/hour for an address from one network, 20 in all). |
+| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | Opens a session (creates an account if new). Without `attempt`, only the network that asked can use the code. |
 | `POST /v1/auth/sign-out` | Session | `{ signedOut: true }`; revokes session in vault and clears cookie. |
 | `GET /v1/account` | Session | `{ userId, email, passkeys }` (`{ account: null }` on `/api/account` when signed out). |
 | `POST /v1/account/passkeys/start` & `/finish` | Session (`<= 15m` reauth) | Enrols an additional WebAuthn passkey (`{ enrolled: true }`). |

@@ -3,6 +3,8 @@
  *
  * Invariants:
  *  - A bearer stops here. Only the user it claims and its hash go to the accounts Worker, which checks them.
+ *  - An emailed code is asked for and redeemed in the name of the caller's network, which comes from the runtime's header
+ *    and never from the body.
  *  - Every public POST is counted against its caller's network before the accounts Worker hears of it. With no
  *    limiter, it is refused.
  *  - A deleted account takes its apps with it.
@@ -62,6 +64,8 @@ export function clientNetwork(address: string | null): string {
   return `${prefix.map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
+export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
+
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
 export const count = (
   request: Request,
@@ -70,7 +74,7 @@ export const count = (
 ) =>
   HeraRateLimit.binding(
     limiter,
-    `${route}:${clientNetwork(request.headers.get("cf-connecting-ip"))}`,
+    `${route}:${networkOf(request)}`,
     { onUnavailable: "refuse", retryAfterSeconds: LIMIT_PERIOD_SECONDS },
   );
 
@@ -154,14 +158,16 @@ export function makeAccountsRoutes({
       name: "Gateway.startEmail",
       path: "/v1/auth/email/start",
       body: EmailStart,
-      handler: ({ request, body }) => Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail(body)),
+      handler: ({ request, body }) =>
+        Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail({ ...body, network: networkOf(request) })),
     }),
     Hera.publicRoute({
       ...post,
       name: "Gateway.verifyEmail",
       path: "/v1/auth/email/verify",
       body: EmailVerify,
-      handler: ({ request, body }) => Effect.andThen(counted(request), accounts.verifyEmail(body)),
+      handler: ({ request, body }) =>
+        Effect.andThen(counted(request), accounts.verifyEmail({ ...body, network: networkOf(request) })),
     }),
     Hera.publicRoute({
       ...post,

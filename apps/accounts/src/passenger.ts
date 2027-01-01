@@ -9,8 +9,8 @@ import type {
   Consented,
   ConsentRecord,
   DelayRepaySave,
-  EmailStart,
-  EmailVerify,
+  EmailStartFrom,
+  EmailVerifyFrom,
   PasskeyAssertion,
   PasskeyEnrolment,
   PasskeyRegistration,
@@ -27,8 +27,8 @@ import * as signIn from "./sign-in.ts";
 
 const operations = (env: AccountsEnv, mailer: SendEmail | undefined) => ({
   signInMethods: () => signIn.signInMethods(env, mailer),
-  startEmail: (body: typeof EmailStart.Type) => signIn.startEmail(env, mailer, body),
-  verifyEmail: (body: typeof EmailVerify.Type) => signIn.verifyEmail(env, body),
+  startEmail: (body: typeof EmailStartFrom.Type) => signIn.startEmail(env, mailer, body),
+  verifyEmail: (body: typeof EmailVerifyFrom.Type) => signIn.verifyEmail(env, body),
   startPasskeyRegister: () => signIn.startPasskeyRegister(env),
   finishPasskeyRegister: (body: typeof PasskeyRegistration.Type) => signIn.finishPasskeyRegister(env, body),
   startPasskeySignIn: () => signIn.startPasskeySignIn(env),
