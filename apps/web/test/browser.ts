@@ -92,6 +92,16 @@ export function startWebTopology({ pinned = false, clientSecrets = {} }: { pinne
         },
         secrets: { OTP_PEPPER: PEPPER, ...clientSecrets },
       },
+      {
+        appDir: "apps/campaign",
+        vars: {
+          HERA_LOCAL_WORKERD: "1",
+          EMAIL_FROM: "",
+          PASSKEY_ORIGIN: `http://localhost:${port}`,
+          CAMPAIGN_ALLOW_DEV_OTP: "true",
+        },
+        secrets: { OTP_PEPPER: PEPPER },
+      },
     ],
   });
 }

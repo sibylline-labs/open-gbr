@@ -28,6 +28,10 @@
         "@simplewebauthn/server": "14.2.1",
       },
     },
+    "apps/campaign": {
+      "name": "@open-gbr/campaign",
+      "version": "0.1.0",
+    },
     "apps/clients": {
       "name": "@open-gbr/clients",
       "version": "0.1.0",
@@ -329,6 +333,8 @@
     "@oozcitak/util": ["@oozcitak/util@11.0.3", "", {}, "sha512-nxY0IuSe1WK4Ag5wGx1+fZBQyV2auhuL6ffac97QezSsGHe72T17d84mCXtxguu2eKRR9B8xXt2wp9uiziZMVw=="],
 
     "@open-gbr/accounts": ["@open-gbr/accounts@workspace:apps/accounts"],
+
+    "@open-gbr/campaign": ["@open-gbr/campaign@workspace:apps/campaign"],
 
     "@open-gbr/clients": ["@open-gbr/clients@workspace:apps/clients"],
 

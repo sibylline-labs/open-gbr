@@ -59,11 +59,14 @@ const phoneField = (page: Page, label: string) => main(page).getByRole("button",
 
 const main = (page: Page) => page.getByRole("main");
 
-/** Buys a ticket from the results of a search, ending on the wallet page. */
+/** Buys a ticket from the results of a search, confirming the demonstrator modal and ending on the wallet page. */
 async function buyTicket(page: Page, search: string, button: string = EN["checkout.test"]): Promise<void> {
   await page.goto(`${topology.url}/results?${search}`);
   await main(page).getByRole("link", { name: EN["results.continue"] }).click();
   await main(page).getByRole("button", { name: button }).click();
+  const dialog = page.getByRole("dialog", { name: EN["demo.modalTitle"] });
+  await dialog.waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: EN["demo.confirm"] }).click();
   await page.waitForURL("**/tickets");
   await main(page).getByRole("article").first().waitFor();
 }
@@ -112,21 +115,16 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       test(
         `${path} in ${locale} lays out cleanly at every viewport and skin`,
         async () => {
-          const copy = DICTIONARIES[locale];
           const found: Record<number, Record<SkinName, string[]>> = {};
           await Promise.all(
             VIEWPORTS.map(async (viewport) => {
               const { page, context } = await openPage(path, viewport, locale);
-              const banner = page.getByRole("complementary", { name: copy["demo.label"] });
-              expect(await banner.innerText()).toBe(
-                `${copy["demo.lead"]} ${copy["demo.message"]} ${copy["demo.why"]}`,
-              );
-              expect(await banner.getByRole("link").getAttribute("href")).toBe("/architecture");
+              const masthead = page.locator(".site-masthead");
               expect(await page.getByRole("heading", { level: 1 }).count()).toBe(1);
               const closed = main(page).locator('[class*="group/disclosure"][aria-expanded=false]');
               while ((await closed.count()) > 0) await closed.first().click({ timeout: 5_000 });
               await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-              expect((await banner.boundingBox())?.y).toBe(0);
+              expect((await masthead.boundingBox())?.y).toBe(0);
               found[viewport.width] = await defectsBySkin(page);
               await leave(context);
             }),
@@ -141,7 +139,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
   for (const path of PATHS.filter((each) => each !== "/no-such-page")) {
     // admits: integration: sticky position, a page shortened by a keyboard and touch emulation exist only in a browser.
     test(
-      `${path} keeps its banner whole when a phone keyboard opens`,
+      `${path} unpins its masthead cleanly when a phone keyboard opens`,
       async () => {
         const context = await browser!.newContext({ ...PHONE, reducedMotion: "reduce", storageState: wallet });
         await dismissBackfill(context);
@@ -154,11 +152,8 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         await page.setViewportSize(KEYBOARD_OPEN);
         expect(await heading.boundingBox()).toEqual(before);
 
-        const banner = page.getByRole("complementary", { name: EN["demo.label"] });
-        for (const top of [0, 30, 90, 400]) {
-          await page.evaluate((y) => window.scrollTo(0, y), top);
-          expect((await banner.boundingBox())?.y).toBe(0);
-        }
+        const masthead = page.locator(".site-masthead");
+        expect(await masthead.evaluate((el) => getComputedStyle(el).position)).toBe("static");
         expect(await defects(page)).toEqual([]);
         expect(noise).toEqual([]);
         await leave(context);
@@ -387,6 +382,10 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await page.getByLabel(EN["checkout.name"]).fill("Ada Byron");
       await page.getByRole("checkbox", { name: EN["seat.window"] }).click();
       await page.getByRole("button", { name: EN["checkout.test"] }).click();
+      const demoModal = page.getByRole("dialog", { name: EN["demo.modalTitle"] });
+      await demoModal.waitFor({ state: "visible" });
+      expect(await demoModal.getByRole("link", { name: EN["demo.why"] }).getAttribute("href")).toBe("/architecture");
+      await demoModal.getByRole("button", { name: EN["demo.confirm"] }).click();
 
       const ticket = page.getByRole("article", { name: "London Paddington to Penzance" });
       await ticket.waitFor();
@@ -470,6 +469,9 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         `http://localhost:${port}/checkout?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
       );
       await main(page).getByRole("button", { name: EN["checkout.passkey"] }).click();
+      const demoModal = page.getByRole("dialog", { name: EN["demo.modalTitle"] });
+      await demoModal.waitFor({ state: "visible" });
+      await demoModal.getByRole("button", { name: EN["demo.confirm"] }).click();
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").nth(1).waitFor();
       expect(await main(page).getByRole("article").getByRole("heading", { level: 2 }).allInnerTexts()).toEqual([

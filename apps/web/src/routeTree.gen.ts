@@ -17,6 +17,7 @@ import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as CostOfOwnershipRouteImport } from './routes/cost-of-ownership'
 import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as LiveRouteImport } from './routes/live'
+import { Route as OpenLetterRouteImport } from './routes/open-letter'
 import { Route as ProofsRouteImport } from './routes/proofs'
 import { Route as ResultsRouteImport } from './routes/results'
 import { Route as TicketsRouteImport } from './routes/tickets'
@@ -64,6 +65,11 @@ const LiveRoute = LiveRouteImport.update({
   path: '/live',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OpenLetterRoute = OpenLetterRouteImport.update({
+  id: '/open-letter',
+  path: '/open-letter',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProofsRoute = ProofsRouteImport.update({
   id: '/proofs',
   path: '/proofs',
@@ -104,6 +110,7 @@ export interface FileRoutesByFullPath {
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
   '/live': typeof LiveRoute
+  '/open-letter': typeof OpenLetterRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
@@ -120,6 +127,7 @@ export interface FileRoutesByTo {
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
   '/live': typeof LiveRoute
+  '/open-letter': typeof OpenLetterRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
@@ -137,6 +145,7 @@ export interface FileRoutesById {
   '/cost-of-ownership': typeof CostOfOwnershipRoute
   '/developers': typeof DevelopersRoute
   '/live': typeof LiveRoute
+  '/open-letter': typeof OpenLetterRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
   '/tickets': typeof TicketsRoute
@@ -155,6 +164,7 @@ export interface FileRouteTypes {
     | '/cost-of-ownership'
     | '/developers'
     | '/live'
+    | '/open-letter'
     | '/proofs'
     | '/results'
     | '/tickets'
@@ -171,6 +181,7 @@ export interface FileRouteTypes {
     | '/cost-of-ownership'
     | '/developers'
     | '/live'
+    | '/open-letter'
     | '/proofs'
     | '/results'
     | '/tickets'
@@ -187,6 +198,7 @@ export interface FileRouteTypes {
     | '/cost-of-ownership'
     | '/developers'
     | '/live'
+    | '/open-letter'
     | '/proofs'
     | '/results'
     | '/tickets'
@@ -204,6 +216,7 @@ export interface RootRouteChildren {
   CostOfOwnershipRoute: typeof CostOfOwnershipRoute
   DevelopersRoute: typeof DevelopersRoute
   LiveRoute: typeof LiveRoute
+  OpenLetterRoute: typeof OpenLetterRoute
   ProofsRoute: typeof ProofsRoute
   ResultsRoute: typeof ResultsRoute
   TicketsRoute: typeof TicketsRoute
@@ -270,6 +283,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LiveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/open-letter': {
+      id: '/open-letter'
+      path: '/open-letter'
+      fullPath: '/open-letter'
+      preLoaderRoute: typeof OpenLetterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/proofs': {
       id: '/proofs'
       path: '/proofs'
@@ -324,6 +344,7 @@ const rootRouteChildren: RootRouteChildren = {
   CostOfOwnershipRoute: CostOfOwnershipRoute,
   DevelopersRoute: DevelopersRoute,
   LiveRoute: LiveRoute,
+  OpenLetterRoute: OpenLetterRoute,
   ProofsRoute: ProofsRoute,
   ResultsRoute: ResultsRoute,
   TicketsRoute: TicketsRoute,

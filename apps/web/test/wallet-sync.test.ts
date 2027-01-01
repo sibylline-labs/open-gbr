@@ -80,6 +80,7 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
       await toCheckout(page, T);
       expect(await main(page).getByRole("button", { name: T["checkout.vault"] }).count()).toBe(0);
       await main(page).getByRole("button", { name: T["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").first().waitFor();
       await main(page).getByRole("link", { name: T["wallet.signInLink"] }).click();
@@ -119,6 +120,7 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
       await main(page).getByRole("button", { name: T["checkout.vault"] }).waitFor();
       expect(await sweep(page)).toEqual(ALL_CLEAN);
       await main(page).getByRole("button", { name: T["checkout.vault"] }).click();
+      await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").nth(1).waitFor();
       expect(await main(page).getByRole("article").count()).toBe(2);

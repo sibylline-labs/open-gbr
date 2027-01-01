@@ -31,5 +31,6 @@ Reading with a coding agent or chat UI? Fetch [`https://opengbr.sibylline.group/
 - [Quickstart](/docs/quickstart) — Boot the local journey API, passenger web app, 8-Worker build, and 7-vector threat simulator in 30 seconds with zero API keys.
 - [Agent & MCP Setup](/docs/agent-setup) — Copy-paste Streamable HTTP `/mcp` setup for every major coding agent and inspect all 11 tools and 3 resources.
 - [Six Real Walls](/docs/platform/six-real-walls) — Honest breakdown of why test eTickets carry `ZZ` watermarks today and the exact accreditation milestones to open station barriers.
+- [Write to Your MP & Open Letter](/open-letter) — Look up your local UK MP by postcode, email them the `DFTO 069/25` receipts, and add your verified name to the public open letter.
 - [All Guides](/docs/guides) — Browse all 12 step-by-step outcome guides with runnable commands, payloads, and verification checks.
 :::

@@ -21,6 +21,8 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:live/scope-query#raw",
         "srn:obj:accounts/session#presented",
         "srn:obj:clients/checkout-intent#presented",
+        "srn:obj:campaign/mp-query#raw",
+        "srn:obj:campaign/signature#presented",
       ],
       allowedCallers: ["open-gbr-web"],
       open: {
@@ -73,6 +75,11 @@ export default defineService("open-gbr-gateway", {
     live: defineClient({
       to: "srn:door:open-gbr-live-ingest/live",
       via: "binding",
+    }),
+    campaign: defineClient({
+      to: "srn:door:open-gbr-campaign/campaign",
+      via: "binding",
+      entrypoint: "CampaignEntrypoint",
     }),
   },
 });

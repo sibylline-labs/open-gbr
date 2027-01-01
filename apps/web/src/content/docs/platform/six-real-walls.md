@@ -35,3 +35,7 @@ Three walls are **commercial and accreditation gates**; three are **genuine UK r
 | **Live UK train data** | Free OGL v3.0 consumer key from [Rail Data Marketplace](https://raildata.org.uk/) | **2 minutes · £0** |
 | **Barrier-opening tickets via partner** | Connect `apps/tis` ports to an already-accredited TIS API partner | **Weeks · £0 accreditation** |
 | **Full direct RDG + RSP accreditation** | Independent TIS accreditation, live `RARS2` / `RSP` / `LENNON` access | **~£75k–£85k** (0.01% of £804m) · earns **4.5%** statutory rail commission |
+
+## Take Action: Write to Your MP & Sign the Open Letter
+
+Want Parliament and the Department for Transport to unbundle `DFTO 069/25`, mandate open-source public rail software, and modernise RDG/RSP accreditation? Use [`/open-letter`](/open-letter) to look up your sitting UK MP by postcode, send a constituent letter citing these receipts, and add your verified name to the public open letter.

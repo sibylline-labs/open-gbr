@@ -110,6 +110,11 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     ],
   },
   {
+    appDir: "apps/campaign",
+    workerName: "open-gbr-campaign",
+    secrets: [{ name: "OTP_PEPPER", minLength: 32 }],
+  },
+  {
     appDir: "apps/gateway",
     workerName: "open-gbr-gateway",
     secrets: [

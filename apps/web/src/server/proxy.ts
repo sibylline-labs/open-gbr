@@ -25,7 +25,12 @@ const MAX_BODY_BYTES = 65_536;
 function createBoundGatewayClient(gateway: Fetcher) {
   return defineClient({
     to: "srn:door:open-gbr-gateway/internal",
-    in: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
+    in: [
+      "srn:obj:journey/query#raw",
+      "srn:obj:accounts/session#presented",
+      "srn:obj:campaign/mp-query#raw",
+      "srn:obj:campaign/signature#presented",
+    ],
     calls: {
       async forward(call: RawGatewayProxyCall): Promise<GatewayProxyReply> {
         const headers = new Headers(call.headers);

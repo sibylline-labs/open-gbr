@@ -122,6 +122,7 @@ const GATES = {
   "e2e-oauth": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/oauth.e2e.test.ts"]),
   "e2e-checkout": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/checkout.e2e.test.ts"]),
   "e2e-quotas": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/quotas.e2e.test.ts"]),
+  "e2e-open-letter": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/open-letter.e2e.test.ts"]),
   "threat-sim": (ctx) => run(ctx, [process.execPath, "scripts/threat-sim.ts"]),
   "live-container": runLiveContainerGate,
   // Another person's app against all eight Workers, so it needs a Docker daemon too.
@@ -131,7 +132,7 @@ const GATES = {
 export type CiGateName = keyof typeof GATES;
 export const ALL_CI_GATES = Object.keys(GATES) as readonly CiGateName[];
 /** Heavy or build-dependent gates run one at a time in order after the parallel light gates. */
-const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "e2e-accounts", "e2e-public-door", "e2e-developers", "e2e-oauth", "e2e-checkout", "e2e-quotas", "threat-sim", "live-container", "e2e-third-party"];
+const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "e2e-accounts", "e2e-public-door", "e2e-developers", "e2e-oauth", "e2e-checkout", "e2e-quotas", "e2e-open-letter", "threat-sim", "live-container", "e2e-third-party"];
 
 export type ParsedCiArgs =
   | { readonly ok: true; readonly mode: "all" | "only" | "skip"; readonly gates: readonly CiGateName[] }

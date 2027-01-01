@@ -5,6 +5,7 @@ import service from "../pragma.ts";
 import { authenticateToken } from "./access.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
+import { type CampaignGatewayEnv, isCampaignPath, makeCampaignRoutes } from "./campaign.ts";
 import { isCheckoutPath, makeCheckoutRoutes } from "./checkout.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
@@ -76,7 +77,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
+export interface GatewayEnv extends AccountsEnv, CampaignGatewayEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -120,6 +121,7 @@ function route(
   if (pathname.startsWith("/v1/stations/")) return makeDepartureRoutes(clients)(request, requestId);
   if (isLivePath(pathname)) return makeLiveRoutes(() => clients.live)(request, requestId);
   if (isAccountsPath(pathname)) return makeAccountsRoutes(door)(request, requestId);
+  if (isCampaignPath(pathname)) return makeCampaignRoutes(door)(request, requestId);
   if (isConsentPath(pathname)) return makeConsentRoutes(door)(request, requestId);
   // The site serves these too: a client that is given only the issuer looks for them there.
   if (isDiscoveryPath(pathname)) return makeDiscoveryRoutes(door)(request, requestId);
@@ -162,6 +164,7 @@ export function createGatewayFetch(options: MandateOptions = {}) {
         liveIngestBound: Boolean(env.LIVE_INGEST),
         accountsBound: Boolean(env.ACCOUNTS),
         clientsBound: Boolean(env.CLIENTS),
+        campaignBound: Boolean(env.CAMPAIGN),
       });
     }
     return Hera.publicRoute({
