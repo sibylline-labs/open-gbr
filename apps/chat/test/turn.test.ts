@@ -32,14 +32,14 @@ const claimWith = async (terms: object) => {
   return ofType(frames, "action_proposal").map(({ proposal }) => proposal);
 };
 
-/** Each offer's estimate and cap, for one train `minutes` late. The tool was asked about a return at a penny. */
+/** Each offer's estimate and cap, for one train `minutes` late. The tool was asked about the other kind of ticket, at a penny. */
 const estimate = (minutes: number, held: Partial<typeof ticket>, delayRepayScheme: "dr15" | "dr30" = "dr15") => {
   const service = { serviceId: "S1", alightingCrs: "CDF", scheduledDeparture: "09:00", delay: { minutes } };
   const answer = {
     ok: true,
     tool: "rail_check_delay_repay",
     provenance: "sample",
-    data: { crs: "PAD", source: "fixture", generatedAt: "2027-01-12T09:00:00Z", services: [service], ticket: { singleLegPence: 1, isReturnTicket: true, scheme: "dr15" } },
+    data: { crs: "PAD", source: "fixture", generatedAt: "2027-01-12T09:00:00Z", services: [service], ticket: { singleLegPence: 1, isReturnTicket: held.isReturn !== true, scheme: "dr15" } },
   };
   const holder = { ...passenger, tickets: [{ ...ticket, ...held }], delayRepayScheme };
   return proposalsFrom("claim", {}, answer as never, holder).map((offer) => ("estimatedRefundPence" in offer ? [offer.estimatedRefundPence, offer.maxPence] : []));
@@ -191,6 +191,17 @@ describe("a turn with a model", () => {
     await Bun.sleep(0);
     expect([model.sent[0]!.signal.aborted, wasDropped]).toEqual([true, true]);
     expect(Number(world.budget.rows("sessions")[0]!.tokens)).toBeGreaterThan(1_000);
+  });
+
+  // admits: integration: until the service answers there is no stream to cancel, only the request itself.
+  test("hangs up on a model that has not answered yet", async () => {
+    model = scriptModel(() => new Promise<Response>(() => {}));
+    const reader = (await makeWorld(MODEL_SETTINGS).send({})).body!.getReader();
+    await reader.read();
+    while (model.sent.length === 0) await Bun.sleep(1);
+    await reader.cancel();
+    await Bun.sleep(0);
+    expect(model.sent[0]!.signal.aborted).toBe(true);
   });
 
   // admits: boundary-io: a runtime follows a redirect by itself, and would take the conversation and the key along.

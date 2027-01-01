@@ -76,6 +76,13 @@ describe("the concierge's route", () => {
     expect(requestId).toMatch(/^req_/);
     for (const secret of SECRETS) expect(JSON.stringify(body)).not.toContain(secret);
 
+    // A return, and notes that say nothing, are both paid by the leg, which never promises too much.
+    for (const meta of [NOTES.replace("single", "return"), "{}", "not JSON"]) {
+      const held = gateway({ refusal: { tickets: { ok: true, value: [{ ...(VAULT["tickets"] as object[])[0], meta }] } } });
+      await held.ask(TURN, BEARER);
+      expect(held.sent[0]!.body.passenger.tickets).toMatchObject([{ isReturn: true }]);
+    }
+
     // A guest who names a passenger's conversation does not share its budget.
     await door.ask({ ...TURN, ...claimed });
     expect(door.sent[1]!.body).toEqual({ sessionKey: expect.any(String), accountKey: null, passenger: null, messages: TURN.messages });
