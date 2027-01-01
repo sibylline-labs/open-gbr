@@ -26,6 +26,11 @@ interface LegProps extends AssistProps {
   /** The newest request for the leg, whatever became of it. */
   readonly request: AssistRequest | undefined;
 }
+interface LegFormProps extends LegProps {
+  /** Whether this leg was the last one sent, so that it says what is missing. */
+  readonly checked: boolean;
+  readonly onChecked: (leg: AssistRequest["leg"] | null) => void;
+}
 type Draft = Pick<AssistRequest, "needs" | "notes">;
 
 const EMPTY: Draft = { needs: { wheelchair: false, rampNeeded: false, visualAid: false, hearingAid: false }, notes: "" };
@@ -46,7 +51,7 @@ const legName = (locale: Locale, leg: AssistRequest["leg"]) => t(locale, leg ===
 function LegStatus({ locale, ticket, leg, request }: LegProps) {
   const heading = useId();
   return (
-    <div className="grid gap-3 empty:hidden">
+    <div className="grid gap-3 pb-4 empty:hidden">
       {request && (
         <>
           <Status live tone={TONES[request.status]}>
@@ -80,14 +85,29 @@ function LegStatus({ locale, ticket, leg, request }: LegProps) {
   );
 }
 
-function LegForm({ locale, ticket, leg, request }: LegProps) {
+/** What a request that can no longer be changed asked for. */
+function Asked({ locale, request: { needs, notes } }: { readonly locale: Locale; readonly request: AssistRequest }) {
+  const heading = useId();
+  return (
+    <div className="grid gap-1">
+      <p id={heading} className="font-semibold text-ink">
+        {t(locale, "assist.asked")}
+      </p>
+      <ul aria-labelledby={heading} className="grid list-none gap-1 p-0">
+        {NEEDS.map(([need, label]) => needs[need] && <li key={need}>{t(locale, label)}</li>)}
+        {notes !== "" && <li className="max-w-copy wrap-anywhere">{notes}</li>}
+      </ul>
+    </div>
+  );
+}
+
+function LegForm({ locale, ticket, leg, request, checked, onChecked }: LegFormProps) {
   const queryClient = useQueryClient();
   const { trip } = ticket;
   const action = useAction();
   const { data: profile } = useAssistProfile();
   const [edited, setEdited] = useState<Draft | null>(null);
   const [when, setWhen] = useState<{ readonly date: string; readonly departs: string } | null>(null);
-  const [checked, setChecked] = useState(false);
 
   const live = request !== undefined && request.status !== "cancelled" ? request : null;
   // What has been asked for fills the form, or else what the passenger saved, until they type over it.
@@ -99,7 +119,8 @@ function LegForm({ locale, ticket, leg, request }: LegProps) {
   const edit = (change: Partial<Draft>) => setEdited({ needs: pickNeeds(needs), notes, ...change });
   const nothing = !NEEDS.some(([need]) => needs[need]) && notes.trim() === "";
   const tooLong = notes.length > ASSIST_NOTE_MAX;
-  const noTrain = leg === "return" && (back.date === "" || back.departs === "");
+  const missing = leg === "outward" ? null : back.date === "" ? "date" : back.departs === "" ? "departs" : null;
+  const wrongWhen = (field: typeof missing) => (checked && missing === field ? t(locale, "assist.returnNeeded") : undefined);
 
   const keep = async (sent: Promise<AssistRequest>) => {
     const made = await sent;
@@ -108,12 +129,12 @@ function LegForm({ locale, ticket, leg, request }: LegProps) {
     queryClient.setQueryData(queryKey, (held) => [made, ...(held ?? []).filter(({ requestId }) => requestId !== made.requestId)]);
     setEdited(null);
     setWhen(null);
-    setChecked(false);
+    onChecked(null);
   };
   const send = (event: FormEvent) => {
     event.preventDefault();
-    setChecked(true);
-    if (nothing || tooLong || noTrain) return;
+    onChecked(leg);
+    if (nothing || tooLong || missing !== null) return;
     const ask = {
       date: leg === "outward" ? trip.date : back.date,
       trains: leg === "outward" ? outwardTrains(trip) : returnTrains(trip, back.departs),
@@ -134,6 +155,7 @@ function LegForm({ locale, ticket, leg, request }: LegProps) {
     return (
       <div className="grid justify-items-start gap-3">
         {left && <p>{t(locale, "assist.departed")}</p>}
+        {live && <Asked locale={locale} request={live} />}
         {refusal}
         {cancel}
       </div>
@@ -144,10 +166,10 @@ function LegForm({ locale, ticket, leg, request }: LegProps) {
       {live === null && edited === null && profile && <p>{t(locale, "assist.prefilled")}</p>}
       {leg === "return" && (
         <div className="grid w-full gap-3 sm:grid-cols-2">
-          <Field label={t(locale, "assist.returnDate")}>
+          <Field label={t(locale, "assist.returnDate")} error={wrongWhen("date")}>
             <Input type="date" min={trip.date} value={back.date} onChange={(e) => setWhen({ ...back, date: e.currentTarget.value })} />
           </Field>
-          <Field label={t(locale, "assist.returnTime")}>
+          <Field label={t(locale, "assist.returnTime")} error={wrongWhen("departs")}>
             <Input type="time" value={back.departs} onChange={(e) => setWhen({ ...back, departs: e.currentTarget.value })} />
           </Field>
         </div>
@@ -163,6 +185,7 @@ function LegForm({ locale, ticket, leg, request }: LegProps) {
           />
         ))}
       </fieldset>
+      {checked && nothing && <Status tone="bad">{t(locale, "assist.nothing")}</Status>}
       <Field
         label={t(locale, "saved.assist.notes")}
         description={t(locale, "assist.notesNote", { max: ASSIST_NOTE_MAX })}
@@ -171,8 +194,6 @@ function LegForm({ locale, ticket, leg, request }: LegProps) {
       >
         <Textarea value={notes} onChange={(e) => edit({ notes: e.currentTarget.value.replace(/\p{Cc}/gu, " ") })} />
       </Field>
-      {checked && nothing && <Status tone="bad">{t(locale, "assist.nothing")}</Status>}
-      {checked && noTrain && <Status tone="bad">{t(locale, "assist.returnNeeded")}</Status>}
       <p className="max-w-copy">{t(locale, "assist.share")}</p>
       {refusal}
       <div className="flex flex-wrap gap-3">
@@ -193,31 +214,27 @@ const pickNeeds = ({ wheelchair, rampNeeded, visualAid, hearingAid }: Draft["nee
   hearingAid,
 });
 
-/** Asks the train companies for help at the station, and says where that stands. */
+/** Asks the train companies for help at the station, and says where that stands. Each way folds away by itself. */
 export function PassengerAssist({ locale, ticket }: AssistProps) {
   const { isOffline } = useApp();
   const { data, error } = useQuery(assistQuery(ticket));
+  const [checked, setChecked] = useState<AssistRequest["leg"] | null>(null);
   const legs = ticket.trip.couponType === "return" ? (["outward", "return"] as const) : (["outward"] as const);
-  const newest = (leg: AssistRequest["leg"]) => data?.find((request) => request.leg === leg);
-  return (
-    <div className="grid gap-4">
-      <Disclosure summary={t(locale, "assist.heading")}>
-        <div className="grid gap-6">
-          <p className="max-w-copy">{t(locale, "assist.lead")}</p>
-          {isOffline && <p>{t(locale, "assist.offline")}</p>}
-          {error && <Problem locale={locale} error={error} />}
-          {data &&
-            legs.map((leg) => (
-              <div key={leg} className="grid gap-3">
-                {legs.length > 1 && <h3 className="text-row font-semibold text-ink">{legName(locale, leg)}</h3>}
-                <LegForm locale={locale} ticket={ticket} leg={leg} request={newest(leg)} />
-              </div>
-            ))}
-        </div>
-      </Disclosure>
-      {legs.map((leg) => (
-        <LegStatus key={leg} locale={locale} ticket={ticket} leg={leg} request={newest(leg)} />
-      ))}
-    </div>
-  );
+  const heading = t(locale, "assist.heading");
+  return legs.map((leg) => {
+    const own = { locale, ticket, leg, request: data?.find((request) => request.leg === leg) };
+    return (
+      <div key={leg} className="border-b border-hairline-strong last:border-b-0">
+        <Disclosure className="border-y-0" summary={legs.length > 1 ? `${heading}: ${legName(locale, leg)}` : heading}>
+          <div className="grid gap-6">
+            <p className="max-w-copy">{t(locale, "assist.lead")}</p>
+            {isOffline && <p>{t(locale, "assist.offline")}</p>}
+            {error && <Problem locale={locale} error={error} />}
+            {data && <LegForm {...own} checked={checked === leg} onChecked={setChecked} />}
+          </div>
+        </Disclosure>
+        <LegStatus {...own} />
+      </div>
+    );
+  });
 }

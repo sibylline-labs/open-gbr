@@ -362,7 +362,7 @@ Each has a `/quote` that says what it would pay or cost and moves nothing. The s
 
 ---
 
-## Streamable HTTP MCP Server (`/mcp` — 15 Tools, 3 Resources + Mandate)
+## Streamable HTTP MCP Server (`/mcp` — 17 Tools, 3 Resources + Mandate)
 
 Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. Every tool validates its arguments with an Effect `Schema` (a bad argument is JSON-RPC `-32602`) and works in exact integer pence.
 

@@ -36,8 +36,12 @@ async function buy(page: Page, locale: Locale, type: "single" | "open_return") {
   await main(page).getByRole("article").first().waitFor();
 }
 
-const unfold = (page: Page, locale: Locale) =>
-  main(page).getByRole("button", { name: DICTIONARIES[locale]["assist.heading"], exact: true }).click();
+/** Opens the panel, or both of them on a return ticket. */
+async function unfold(page: Page, locale: Locale) {
+  const panels = main(page).getByRole("button", { name: DICTIONARIES[locale]["assist.heading"] });
+  await panels.first().waitFor();
+  for (const panel of await panels.all()) await panel.click();
+}
 
 describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
   beforeAll(async () => {
@@ -84,6 +88,7 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
       await back.getByLabel(text["saved.assist.notes"]).fill("");
       await back.getByRole("button", { name: text["assist.send"], exact: true }).click();
       await back.getByText(text["assist.returnNeeded"]).waitFor();
+      expect(await back.getByLabel(text["assist.returnDate"]).getAttribute("aria-invalid")).toBe("true");
       await back.getByLabel(text["assist.returnDate"]).fill("2027-01-14");
       await back.getByLabel(text["assist.returnTime"]).fill("17:30");
       await back.getByRole("button", { name: text["assist.send"], exact: true }).click();
@@ -137,6 +142,7 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
       await send.click();
       await main(page).getByRole("region", { name: text["assist.turnUpHeading"], exact: true }).waitFor();
       await main(page).getByText(text["assist.pending_timeout"], { exact: true }).waitFor();
+      await main(page).getByRole("list", { name: text["assist.asked"], exact: true }).getByText(text["saved.assist.visual"]).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await main(page).getByRole("button", { name: text["assist.cancel"], exact: true }).click();
       await main(page).getByText(text["assist.cancelled"]).waitFor();

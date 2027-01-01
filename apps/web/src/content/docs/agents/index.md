@@ -1,6 +1,6 @@
 ---
 title: Agents & Verification
-description: Connect AI agents to Open GBR's 15-tool Streamable HTTP MCP server, cap agent checkout with passkey Mandates, run 7-vector threat simulation, and deploy with the GA cf CLI.
+description: Connect AI agents to Open GBR's 17-tool Streamable HTTP MCP server, cap agent checkout with passkey Mandates, run 7-vector threat simulation, and deploy with the GA cf CLI.
 pillar: Agents & Verification
 tier: overview
 ---
