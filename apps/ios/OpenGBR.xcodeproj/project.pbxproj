@@ -1,0 +1,101 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 77;
+	classes = {};
+	objects = {
+		000000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2700;}; buildConfigurationList = 0000000000000000000A0000; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 000000000000000000000002; preferredProjectObjectVersion = 77; productRefGroup = 000000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000010, 000000000000000000000020);};
+		000000000000000000000002 = {isa = PBXGroup; children = (000000000000000000000004, 000000000000000000000005, 000000000000000000000003); sourceTree = "<group>";};
+		000000000000000000000003 = {isa = PBXGroup; children = (000000000000000000000011, 000000000000000000000021); name = Products; sourceTree = "<group>";};
+		000000000000000000000004 = {isa = PBXFileSystemSynchronizedRootGroup; path = OpenGBR; sourceTree = "<group>";};
+		000000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = OpenGBRTests; sourceTree = "<group>";};
+		000000000000000000000010 = {isa = PBXNativeTarget; name = OpenGBR; productName = OpenGBR; productReference = 000000000000000000000011; productType = "com.apple.product-type.application"; buildConfigurationList = 0000000000000000000B0000; buildPhases = (000000000000000000000012, 000000000000000000000013, 000000000000000000000014); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (000000000000000000000004);};
+		000000000000000000000011 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenGBR.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		000000000000000000000012 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		000000000000000000000013 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		000000000000000000000014 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		000000000000000000000020 = {isa = PBXNativeTarget; name = OpenGBRTests; productName = OpenGBRTests; productReference = 000000000000000000000021; productType = "com.apple.product-type.bundle.unit-test"; buildConfigurationList = 0000000000000000000C0000; buildPhases = (000000000000000000000022, 000000000000000000000023); buildRules = (); dependencies = (000000000000000000000024); fileSystemSynchronizedGroups = (000000000000000000000005);};
+		000000000000000000000021 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenGBRTests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+		000000000000000000000022 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		000000000000000000000023 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		000000000000000000000024 = {isa = PBXTargetDependency; target = 000000000000000000000010; targetProxy = 000000000000000000000025;};
+		000000000000000000000025 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000010; remoteInfo = OpenGBR;};
+		0000000000000000000A0001 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			SDKROOT = iphoneos;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			SWIFT_VERSION = 5.0;
+			TARGETED_DEVICE_FAMILY = "1,2";
+			ALWAYS_SEARCH_USER_PATHS = NO;
+			ENABLE_USER_SCRIPT_SANDBOXING = YES;
+			CLANG_ENABLE_MODULES = YES;
+			ONLY_ACTIVE_ARCH = YES;
+			SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			ENABLE_TESTABILITY = YES;
+			DEBUG_INFORMATION_FORMAT = dwarf;
+			GCC_OPTIMIZATION_LEVEL = 0;
+		};};
+		0000000000000000000A0002 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			SDKROOT = iphoneos;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			SWIFT_VERSION = 5.0;
+			TARGETED_DEVICE_FAMILY = "1,2";
+			ALWAYS_SEARCH_USER_PATHS = NO;
+			ENABLE_USER_SCRIPT_SANDBOXING = YES;
+			CLANG_ENABLE_MODULES = YES;
+			SWIFT_COMPILATION_MODE = wholemodule;
+			DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			VALIDATE_PRODUCT = YES;
+		};};
+		0000000000000000000A0000 = {isa = XCConfigurationList; buildConfigurations = (0000000000000000000A0001, 0000000000000000000A0002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		0000000000000000000B0001 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			PRODUCT_BUNDLE_IDENTIFIER = com.example.opengbr;
+			GENERATE_INFOPLIST_FILE = YES;
+			CODE_SIGN_STYLE = Automatic;
+			CURRENT_PROJECT_VERSION = 1;
+			MARKETING_VERSION = 1.0;
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+			INFOPLIST_KEY_CFBundleDisplayName = OpenGBR;
+			INFOPLIST_FILE = Config/Info.plist;
+			INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+			INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+		};};
+		0000000000000000000B0002 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			PRODUCT_BUNDLE_IDENTIFIER = com.example.opengbr;
+			GENERATE_INFOPLIST_FILE = YES;
+			CODE_SIGN_STYLE = Automatic;
+			CURRENT_PROJECT_VERSION = 1;
+			MARKETING_VERSION = 1.0;
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+			INFOPLIST_KEY_CFBundleDisplayName = OpenGBR;
+			INFOPLIST_FILE = Config/Info.plist;
+			INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+			INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+		};};
+		0000000000000000000B0000 = {isa = XCConfigurationList; buildConfigurations = (0000000000000000000B0001, 0000000000000000000B0002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		0000000000000000000C0001 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			PRODUCT_BUNDLE_IDENTIFIER = com.example.opengbr.tests;
+			GENERATE_INFOPLIST_FILE = YES;
+			CODE_SIGN_STYLE = Automatic;
+			BUNDLE_LOADER = "$(TEST_HOST)";
+			TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OpenGBR.app/OpenGBR";
+		};};
+		0000000000000000000C0002 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			PRODUCT_BUNDLE_IDENTIFIER = com.example.opengbr.tests;
+			GENERATE_INFOPLIST_FILE = YES;
+			CODE_SIGN_STYLE = Automatic;
+			BUNDLE_LOADER = "$(TEST_HOST)";
+			TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OpenGBR.app/OpenGBR";
+		};};
+		0000000000000000000C0000 = {isa = XCConfigurationList; buildConfigurations = (0000000000000000000C0001, 0000000000000000000C0002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+	};
+	rootObject = 000000000000000000000001;
+}

@@ -110,6 +110,17 @@ bun test test/live-map.test.ts test/live-signals.test.ts   # the live map and be
 * Every journey in it opens its page with `watched(context)` and ends with `leave(context)`, so the page is checked after each tap and key press. A new journey does the same. Set `UI_FRAMES=<empty directory>` to keep a picture of every state. See [the page checks](https://github.com/sibylline-labs/ui#page-checks).
 * The browser suite needs Google Chrome. Without it the suite is skipped locally, but CI always runs it.
 
+### Change the iPhone App (`apps/ios`)
+
+CI does not build this app, so run both scripts on a Mac with Xcode before you open a PR:
+
+```bash
+sh apps/ios/scripts/check.sh       # type-checks the app; prints nothing when it is clean
+sh apps/ios/scripts/test-core.sh   # runs the unit tests
+```
+
+Keep the data labels (`FeedStatus` in `OpenGBR/Core/RailAPI.swift`) and the `TEST / UNACCREDITED ISSUER` mark on every ticket. Never commit a signing team or a `.pkpass`. See [`apps/ios/README.md`](apps/ios/README.md) for what is simulated.
+
 ### Bring Your Own Frontend / Skin
 
 If you have built a UK rail interface mockup, journey planner, or alternate skin, there are three paths to connect it to Open GBR:

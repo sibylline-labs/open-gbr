@@ -28,6 +28,8 @@ To be fair: part of that ceiling pays for 10 years of card acquiring, 24/7 passe
 
 The web app has twelve pages: [search](https://opengbr.sibylline.group/), `/results`, `/checkout`, `/tickets`, `/account`, [`/live`](https://opengbr.sibylline.group/live), `/oauth/consent`, where a passenger lets another app act for them, and `/ceremony`, where they approve what it asks them to buy, for travellers, and [`/proofs`](https://opengbr.sibylline.group/proofs), [`/architecture`](https://opengbr.sibylline.group/architecture), [`/docs`](https://opengbr.sibylline.group/docs) and [`/developers`](https://opengbr.sibylline.group/developers) for engineers — available in English and Welsh (`EN`/`CY`) across three switchable skins (`Sibylline`, `GBR`, and `GOV.UK` via `?skin=`). It finds trains between any two of Great Britain's 2,632 stations, issues a watermarked test eTicket with a PDF and an Apple Wallet pass, and claims Delay Repay on it.
 
+There is also an iPhone demo in [`apps/ios`](apps/ios/README.md). It searches stations, journeys and fares through the local API, and its live boards, payment and tickets are simulated.
+
 Open GBR runs as ten small Cloudflare Workers separated by clear trust boundaries — public search never holds settlement keys or ledger state, live train positions are kept in memory and never stored, and only the ticketing core talks to external UK rail ports (`RARS2`, `RSP` signing keys, and `LENNON` clearing, replaced locally by deterministic Rail Twins). **[Pragma 2.0](https://docs.sibylline.group/pragma/)** enforces those boundaries directly in TypeScript (`pragma.ts`) during CI so the code and diagram never drift apart.
 
 Nobody needs an account to buy a ticket. A passenger who wants one makes it at `/account` with a passkey: no password, no email address and no identity vendor. [`apps/accounts`](docs/ARCHITECTURE.md#passenger-accounts-appsaccounts) keeps one private vault for each. Signing in keeps your tickets on every device (one press on *Save my tickets* moves the ones in your browser into the vault, once), and a passkey on your account becomes the default signer at checkout and for Delay Repay.
@@ -72,7 +74,7 @@ Open GBR's software is complete enough to run on your laptop right now. Moving f
 
 ## Run It Locally (30 Seconds)
 
-Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), and [`ast-grep`](https://ast-grep.github.io) (for `bun run ci`). Building the live train engine also needs a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon. No Cloudflare account or API keys needed.
+Requires [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), and [`ast-grep`](https://ast-grep.github.io) (for `bun run ci`). Building the live train engine also needs a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon. No Cloudflare account or API keys needed. The iPhone demo needs a Mac with Xcode; see [`apps/ios`](apps/ios/README.md).
 
 ```bash
 bun install --frozen-lockfile
