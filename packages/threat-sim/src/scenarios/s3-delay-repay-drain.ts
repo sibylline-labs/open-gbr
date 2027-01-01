@@ -1,4 +1,5 @@
 import { HeraDst, type DstContext, type DstSuite } from "@sibylline-labs/hera/testing/dst";
+import { type AftercareNegativeMutant, runAftercareDst } from "@open-gbr/rail-twins";
 import { calculateDelayRepay, type DelayRepayScheme, type Pence, pence } from "@open-gbr/rail-core";
 import { DEFAULT_DST_SEEDS, type AttackVectorCheck, type ThreatScenarioResult } from "../types.ts";
 
@@ -249,8 +250,16 @@ export function makeBuggyDelayRepayMutantSuite(): DstSuite<DelayBurstCommand, un
   };
 }
 
+/** Ways to be paid more than the fare by mixing a refund with Delay Repay. Each has to be caught by the invariant named. */
+const AFTERCARE_DRAINS: readonly (readonly [AftercareNegativeMutant, string])[] = [
+  ["refund-ignores-delay-repay", "payouts-never-exceed-the-fare"],
+  ["void-ticket-still-pays", "void-tickets-pay-nothing-more"],
+  ["change-skips-recheck", "void-tickets-pay-nothing-more"],
+];
+
 /**
- * Scenario 3: Double Delay Repay Refund Drain under concurrent Darwin bursts + mid-write crashes.
+ * Scenario 3: Double Delay Repay Refund Drain under concurrent Darwin bursts + mid-write crashes, and refunds and changes
+ * raced against Delay Repay to draw more than 100% of a fare.
  */
 export function runScenario3DelayRepayDrain(dstSeeds = DEFAULT_DST_SEEDS): ThreatScenarioResult {
   const startedAt = performance.now();
@@ -263,9 +272,15 @@ export function runScenario3DelayRepayDrain(dstSeeds = DEFAULT_DST_SEEDS): Threa
     seeds: { start: 1, count: dstSeeds },
   });
 
+  const aftercareReport = runAftercareDst({ count: dstSeeds });
+  const survivors = AFTERCARE_DRAINS.filter(([mutant, invariant]) => {
+    const { status, shrunkCounterexample } = runAftercareDst({ count: dstSeeds, mutant });
+    return status !== "fail" || shrunkCounterexample?.invariantViolated !== invariant;
+  }).map(([mutant]) => mutant);
+
   const shrunk = mutantReport.shrunkCounterexample;
   const mutantKilled =
-    mutantReport.status === "fail" && shrunk !== undefined && shrunk.minimalSteps.length > 0;
+    mutantReport.status === "fail" && shrunk !== undefined && shrunk.minimalSteps.length > 0 && survivors.length === 0;
 
   const vectors: AttackVectorCheck[] = [
     {
@@ -277,6 +292,15 @@ export function runScenario3DelayRepayDrain(dstSeeds = DEFAULT_DST_SEEDS): Threa
           ? `0 double payouts across ${hardenedReport.seedsRun} fault-injected seeds (${Math.round(hardenedReport.durationMs)}ms)`
           : `FAILED at seed ${hardenedReport.shrunkCounterexample?.seed ?? "?"}: ${hardenedReport.shrunkCounterexample?.detail ?? "unknown"}`,
     },
+    {
+      name: "refund-plus-delay-repay-over-100-percent",
+      blocked: aftercareReport.status === "pass" && aftercareReport.seedsRun === dstSeeds,
+      defenseLayer: "Hera DST + one payout cap per ticket",
+      evidence:
+        aftercareReport.status === "pass"
+          ? `refunds, changes and Delay Repay raced over ${aftercareReport.seedsRun} seeds; no ticket paid back more than its fare`
+          : `FAILED at seed ${aftercareReport.shrunkCounterexample?.seed ?? "?"}: ${aftercareReport.shrunkCounterexample?.detail ?? "unknown"}`,
+    },
   ];
 
   return {
@@ -285,14 +309,16 @@ export function runScenario3DelayRepayDrain(dstSeeds = DEFAULT_DST_SEEDS): Threa
     layer: "Hera DST (1,000 seeds)",
     attackBlocked: vectors.every((v) => v.blocked),
     mutantKilled,
-    dstSeedsRun: hardenedReport.seedsRun,
+    dstSeedsRun: hardenedReport.seedsRun + aftercareReport.seedsRun,
     vectors,
     mutant: {
       mutantName: "delay-repay-non-idempotent-yield-race",
       killed: mutantKilled,
       mechanism: "hera-dst-shrink",
-      evidence: shrunk
-        ? `killed at seed ${shrunk.seed} (${shrunk.invariantViolated}: ${shrunk.detail}; shrunk to ${shrunk.minimalSteps.length} steps)`
+      evidence: survivors.length > 0
+        ? `aftercare mutants survived: ${survivors.join(", ")}`
+        : shrunk
+        ? `killed at seed ${shrunk.seed} (${shrunk.invariantViolated}: ${shrunk.detail}; shrunk to ${shrunk.minimalSteps.length} steps); also killed ${AFTERCARE_DRAINS.map(([name]) => name).join(", ")}`
         : "mutant unexpectedly survived DST",
     },
     durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
