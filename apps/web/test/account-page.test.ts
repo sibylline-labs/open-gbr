@@ -1,14 +1,12 @@
 /** The account page in real Chrome over the built Workers. See `ui-layout.test.ts` for what it needs to run. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import type { SkinName } from "../src/lib/sibylline-skin-names.ts";
-import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
-const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
 const SESSION = "__Host-open-gbr-session";
 
 const browser = await launchBrowser();
@@ -21,33 +19,6 @@ const heading = (page: Page, name: string) => main(page).getByRole("heading", { 
 const passkey = (page: Page, name: string) => main(page).getByRole("listitem").filter({ hasText: name });
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.textContent);
 
-/** A device that can make passkeys and says yes to every request. */
-async function addDevice(context: BrowserContext, page: Page) {
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  const plug = async () =>
-    (
-      await cdp.send("WebAuthn.addVirtualAuthenticator", {
-        options: {
-          protocol: "ctap2",
-          transport: "internal",
-          hasResidentKey: true,
-          hasUserVerification: true,
-          isUserVerified: true,
-          automaticPresenceSimulation: true,
-        },
-      })
-    ).authenticatorId;
-  let current = await plug();
-  return {
-    /** Puts it down and picks up another, which has none of its passkeys. */
-    swap: async () => {
-      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: current });
-      current = await plug();
-    },
-  };
-}
-
 async function open(locale: Locale = "en-GB") {
   const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
   await dismissBackfill(context);
@@ -58,18 +29,6 @@ async function open(locale: Locale = "en-GB") {
   await page.goto(url(), { waitUntil: "networkidle" });
   return { context, page, noise };
 }
-
-/** Everything wrong with the page as it stands, at each width and in each skin. */
-async function defectsByWidth(page: Page): Promise<Record<string, Record<SkinName, string[]>>> {
-  const found: Record<string, Record<SkinName, string[]>> = {};
-  for (const [width, height] of Object.entries(WIDTHS)) {
-    await page.setViewportSize({ width: Number(width), height });
-    found[width] = await defectsBySkin(page);
-  }
-  await page.setViewportSize({ width: 375, height: 812 });
-  return found;
-}
-const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
 
 describe.skipIf(browser === null)("the account page in Chrome", () => {
   beforeAll(async () => {
