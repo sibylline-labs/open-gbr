@@ -53,7 +53,7 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
   useEffect(() => {
     if (standing !== "issued") return;
     void (async () => {
-      if (ticket !== null) await saveTicket(toWalletTicket(order, ticket));
+      if (ticket !== null) await saveTicket(toWalletTicket(order, ticket), true);
       onIssued();
       forgetOrder(reconcileKey);
     })();

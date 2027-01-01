@@ -46,7 +46,8 @@ export interface AppState {
   readonly saveToAccount: () => Promise<void>;
   /** The account's tickets could not be read. The device's own still show. */
   readonly vaultError: unknown;
-  readonly saveTicket: (ticket: WalletTicket) => Promise<void>;
+  /** `deviceOnly` keeps it out of the account of whoever is signed in, who may not be the one who bought it. */
+  readonly saveTicket: (ticket: WalletTicket, deviceOnly?: boolean) => Promise<void>;
   readonly clearTickets: () => Promise<void>;
   readonly isOffline: boolean;
 }
@@ -139,11 +140,11 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       unsaved,
       saveToAccount,
       vaultError: signedIn ? vaultError : null,
-      saveTicket: async (ticket) => {
+      saveTicket: async (ticket, deviceOnly = false) => {
         setTickets(await saveOfflineTicket(ticket));
         // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
         // wallet offers to save it.
-        const row = signedIn ? toSaved(ticket) : null;
+        const row = signedIn && !deviceOnly ? toSaved(ticket) : null;
         if (row !== null) {
           await importTickets([row]).then(
             () => queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }),
