@@ -1,0 +1,228 @@
+import "@sibylline-labs/hera/testing/bun-preload";
+import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { Effect, Layer } from "effect";
+import { createRailTwinSuite, UNKNOWN_OPERATOR } from "../../../packages/rail-twins/src/index.ts";
+import type { AssistAsk, QuotedTicketInput } from "../src/contract.ts";
+import { makeTestSignerTisPortsLayer } from "../src/eticket.ts";
+import { PassengerAssistPort, type TisPorts } from "../src/ports.ts";
+import type { TisEnv } from "../src/tis-ledger.ts";
+
+const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
+const { OPEN_GBR_DEFAULT_ORG_ID, TisLedger } = await import("../src/index.ts");
+
+const ENV = { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv;
+const START = new Date("2027-01-12T09:00:00Z");
+const DAY = "2027-01-20";
+const WORDS = "Meet me by the lift, I have a folding chair";
+
+beforeEach(() => void setSystemTime(START));
+afterAll(() => void setSystemTime());
+const passes = (ms: number) => void setSystemTime(new Date(Date.now() + ms));
+
+const quote = (id: string, over: Partial<QuotedTicketInput> = {}): QuotedTicketInput => ({
+  reconcileKey: `sale-${id}`,
+  sequence9: id,
+  couponType: "single",
+  validDate: DAY,
+  fulfilmentMethod: "eticket",
+  retailerId: "open-gbr-ref",
+  isReturnTicket: false,
+  delayRepayScheme: "dr15",
+  ticketBand: "anytime",
+  legs: [{ originCrs: "PAD", destinationCrs: "CDF", farePence: 6020, ticketType: "SDS", tocShares: [{ tocCode: "GW", weight: 1 }] }],
+  ...over,
+});
+const route = { allowedOriginCrs: "PAD", allowedDestinationCrs: "CDF" };
+
+async function sold(id: string, over?: Partial<QuotedTicketInput>, sqliteDb?: never) {
+  const twins = createRailTwinSuite();
+  const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+    orgId: OPEN_GBR_DEFAULT_ORG_ID,
+    env: ENV,
+    ...(sqliteDb === undefined ? {} : { sqliteDb }),
+  });
+  const ports = makeTestSignerTisPortsLayer(twins);
+  await harness.instance.issueTicket({ quote: quote(id, over), mandate: { mandateId: "m-sale", maxPence: 20_000, ...route } }, ports);
+  return { twins, harness, ledger: harness.instance, ports, utn: `ZZ${id}`, desk: twins.passengerAssist };
+}
+
+const RAMP = { wheelchair: true, rampNeeded: true, visualAid: false, hearingAid: false };
+const ask = (over: Partial<AssistAsk> = {}): AssistAsk => ({
+  leg: "outward",
+  date: DAY,
+  trains: [
+    { from: "PAD", to: "BRI", operator: "GW", departs: "09:30" },
+    { from: "BRI", to: "CDF", operator: "XC", departs: "11:20" },
+  ],
+  needs: RAMP,
+  notes: WORDS,
+  ...over,
+});
+const amendOf = (over: Partial<AssistAsk> = {}) => {
+  const { leg: _leg, ...rest } = ask(over);
+  return rest;
+};
+const code = (reply: { readonly ok: boolean; readonly code?: string }) => (reply.ok ? "ok" : reply.code);
+const value = <T>(reply: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string }): T => {
+  if (!reply.ok) throw new Error(reply.code);
+  return reply.value;
+};
+type Ledger = Awaited<ReturnType<typeof sold>>["ledger"];
+const latest = async (ledger: Ledger, utn: string, ports?: Layer.Layer<TisPorts>) => value(await ledger.readAssistRpc(utn, ports))[0]!;
+
+/** The same ports, with something else happening once the desk has given its answer. */
+const whileAnswering = (ports: Layer.Layer<TisPorts>, meanwhile: () => Promise<unknown>): Layer.Layer<TisPorts> =>
+  Layer.merge(
+    ports,
+    Layer.effect(
+      PassengerAssistPort,
+      Effect.map(PassengerAssistPort, (desk) =>
+        PassengerAssistPort.of({ ...desk, lookup: (id) => Effect.tap(desk.lookup(id), () => Effect.promise(meanwhile)) }),
+      ),
+    ).pipe(Layer.provide(ports)),
+  );
+
+describe("Passenger Assist", () => {
+  // admits: integration: the request, the alarm, each company's answer and the passenger's status have to agree across a desk that fails.
+  test.each(["transient_unavailable", "timeout_after_mutation"] as const)(
+    "books once through %s, and is confirmed only when every company on the leg has answered",
+    async (fault) => {
+      const { harness, ledger, utn, desk } = await sold("ASK000001");
+      const made = value(await ledger.requestAssistRpc(utn, ask()));
+      expect(made).toMatchObject({ status: "submitted", leg: "outward", needs: RAMP, notes: WORDS, answerBy: "2027-01-13T09:00:00.000Z" });
+      expect(value(await ledger.requestAssistRpc(utn, ask()))).toEqual(made);
+      expect(code(await ledger.requestAssistRpc(utn, ask({ notes: "Something else" })))).toBe("assist_exists");
+
+      desk.failNextCall(fault);
+      await harness.triggerAlarm();
+      await harness.triggerAlarm("10 seconds");
+      expect(desk.bookings().map(({ requestId, revision }) => [requestId, revision])).toEqual([[made.requestId, 1]]);
+
+      passes(2_500);
+      const handedOver = await latest(ledger, utn);
+      expect([handedOver.status, handedOver.trains.map(({ acknowledged }) => acknowledged)]).toEqual(["submitted", [true, false]]);
+      passes(2_500);
+      expect((await latest(ledger, utn)).status).toBe("confirmed");
+    },
+  );
+
+  // admits: integration: silence and a desk that is down both have to reach the passenger as no answer, and a late yes has to undo it.
+  test("says nobody answered once the deadline passes, and still takes a late answer", async () => {
+    const { harness, ledger, utn, desk } = await sold("LATE00001");
+    desk.silence("XC");
+    setSystemTime(new Date("2027-01-20T07:00:00Z"));
+    const made = value(await ledger.requestAssistRpc(utn, ask()));
+    expect(made.answerBy).toBe("2027-01-20T07:30:00.000Z");
+    await harness.triggerAlarm();
+    passes(29 * 60_000);
+    expect((await latest(ledger, utn)).status).toBe("submitted");
+    desk.setFault({ transientUnavailable: true });
+    passes(60_000);
+    expect((await latest(ledger, utn)).status).toBe("pending_timeout");
+    expect(code(await ledger.amendAssistRpc(utn, made.requestId, amendOf({ notes: "Later" })))).toBe("assist_closed");
+    desk.resetFaults();
+    expect((await latest(ledger, utn)).status).toBe("confirmed");
+  });
+
+  // admits: integration: a change made while the desk is answering must not be confirmed by the answer to what it replaced.
+  test("drops an answer to a request that was changed or cancelled in the meantime", async () => {
+    const { harness, ledger, ports, utn, desk } = await sold("RACE00001");
+    const { requestId } = value(await ledger.requestAssistRpc(utn, ask()));
+    await harness.triggerAlarm();
+    passes(10_000);
+    const changed = whileAnswering(ports, () => ledger.amendAssistRpc(utn, requestId, amendOf({ notes: "Two bags" })));
+    const amended = await latest(ledger, utn, changed);
+    expect([amended.status, amended.notes, amended.trains.some(({ acknowledged }) => acknowledged)]).toEqual(["amended", "Two bags", false]);
+
+    await ledger.readAssistRpc(utn, ports);
+    await harness.triggerAlarm();
+    expect(desk.bookings().map(({ revision, notes }) => [revision, notes])).toEqual([[2, "Two bags"]]);
+    passes(10_000);
+    expect((await latest(ledger, utn, whileAnswering(ports, () => ledger.cancelAssistRpc(utn, requestId)))).status).toBe("cancelled");
+  });
+
+  // admits: integration: what a passenger needed may sit in the row, in a stored message or at the desk, and a cancel has to clear them all.
+  test("keeps nothing of what was needed after a cancel, and takes a new request", async () => {
+    const { harness, ledger, utn, desk } = await sold("GONE00001");
+    const { requestId } = value(await ledger.requestAssistRpc(utn, ask()));
+    const none = { wheelchair: false, rampNeeded: false, visualAid: false, hearingAid: false };
+    const gone = value(await ledger.cancelAssistRpc(utn, requestId));
+    expect(gone).toMatchObject({ status: "cancelled", notes: "", needs: none });
+    expect(value(await ledger.cancelAssistRpc(utn, requestId))).toEqual(gone);
+
+    const tables = harness.sqliteDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
+    const stored = JSON.stringify(tables.map(({ name }) => harness.sqliteDb.prepare(`SELECT * FROM "${name}"`).all()));
+    expect(stored).toContain(requestId);
+    expect(stored).not.toContain(WORDS);
+
+    // The first message was never sent, and must not book what is already cancelled.
+    await harness.triggerAlarm();
+    expect(desk.bookings()).toEqual([]);
+    expect(value(await ledger.requestAssistRpc(utn, ask())).requestId).not.toBe(requestId);
+  });
+
+  // admits: integration: a refund or a change ends a ticket in one module while its request lives in another.
+  test.each(["refund", "change"] as const)("ends the request with the ticket on a %s", async (end) => {
+    const { harness, ledger, ports, utn, desk } = await sold("DEAD00001");
+    await ledger.requestAssistRpc(utn, ask());
+    await harness.triggerAlarm();
+    expect(desk.bookings()).toHaveLength(1);
+    const mandate = { mandateId: "m-end", maxPence: 20_000, ticketUtn: utn };
+    if (end === "refund") {
+      await ledger.refundTicket({ refundReconcileKey: "r-1", utn, circumstance: "passenger_choice", mandate });
+    } else {
+      const next = quote("DEAD00002", { reconcileKey: "c-1" });
+      await ledger.changeTicket({ utn, quote: next, circumstance: "passenger_choice", departed: false, mandate: { ...mandate, ...route } }, ports);
+    }
+    expect(await latest(ledger, utn)).toMatchObject({ status: "cancelled", notes: "" });
+    await harness.triggerAlarm();
+    expect(desk.bookings()).toEqual([]);
+    expect(code(await ledger.requestAssistRpc(utn, ask()))).toBe("assist_ticket_unknown");
+  });
+
+  // admits: integration: the desk's memory goes when the object is evicted, and the ledger's does not.
+  test("asks again when the desk has lost the booking", async () => {
+    const { harness, ledger, utn } = await sold("LOST00001");
+    await ledger.requestAssistRpc(utn, ask());
+    await harness.triggerAlarm();
+    const woken = await sold("LOST00002", undefined, harness.sqliteDb as never);
+    expect((await latest(woken.ledger, utn)).status).toBe("submitted");
+    expect(woken.desk.bookings()).toHaveLength(1);
+    passes(10_000);
+    expect((await latest(woken.ledger, utn)).status).toBe("confirmed");
+  });
+
+  // admits: boundary-io: each refusal is a rule about the ticket's own row, or London's clock, that no schema can state.
+  test("refuses a journey the ticket is not for", async () => {
+    const { ledger, utn } = await sold("FITS00001");
+    const open = await sold("FITS00002", { isReturnTicket: true, couponType: "return" });
+    const back = { leg: "return" as const, date: "2027-01-22", trains: [{ from: "CDF", to: "PAD", operator: "GW", departs: "17:00" }] };
+    const needless = { needs: { ...RAMP, wheelchair: false, rampNeeded: false }, notes: "  " };
+    const refused: readonly (readonly [Partial<AssistAsk>, string])[] = [
+      [needless, "assist_nothing_needed"],
+      [{ date: "2027-01-21" }, "assist_wrong_journey"],
+      [{ trains: [{ from: "PAD", to: "BRI", operator: "GW", departs: "09:30" }] }, "assist_wrong_journey"],
+      [back, "assist_wrong_journey"],
+    ];
+    for (const [over, why] of refused) expect(code(await ledger.requestAssistRpc(utn, ask(over)))).toBe(why);
+    expect(code(await open.ledger.requestAssistRpc(open.utn, ask({ ...back, date: "2027-01-19" })))).toBe("assist_wrong_journey");
+    expect(code(await open.ledger.requestAssistRpc(open.utn, ask(back)))).toBe("ok");
+    expect(code(await open.ledger.requestAssistRpc(open.utn, ask()))).toBe("ok");
+    expect(code(await ledger.cancelAssistRpc(utn, crypto.randomUUID()))).toBe("assist_not_found");
+    setSystemTime(new Date("2027-01-20T09:30:00Z"));
+    expect(code(await ledger.requestAssistRpc(utn, ask()))).toBe("assist_departed");
+  });
+
+  // admits: algorithmic: a London clock runs an hour ahead of UTC in summer.
+  test("counts the deadline by London's clock, and an unnamed company never answers", async () => {
+    const { ledger, utn } = await sold("SUMR00001", { validDate: "2027-07-01" });
+    setSystemTime(new Date("2027-07-01T06:45:00Z"));
+    const made = value(
+      await ledger.requestAssistRpc(utn, ask({ date: "2027-07-01", trains: [{ from: "PAD", to: "CDF", operator: UNKNOWN_OPERATOR, departs: "09:30" }] })),
+    );
+    expect(made.answerBy).toBe("2027-07-01T06:30:00.000Z");
+    await ledger.readAssistRpc(utn);
+    passes(3_600_000);
+    expect((await latest(ledger, utn)).status).toBe("pending_timeout");
+  });
+});

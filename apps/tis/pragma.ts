@@ -99,6 +99,11 @@ export default defineService("open-gbr-tis", {
       to: "srn:res:rsp/service/signing",
       via: "https",
     }),
+    passengerAssist: defineClient({
+      to: "srn:res:rdg/service/passenger-assist",
+      via: "https",
+      maxRetries: 0,
+    }),
     lennonExport: defineClient({
       to: "srn:res:rsp/service/lennon",
       via: "https",
