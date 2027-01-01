@@ -45,18 +45,22 @@ import type {
   IssuedTicketPayload,
   IssueTicketRequest,
   LennonNightlyExport,
+  OrderStatus,
   QuotedTicketInput,
+  RecoveryQueue,
   RefundQuote,
   RefundQuoteRequest,
   RefundTicketRequest,
   ReservedSettlementPayload,
+  ResolvedOrder,
+  ResolveOrderRequest,
   TicketExchangeReceipt,
   TicketRefundReceipt,
   TisLedgerSummary,
   VerifiedSpendMandate,
 } from "./contract.ts";
 import { makeTestSignerTisPortsLayer } from "./eticket.ts";
-import { checkSellable, giveBackRail, reserveAndSign } from "./fulfilment.ts";
+import { checkSellable, reserveAndSign } from "./fulfilment.ts";
 import {
   completeReconcileKey,
   insertIssuedTicket,
@@ -93,6 +97,21 @@ import {
   TodPortError,
   type TisPorts,
 } from "./ports.ts";
+import {
+  closeFirstAttempt,
+  openOrder,
+  type OrderBook,
+  orderReconciling,
+  readOrderStatus,
+  readRecoveryQueue,
+  recoverDueOrders,
+  RECOVERY_MIGRATION,
+  requireRepeatable,
+  resolveOrder,
+  type Resume,
+  settleOrder,
+  type StoredOrder,
+} from "./recovery.ts";
 
 export type {
   DarwinDelayEventClaimRequest,
@@ -180,6 +199,7 @@ function toTisRpcFailure(err: unknown): HeraRpcResult<never> {
       code,
       error: code,
       message: err.publicMessage,
+      ...(err.fields === undefined ? {} : { fields: err.fields }),
     };
   }
   return {
@@ -409,6 +429,7 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
       "ALTER TABLE tis_tickets ADD COLUMN party_railcard TEXT",
     ],
   },
+  RECOVERY_MIGRATION,
 ];
 
 interface ClaimRow {
@@ -446,6 +467,11 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     }),
   };
 
+  static jobs = {
+    /** Finishes orders whose outcome is unknown. One wake, at the earliest time in `tis_recovery_cases`. */
+    recover: (nowMs: number, self: TisLedger) => self.recoverOrders(nowMs),
+  };
+
   private readonly inFlight = new Set<string>();
   private defaultPortsLayer: Layer.Layer<TisPorts> | undefined;
 
@@ -463,9 +489,10 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
    */
   private exclusively<A, E, R>(quote: QuotedTicketInput, effect: Effect.Effect<A, E, R>) {
     const { inFlight } = this;
-    return Effect.suspend((): Effect.Effect<A, E | TisLedgerError, R> => {
+    return Effect.suspend((): Effect.Effect<A, E | TisLedgerError | HeraError, R> => {
       const holdId = quote.seatReservation?.holdId;
       const claims = [`key:${quote.reconcileKey}`, ...(holdId === undefined ? [] : [`hold:${holdId}`])];
+      if (inFlight.has(`key:${quote.reconcileKey}`)) return Effect.fail(orderReconciling("pending"));
       if (claims.some((claim) => inFlight.has(claim))) {
         return Effect.fail(new TisLedgerError({ reason: "request_in_progress" }));
       }
@@ -480,10 +507,38 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     });
   }
 
-  private issueTicketEffect(request: IssueTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
-    const db = this.db;
+  private get book(): OrderBook {
+    return { db: this.db, jobs: this.jobs, now: () => this.now() };
+  }
+
+  private readonly runner = {
+    alone: <A, E, R>(quote: QuotedTicketInput, effect: Effect.Effect<A, E, R>) => this.exclusively(quote, effect),
+    finish: (order: StoredOrder, resume: Resume) =>
+      order.kind === "ticket_issue"
+        ? Effect.asVoid(this.sell(order.request, resume))
+        : Effect.asVoid(changeTicket(this.book, order.request, resume)),
+  };
+
+  private recoverOrders(nowMs: number) {
+    return recoverDueOrders(this.book, this.runner, nowMs).pipe(Effect.provide(this.resolvePortsLayer()));
+  }
+
+  orderStatusRpc(reconcileKey: string): Promise<HeraRpcResult<OrderStatus>> {
+    return this.answer(readOrderStatus(this.db, reconcileKey));
+  }
+
+  recoveryQueueRpc(): Promise<HeraRpcResult<RecoveryQueue>> {
+    return this.answer(readRecoveryQueue(this.db));
+  }
+
+  resolveOrderRpc(request: ResolveOrderRequest): Promise<HeraRpcResult<ResolvedOrder>> {
+    return this.answer(resolveOrder(this.book, this.runner, request).pipe(Effect.provide(this.resolvePortsLayer())));
+  }
+
+  /** Sells a ticket, or with `resume` finishes a sale that an earlier attempt opened. */
+  private sell(request: IssueTicketRequest, resume?: Resume) {
+    const { db, book } = this;
     const isInit = () => this.isInitialized();
-    const resolvedPorts = this.resolvePortsLayer(portsLayer);
 
     const issue = Hera.fn("TisLedger.issueTicket")(function* () {
         const { quote, mandate } = request;
@@ -516,6 +571,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           }
         }
 
+        if (resume === undefined) yield* requireRepeatable(db, quote.reconcileKey);
+
         const { header, originCrs, destinationCrs } = yield* checkSellable(quote);
         // Before the rail is asked: a dead ticket's released hold would otherwise be taken afresh, for nobody.
         if (isInit()) yield* requireUnclaimed(db, header.utn, quote.seatReservation?.holdId ?? null);
@@ -540,13 +597,18 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
         // Persist reconcile key atomically before external rail reservations/issuance.
         const nowMs = yield* Effect.sync(() => Date.now());
-        yield* writeReconcileKey(db, {
-          reconcileKey: reserved.reconcileKey,
-          kind: "ticket_issue",
-          amountPence: reserved.totalPence,
-          payloadJson: JSON.stringify({ utn: header.utn, originCrs, destinationCrs }),
-          createdAtMs: nowMs,
-        });
+        if (resume === undefined) {
+          yield* openOrder(
+            book,
+            {
+              reconcileKey: reserved.reconcileKey,
+              kind: "ticket_issue",
+              amountPence: reserved.totalPence,
+              payloadJson: JSON.stringify({ utn: header.utn, originCrs, destinationCrs }),
+            },
+            { kind: "ticket_issue", request, lines: saleJournal.lines },
+          );
+        }
 
         return yield* Effect.gen(function* () {
           // Reserve the seat, sign the barcode, and give out a station collection reference if one was asked for.
@@ -556,6 +618,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             originCrs,
             destinationCrs,
             farePence: reserved.totalPence,
+            resume: resume !== undefined,
           });
 
           // Mint issued ticket state & commit ticket + double-entry LENNON journal + outbox atomically.
@@ -581,6 +644,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             });
             yield* insertJournalLines(tx, issued.reconcileKey, saleJournal.lines, nowMs);
             yield* completeReconcileKey(tx, issued.reconcileKey);
+            yield* settleOrder(tx, issued.reconcileKey, resume, book.now());
 
             yield* tx.enqueueOutbox({
               type: "tis.ticket.issued@1",
@@ -595,9 +659,13 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           });
 
           return issued;
-        }).pipe(Effect.tapError(() => giveBackRail(db, quote).pipe(Effect.ignore)));
+        }).pipe(Effect.catch((error) => (resume === undefined ? closeFirstAttempt(book, quote, error) : Effect.fail(error))));
       });
-    return this.exclusively(request.quote, issue()).pipe(Effect.provide(resolvedPorts));
+    return issue();
+  }
+
+  private issueTicketEffect(request: IssueTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
+    return this.exclusively(request.quote, this.sell(request)).pipe(Effect.provide(this.resolvePortsLayer(portsLayer)));
   }
 
   issueTicket(
@@ -629,7 +697,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   private changeTicketEffect(request: ChangeTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
-    return this.exclusively(request.quote, changeTicket(this.db, request)).pipe(
+    return this.exclusively(request.quote, changeTicket(this.book, request)).pipe(
       Effect.provide(this.resolvePortsLayer(portsLayer)),
     );
   }

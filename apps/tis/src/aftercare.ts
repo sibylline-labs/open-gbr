@@ -52,6 +52,7 @@ import {
   buildTicketRefundJournal,
 } from "./lennon.ts";
 import { TICKETS } from "./lifecycle.ts";
+import { closeFirstAttempt, isReconciling, openOrder, type OrderBook, requireRepeatable, type Resume, settleOrder } from "./recovery.ts";
 import { Rars2Port, RspSigningPort, TisLedgerError, TisMandateError, TisValidationError, TodPort } from "./ports.ts";
 
 const MAX_RECONCILE_KEY_LENGTH = 256;
@@ -375,7 +376,8 @@ const bandAfterChange = (ticket: TicketRow, asked: TicketBand | undefined): Tick
  * The new seat is held and the new barcode signed while the old ticket is still good. Only the commit
  * ends the old one, so a full train or a signing outage leaves the passenger with the ticket they had.
  */
-export const changeTicket = Hera.fn("Tis.changeTicket")(function* (db: HeraSqlClient, request: ChangeTicketRequest) {
+export const changeTicket = Hera.fn("Tis.changeTicket")(function* (book: OrderBook, request: ChangeTicketRequest, resume?: Resume) {
+  const { db } = book;
   const { utn: oldUtn, quote } = request;
   const exchangeReconcileKey = quote.reconcileKey;
   const key = {
@@ -417,16 +419,22 @@ export const changeTicket = Hera.fn("Tis.changeTicket")(function* (db: HeraSqlCl
     } satisfies TicketExchangeReceipt;
   }
 
-  return yield* commitChange(db, request, key).pipe(
-    Effect.tapError(() => (cutOff ? giveBackRail(db, quote).pipe(Effect.ignore) : Effect.void)),
+  if (resume === undefined) yield* requireRepeatable(db, exchangeReconcileKey);
+  return yield* commitChange(book, request, key, resume).pipe(
+    // Recovery keeps what the rail gave until the order is settled.
+    Effect.tapError((error) =>
+      cutOff && resume === undefined && !isReconciling(error) ? giveBackRail(db, quote).pipe(Effect.ignore) : Effect.void,
+    ),
   );
 });
 
 const commitChange = Hera.fn("Tis.commitChange")(function* (
-  db: HeraSqlClient,
+  book: OrderBook,
   request: ChangeTicketRequest,
   key: { readonly reconcileKey: string; readonly kind: "ticket_change"; readonly payloadJson: string },
+  resume: Resume | undefined,
 ) {
+  const { db } = book;
   const { utn: oldUtn, quote, mandate } = request;
   const exchangeReconcileKey = key.reconcileKey;
   const { totalFarePence: newFarePence, perToc } = yield* allocateSplitTicketRevenue(quote.legs);
@@ -475,7 +483,9 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
   );
 
   const nowMs = yield* Effect.sync(() => Date.now());
-  yield* writeReconcileKey(db, { ...key, amountPence: exchange.totalDuePence, createdAtMs: nowMs });
+  if (resume === undefined) {
+    yield* openOrder(book, { ...key, amountPence: exchange.totalDuePence }, { kind: "ticket_change", request, lines: exchange.lines });
+  }
   const issued = yield* Effect.gen(function* () {
     const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
       quote,
@@ -483,6 +493,7 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
       originCrs,
       destinationCrs,
       farePence: newFarePence,
+      resume: resume !== undefined,
     });
     const ticket = yield* mintIssuedTicket({
       utn: exchange.newUtn,
@@ -530,6 +541,7 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
       );
       yield* insertJournalLines(tx, exchangeReconcileKey, exchange.lines, nowMs);
       yield* completeReconcileKey(tx, exchangeReconcileKey);
+      yield* settleOrder(tx, exchangeReconcileKey, resume, book.now());
       yield* oweRailSettlement(tx, old, "exchanged");
       yield* tx.enqueueOutbox({
         type: "tis.ticket.exchanged@1",
@@ -544,7 +556,7 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
       });
     });
     return ticket;
-  }).pipe(Effect.tapError(() => giveBackRail(db, quote).pipe(Effect.ignore)));
+  }).pipe(Effect.catch((error) => (resume === undefined ? closeFirstAttempt(book, quote, error) : Effect.fail(error))));
 
   const { lines: _lines, newUtn: _newUtn, ...receipt } = exchange;
   return { ...receipt, ticket: issued, duplicate: false } satisfies TicketExchangeReceipt;

@@ -1,6 +1,6 @@
 /** The writes a sale, a change, a refund and a Delay Repay claim share, and the reads that guard them. */
 import { Effect } from "effect";
-import type { HeraSqlClient, HeraSyncTx } from "@sibylline-labs/hera";
+import type { HeraSqlClient, HeraSyncTx, SyncEffect } from "@sibylline-labs/hera";
 import { SyncTx } from "@sibylline-labs/hera/durable-object";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
 import type { Pence, TicketBand } from "../../../packages/rail-core/src/index.ts";
@@ -43,19 +43,23 @@ export const requireUnclaimed = (sql: Pick<HeraSyncTx, "query">, utn: string, ho
     if (owners.length > 0) return yield* new TisLedgerError({ reason: "new_ticket_or_hold_already_used" });
   });
 
+export interface ReconcileKeyInput {
+  readonly reconcileKey: string;
+  readonly kind: ReconcileKind;
+  readonly amountPence: Pence;
+  readonly payloadJson: string;
+  readonly createdAtMs: number;
+}
+
 /**
  * Persists a reconcile key in SQLite atomically BEFORE any money-moving external call
  * (`FinancialWorker` `mustPrecede` invariant). Refuses a key that another kind of request holds.
  */
-export function writeReconcileKey(
+export function writeReconcileKey<E = never>(
   db: HeraSqlClient,
-  input: {
-    readonly reconcileKey: string;
-    readonly kind: ReconcileKind;
-    readonly amountPence: Pence;
-    readonly payloadJson: string;
-    readonly createdAtMs: number;
-  },
+  input: ReconcileKeyInput,
+  /** Written in the same transaction. */
+  also?: (tx: HeraSyncTx) => SyncEffect<void, E>,
 ) {
   return db.transactSync(function* (tx) {
     yield* requireKeyKind(tx, input.reconcileKey, input.kind);
@@ -65,6 +69,7 @@ export function writeReconcileKey(
        VALUES (?, ?, ?, 'pending', ?, ?)`,
       [input.reconcileKey, input.kind, input.amountPence, input.payloadJson, input.createdAtMs],
     );
+    if (also !== undefined) yield* also(tx);
   });
 }
 

@@ -4,7 +4,7 @@
  * Zero `cloudflare:workers` imports so callers (`apps/gateway`, `apps/darwin-ingest`,
  * and pure unit tests) can import types and constants directly.
  */
-import { HeraSchema, type HeraRpcInvokeMeta, type HeraRpcResult, type OrgId } from "@sibylline-labs/hera";
+import { HeraError, HeraSchema, type HeraRpcInvokeMeta, type HeraRpcResult, type OrgId } from "@sibylline-labs/hera";
 import type {
   AftercareCircumstance,
   CouponType,
@@ -313,6 +313,92 @@ export interface TicketExchangeReceipt extends Omit<ReservedExchangePayload, "ne
   readonly duplicate: boolean;
 }
 
+/** Where an order stands. `pending` is the first attempt, still running or cut off. */
+export const ORDER_STATUSES = [
+  "pending",
+  "reconciling",
+  "issued",
+  "needs_review",
+  "resolved_retry",
+  "resolved_refund",
+  "refused",
+] as const;
+export type OrderStatusName = (typeof ORDER_STATUSES)[number];
+
+/** What a passenger who holds an order's reconcile key may know about it. */
+export interface OrderStatus {
+  readonly reconcileKey: string;
+  readonly status: OrderStatusName;
+  readonly updatedAt: string;
+  /** Set once the order has a ticket that is still good for travel. */
+  readonly ticket: { readonly utn: string; readonly barcode233: string; readonly totalPence: Pence } | null;
+}
+
+export const OrderCodes = HeraError.codes("open_gbr_tis", {
+  order_reconciling: { status: 409, publicMessage: "We are checking your ticket with the railway. Do not pay again" },
+  order_refunded: { status: 409, publicMessage: "This order was refunded. Start a new one to buy again" },
+  order_not_found: { status: 404, publicMessage: "There is no such order" },
+  order_not_in_review: { status: 409, publicMessage: "This order is not waiting for an operator" },
+  order_retry_failed: { status: 503, publicMessage: "The railway still gave no ticket. The order stays in review" },
+});
+
+export const RECOVERY_NOTE_MAX = 500;
+export const RECOVERY_ACTIONS = ["safe_retry", "agreed_refund"] as const;
+export type RecoveryAction = (typeof RECOVERY_ACTIONS)[number];
+
+/** @pragma:obj srn:obj:tis/recovery#requested (entry) */
+export interface ResolveOrderRequest {
+  readonly reconcileKey: string;
+  readonly action: RecoveryAction;
+  /** Why, in the operator's words. It is kept for good, so it must not name the passenger. */
+  readonly note: string;
+}
+
+/** @pragma:obj srn:obj:tis/recovery#reserved (minted: open-gbr-tis, terminal) */
+export interface ReservedOrderRefund {
+  readonly reconcileKey: string;
+  readonly amountPence: Pence;
+  /** The sale or change as it would have been posted, then the same lines the other way round. */
+  readonly lines: readonly LennonJournalLine[];
+}
+
+export interface ResolvedOrder {
+  readonly reconcileKey: string;
+  readonly status: "resolved_retry" | "resolved_refund";
+  readonly utn: string | null;
+  readonly duplicate: boolean;
+}
+
+/** One line of an order's history. None is ever changed or deleted. */
+export interface RecoveryAuditEntry {
+  readonly actor: "ledger" | "operator";
+  readonly from: OrderStatusName;
+  readonly to: OrderStatusName;
+  readonly action: string;
+  readonly note: string;
+  readonly at: string;
+}
+
+/** An order waiting for an operator. */
+export interface OrderInReview {
+  readonly reconcileKey: string;
+  readonly kind: "ticket_issue" | "ticket_change";
+  readonly attempts: number;
+  readonly lastErrorCode: string | null;
+  readonly amountPence: Pence;
+  readonly originCrs: string;
+  readonly destinationCrs: string;
+  readonly travelDate: string;
+  readonly openedAt: string;
+  readonly audit: readonly RecoveryAuditEntry[];
+}
+
+/** The longest-waiting orders first. `waiting` counts all of them. */
+export interface RecoveryQueue {
+  readonly waiting: number;
+  readonly orders: readonly OrderInReview[];
+}
+
 export interface ExportNightlyLennonRequest {
   readonly batchId: string;
   readonly reconcileKey: string;
@@ -397,6 +483,16 @@ export interface TisBinding {
   ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>>;
   quoteChange(orgId: OrgId, request: ChangeQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<ChangeQuote>>;
   quoteRefund(orgId: OrgId, request: RefundQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RefundQuote>>;
+  /** Where a sale or a change stands, for whoever holds its key. */
+  orderStatus(orgId: OrgId, reconcileKey: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<OrderStatus>>;
+  /** Orders that recovery could not finish. */
+  recoveryQueue(orgId: OrgId, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RecoveryQueue>>;
+  /** Settles one of them. Needs the gateway's attestation that an operator asked. */
+  resolveOrder(
+    orgId: OrgId,
+    request: Attested<ResolveOrderRequest>,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<ResolvedOrder>>;
   exportNightlyLennon(
     orgId: OrgId,
     request: ExportNightlyLennonRequest,

@@ -47,14 +47,17 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
   readonly originCrs: string;
   readonly destinationCrs: string;
   readonly farePence: Pence;
+  /** An earlier attempt may have taken these already, so the rail is asked what it has first. */
+  readonly resume?: boolean;
 }) {
-  const { quote, header, originCrs, destinationCrs, farePence } = input;
+  const { quote, header, originCrs, destinationCrs, farePence, resume = false } = input;
   const rars2 = yield* Rars2Port;
   const tod = yield* TodPort;
   const signer = yield* RspSigningPort;
 
   const seat = quote.seatReservation;
-  if (seat) {
+  const taken = seat && resume ? yield* rars2.getHold(seat.holdId) : null;
+  if (seat && !taken?.active) {
     yield* rars2.reserveSeat(seat).pipe(
       Effect.asVoid,
       Effect.catch((err) =>
@@ -80,6 +83,8 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
   if (quote.fulfilmentMethod !== "tod") return { rars2HoldId, barcode, todCtr: null };
 
   const { reconcileKey } = quote;
+  const given = resume ? yield* tod.lookupCollectionRef(reconcileKey) : null;
+  if (given?.status === "issued") return { rars2HoldId, barcode, todCtr: given.ctr };
   const collection = yield* tod
     .issueCollectionRef({ reconcileKey, utn: header.utn, originCrs, destinationCrs, farePence })
     .pipe(
@@ -97,17 +102,24 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
 
 /**
  * Gives back the seat and the collection reference a sale or change took without committing. Whatever a
- * ticket has stays with it. A rail that will not answer is left for the retry under the same key.
+ * ticket has stays with it. Fails when the rail kept either one, having asked for both.
  */
 export const giveBackRail = heraFn("Tis.giveBackRail")(function* (db: HeraSqlClient, quote: QuotedTicketInput) {
-  const holdId = quote.seatReservation?.holdId;
-  if (holdId !== undefined) {
-    const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE rars2_hold_id = ?", [holdId]);
-    if (owners.length === 0) yield* (yield* Rars2Port).releaseSeat(holdId).pipe(Effect.ignore);
-  }
-  const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE reconcile_key = ?", [quote.reconcileKey]);
+  const seat = yield* Effect.exit(releaseSeat(db, quote.seatReservation?.holdId));
+  yield* cancelCollection(db, quote.reconcileKey);
+  yield* seat;
+});
+
+const releaseSeat = heraFn("Tis.releaseSeat")(function* (db: HeraSqlClient, holdId: string | undefined) {
+  if (holdId === undefined) return;
+  const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE rars2_hold_id = ?", [holdId]);
+  if (owners.length === 0) yield* (yield* Rars2Port).releaseSeat(holdId);
+});
+
+const cancelCollection = heraFn("Tis.cancelCollection")(function* (db: HeraSqlClient, reconcileKey: string) {
+  const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE reconcile_key = ?", [reconcileKey]);
   if (owners.length > 0) return;
   const tod = yield* TodPort;
-  const collection = yield* tod.lookupCollectionRef(quote.reconcileKey);
-  if (collection?.status === "issued") yield* tod.cancelCollectionRef(quote.reconcileKey);
+  const collection = yield* tod.lookupCollectionRef(reconcileKey);
+  if (collection?.status === "issued") yield* tod.cancelCollectionRef(reconcileKey);
 });
