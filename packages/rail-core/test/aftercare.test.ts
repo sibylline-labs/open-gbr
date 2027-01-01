@@ -28,6 +28,7 @@ describe("aftercare fare rules", () => {
     ["advance pays nothing by choice", { band: "advance" }, { refundable: false, reason: "advance_not_refundable" }],
     ["advance pays in full on disruption", { band: "advance", circumstance: "disruption" }, paid(6020, 0)],
     ["an unrecorded band follows advance", { band: null }, { refundable: false, reason: "advance_not_refundable" }],
+    ["an unknown band follows advance", { band: "season" as never }, { refundable: false, reason: "advance_not_refundable" }],
     ["an unknown circumstance waives nothing", { band: "advance", circumstance: "other" as never }, { refundable: false, reason: "advance_not_refundable" }],
     ["nothing by choice once the ticket is valid", { valid: true }, { refundable: false, reason: "ticket_already_valid" }],
     ["disruption still pays on the day", { valid: true, circumstance: "disruption" }, paid(6020, 0)],

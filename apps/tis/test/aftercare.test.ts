@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { createRailTwinSuite, type RailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import type { ChangeTicketRequest, QuotedTicketInput, RefundTicketRequest } from "../src/contract.ts";
 import { makeTestSignerTisPortsLayer } from "../src/eticket.ts";
+import { giveBackRail } from "../src/fulfilment.ts";
 import { Rars2Port, type TisPorts } from "../src/ports.ts";
 import type { TisEnv } from "../src/tis-ledger.ts";
 
@@ -188,6 +189,19 @@ describe("ticket refunds", () => {
   });
 });
 
+// admits: integration: the price is read before the transaction that pays it, so another payout can land between the two.
+test("refuses a payout priced before another one landed", async () => {
+  const { ledger, ports } = open();
+  for (const id of ["MID000001", "MID000002", "MID000003"]) await ledger.issueTicket(sale(id), ports);
+  beforeCommit(ledger, () => ledger.claimDelayRepay(delayRepay("MID000001", 120)));
+  expect(reason(await ledger.refundTicketRpc(refundOf("MID000001")))).toBe("ticket_payouts_moved");
+  beforeCommit(ledger, () => ledger.refundTicket(refundOf("MID000002")));
+  expect(reason(await ledger.claimDelayRepayRpc(delayRepay("MID000002", 120)))).toBe("ticket_not_issued");
+  beforeCommit(ledger, () => ledger.refundTicket(refundOf("MID000003")));
+  const event = { kind: "darwin_event", eventId: "ev2", boardingCrs: "PAD", alightingCrs: "CDF", delayMinutes: 130, delayedToc: "GW", serviceId: "s", scheduledDeparture: "09:18", observedAt: "2027-01-20T12:00:00Z", source: "fixture" } as const;
+  expect(reason(await ledger.processDarwinDelayEventRpc(event))).toBe("ticket_not_issued");
+});
+
 describe("ticket changes", () => {
   // admits: integration: the old ticket, the new one, both seats and the journal change together in the real ledger.
   test("swaps the ticket, charges the difference and the fee, and replays", async () => {
@@ -313,6 +327,206 @@ describe("ticket changes", () => {
   });
 });
 
+const commitFails = (harness: ReturnType<typeof open>["harness"]) => {
+  harness.sqliteDb.exec("CREATE TRIGGER stop BEFORE INSERT ON tis_tickets BEGIN SELECT RAISE(ABORT, 'disk'); END");
+  return () => harness.sqliteDb.exec("DROP TRIGGER stop");
+};
+const onHold = (holdId: string) => ({ seatReservation: { holdId, trainKey: TRAIN, seats: 1 } });
+/** Why each loser was refused. */
+const race = async (...asks: readonly Promise<unknown>[]): Promise<unknown[]> =>
+  (await Promise.allSettled(asks)).flatMap((end) =>
+    end.status === "fulfilled" ? [] : [Reflect.get(end.reason as object, "reason") ?? end.reason],
+  );
+/** Lands `meanwhile` after the next payout is priced and before it commits. */
+const beforeCommit = (ledger: ReturnType<typeof open>["ledger"], meanwhile: () => Promise<unknown>) => {
+  const { db } = ledger;
+  const settle = (value: unknown) => Object.defineProperty(ledger, "db", { value, configurable: true });
+  settle(
+    new Proxy(db, {
+      get: (target, name) =>
+        name === "transactWithOutbox"
+          ? (body: Parameters<typeof db.transactWithOutbox>[0]) =>
+              Effect.andThen(
+                Effect.promise(() => {
+                  settle(db);
+                  return meanwhile();
+                }),
+                db.transactWithOutbox(body),
+              )
+          : Reflect.get(target, name, target),
+    }),
+  );
+};
+
+describe("one seat, one collection reference and one key belong to one ticket", () => {
+  const taken = "new_ticket_or_hold_already_used";
+
+  // admits: integration: two requests meet between the rail's answer and the commit, and the loser must not release what the winner holds.
+  test("of two requests at once for one hold or one UTN, one gets it and keeps its seat", async () => {
+    const { twins, harness, ledger, ports } = open({ seats: 20 });
+    for (const id of ["ONE000001", "ONE000002", "ONE000003", "ONE000004"]) await ledger.issueTicket(sale(id), ports);
+    const slow = whileReserving(ports, () => Bun.sleep(1));
+    const sameHold = (to: string) => ({ quote: quote(to, { reconcileKey: `change-${to}`, ...onHold("hold-A") }) });
+    const sameUtn = (key: string) => ({ quote: quote("ONE000013", { reconcileKey: key, ...onHold(`hold-${key}`) }) });
+    expect([
+      await race(
+        ledger.changeTicket(changeOf("ONE000001", "ONE000011", sameHold("ONE000011")), slow),
+        ledger.changeTicket(changeOf("ONE000002", "ONE000012", sameHold("ONE000012")), slow),
+      ),
+      await race(
+        ledger.changeTicket(changeOf("ONE000003", "ONE000013", sameUtn("k3")), slow),
+        ledger.changeTicket(changeOf("ONE000004", "ONE000013", sameUtn("k4")), slow),
+      ),
+      await race(
+        ledger.issueTicket(sale("ONE000014", onHold("hold-C")), slow),
+        ledger.issueTicket(sale("ONE000015", onHold("hold-C")), slow),
+      ),
+      await race(
+        ledger.issueTicket(sale("ONE000016", { reconcileKey: "k5", ...onHold("hold-k5") }), slow),
+        ledger.issueTicket(sale("ONE000016", { reconcileKey: "k6", ...onHold("hold-k6") }), slow),
+      ),
+    ]).toEqual([["request_in_progress"], [taken], ["request_in_progress"], [taken]]);
+
+    await harness.triggerAlarm();
+    const valid = harness.sqliteDb.prepare("SELECT rars2_hold_id AS hold FROM tis_tickets WHERE status = 'issued'").all();
+    expect(valid).toHaveLength(6);
+    expect(liveHolds(twins).toSorted()).toEqual(valid.map((row) => String(Reflect.get(row as object, "hold"))).toSorted());
+    expect(twins.rars2.allocatedSeats(TRAIN)).toBe(6);
+  });
+
+  // admits: integration: the one that fails has the same seat or reference in hand as the one still waiting, and gives back only its own.
+  test("a request that fails beside another leaves that one's seat and collection reference alone", async () => {
+    const { twins, ledger, ports } = open();
+    const slow = whileReserving(ports, () => Bun.sleep(5));
+    const shared = { ...onHold("hold-S"), fulfilmentMethod: "tod" } as const;
+    const first = ledger.issueTicket(sale("TWO000001", onHold("hold-S")), slow);
+    twins.tod.failNextCall("transient_unavailable");
+    expect(reason(await ledger.issueTicketRpc(sale("TWO000002", shared)))).toBe("request_in_progress");
+    await first;
+    expect(liveHolds(twins)).toEqual(["hold-S"]);
+    twins.tod.resetFaults();
+
+    // The same key again, naming another seat: it would share the collection reference.
+    const tod = sale("TWO000003", { fulfilmentMethod: "tod" });
+    const again = sale("TWO000003", { fulfilmentMethod: "tod", ...onHold("hold-T") });
+    expect(await race(ledger.issueTicket(tod, slow), ledger.issueTicket(again, ports))).toEqual(["request_in_progress"]);
+    expect(twins.tod.lookupCtr("sale-TWO000003")?.status).toBe("issued");
+    expect(liveHolds(twins)).toEqual(["hold-S", "hold-TWO000003"]);
+  });
+
+  // admits: integration: a dead ticket's seat is free at the rail, so only the ledger knows its hold id is spent.
+  test("refuses a hold or UTN any ticket has had, and takes no seat for it", async () => {
+    const { twins, harness, ledger, ports } = open();
+    for (const id of ["HAD000001", "HAD000002"]) await ledger.issueTicket(sale(id), ports);
+    await ledger.refundTicket(refundOf("HAD000001"));
+    await harness.triggerAlarm();
+    const spent = onHold("hold-HAD000001");
+    const replies = [
+      await ledger.issueTicketRpc(sale("HAD000003", spent)),
+      await ledger.changeTicketRpc(changeOf("HAD000002", "HAD000003", { quote: quote("HAD000003", { reconcileKey: "k", ...spent }) })),
+      await ledger.issueTicketRpc(sale("had000002", { reconcileKey: "k2" })),
+    ];
+    expect(replies.map(reason)).toEqual([taken, taken, taken]);
+    expect(liveHolds(twins)).toEqual(["hold-HAD000002"]);
+  });
+
+  // admits: integration: a commit can land and still report a failure, and the clean-up that follows must not strip the ticket it made.
+  test("giving back takes nothing from a ticket that was issued", async () => {
+    const { twins, ledger, ports } = open();
+    const sold = sale("GIV000001", { fulfilmentMethod: "tod" });
+    await ledger.issueTicket(sold, ports);
+    await ledger.runWithTenantCtx(giveBackRail(ledger.db, sold.quote).pipe(Effect.provide(ports)));
+    expect(liveHolds(twins)).toEqual(["hold-GIV000001"]);
+    expect(twins.tod.lookupCtr("sale-GIV000001")?.status).toBe("issued");
+  });
+
+  // admits: integration: the rail has answered when the commit fails, so only the compensation and the retry together show nothing is stranded or dead.
+  test("a commit that fails gives back the seat and the collection reference, and the retry takes both afresh", async () => {
+    const { twins, harness, ledger, ports } = open();
+    const sold = sale("BAK000001", { fulfilmentMethod: "tod" });
+    await ledger.issueTicket(sale("BAK000002"), ports);
+    const change = changeOf("BAK000002", "BAK000003", { quote: quote("BAK000003", { reconcileKey: "change-3", fulfilmentMethod: "tod" }) });
+    for (const [key, attempt] of [
+      ["sale-BAK000001", () => ledger.issueTicket(sold, ports)],
+      ["change-3", () => ledger.changeTicket(change, ports)],
+    ] as const) {
+      const before = liveHolds(twins);
+      const repair = commitFails(harness);
+      await expect(attempt()).rejects.toThrow();
+      expect(liveHolds(twins)).toEqual(before);
+      expect(twins.tod.lookupCtr(key)?.status).toBe("cancelled");
+      repair();
+      await attempt();
+      expect(twins.tod.lookupCtr(key)?.status).toBe("issued");
+    }
+    await harness.triggerAlarm();
+    expect(liveHolds(twins).toSorted()).toEqual(["hold-BAK000001", "hold-BAK000003"]);
+  });
+
+  // admits: integration: a rail that answers "issued before" for a reference it has cancelled must not end the old ticket.
+  test("keeps the old ticket when the rail answers with a cancelled collection reference", async () => {
+    const { twins, ledger, ports } = open();
+    await ledger.issueTicket(sale("CAN000001"), ports);
+    const { issueCtr } = twins.tod;
+    Object.assign(twins.tod, {
+      issueCtr: (input: Parameters<typeof issueCtr>[0]) => {
+        const reply = issueCtr(input);
+        return reply.ok ? { ok: true, value: { ...reply.value, status: "cancelled", duplicate: true } } : reply;
+      },
+    });
+    const tod = quote("CAN000002", { reconcileKey: "change-c", fulfilmentMethod: "tod" });
+    await expect(ledger.changeTicket(changeOf("CAN000001", "CAN000002", { quote: tod }), ports)).rejects.toThrow();
+    expect(await ledger.isTicketVoidRpc("ZZCAN000001")).toEqual({ ok: true, value: false });
+    expect(liveHolds(twins)).toEqual(["hold-CAN000001"]);
+  });
+
+  // admits: integration: one key table serves every door, so only the ledger sees a key cross from one kind of request to another.
+  test("refuses a sale or a claim under a key that paid a refund or a change", async () => {
+    const { ledger, ports } = open();
+    for (const id of ["KEY000001", "KEY000002", "KEY000003"]) await ledger.issueTicket(sale(id), ports);
+    await ledger.refundTicket(refundOf("KEY000001"));
+    await ledger.changeTicket(changeOf("KEY000002", "KEY000004"), ports);
+    const replies = [
+      await ledger.issueTicketRpc(sale("KEY000005", { reconcileKey: "refund-KEY000001" })),
+      await ledger.issueTicketRpc(sale("KEY000004", { reconcileKey: "change-KEY000004" })),
+      await ledger.claimDelayRepayRpc({ ...delayRepay("KEY000003", 15), claimReconcileKey: "refund-KEY000001" }),
+    ];
+    expect(replies.map(reason)).toEqual(Array(3).fill("reconcile_key_reused"));
+    expect(await ledger.getLedgerSummary()).toMatchObject({ ticketCount: 4, claimCount: 0, balanced: true });
+  });
+
+  // admits: boundary-io: both values arrive over RPC and are stored, so the type that names them has already been erased.
+  test("refuses an unknown fare band or circumstance before it asks the rail for anything", async () => {
+    const { twins, ledger, ports } = open();
+    await ledger.issueTicket(sale("BAD000001"), ports);
+    const odd = { ticketBand: "superOffPeak" as never, fulfilmentMethod: "tod" } as const;
+    const circumstance = "bogus" as never;
+    const replies = [
+      await ledger.issueTicketRpc(sale("BAD000002", odd)),
+      await ledger.changeTicketRpc(changeOf("BAD000001", "BAD000003", { quote: quote("BAD000003", { ...odd, reconcileKey: "k" }) })),
+      await ledger.changeTicketRpc(changeOf("BAD000001", "BAD000003", { circumstance })),
+      await ledger.refundTicketRpc(refundOf("BAD000001", { circumstance })),
+      await ledger.quoteRefundRpc(refundOf("BAD000001", { circumstance })),
+    ];
+    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual(Array(5).fill(400));
+    expect(liveHolds(twins)).toEqual(["hold-BAD000001"]);
+    expect(twins.tod.lookupCtr("sale-BAD000002")).toBeNull();
+  });
+
+  // admits: integration: a change the railway caused costs nothing, and the passenger signs a Mandate for exactly that.
+  test("changes a ticket for nothing under a zero-pence Mandate, which buys nothing else", async () => {
+    const { ledger, ports } = open();
+    await ledger.issueTicket(sale("NIL000001"), ports);
+    await ledger.issueTicket(sale("NIL000003"), ports);
+    const free = changeOf("NIL000001", "NIL000002", { circumstance: "disruption" });
+    const capped = (maxPence: number) => ({ mandate: { ...free.mandate, maxPence } });
+    expect(reason(await ledger.changeTicketRpc({ ...free, ...capped(-1) }))).toBe("verified mandate requires a maxPence of zero or more whole pence");
+    expect(await ledger.changeTicket({ ...free, ...capped(0) }, ports)).toMatchObject({ totalDuePence: 0 });
+    const refund = refundOf("NIL000003", { mandate: { mandateId: "m", maxPence: 0, ticketUtn: "ZZNIL000003" } });
+    expect(reason(await ledger.refundTicketRpc(refund))).toBe("amount 5520p exceeds mandate cap 0p");
+  });
+});
+
 // admits: boundary-io: rows stored before the migration have no band or travel date, and must read as the strictest ticket.
 test("a ticket sold before the migration follows Advance rules and still gets Delay Repay", async () => {
   class LedgerV1 extends TenantDurableObject.configure<TisEnv>({
@@ -372,7 +586,7 @@ describe("the entrypoint", () => {
     const change = changeOf("ATT000001", "ATT000002");
     const signed = await Effect.runPromise(attestTicketRequest(key, "refund", org, refund));
     const signedChange = await Effect.runPromise(attestTicketRequest(key, "change", org, change));
-    const foreign = await Effect.runPromise(attestTicketRequest("another-key", "refund", org, refund));
+    const foreign = await Effect.runPromise(attestTicketRequest("another-attestation-key", "refund", org, refund));
     const refused = await Promise.all([
       tis.refund(org, refund as never),
       tis.refund(org, { ...signed, attestation: "" }),
@@ -384,7 +598,15 @@ describe("the entrypoint", () => {
       tis.change(org, { ...signedChange, departed: true }),
     ]);
     expect(refused.map((reply) => !reply.ok && reply.status)).toEqual(Array(8).fill(403));
-    expect(await entry({}).refund(org, signed)).toMatchObject({ ok: false, status: 503, code: "secret_unconfigured" });
+    for (const nothing of [null, undefined, "refund"]) {
+      expect(await tis.refund(org, nothing as never)).toMatchObject({ ok: false, status: 403 });
+      expect(await tis.change(org, nothing as never)).toMatchObject({ ok: false, status: 403 });
+    }
+    // A key too short to trust signs nothing, even when the signature matches it.
+    for (const weak of [undefined, "", " ".repeat(32), "k", `${" ".repeat(16)}short`]) {
+      expect(await entry({ TIS_ATTESTATION_KEY: weak }).refund(org, signed)).toMatchObject({ ok: false, status: 503, code: "secret_unconfigured" });
+      await expect(Effect.runPromise(attestTicketRequest(weak as never, "refund", org, refund))).rejects.toThrow();
+    }
 
     // Past the check, this environment has no ledger. Field order does not matter.
     const reordered = { attestation: signed.attestation, ...Object.fromEntries(Object.entries(refund).toReversed()) };
@@ -396,9 +618,14 @@ describe("the entrypoint", () => {
   test("refuses refunds and changes for a tenant it does not serve", async () => {
     const tis = entry(ENV);
     const stranger = HeraTest.SAMPLE_IDS.orgId;
+    // Signed for the tenant served here, so only the tenant check stands in the way.
+    const sign = <Door extends "change" | "refund">(door: Door, request: Parameters<typeof attestTicketRequest<Door>>[3]) =>
+      Effect.runPromise(attestTicketRequest(ENV.TIS_ATTESTATION_KEY, door, OPEN_GBR_DEFAULT_ORG_ID, request));
+    const change = await sign("change", changeOf("TEN000001", "TEN000002"));
+    const refund = await sign("refund", refundOf("TEN000001"));
     const replies = await Promise.all([
-      tis.change(stranger, {} as never),
-      tis.refund(stranger, {} as never),
+      tis.change(stranger, change),
+      tis.refund(stranger, refund),
       tis.quoteChange(stranger, {} as never),
       tis.quoteRefund(stranger, {} as never),
     ]);

@@ -104,6 +104,10 @@ describe("rail-twins 1,000-seed DST proofs", () => {
       "change-skips-recheck": "void-tickets-pay-nothing-more",
       "refund-drops-fee-line": "every-posting-balances",
       "forget-old-hold": "void-tickets-hold-nothing",
+      "two-tickets-one-hold": "one-hold-one-ticket",
+      "change-claims-nothing": "valid-tickets-keep-their-seat",
+      "give-back-unasked": "valid-tickets-keep-their-seat",
+      "reuse-cancelled-reference": "valid-tickets-can-be-collected",
     };
     for (const mutant of AFTERCARE_NEGATIVE_MUTANTS) {
       const report = HeraDst.run(makeAftercareDstSuite({ mutant }), { seeds: { start: 1, count: 250 } });

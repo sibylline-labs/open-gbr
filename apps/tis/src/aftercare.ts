@@ -9,9 +9,11 @@ import { Effect, Schema } from "effect";
 import { Hera, type HeraSqlClient, type HeraSyncTx } from "@sibylline-labs/hera";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
 import {
+  AFTERCARE_CIRCUMSTANCES,
   evaluateRefundability,
   mintPence,
   quoteTicketChange,
+  type AftercareCircumstance,
   type TicketBand,
 } from "../../../packages/rail-core/src/index.ts";
 import type { RspSignedBarcode, TocRevenueAllocation } from "../../../packages/rail-twins/src/index.ts";
@@ -28,13 +30,14 @@ import type {
   TicketRefundReceipt,
   VerifiedTicketMandate,
 } from "./contract.ts";
-import { checkSellable, reserveAndSign } from "./fulfilment.ts";
+import { checkSellable, giveBackRail, reserveAndSign } from "./fulfilment.ts";
 import {
   completeReconcileKey,
   insertIssuedTicket,
   insertJournalLines,
   mintIssuedTicket,
   readPayouts,
+  requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
   writeReconcileKey,
@@ -89,9 +92,10 @@ const oweRailSettlement = (tx: HeraSyncTx, ticket: TicketRow, reason: (typeof Vo
     },
   });
 
+// Zero is a real cap: a change the railway caused can cost nothing.
 const requireMandate = (mandate: VerifiedTicketMandate, utn: string, amountPence: number) => {
-  if (!mandate.mandateId || !Number.isSafeInteger(mandate.maxPence) || mandate.maxPence <= 0) {
-    return Effect.fail(new TisMandateError({ reason: "verified mandate requires positive integer maxPence" }));
+  if (!mandate.mandateId || !Number.isSafeInteger(mandate.maxPence) || mandate.maxPence < 0) {
+    return Effect.fail(new TisMandateError({ reason: "verified mandate requires a maxPence of zero or more whole pence" }));
   }
   if (mandate.ticketUtn !== utn) {
     return Effect.fail(new TisMandateError({ reason: "mandate is for another ticket" }));
@@ -174,7 +178,14 @@ export const isTicketVoid = Hera.fn("Tis.isTicketVoid")(function* (db: HeraSqlCl
   return yield* (yield* RspSigningPort).isHotlisted(utn);
 });
 
+/** It decides the fee and is stored with the refund, so an unknown one is refused, not guessed at. */
+const requireCircumstance = (circumstance: AftercareCircumstance) =>
+  AFTERCARE_CIRCUMSTANCES.includes(circumstance)
+    ? Effect.void
+    : Effect.fail(new TisValidationError({ reason: `circumstance must be one of ${AFTERCARE_CIRCUMSTANCES.join(", ")}` }));
+
 const priceRefund = Hera.fn("Tis.priceRefund")(function* (db: HeraSqlClient, request: RefundQuoteRequest) {
+  yield* requireCircumstance(request.circumstance);
   const { ticket, payouts } = yield* readTicket(db, request.utn);
   const usedLegPence = yield* mintPence(request.usedOutwardFarePence ?? 0);
   if (request.usedOutwardFarePence !== undefined && (ticket.is_return !== 1 || usedLegPence === 0)) {
@@ -289,6 +300,7 @@ export const refundTicket = Hera.fn("Tis.refundTicket")(function* (db: HeraSqlCl
 });
 
 const priceChange = Hera.fn("Tis.priceChange")(function* (db: HeraSqlClient, request: ChangeQuoteRequest) {
+  yield* requireCircumstance(request.circumstance);
   const { ticket, payouts } = yield* readTicket(db, request.utn);
   // Money already paid back would be paid back again on the new ticket.
   if (payouts.delayRepayPence + payouts.refundedPence > 0) {
@@ -324,18 +336,6 @@ interface ExchangeRow extends TicketRow {
 /** A ticket bought with an Advance ticket keeps Advance rules. Otherwise one fee would make any Advance fare refundable. */
 const bandAfterChange = (ticket: TicketRow, asked: TicketBand | undefined): TicketBand =>
   ticket.ticket_band === null || ticket.ticket_band === "advance" ? "advance" : (asked ?? "advance");
-
-/** Gives back what a change took before it was cut off, unless a ticket has it. */
-const abandonChange = Hera.fn("Tis.abandonChange")(function* (db: HeraSqlClient, { quote }: ChangeTicketRequest) {
-  const holdId = quote.seatReservation?.holdId;
-  if (holdId !== undefined) {
-    const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE rars2_hold_id = ?", [holdId]);
-    if (owners.length === 0) yield* (yield* Rars2Port).releaseSeat(holdId);
-  }
-  const tod = yield* TodPort;
-  const collection = yield* tod.lookupCollectionRef(quote.reconcileKey);
-  if (collection?.status === "issued") yield* tod.cancelCollectionRef(quote.reconcileKey);
-});
 
 /**
  * Swaps one ticket for another on the same route.
@@ -386,7 +386,7 @@ export const changeTicket = Hera.fn("Tis.changeTicket")(function* (db: HeraSqlCl
   }
 
   return yield* commitChange(db, request, key).pipe(
-    Effect.tapError(() => (cutOff ? abandonChange(db, request).pipe(Effect.ignore) : Effect.void)),
+    Effect.tapError(() => (cutOff ? giveBackRail(db, quote).pipe(Effect.ignore) : Effect.void)),
   );
 });
 
@@ -412,11 +412,7 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
   if (mandate.allowedOriginCrs !== originCrs || mandate.allowedDestinationCrs !== destinationCrs) {
     return yield* new TisMandateError({ reason: "CRS route does not match verified mandate predicate" });
   }
-  const taken = yield* db.query(
-    "SELECT 1 FROM tis_tickets WHERE utn = ? OR (rars2_hold_id IS NOT NULL AND rars2_hold_id = ?)",
-    [header.utn, quote.seatReservation?.holdId ?? null],
-  );
-  if (taken.length > 0) return yield* new TisLedgerError({ reason: "new_ticket_or_hold_already_used" });
+  yield* requireUnclaimed(db, header.utn, quote.seatReservation?.holdId ?? null);
 
   const oldFarePence = yield* mintPence(old.total_pence);
   const { fareDifferencePence, adminFeePence, totalDuePence } = outcome;
@@ -448,35 +444,36 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
 
   const nowMs = yield* Effect.sync(() => Date.now());
   yield* writeReconcileKey(db, { ...key, amountPence: exchange.totalDuePence, createdAtMs: nowMs });
-  const { rars2HoldId, barcode, todCtr, giveBack } = yield* reserveAndSign({
-    quote,
-    header,
-    originCrs,
-    destinationCrs,
-    farePence: newFarePence,
-  });
-  const issued = yield* mintIssuedTicket({
-    utn: exchange.newUtn,
-    reconcileKey: exchangeReconcileKey,
-    originCrs,
-    destinationCrs,
-    totalPence: newFarePence,
-    tocAllocations: perToc,
-    rars2HoldId,
-    todCtr,
-    barcode,
-  });
+  const issued = yield* Effect.gen(function* () {
+    const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
+      quote,
+      header,
+      originCrs,
+      destinationCrs,
+      farePence: newFarePence,
+    });
+    const ticket = yield* mintIssuedTicket({
+      utn: exchange.newUtn,
+      reconcileKey: exchangeReconcileKey,
+      originCrs,
+      destinationCrs,
+      totalPence: newFarePence,
+      tocAllocations: perToc,
+      rars2HoldId,
+      todCtr,
+      barcode,
+    });
 
-  yield* db
-    .transactWithOutbox(function* (tx) {
+    yield* db.transactWithOutbox(function* (tx) {
       // Delay Repay or a refund may have landed while the rail was answering.
       yield* requireUnmoved(tx, oldUtn, payouts);
+      yield* requireUnclaimed(tx, ticket.utn, ticket.rars2HoldId);
       yield* TICKETS.transition(tx, oldUtn, {
         from: ["issued"],
         to: "exchanged",
         set: { superseded_by_utn: exchange.newUtn, voided_at: nowMs },
       });
-      yield* insertIssuedTicket(tx, issued, {
+      yield* insertIssuedTicket(tx, ticket, {
         quote,
         band: bandAfterChange(old, quote.ticketBand),
         mandateId: mandate.mandateId,
@@ -513,8 +510,9 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
           totalDuePence: exchange.totalDuePence,
         },
       });
-    })
-    .pipe(Effect.tapError(() => giveBack));
+    });
+    return ticket;
+  }).pipe(Effect.tapError(() => giveBackRail(db, quote).pipe(Effect.ignore)));
 
   const { lines: _lines, newUtn: _newUtn, ...receipt } = exchange;
   return { ...receipt, ticket: issued, duplicate: false } satisfies TicketExchangeReceipt;

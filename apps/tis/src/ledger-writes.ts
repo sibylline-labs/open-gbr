@@ -24,9 +24,28 @@ export const mintIssuedTicket = verifier(
   (payload: IssuedTicketPayload) => Effect.succeed(payload),
 );
 
+/** A key names one kind of request for good. */
+export const requireKeyKind = (sql: Pick<HeraSyncTx, "query">, reconcileKey: string, kind: ReconcileKind) =>
+  SyncTx.gen(function* () {
+    const rows = yield* sql.query<{ readonly kind: string }>(
+      "SELECT kind FROM tis_reconcile_keys WHERE reconcile_key = ?",
+      [reconcileKey],
+    );
+    if (rows[0] !== undefined && rows[0].kind !== kind) {
+      return yield* new TisLedgerError({ reason: "reconcile_key_reused" });
+    }
+  });
+
+/** No two tickets share a UTN or a seat hold, whatever state the other is in. */
+export const requireUnclaimed = (sql: Pick<HeraSyncTx, "query">, utn: string, holdId: string | null) =>
+  SyncTx.gen(function* () {
+    const owners = yield* sql.query("SELECT 1 FROM tis_tickets WHERE utn = ? OR rars2_hold_id = ?", [utn, holdId]);
+    if (owners.length > 0) return yield* new TisLedgerError({ reason: "new_ticket_or_hold_already_used" });
+  });
+
 /**
  * Persists a reconcile key in SQLite atomically BEFORE any money-moving external call
- * (`FinancialWorker` `mustPrecede` invariant).
+ * (`FinancialWorker` `mustPrecede` invariant). Refuses a key that another kind of request holds.
  */
 export function writeReconcileKey(
   db: HeraSqlClient,
@@ -39,6 +58,7 @@ export function writeReconcileKey(
   },
 ) {
   return db.transactSync(function* (tx) {
+    yield* requireKeyKind(tx, input.reconcileKey, input.kind);
     yield* tx.exec(
       `INSERT OR IGNORE INTO tis_reconcile_keys
        (reconcile_key, kind, amount_pence, status, payload_json, created_at)

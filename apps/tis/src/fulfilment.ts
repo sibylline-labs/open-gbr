@@ -1,7 +1,8 @@
 /** What a sale and a change both ask of the rail before the ledger commits a ticket. */
 import { Effect } from "effect";
+import type { HeraSqlClient } from "@sibylline-labs/hera";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
-import { buildTestRsps3001Header, type Pence } from "../../../packages/rail-core/src/index.ts";
+import { buildTestRsps3001Header, TICKET_BANDS, type Pence } from "../../../packages/rail-core/src/index.ts";
 import type { QuotedTicketInput } from "./contract.ts";
 import { Rars2Port, RcsPort, RspSigningPort, TisLedgerError, TisValidationError, TodPort } from "./ports.ts";
 
@@ -11,6 +12,10 @@ export const checkSellable = heraFn("Tis.checkSellable")(function* (quote: Quote
   const lastLeg = quote.legs.at(-1);
   if (firstLeg === undefined || lastLeg === undefined) {
     return yield* new TisValidationError({ reason: "at least one journey leg is required" });
+  }
+  // `null` and a missing band both mean the sale did not record one.
+  if (quote.ticketBand != null && !TICKET_BANDS.includes(quote.ticketBand)) {
+    return yield* new TisValidationError({ reason: `ticketBand must be one of ${TICKET_BANDS.join(", ")}` });
   }
   const { originCrs } = firstLeg;
   const { destinationCrs } = lastLeg;
@@ -33,7 +38,8 @@ export const checkSellable = heraFn("Tis.checkSellable")(function* (quote: Quote
 
 /**
  * Reserves the seat, signs the barcode and issues a collection reference, in that order. A call that timed
- * out after it took effect is looked up, never sent again. A failure gives back what was already taken.
+ * out after it took effect is looked up, never sent again. The caller runs `giveBackRail` if this or its
+ * commit fails.
  */
 export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
   readonly quote: QuotedTicketInput;
@@ -58,26 +64,23 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
       ),
     );
   }
-  const releaseSeat = seat ? rars2.releaseSeat(seat.holdId).pipe(Effect.ignore) : Effect.void;
 
-  const barcode = yield* signer
-    .signType06Barcode({
-      utn: header.utn,
-      issuingSystemId: header.issuingSystemId,
-      originCrs,
-      destinationCrs,
-      farePence,
-      validDate: quote.validDate,
-      ...(quote.travelClass === undefined ? {} : { travelClass: quote.travelClass }),
-      ...(quote.ticketCode === undefined ? {} : { ticketCode: quote.ticketCode }),
-    })
-    .pipe(Effect.tapError(() => releaseSeat));
+  const barcode = yield* signer.signType06Barcode({
+    utn: header.utn,
+    issuingSystemId: header.issuingSystemId,
+    originCrs,
+    destinationCrs,
+    farePence,
+    validDate: quote.validDate,
+    ...(quote.travelClass === undefined ? {} : { travelClass: quote.travelClass }),
+    ...(quote.ticketCode === undefined ? {} : { ticketCode: quote.ticketCode }),
+  });
 
   const rars2HoldId = seat?.holdId ?? null;
-  if (quote.fulfilmentMethod !== "tod") return { rars2HoldId, barcode, todCtr: null, giveBack: releaseSeat };
+  if (quote.fulfilmentMethod !== "tod") return { rars2HoldId, barcode, todCtr: null };
 
   const { reconcileKey } = quote;
-  const { ctr } = yield* tod
+  const collection = yield* tod
     .issueCollectionRef({ reconcileKey, utn: header.utn, originCrs, destinationCrs, farePence })
     .pipe(
       Effect.catch((err) =>
@@ -87,8 +90,24 @@ export const reserveAndSign = heraFn("Tis.reserveAndSign")(function* (input: {
             )
           : Effect.fail(err),
       ),
-      Effect.tapError(() => releaseSeat),
     );
-  const giveBack = Effect.andThen(releaseSeat, tod.cancelCollectionRef(reconcileKey).pipe(Effect.ignore));
-  return { rars2HoldId, barcode, todCtr: ctr, giveBack };
+  if (collection.status !== "issued") return yield* new TisLedgerError({ reason: "collection_reference_cancelled" });
+  return { rars2HoldId, barcode, todCtr: collection.ctr };
+});
+
+/**
+ * Gives back the seat and the collection reference a sale or change took without committing. Whatever a
+ * ticket has stays with it. A rail that will not answer is left for the retry under the same key.
+ */
+export const giveBackRail = heraFn("Tis.giveBackRail")(function* (db: HeraSqlClient, quote: QuotedTicketInput) {
+  const holdId = quote.seatReservation?.holdId;
+  if (holdId !== undefined) {
+    const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE rars2_hold_id = ?", [holdId]);
+    if (owners.length === 0) yield* (yield* Rars2Port).releaseSeat(holdId).pipe(Effect.ignore);
+  }
+  const owners = yield* db.query("SELECT 1 FROM tis_tickets WHERE reconcile_key = ?", [quote.reconcileKey]);
+  if (owners.length > 0) return;
+  const tod = yield* TodPort;
+  const collection = yield* tod.lookupCollectionRef(quote.reconcileKey);
+  if (collection?.status === "issued") yield* tod.cancelCollectionRef(quote.reconcileKey);
 });

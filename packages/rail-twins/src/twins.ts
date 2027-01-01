@@ -419,7 +419,8 @@ export function createTodTwin(options?: {
         return { ok: false, code: "tod_unavailable", retryable: true, message: "ToD CTR host temporarily unavailable" };
       }
       const existing = records.get(input.reconcileKey);
-      if (existing) {
+      // A cancelled reference is gone: asking for it again issues it afresh.
+      if (existing?.status === "issued") {
         return { ok: true, value: { ...existing, duplicate: true } };
       }
       const record: TodRecord = {

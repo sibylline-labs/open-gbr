@@ -54,7 +54,7 @@ import type {
   VerifiedSpendMandate,
 } from "./contract.ts";
 import { makeTestSignerTisPortsLayer } from "./eticket.ts";
-import { checkSellable, reserveAndSign } from "./fulfilment.ts";
+import { checkSellable, giveBackRail, reserveAndSign } from "./fulfilment.ts";
 import {
   completeReconcileKey,
   insertIssuedTicket,
@@ -62,6 +62,8 @@ import {
   mintIssuedTicket,
   readJournalLines,
   readPayouts,
+  requireKeyKind,
+  requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
   writeReconcileKey,
@@ -431,7 +433,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     }),
   };
 
-  private readonly changing = new Set<string>();
+  private readonly inFlight = new Set<string>();
   private defaultPortsLayer: Layer.Layer<TisPorts> | undefined;
 
   /** Lazily initializes the twin-backed RSPS3001 test-signer ports layer (`NFR-FAILCLOSED-6`). */
@@ -442,12 +444,35 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     return this.defaultPortsLayer;
   }
 
+  /**
+   * One sale or change at a time for each key and seat hold. A second would share what the first took from
+   * the rail, and give it back on failing. Lost with the object, as the requests are.
+   */
+  private exclusively<A, E, R>(quote: QuotedTicketInput, effect: Effect.Effect<A, E, R>) {
+    const { inFlight } = this;
+    return Effect.suspend((): Effect.Effect<A, E | TisLedgerError, R> => {
+      const holdId = quote.seatReservation?.holdId;
+      const claims = [`key:${quote.reconcileKey}`, ...(holdId === undefined ? [] : [`hold:${holdId}`])];
+      if (claims.some((claim) => inFlight.has(claim))) {
+        return Effect.fail(new TisLedgerError({ reason: "request_in_progress" }));
+      }
+      for (const claim of claims) inFlight.add(claim);
+      return effect.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            for (const claim of claims) inFlight.delete(claim);
+          }),
+        ),
+      );
+    });
+  }
+
   private issueTicketEffect(request: IssueTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
     const db = this.db;
     const isInit = () => this.isInitialized();
     const resolvedPorts = this.resolvePortsLayer(portsLayer);
 
-    return Hera.fn("TisLedger.issueTicket")(function* () {
+    const issue = Hera.fn("TisLedger.issueTicket")(function* () {
         const { quote, mandate } = request;
         if (!quote.reconcileKey || quote.legs.length === 0) {
           return yield* new TisValidationError({ reason: "reconcileKey and at least one journey leg are required" });
@@ -455,6 +480,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
         // Fast idempotent replay if ticket was already issued under this reconcileKey.
         if (isInit()) {
+          // A change stores its key on the new ticket, so that ticket must not answer for a sale.
+          yield* requireKeyKind(db, quote.reconcileKey, "ticket_issue");
           const existingRows = yield* db.query<TicketRow>(
             `SELECT ${TICKET_COLUMNS} FROM tis_tickets WHERE reconcile_key = ?`,
             [quote.reconcileKey],
@@ -477,6 +504,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         }
 
         const { header, originCrs, destinationCrs } = yield* checkSellable(quote);
+        // Before the rail is asked: a dead ticket's released hold would otherwise be taken afresh, for nobody.
+        if (isInit()) yield* requireUnclaimed(db, header.utn, quote.seatReservation?.holdId ?? null);
 
         // Build balanced multi-TOC split-ticket double-entry LENNON journal lines.
         const saleJournal = yield* buildTicketSaleJournal({
@@ -506,52 +535,56 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           createdAtMs: nowMs,
         });
 
-        // Reserve the seat, sign the barcode, and give out a station collection reference if one was asked for.
-        const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
-          quote,
-          header,
-          originCrs,
-          destinationCrs,
-          farePence: reserved.totalPence,
-        });
-
-        // Mint issued ticket state & commit ticket + double-entry LENNON journal + outbox atomically.
-        const issued: Minted<IssuedTicketPayload, "issued"> = yield* mintIssuedTicket({
-          utn: header.utn,
-          reconcileKey: reserved.reconcileKey,
-          originCrs,
-          destinationCrs,
-          totalPence: reserved.totalPence,
-          tocAllocations: saleJournal.perToc,
-          rars2HoldId,
-          todCtr,
-          barcode,
-        });
-
-        yield* db.transactWithOutbox(function* (tx) {
-          yield* insertIssuedTicket(tx, issued, {
+        return yield* Effect.gen(function* () {
+          // Reserve the seat, sign the barcode, and give out a station collection reference if one was asked for.
+          const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
             quote,
-            band: quote.ticketBand ?? null,
-            mandateId: mandate.mandateId,
-            nowMs,
+            header,
+            originCrs,
+            destinationCrs,
+            farePence: reserved.totalPence,
           });
-          yield* insertJournalLines(tx, issued.reconcileKey, saleJournal.lines, nowMs);
-          yield* completeReconcileKey(tx, issued.reconcileKey);
 
-          yield* tx.enqueueOutbox({
-            type: "tis.ticket.issued@1",
-            payload: {
-              utn: issued.utn,
-              reconcileKey: issued.reconcileKey,
-              originCrs: issued.originCrs,
-              destinationCrs: issued.destinationCrs,
-              totalPence: issued.totalPence,
-            },
+          // Mint issued ticket state & commit ticket + double-entry LENNON journal + outbox atomically.
+          const issued: Minted<IssuedTicketPayload, "issued"> = yield* mintIssuedTicket({
+            utn: header.utn,
+            reconcileKey: reserved.reconcileKey,
+            originCrs,
+            destinationCrs,
+            totalPence: reserved.totalPence,
+            tocAllocations: saleJournal.perToc,
+            rars2HoldId,
+            todCtr,
+            barcode,
           });
-        });
 
-        return issued;
-      })().pipe(Effect.provide(resolvedPorts));
+          yield* db.transactWithOutbox(function* (tx) {
+            yield* requireUnclaimed(tx, issued.utn, issued.rars2HoldId);
+            yield* insertIssuedTicket(tx, issued, {
+              quote,
+              band: quote.ticketBand ?? null,
+              mandateId: mandate.mandateId,
+              nowMs,
+            });
+            yield* insertJournalLines(tx, issued.reconcileKey, saleJournal.lines, nowMs);
+            yield* completeReconcileKey(tx, issued.reconcileKey);
+
+            yield* tx.enqueueOutbox({
+              type: "tis.ticket.issued@1",
+              payload: {
+                utn: issued.utn,
+                reconcileKey: issued.reconcileKey,
+                originCrs: issued.originCrs,
+                destinationCrs: issued.destinationCrs,
+                totalPence: issued.totalPence,
+              },
+            });
+          });
+
+          return issued;
+        }).pipe(Effect.tapError(() => giveBackRail(db, quote).pipe(Effect.ignore)));
+      });
+    return this.exclusively(request.quote, issue()).pipe(Effect.provide(resolvedPorts));
   }
 
   issueTicket(
@@ -583,13 +616,9 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   private changeTicketEffect(request: ChangeTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
-    const { changing } = this;
-    return Effect.suspend(() => {
-      // One change per ticket at a time: a second would share the first's seat hold, and could release it.
-      if (changing.has(request.utn)) return Effect.fail(new TisLedgerError({ reason: "change_in_progress" }));
-      changing.add(request.utn);
-      return changeTicket(this.db, request).pipe(Effect.ensuring(Effect.sync(() => changing.delete(request.utn))));
-    }).pipe(Effect.provide(this.resolvePortsLayer(portsLayer)));
+    return this.exclusively(request.quote, changeTicket(this.db, request)).pipe(
+      Effect.provide(this.resolvePortsLayer(portsLayer)),
+    );
   }
 
   changeTicket(request: ChangeTicketRequest, portsLayer?: Layer.Layer<TisPorts>): Promise<TicketExchangeReceipt> {

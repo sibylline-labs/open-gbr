@@ -45,12 +45,13 @@ double-entry integer-pence conservation or seat quota bounds under concurrent/fa
 settlement totals.
 
 **Fingerprint:** `apps/tis/src/tis-ledger.ts`, `ports.ts`, or `lennon.ts` dropping idempotency keys,
-adding retries on non-idempotent rail calls, or failing `HeraDst` conservation invariants.
+adding retries on non-idempotent rail calls, letting two tickets share a seat hold, UTN or reconcile
+key, or failing `HeraDst` conservation invariants.
 
 **Typical severity:** critical.
 
 **Check mode:** deterministic. `packages/rail-twins/test/rars2-twin.test.ts` (1,000 `HeraDst` seeds
-+ 15 negative mutants) and `bunx pragma lint . --strict`.
++ 19 negative mutants) and `bunx pragma lint . --strict`.
 
 ## T4: Gateway attestation or tenant isolation bypassed
 

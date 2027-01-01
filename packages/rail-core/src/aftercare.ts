@@ -3,7 +3,8 @@ import { ZERO_PENCE, addPence, pence, subtractPence, type Pence } from "./money.
 import type { TicketBand } from "./ticket-options.ts";
 
 /** Why the passenger is asking. The railway's fault waives the fee and the Advance rule. */
-export type AftercareCircumstance = "passenger_choice" | "disruption" | "abandoned_journey";
+export const AFTERCARE_CIRCUMSTANCES = ["passenger_choice", "disruption", "abandoned_journey"] as const;
+export type AftercareCircumstance = (typeof AFTERCARE_CIRCUMSTANCES)[number];
 
 export const DEFAULT_ADMIN_FEE_PENCE: Pence = pence(500);
 /** No fee above this is ever applied. National Rail allows at most £5 on a voluntary refund (condition 29.2), the default. */
@@ -46,7 +47,8 @@ export type Refundability =
 
 export function evaluateRefundability(input: RefundabilityInput): Refundability {
   const { band, totalPence, usedLegPence = ZERO_PENCE, alreadyPaidPence, circumstance } = input;
-  if ((band === null || band === "advance") && !railwayAtFault(circumstance)) {
+  // Only these two bands refund by choice. Anything else follows the Advance rule.
+  if (band !== "offPeak" && band !== "anytime" && !railwayAtFault(circumstance)) {
     return { refundable: false, reason: "advance_not_refundable" };
   }
   // Condition 29.1: from that day a whole ticket may have been travelled on. A part-used one pays for the leg that was.

@@ -18,6 +18,10 @@ export type AftercareDstCommand =
       readonly newTicketId: string;
       readonly newFarePence: number;
       readonly feePence: number;
+      /** Two changes sometimes name the same one. */
+      readonly holdId: string;
+      /** The new ticket is collected at a station. */
+      readonly tod: boolean;
     };
 
 export interface AftercareDstReply {
@@ -32,6 +36,10 @@ export const AFTERCARE_NEGATIVE_MUTANTS = [
   "change-skips-recheck",
   "refund-drops-fee-line",
   "forget-old-hold",
+  "two-tickets-one-hold",
+  "change-claims-nothing",
+  "give-back-unasked",
+  "reuse-cancelled-reference",
 ] as const;
 
 export type AftercareNegativeMutant = (typeof AFTERCARE_NEGATIVE_MUTANTS)[number];
@@ -45,6 +53,14 @@ interface Ticket {
   readonly refundedPence: number;
   /** What had been paid on the ticket when it stopped being valid. */
   readonly paidWhenVoided: number | null;
+  readonly holdId: string;
+  /** The key its station collection reference was issued under. */
+  readonly todKey: string | null;
+}
+
+/** Lost in a crash, as a Durable Object's memory is. */
+interface Memory {
+  readonly inFlight: Set<string>;
 }
 
 interface Line {
@@ -77,19 +93,20 @@ const nonZero = (lines: readonly Line[]): readonly Line[] => lines.filter(({ pen
  * Refunds, changes and Delay Repay racing on the same tickets, over two nodes: `main` is the ticketing
  * ledger and `rail` holds the RARS2 seats and the RSP hotlist. Under crashes, duplicates and reordering:
  * no ticket pays back more than its fare, every posting balances, a valid ticket always keeps its seat,
- * and once all deliveries finish no seat is held for a dead ticket.
+ * no two tickets share a seat hold, a valid ticket's collection reference works, and once all deliveries
+ * finish nothing is held for a dead ticket.
  */
 export function makeAftercareDstSuite(options?: {
   readonly mutant?: AftercareMutantMode;
   readonly operationCount?: number;
-}): DstSuite<AftercareDstCommand, undefined, AftercareDstReply> {
+}): DstSuite<AftercareDstCommand, Memory, AftercareDstReply> {
   const mutant: AftercareMutantMode = options?.mutant ?? "none";
   const operationCount = options?.operationCount ?? 18;
   const name = "open-gbr.aftercare-payout-and-seat-conservation";
 
   return {
     name: mutant === "none" ? name : `${name}:${mutant}`,
-    boot: () => undefined,
+    boot: () => ({ inFlight: new Set() }),
     generate: (random) => {
       const fares = [499, 1001, 2455, 4101, 7777];
       const commands: Array<{ readonly actor: string; readonly message: AftercareDstCommand }> = [];
@@ -102,10 +119,10 @@ export function makeAftercareDstSuite(options?: {
         const ticketId = random.pick(ticketIds);
         const feePence = random.pick([0, 500, 1000]);
         const roll = random.int(0, 9);
-        if (roll < 4) {
+        if (roll < 3) {
           const pence = random.pick([125, 613, 2051, 7777]);
           commands.push({ actor: "darwin", message: { op: "delay-repay", claimId: `dr${i}`, ticketId, pence } });
-        } else if (roll < 7) {
+        } else if (roll < 5) {
           const usedLegPence = random.chance(0.3) ? 250 : 0;
           commands.push({
             actor: `passenger-${i % 3}`,
@@ -116,13 +133,22 @@ export function makeAftercareDstSuite(options?: {
           ticketIds.push(newTicketId);
           commands.push({
             actor: `passenger-${i % 3}`,
-            message: { op: "change", changeKey: `ch${i}`, ticketId, newTicketId, newFarePence: random.pick(fares), feePence },
+            message: {
+              op: "change",
+              changeKey: `ch${i}`,
+              ticketId,
+              newTicketId,
+              newFarePence: random.pick(fares),
+              feePence,
+              holdId: random.chance(0.5) ? "shared" : newTicketId,
+              tod: random.chance(0.5),
+            },
           });
         }
       }
       return commands;
     },
-    handle: function* (ctx: DstContext<undefined>, msg: AftercareDstCommand) {
+    handle: function* (ctx: DstContext<Memory>, msg: AftercareDstCommand) {
       const db = ctx.storage;
       const rail = ctx.peer("rail").storage;
       const heldSeats = () => rail.list<boolean>("hold:").filter(([, active]) => active).length;
@@ -130,7 +156,10 @@ export function makeAftercareDstSuite(options?: {
       /** The rail calls a dead ticket still owes. Each may run twice. */
       const settleVoid = (id: string) => {
         rail.put(`hotlist:${id}`, true);
-        if (mutant !== "forget-old-hold") rail.put(`hold:${id}`, false);
+        const dead = db.get<Ticket>(ticketKey(id));
+        if (!dead) return;
+        if (mutant !== "forget-old-hold") rail.put(`hold:${dead.holdId}`, false);
+        if (dead.todKey !== null) rail.put(`collection:${dead.todKey}`, "cancelled");
       };
 
       if (msg.op === "issue") {
@@ -144,6 +173,8 @@ export function makeAftercareDstSuite(options?: {
           delayRepaidPence: 0,
           refundedPence: 0,
           paidWhenVoided: null,
+          holdId: msg.ticketId,
+          todKey: null,
         } satisfies Ticket);
         db.put(`posting:sale:${msg.ticketId}`, [
           { account: "passenger:cash", side: "debit", pence: msg.farePence },
@@ -204,55 +235,82 @@ export function makeAftercareDstSuite(options?: {
 
       // op === "change"
       const posted = () => db.get<readonly Line[]>(`posting:${msg.changeKey}`) !== undefined;
-      const newHold = `hold:${msg.newTicketId}`;
-      if (!posted()) {
-        const giveBack = (reason: string) => {
-          // A duplicate delivery may have committed meanwhile, and its ticket owns the seat now.
-          if (rail.get<boolean>(newHold) && !posted()) rail.put(newHold, false);
-          return refuse(reason);
-        };
-        if (!ticket) return refuse("ticket-not-found");
-        if (ticket.status !== "issued") return giveBack("ticket-not-issued");
-        if (paidOn(ticket) > 0) return giveBack("ticket-has-payouts");
-        if (mutant === "release-before-reserve") {
-          // Deliberate bug: gives up the old seat before it has a new one.
-          rail.put(`hold:${msg.ticketId}`, false);
-        }
-        if (!rail.get<boolean>(newHold)) {
-          if (heldSeats() >= SEATS) return refuse("quota-exhausted");
-          rail.put(newHold, true);
-        }
+      const newHold = `hold:${msg.holdId}`;
+      const collection = `collection:${msg.changeKey}`;
+      const holdIsSold = () => db.list<Ticket>("ticket:").some(([, { holdId }]) => holdId === msg.holdId);
+      const giveBack = (reason: string) => {
+        // Deliberate bug in the mutant: does not ask whether a ticket has the seat.
+        if (rail.get<boolean>(newHold) && (mutant === "give-back-unasked" || !holdIsSold())) rail.put(newHold, false);
+        if (rail.get<string>(collection) === "issued" && !posted()) rail.put(collection, "cancelled");
+        return refuse(reason);
+      };
 
-        yield;
-
-        const old = db.get<Ticket>(ticketKey(msg.ticketId)) ?? ticket;
+      // Another request has this key or this hold. The caller is told so, and asks again.
+      const { inFlight } = ctx.memory;
+      const claims = mutant === "two-tickets-one-hold" || mutant === "change-claims-nothing" ? [] : [msg.changeKey, newHold];
+      while (claims.some((claim) => inFlight.has(claim))) yield 5;
+      for (const claim of claims) inFlight.add(claim);
+      try {
         if (!posted()) {
-          // Deliberate bug in the mutant: trusts what it read before the rail answered.
-          if (mutant !== "change-skips-recheck" && (old.status !== "issued" || paidOn(old) > 0)) {
-            return giveBack("ticket-moved");
+          const before = db.get<Ticket>(ticketKey(msg.ticketId));
+          if (!before) return refuse("ticket-not-found");
+          if (before.status !== "issued") return giveBack("ticket-not-issued");
+          if (paidOn(before) > 0) return giveBack("ticket-has-payouts");
+          if (holdIsSold() && mutant !== "two-tickets-one-hold") return giveBack("hold-already-used");
+          if (mutant === "release-before-reserve") {
+            // Deliberate bug: gives up the old seat before it has a new one.
+            rail.put(`hold:${before.holdId}`, false);
           }
-          const moved = Math.min(old.farePence, msg.newFarePence);
-          const allocations = allocateMultiTocRevenuePence(msg.newFarePence, SHARES);
-          db.put(ticketKey(msg.ticketId), { ...old, status: "exchanged", paidWhenVoided: paidOn(old) } satisfies Ticket);
-          db.put(ticketKey(msg.newTicketId), {
-            farePence: msg.newFarePence,
-            status: "issued",
-            allocations,
-            delayRepaidPence: 0,
-            refundedPence: 0,
-            paidWhenVoided: null,
-          } satisfies Ticket);
-          db.put(
-            `posting:${msg.changeKey}`,
-            nonZero([
-              ...revenue("debit", allocate(moved, old.allocations)),
-              { account: "passenger:cash", side: "debit", pence: msg.newFarePence - moved + msg.feePence },
-              ...revenue("credit", allocations),
-              { account: "retailer:admin-fee", side: "credit", pence: msg.feePence },
-            ]),
-          );
+          if (!rail.get<boolean>(newHold)) {
+            if (heldSeats() >= SEATS) return refuse("quota-exhausted");
+            rail.put(newHold, true);
+          }
+
+          yield;
+
+          if (msg.tod) {
+            // Deliberate bug in the mutant: takes "issued before" for an answer, though it was cancelled since.
+            const cancelled = rail.get<string>(collection) === "cancelled";
+            if (!cancelled || mutant !== "reuse-cancelled-reference") rail.put(collection, "issued");
+            yield;
+          }
+          // The signer is down, or the commit fails. The passenger may send the same change again.
+          if (!posted() && ctx.random.chance(0.3)) return giveBack("commit-failed");
+
+          const old = db.get<Ticket>(ticketKey(msg.ticketId)) ?? before;
+          if (!posted()) {
+            // Deliberate bug in the mutant: trusts what it read before the rail answered.
+            if (mutant !== "change-skips-recheck" && (old.status !== "issued" || paidOn(old) > 0)) {
+              return giveBack("ticket-moved");
+            }
+            if (holdIsSold() && mutant !== "two-tickets-one-hold") return giveBack("hold-already-used");
+            const moved = Math.min(old.farePence, msg.newFarePence);
+            const allocations = allocateMultiTocRevenuePence(msg.newFarePence, SHARES);
+            db.put(ticketKey(msg.ticketId), { ...old, status: "exchanged", paidWhenVoided: paidOn(old) } satisfies Ticket);
+            db.put(ticketKey(msg.newTicketId), {
+              farePence: msg.newFarePence,
+              status: "issued",
+              allocations,
+              delayRepaidPence: 0,
+              refundedPence: 0,
+              paidWhenVoided: null,
+              holdId: msg.holdId,
+              todKey: msg.tod ? msg.changeKey : null,
+            } satisfies Ticket);
+            db.put(
+              `posting:${msg.changeKey}`,
+              nonZero([
+                ...revenue("debit", allocate(moved, old.allocations)),
+                { account: "passenger:cash", side: "debit", pence: msg.newFarePence - moved + msg.feePence },
+                ...revenue("credit", allocations),
+                { account: "retailer:admin-fee", side: "credit", pence: msg.feePence },
+              ]),
+            );
+          }
+          yield;
         }
-        yield;
+      } finally {
+        for (const claim of claims) inFlight.delete(claim);
       }
       settleVoid(msg.ticketId);
       yield;
@@ -290,8 +348,26 @@ export function makeAftercareDstSuite(options?: {
         for (const [key, ticket] of world.node().storage.list<Ticket>("ticket:")) {
           const id = key.slice("ticket:".length);
           if (ticket.status !== "issued") continue;
-          if (!rail.get<boolean>(`hold:${id}`)) return `${key} is valid but holds no seat`;
+          if (!rail.get<boolean>(`hold:${ticket.holdId}`)) return `${key} is valid but holds no seat`;
           if (rail.get<boolean>(`hotlist:${id}`)) return `${key} is valid but hotlisted`;
+        }
+        return true;
+      },
+      "one-hold-one-ticket": (world) => {
+        const owners = new Map<string, string>();
+        for (const [key, { holdId }] of world.node().storage.list<Ticket>("ticket:")) {
+          const other = owners.get(holdId);
+          if (other !== undefined) return `${key} and ${other} share hold ${holdId}`;
+          owners.set(holdId, key);
+        }
+        return true;
+      },
+      "valid-tickets-can-be-collected": (world) => {
+        const rail = world.node("rail").storage;
+        for (const [key, { status, todKey }] of world.node().storage.list<Ticket>("ticket:")) {
+          if (status !== "issued" || todKey === null) continue;
+          const reference = rail.get<string>(`collection:${todKey}`);
+          if (reference !== "issued") return `${key} is valid but its collection reference is ${reference}`;
         }
         return true;
       },
@@ -300,9 +376,12 @@ export function makeAftercareDstSuite(options?: {
       "void-tickets-hold-nothing": (world) => {
         const db = world.node().storage;
         const rail = world.node("rail").storage;
+        const valid = db.list<Ticket>("ticket:").flatMap(([, ticket]) => (ticket.status === "issued" ? [ticket] : []));
         for (const [key, active] of rail.list<boolean>("hold:")) {
-          const id = key.slice("hold:".length);
-          if (active && db.get<Ticket>(`ticket:${id}`)?.status !== "issued") return `seat leaked for ${id}`;
+          if (active && !valid.some(({ holdId }) => key === `hold:${holdId}`)) return `${key} leaked`;
+        }
+        for (const [key, reference] of rail.list<string>("collection:")) {
+          if (reference === "issued" && !valid.some(({ todKey }) => key === `collection:${todKey}`)) return `${key} leaked`;
         }
         for (const [key, ticket] of db.list<Ticket>("ticket:")) {
           const id = key.slice("ticket:".length);

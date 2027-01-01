@@ -5,7 +5,7 @@
  * It has no expiry: the request carries its own reconcile key, and the ledger pays a key once.
  */
 import { Effect } from "effect";
-import { Hera, HeraMac, type HeraError, type OrgId } from "@sibylline-labs/hera";
+import { Hera, HeraError, HeraMac, type OrgId } from "@sibylline-labs/hera";
 import type { Attested, ChangeTicketRequest, RefundTicketRequest } from "./contract.ts";
 import { TisMandateError } from "./ports.ts";
 
@@ -13,6 +13,20 @@ interface AttestedDoors {
   readonly change: ChangeTicketRequest;
   readonly refund: RefundTicketRequest;
 }
+
+const MIN_KEY_CHARS = 16;
+
+/** The same floor the gateway holds its own signing key to. Spaces do not count towards it. */
+const attestationKey = (key: string | undefined): Effect.Effect<string, HeraError> =>
+  typeof key === "string" && key.trim().length >= MIN_KEY_CHARS
+    ? Effect.succeed(key)
+    : Effect.fail(
+        new HeraError({
+          code: "secret_unconfigured",
+          httpStatus: 503,
+          publicMessage: "TIS attestation key is not configured",
+        }),
+      );
 
 /** The two sides may build the same request with its fields in a different order. */
 const sortKeys = (_key: string, value: unknown): unknown =>
@@ -30,17 +44,22 @@ export const attestTicketRequest = <Door extends keyof AttestedDoors>(
   orgId: OrgId,
   request: AttestedDoors[Door],
 ): Effect.Effect<Attested<AttestedDoors[Door]>, HeraError> =>
-  Effect.map(HeraMac.sign(key, messageOf(door, orgId, request)), (attestation) => ({ ...request, attestation }));
+  attestationKey(key).pipe(
+    Effect.flatMap((usable) => HeraMac.sign(usable, messageOf(door, orgId, request))),
+    Effect.map((attestation) => ({ ...request, attestation })),
+  );
 
 /** Refuses a request the gateway did not sign for this door and tenant, or one changed since. */
 export const requireAttestation = Hera.fn("Tis.requireAttestation")(function* (
   key: string,
   door: keyof AttestedDoors,
   orgId: OrgId,
-  attested: Attested<object>,
+  // It arrives over RPC, so it may be nothing at all.
+  attested: Partial<Attested<object>> | null | undefined,
 ) {
-  const { attestation, ...request } = attested;
+  const usable = yield* attestationKey(key);
+  const { attestation, ...request } = attested ?? {};
   const signed =
-    typeof attestation === "string" && (yield* HeraMac.verify(key, messageOf(door, orgId, request), attestation));
+    typeof attestation === "string" && (yield* HeraMac.verify(usable, messageOf(door, orgId, request), attestation));
   if (!signed) return yield* new TisMandateError({ reason: "gateway attestation missing or wrong" });
 });

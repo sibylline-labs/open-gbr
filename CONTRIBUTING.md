@@ -31,7 +31,7 @@ bun test v1.5.0 (9749a871a)
 Ran 11 tests across 1 file. [618.00ms]
 ```
 
-Those 11 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-node Delay Repay 15/30 payouts, `LENNON` double-entry integer-pence conservation, and refunds and changes racing Delay Repay — plus 15 deliberate negative mutants that must fail and shrink to minimal counterexamples.
+Those 11 tests exercise 1,000-seed `HeraDst` suites for `RARS2` seat quotas, two-node Delay Repay 15/30 payouts, `LENNON` double-entry integer-pence conservation, and refunds and changes racing Delay Repay — plus 19 deliberate negative mutants that must fail and shrink to minimal counterexamples.
 
 ### Pragma 2.0 (`@sibylline-labs/pragma` — Typed `pragma.ts` Architecture & Financial Gates)
 
