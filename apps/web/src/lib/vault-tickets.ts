@@ -11,7 +11,7 @@ const UTN = /^[A-Z0-9]{11}$/;
 export function toSaved(ticket: WalletTicket): SavedTicket | null {
   const { trip, utn, payloadHex } = ticket;
   if (trip === undefined || !UTN.test(utn)) return null;
-  const { corridorLabel, fareDisplay, watermark, savedAtIso } = ticket;
+  const { corridorLabel, fareDisplay, watermark, savedAtIso, ended } = ticket;
   return {
     utn,
     barcode233: payloadHex,
@@ -19,7 +19,7 @@ export function toSaved(ticket: WalletTicket): SavedTicket | null {
     destCrs: trip.to,
     travelDate: trip.date,
     farePence: trip.farePence,
-    meta: JSON.stringify({ corridorLabel, fareDisplay, watermark, savedAtIso, trip }),
+    meta: JSON.stringify({ corridorLabel, fareDisplay, watermark, savedAtIso, trip, ended }),
   };
 }
 
@@ -42,7 +42,17 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
   const trip = notes["trip"] as StoredTrip | undefined;
   if (corridorLabel === null || fareDisplay === null || watermark === null || savedAtIso === null) return null;
   if (typeof trip !== "object" || trip === null || Number(trip.farePence) !== row.farePence) return null;
-  return { utn: row.utn, corridorLabel, fareDisplay, watermark, payloadHex: row.barcode233, savedAtIso, trip };
+  const ended = notes["ended"] as WalletTicket["ended"];
+  return {
+    utn: row.utn,
+    corridorLabel,
+    fareDisplay,
+    watermark,
+    payloadHex: row.barcode233,
+    savedAtIso,
+    trip,
+    ...(typeof ended === "object" && ended !== null ? { ended } : {}),
+  };
 }
 
 /** Both lists as one, newest first. A ticket on both is the device's own copy. */

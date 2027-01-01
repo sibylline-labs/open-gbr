@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateRefundability, pence, quoteTicketChange, type Refundability, type RefundabilityInput } from "../src/index.ts";
+import { evaluateRefundability, pence, quoteTicketChange, type Refundability, type RefundabilityInput, usedOutwardPence } from "../src/index.ts";
 
 const ask = (over: Partial<RefundabilityInput>): Refundability =>
   evaluateRefundability({
@@ -62,4 +62,15 @@ describe("aftercare fare rules", () => {
       reason: "already_departed",
     });
   });
+});
+
+// admits: algorithmic: a low figure for the used half refunds too much, and the product passes what a double holds exactly.
+test("scales a used outward fare to the party, rounding against the refund", () => {
+  const fares = { singlePence: pence(3_333), returnPence: pence(5_000) };
+  expect(usedOutwardPence({ ...fares, paidPence: pence(5_000) })).toBe(pence(3_333));
+  expect(usedOutwardPence({ ...fares, paidPence: pence(10_001) })).toBe(pence(6_667));
+  expect(usedOutwardPence({ ...fares, paidPence: pence(3_300) })).toBe(pence(3_333));
+  const most = pence(100_000_000);
+  expect(usedOutwardPence({ paidPence: most, singlePence: pence(99_999_999), returnPence: most })).toBe(pence(99_999_999));
+  expect(usedOutwardPence({ ...fares, returnPence: pence(0), paidPence: pence(700) })).toBe(pence(700));
 });

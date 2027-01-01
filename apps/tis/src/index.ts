@@ -32,6 +32,7 @@ import {
   type RefundQuoteRequest,
   type RefundTicketRequest,
   type TicketExchangeReceipt,
+  type TicketRecord,
   type TicketRefundReceipt,
   type TisBinding,
   type TisDelayRepayBinding,
@@ -158,6 +159,16 @@ const verifyLiveTicket = (env: TisEnv, barcode233: string) =>
     return decoded;
   });
 
+const recordOf = (env: TisEnv, barcode233: string): Effect.Effect<TicketRecord, HeraError> =>
+  Effect.gen(function* () {
+    const { utn, payload, startDateIso } = yield* verifyEticketBarcode({ barcode233 }).pipe(
+      Effect.mapError(() => HeraError.badRequest("That barcode is not a ticket this system signed")),
+    );
+    const ledger = yield* ledgerOf(env);
+    const facts = yield* unwrapDoRpcResult(() => ledger.ticketFactsRpc(utn));
+    return { ...facts, travelClass: payload.travelClass, travelDate: facts.travelDate ?? startDateIso };
+  });
+
 /** What a caller admitted at the `issue` door may ask for. */
 const issueOperations = (env: TisEnv) => ({
   issue: (request: IssueTicketRequest): Effect.Effect<IssuedTicketPayload, HeraError> =>
@@ -168,6 +179,7 @@ const issueOperations = (env: TisEnv) => ({
   fulfilEticket: (request: FulfilEticketRpcRequest) =>
     Effect.andThen(verifyLiveTicket(env, request.barcode233), fulfilIssuedEticket(request)),
   verifyEticket: (barcode233: string) => verifyLiveTicket(env, barcode233),
+  ticketRecord: (barcode233: string) => recordOf(env, barcode233),
   quoteChange: (request: ChangeQuoteRequest): Effect.Effect<ChangeQuote, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteChangeRpc(request))),
   quoteRefund: (request: RefundQuoteRequest): Effect.Effect<RefundQuote, HeraError> =>
@@ -275,6 +287,14 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
       input: RefundTicket,
       handler: (input) => Effect.andThen(servesTenant(orgId), tis.dispatch("refund", { env: this.env, org: null }, input)),
     })(request, meta);
+  }
+
+  ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>> {
+    return Hera.rpcMethod({
+      name: "ticketRecord",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.ticketRecord(barcode233)),
+    })(barcode233, meta);
   }
 
   quoteChange(

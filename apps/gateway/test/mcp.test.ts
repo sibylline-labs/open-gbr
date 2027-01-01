@@ -57,6 +57,7 @@ function makeRealTis() {
     },
     change: (...args) => realEntrypoint.change(...args),
     refund: (...args) => realEntrypoint.refund(...args),
+    ticketRecord: (...args) => realEntrypoint.ticketRecord(...args),
     quoteChange: (...args) => realEntrypoint.quoteChange(...args),
     quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
     fulfilEticket(request, meta) {
@@ -161,6 +162,10 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       "rail_live_train_detail",
       "rail_live_signals",
       "rail_claim_delay_repay",
+      "rail_quote_refund",
+      "rail_refund_ticket",
+      "rail_quote_change",
+      "rail_change_ticket",
     ]);
 
     const resources = await rpc(
@@ -581,7 +586,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(cards.railcards.map((c: any) => c.code)).toEqual(["YNG", "TSU", "2TR", "NEW", "SRN", "FAM", "DIS"]);
 
     const caps = JSON.parse((await read("open-gbr://capabilities")).body.result.contents[0].text);
-    expect(caps.tools).toHaveLength(11);
+    expect(caps.tools).toHaveLength(15);
     expect(caps.resources).toHaveLength(3);
     expect(caps.backends).toEqual({ journey: true, darwin: true, tis: true, liveIngest: false });
 

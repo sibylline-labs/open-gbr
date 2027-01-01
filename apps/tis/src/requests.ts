@@ -42,6 +42,10 @@ const QuotedTicket = HeraSchema.closedStruct({
   travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
   ticketCode: Schema.optionalKey(Schema.String),
   ticketBand: Schema.optionalKey(Schema.Literals(TICKET_BANDS)),
+  departureTime: Schema.optionalKey(Schema.String),
+  party: Schema.optionalKey(
+    HeraSchema.closedStruct({ adults: Schema.Int, children: Schema.Int, railcard: Schema.NullOr(Schema.String) }),
+  ),
   legs: Schema.Array(SplitTicketLeg),
   seatReservation: Schema.optionalKey(
     HeraSchema.closedStruct({ holdId: Schema.String, trainKey: Schema.String, seats: Schema.Int }),

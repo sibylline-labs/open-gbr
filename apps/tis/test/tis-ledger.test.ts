@@ -698,9 +698,12 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       issue.issue(stranger, sale),
       issue.delayRepay(stranger, claim),
       issue.exportNightlyLennon(stranger, batch),
+      issue.ticketRecord(stranger, ""),
+      issue.quoteChange(stranger, {} as never),
+      issue.quoteRefund(stranger, {} as never),
       repay.delayRepay(stranger, claim),
     ]);
-    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([403, 403, 403, 403]);
+    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual(Array(7).fill(403));
     expect(opened).toBe(0);
   });
 
@@ -722,6 +725,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       leg: () => quoted({ legs: [{ ...leg, ...extra }] }),
       tocShare: () => quoted({ legs: [{ ...leg, tocShares: [{ ...leg.tocShares[0]!, ...extra }] }] }),
       seatReservation: () => quoted({ seatReservation: { ...seatReservation, ...extra } }),
+      party: () => quoted({ party: { adults: 1, children: 0, railcard: null, ...extra } }),
       saleMandate: () => issue.issue(org, { ...sale, mandate: { ...sale.mandate, ...extra } }),
       passengerClaim: () => issue.delayRepay(org, { ...claim, ...extra }),
       darwinClaim: () => repay.delayRepay(org, { ...darwinClaim, ...extra }),

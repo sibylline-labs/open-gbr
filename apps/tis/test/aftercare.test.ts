@@ -546,6 +546,10 @@ test("a ticket sold before the migration follows Advance rules and still gets De
   await before.instance.runWithTenantCtx(before.instance.db.transactSync((tx) => tx.succeed(null)));
   await before.instance.sell();
   const { ledger } = open({ sqliteDb: before.sqliteDb as never });
+  expect(await ledger.ticketFactsRpc("ZZOLD000001")).toMatchObject({
+    ok: true,
+    value: { status: "issued", band: null, travelDate: null, departureTime: null, party: null, paidBackPence: 0 },
+  });
   expect(reason(await ledger.refundTicketRpc(refundOf("OLD000001")))).toBe("advance_not_refundable");
   expect(reason(await ledger.changeTicketRpc(changeOf("OLD000001", "OLD000002")))).toBe("travel_date_unknown");
   expect(await ledger.claimDelayRepay(delayRepay("OLD000001", 15))).toMatchObject({ deltaPence: 1505 });

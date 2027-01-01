@@ -22,10 +22,14 @@ import {
   TEST_ISSUING_SYSTEM_ID,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
+  ticketBand,
+  type TicketBand,
+  type TicketOption,
 } from "@open-gbr/rail-core";
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
   type SplitTicketLegInput,
+  type TicketParty,
 } from "../../tis/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
@@ -76,6 +80,9 @@ export const IssueTicketRequest = Schema.Struct({
   scheme: Schema.optionalKey(Schema.Literals(["dr15", "dr30"])),
   ticketCode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Z0-9]{3}$/))),
   travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
+  /** Everyone `farePence` is for. One adult without them. */
+  adults: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
+  children: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
   mandate: Schema.optionalKey(Schema.Unknown),
 });
 export type IssueTicketRequest = typeof IssueTicketRequest.Type;
@@ -251,15 +258,18 @@ interface JourneySearchWireLeg {
   readonly from: { readonly crs: string; readonly name: string };
   readonly to: { readonly crs: string; readonly name: string };
   readonly amountPence: number;
-  readonly ticket: { readonly code: string; readonly description?: string };
+  readonly ticket: { readonly code: string; readonly description: string };
   readonly route?: { readonly code: string; readonly description: string };
   readonly toc: string;
 }
 
-interface JourneySearchWireItem {
+/** One train, as the journey service prices it. */
+export interface PricedTrain {
   readonly departure: { readonly time: string; readonly dayOffset: number };
   readonly arrival: { readonly time: string; readonly dayOffset: number };
   readonly legs: ReadonlyArray<{ readonly toc: string }>;
+  readonly ticketOptions?: ReadonlyArray<TicketOption>;
+  readonly groupPricing?: { readonly totalPence: number };
   readonly splitTicket: {
     readonly throughPence: number | null;
     readonly splitPence: number | null;
@@ -280,10 +290,10 @@ interface JourneySearchWireResponse {
   readonly from: { readonly crs: string; readonly name: string };
   readonly to: { readonly crs: string; readonly name: string };
   readonly date: string;
-  readonly journeys: ReadonlyArray<JourneySearchWireItem>;
+  readonly journeys: ReadonlyArray<PricedTrain>;
 }
 
-function normalizeTocCode(raw: string | undefined, fallback?: string): string {
+export function normalizeTocCode(raw: string | undefined, fallback?: string): string {
   const upper = (raw ?? "").trim().toUpperCase();
   if (TOC_CODE_RE.test(upper)) return upper;
   const mapped = FARE_SETTER_TO_ATOC_TOC[upper];
@@ -300,7 +310,7 @@ export const tisUnavailable = (): HeraError =>
     publicMessage: "Ticket Issuing System binding is not configured",
   });
 
-function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
+export function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
   return Effect.tryPromise({
     try: async () => {
       const bytes = new TextEncoder().encode(seed);
@@ -316,12 +326,55 @@ function deriveSequence9(seed: string): Effect.Effect<string, HeraError> {
   });
 }
 
+const LONDON = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London", dateStyle: "short", timeStyle: "short" });
+
+/** The day and time on a British clock. A ticket's day is one of these, and a UTC date is not for half the year. */
+export const londonAt = (epochMs: number): { readonly date: string; readonly time: string } => {
+  const [date = "", time = ""] = LONDON.format(epochMs).split(" ");
+  return { date, time };
+};
+
+const BAND_RULES: readonly TicketBand[] = ["advance", "offPeak", "anytime"];
+
+/**
+ * Whose refund and change rules a sale follows, or `undefined` when this train sells no such fare at that price.
+ *
+ * The caller names the ticket code and may name the price, so neither is taken alone: an Advance price under an Anytime
+ * code is no fare, and has no band. A split is standard singles, sold under the code of one of its parts. Where several
+ * fares fit, the strictest wins.
+ */
+export function bandOf(
+  { ticketOptions = [], splitTicket, groupPricing }: PricedTrain,
+  sale: {
+    readonly farePence: number;
+    readonly kind: TicketOption["kind"];
+    readonly ticketCode?: string;
+    readonly travelClass?: TicketOption["travelClass"];
+  },
+): TicketBand | undefined {
+  const bands = new Set<TicketBand>();
+  for (const option of ticketOptions) {
+    if (option.partyTotalPence !== sale.farePence || option.kind !== sale.kind) continue;
+    if (sale.ticketCode !== undefined && option.ticketCode !== sale.ticketCode) continue;
+    if (sale.travelClass !== undefined && option.travelClass !== sale.travelClass) continue;
+    bands.add(option.band);
+  }
+  const asSplit =
+    sale.kind === "single" &&
+    sale.travelClass !== "first" &&
+    (sale.ticketCode === undefined || splitTicket.legs.some(({ ticket }) => ticket.code === sale.ticketCode));
+  if (asSplit && (splitTicket.splitPence === sale.farePence || groupPricing?.totalPence === sale.farePence)) {
+    for (const leg of splitTicket.legs) bands.add(ticketBand(leg.ticket));
+  }
+  return BAND_RULES.find((band) => bands.has(band));
+}
+
 /**
  * Queries the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient`
  * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 19 split tickets.
  * Fails closed (`503`) if `JOURNEY` is unbound.
  */
-export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function* (
+export const lookUpCorridor = Hera.fn("Gateway.lookUpCorridor")(function* (
   door: Pick<BookingDoor, "clients">,
   input: {
     readonly from: CrsCode;
@@ -387,7 +440,7 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
     return yield* HeraError.notFound("No scheduled journeys found for that corridor and date");
   }
 
-  let bestJourney: JourneySearchWireItem | undefined;
+  let bestJourney: PricedTrain | undefined;
   let bestPrice = Number.POSITIVE_INFINITY;
   for (const candidate of payload.journeys) {
     const price = input.throughOnly
@@ -434,7 +487,7 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
     }
   }
 
-  return {
+  const summary: SplitSearchResult = {
     source: "open-gbr-journey",
     from: input.from,
     fromName: payload.from.name,
@@ -458,8 +511,13 @@ export const queryCorridorSplit = Hera.fn("Gateway.queryCorridorSplit")(function
     bookingFeeDisplay: formatGbp(bookingFeePence),
     routeing: split.routeing,
     journeysCount: payload.journeys.length,
-  } satisfies SplitSearchResult;
+  };
+  return { split: summary, train: bestJourney };
 });
+
+/** The cheapest way to make the trip, as callers see it. */
+export const queryCorridorSplit = (...asked: Parameters<typeof lookUpCorridor>) =>
+  Effect.map(lookUpCorridor(...asked), ({ split }) => split);
 
 /**
  * Verifies an RSPS3001 Type 06 barcode via `TisEntrypoint.verifyEticket()` over `rpcBoundary`.
@@ -594,6 +652,8 @@ export interface QuotedTicket {
   readonly names?: { readonly originName: string; readonly destinationName: string };
   readonly travelClass?: "standard" | "first";
   readonly ticketCode?: string;
+  readonly ticketBand?: TicketBand;
+  readonly party: TicketParty;
 }
 
 /**
@@ -611,7 +671,8 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   presented: PresentedMandate,
   options: BookTicketOptions = {},
 ) {
-  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode } = quote;
+  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode, party } = quote;
+  const band = quote.ticketBand;
   const crsRoute = formatCrsRoute(from, to);
   // Fail-closed cryptographic gate: executes BEFORE any access to the `tis` client.
   // Clock (`now`) and RP/origin pins come strictly from server-side options, never the request body.
@@ -666,6 +727,9 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
       delayRepayScheme: scheme,
       ...(travelClass === undefined ? {} : { travelClass }),
       ...(ticketCode === undefined ? {} : { ticketCode }),
+      ...(band === undefined ? {} : { ticketBand: band }),
+      ...(departureTime === undefined ? {} : { departureTime }),
+      party,
       legs: tisLegs,
       seatReservation,
     },
@@ -780,16 +844,18 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   const scheme: DelayRepayScheme = rawInput.scheme ?? "dr15";
   const travelDate = rawInput.date ?? DEFAULT_TRAVEL_DATE;
 
-  const corridorLookup = yield* queryCorridorSplit(door, {
+  const corridorLookup = yield* lookUpCorridor(door, {
     from: rawInput.from,
     to: rawInput.to,
     date: travelDate,
     ...(rawInput.departAfter === undefined ? {} : { departAfter: rawInput.departAfter }),
     ...(rawInput.railcard === undefined ? {} : { railcard: rawInput.railcard }),
+    ...(rawInput.adults === undefined ? {} : { adults: rawInput.adults }),
+    ...(rawInput.children === undefined ? {} : { children: rawInput.children }),
     // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
     ...(rawInput.farePence !== undefined && rawInput.departAfter !== undefined ? { limit: 1 } : {}),
   }).pipe(
-    Effect.map((split) => ({ found: true as const, split })),
+    Effect.map((trip) => ({ found: true as const, ...trip })),
     Effect.catch((err) => Effect.succeed({ found: false as const, error: err })),
   );
 
@@ -826,6 +892,14 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   } else {
     return yield* corridorLookup.error;
   }
+  const band = corridorLookup.found
+    ? bandOf(corridorLookup.train, {
+        farePence,
+        kind: couponType === "return" ? "return" : "single",
+        ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
+        ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
+      })
+    : undefined;
 
   return yield* issueQuoted(
     door,
@@ -843,21 +917,25 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
         : {}),
       ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
       ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
+      ...(band === undefined ? {} : { ticketBand: band }),
+      party: { adults: rawInput.adults ?? 1, children: rawInput.children ?? 0, railcard: rawInput.railcard ?? null },
     },
     rawInput.mandate,
     options,
   );
 });
 
-/** The train a claim is for, and how late Darwin says it is. */
-export const lateService = Hera.fn("Gateway.lateService")(function* (
+/** The train a passenger names, as today's board shows it, if their ticket could be for it. */
+export const trainOnBoard = Hera.fn("Gateway.trainOnBoard")(function* (
   darwin: NonNullable<GatewayClients["darwin"]>,
   claim: Omit<DelayRepayClaim, "barcode233" | "mandate">,
   ticket: Pick<InspectedEticket, "startDateIso">,
 ) {
   const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
   // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
-  const today = board.generatedAt.slice(0, 10);
+  const generatedMs = Date.parse(board.generatedAt);
+  if (Number.isNaN(generatedMs)) return yield* HeraError.serviceUnavailable("The departure board does not say when it is from");
+  const today = londonAt(generatedMs).date;
   const travelsToday =
     claim.leg === "outward" ? ticket.startDateIso === today : ticket.startDateIso <= today;
   if (board.source !== "fixture" && !travelsToday) {
@@ -867,6 +945,13 @@ export const lateService = Hera.fn("Gateway.lateService")(function* (
   if (service === undefined) {
     return yield* HeraError.notFound("That train is not on the departure board for this route");
   }
+  return { board, service };
+});
+
+/** The train a claim is for, and how late Darwin says it is. */
+export const lateService = Hera.fn("Gateway.lateService")(function* (...asked: Parameters<typeof trainOnBoard>) {
+  const [, claim] = asked;
+  const { board, service } = yield* trainOnBoard(...asked);
   const { delay } = service;
   if (delay === null) return yield* new DelayUnknownError({ serviceId: claim.serviceId });
   return { board, service, delay };
@@ -895,7 +980,7 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
   const verified = yield* verifyMandate({
     ...options,
     proof: claim.mandate,
-    claimUtn: ticket.utn,
+    onTicket: { action: "delay_repay", utn: ticket.utn },
     crsRoute: formatCrsRoute(claim.from, claim.to),
     farePence: ticket.totalPence,
   });
@@ -966,7 +1051,15 @@ export const readJsonBody = Hera.fn("Gateway.readJsonBody")(function* (request: 
   return { rawBody, parsed };
 });
 
-export const TICKET_PATHS = ["/v1/tickets/issue", "/v1/tickets/delay-repay"] as const;
+/** Served by `aftercare.ts`. */
+export const AFTERCARE_PATHS = [
+  "/v1/tickets/refund/quote",
+  "/v1/tickets/refund",
+  "/v1/tickets/change/quote",
+  "/v1/tickets/change",
+] as const;
+
+export const TICKET_PATHS = ["/v1/tickets/issue", "/v1/tickets/delay-repay", ...AFTERCARE_PATHS] as const;
 
 const TICKET_PATH_SET: ReadonlySet<string> = new Set(TICKET_PATHS);
 

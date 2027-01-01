@@ -19,9 +19,19 @@ import {
   IssueTicketRequest,
   queryCorridorSplit,
   verifyEticketWithTis,
-  type BookingDoor,
   type BookTicketOptions,
 } from "./booking.ts";
+import {
+  type AftercareDoor,
+  ChangeQuoteRequest,
+  ChangeTicketRequest,
+  changeTicket,
+  quoteTicketChange,
+  quoteTicketRefund,
+  RefundQuoteRequest,
+  RefundTicketRequest,
+  refundTicket,
+} from "./aftercare.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
@@ -268,10 +278,10 @@ function runToolEffect<A, E>(
 
 /**
  * Streamable HTTP MCP server mounted at `/mcp` (`POST`, `GET` 405, `DELETE` 204).
- * Wires all 11 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
+ * Wires all 15 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  door: BookingDoor & { readonly clients: Pick<GatewayClients, "live"> },
+  door: AftercareDoor & { readonly clients: Pick<GatewayClients, "live"> },
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const readDarwinBoard = Hera.fn("Gateway.Mcp.readDarwinBoard")(function* (input: {
@@ -483,6 +493,40 @@ export function makeMcpHandler(
           );
         }
 
+        case "rail_quote_refund": {
+          const decoded = yield* decodeArgs(RefundQuoteRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(request, id, sessionId, quoteTicketRefund(door, decoded.value));
+        }
+
+        case "rail_refund_ticket": {
+          const decoded = yield* decodeArgs(RefundTicketRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            refundTicket(door, decoded.value, { ...options, httpRequest: request, rawBody }),
+          );
+        }
+
+        case "rail_quote_change": {
+          const decoded = yield* decodeArgs(ChangeQuoteRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(request, id, sessionId, quoteTicketChange(door, decoded.value));
+        }
+
+        case "rail_change_ticket": {
+          const decoded = yield* decodeArgs(ChangeTicketRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            changeTicket(door, decoded.value, { ...options, httpRequest: request, rawBody }),
+          );
+        }
+
         default:
           return mcpResponse(request, jsonRpcError(id, -32602, "Unknown MCP tool"), 200, sessionId);
       }
@@ -521,7 +565,7 @@ export function makeMcpHandler(
             tis: tis !== undefined,
             liveIngest: live !== undefined,
           },
-          mandateTools: ["rail_book_with_mandate", "rail_claim_delay_repay"],
+          mandateTools: ["rail_book_with_mandate", "rail_claim_delay_repay", "rail_refund_ticket", "rail_change_ticket"],
         });
       }
       default:
