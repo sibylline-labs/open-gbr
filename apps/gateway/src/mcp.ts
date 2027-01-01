@@ -37,6 +37,7 @@ import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
 import { getLiveJson } from "./live.ts";
 import { getJourneyJson } from "./mcp-upstream.ts";
+import { StationOrGroup } from "../../journey/src/contract.ts";
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -54,8 +55,8 @@ const PassengerFields = {
 } as const;
 
 const SearchSplitArgs = Schema.Struct({
-  from: CrsCode,
-  to: CrsCode,
+  from: StationOrGroup,
+  to: StationOrGroup,
   date: Schema.optionalKey(TravelDate),
   departAfter: Schema.optionalKey(ClockTime),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
@@ -78,8 +79,8 @@ const SearchStationsArgs = Schema.Struct({
 });
 
 const GetFaresArgs = Schema.Struct({
-  from: CrsCode,
-  to: CrsCode,
+  from: StationOrGroup,
+  to: StationOrGroup,
   date: Schema.optionalKey(TravelDate),
   departAt: Schema.optionalKey(ClockTime),
   ...PassengerFields,

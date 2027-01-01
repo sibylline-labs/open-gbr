@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import type { TicketOption } from "@open-gbr/rail-core";
 import { pence } from "@open-gbr/rail-core";
 import { toTrip } from "../src/lib/booking.ts";
-import { advanceNeedsQuota, type Selection, type Train } from "../src/lib/journeys.ts";
+import { parseJourneySearch, toPlannable } from "../src/lib/journey-search.ts";
+import { advanceNeedsQuota, selectFare, trainKey, type Selection, type Train } from "../src/lib/journeys.ts";
 
 const train = (...options: readonly Pick<TicketOption, "band" | "travelClass" | "kind">[]) =>
   ({ ticketOptions: options }) as unknown as Train;
@@ -43,4 +44,21 @@ test("a ticket is sold between the journey's own ends and lists its trains and b
     { fromCrs: "EUS", departureTime: "10:36", tocName: "Great Western Railway" },
     { fromCrs: "SWI", toCrs: "BGN", tocName: "Great Western Railway (rail replacement bus)" },
   ]);
+});
+
+const nineOClock = (crs: string, to: string) => {
+  const leg = { trainUid: crs, toc: "VT", from: { crs, name: crs }, to: { crs: to, name: to }, departure: at("09:00"), arrival: at("10:00"), calls: [] };
+  const option = { id: "SVR", band: "offPeak", travelClass: "standard", kind: "single", validForDeparture: true, partyTotalPence: pence(1000), undiscountedPartyTotalPence: pence(1000) };
+  return { departure: at("09:00"), arrival: at("10:00"), legs: [leg], ticketOptions: [option], splitTicket: { isSplit: false, legs: [] } } as unknown as Train;
+};
+
+// admits: algorithmic: two terminals can have a train at the same minute, and the address must bring back the one that was chosen or the wrong one is sold.
+test("the address names a train by its stations too after a search for a city", () => {
+  const trains = [nineOClock("GLQ", "EDB"), nineOClock("GLC", "EDB")];
+  const city = toPlannable(parseJourneySearch({ from: "grp:glasgow", to: "GRP:EDINBURGH", date: "2027-01-12", out: trainKey(trains[1]!, { from: "GRP:GLASGOW", to: "EDB" }) }))!;
+  expect(city.out).toBe("09:00@GLC-EDB");
+  expect(selectFare(trains, city, city.out, undefined)?.train).toBe(trains[1]!);
+  expect(trainKey(trains[1]!, { from: "GLC", to: "EDB" })).toBe("09:00");
+  expect(toPlannable({ from: "GRP:LONDON", to: "EUS", date: "2027-01-12" })).toBeNull();
+  expect(parseJourneySearch({ from: "GRP:NOWHERE" }).from).toBeUndefined();
 });

@@ -1,10 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { formatGbp, type DataSourceProvenance } from "@open-gbr/rail-core";
+import { formatGbp, isStationGroupId, type DataSourceProvenance } from "@open-gbr/rail-core";
 import { ArrowRight } from "lucide-react";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { shiftTime, toPlannable, withDefaultRailcard, type JourneySearch, type LondonNow } from "../lib/journey-search.ts";
 import { useSavedRailcards } from "../lib/use-saved.ts";
-import { journeyEnds, selectFare, useJourneys, type FareChoice, type Selection, type ServiceAdvisory, type Train } from "../lib/journeys.ts";
+import { isCitySearch, journeyEnds, selectFare, trainKey, useJourneys, type FareChoice, type Selection, type ServiceAdvisory, type Train } from "../lib/journeys.ts";
 import { useBoard } from "../lib/departures.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
@@ -63,7 +63,7 @@ function NoTrains({ locale, advisories, nameOf, message, searchAt }: NoticeProps
       {last && time && station && (
         <>
           <p className="text-body text-ink">
-            {station.crs === last.asked.crs
+            {station.crs === last.asked.crs || isStationGroupId(last.asked.crs)
               ? t(locale, "advisory.last", { time, station: nameOf(station.crs) })
               : t(locale, "advisory.lastElsewhere", { time, station: nameOf(station.crs), asked: nameOf(last.asked.crs) })}
           </p>
@@ -93,8 +93,9 @@ export function Results({ search: asked, now }: ResultsProps) {
   const navigate = useNavigate();
   const plan = toPlannable(search);
   const { data, error, isPending } = useJourneys(awaitingSaved ? null : plan);
+  // A board is for one station, so a search for a city has none.
   const board = useBoard(
-    plan && plan.date === now.date ? { station: plan.from, to: plan.to, farePence: 0, ticket: "single", scheme: "dr15" } : null,
+    plan && plan.date === now.date && !isCitySearch(plan) ? { station: plan.from, to: plan.to, farePence: 0, ticket: "single", scheme: "dr15" } : null,
   );
 
   if (!plan) {
@@ -113,8 +114,8 @@ export function Results({ search: asked, now }: ResultsProps) {
   const advisories = results?.advisories ?? [];
   const outwardAdvisories = advisories.filter(({ direction }) => direction === "outward");
   const returnAdvisories = advisories.filter(({ direction }) => direction === "return");
-  const outward = selectFare(trains, plan.type, plan.out, plan.fare);
-  const inward = selectFare(returns, plan.type, plan.back, plan.backFare);
+  const outward = selectFare(trains, plan, plan.out, plan.fare);
+  const inward = selectFare(returns, plan, plan.back, plan.backFare);
   const complete = outward !== null && (plan.type !== "return" || inward !== null);
 
   // Other trains, so the ones chosen from this list no longer apply.
@@ -151,6 +152,7 @@ export function Results({ search: asked, now }: ResultsProps) {
             locale={locale}
             train={train}
             trip={plan.type}
+            showStations={isCitySearch(plan)}
             chosen={chosen?.train === train ? chosen.fare : null}
             onChoose={choose}
             nameOf={nameOf}
@@ -166,9 +168,9 @@ export function Results({ search: asked, now }: ResultsProps) {
       to="/checkout"
       search={{
         ...search,
-        out: out.train.departure.time,
+        out: trainKey(out.train, plan),
         fare: out.fare.id,
-        ...(back ? { back: back.train.departure.time, backFare: back.fare.id } : {}),
+        ...(back ? { back: trainKey(back.train, plan), backFare: back.fare.id } : {}),
       }}
       className={buttonVariants({ variant: "primary", size: "lg" })}
     >
@@ -246,7 +248,7 @@ export function Results({ search: asked, now }: ResultsProps) {
                 t(locale, "results.outward"),
                 trains,
                 outward,
-                (train, fare) => update({ out: train.departure.time, fare: fare.id }),
+                (train, fare) => update({ out: trainKey(train, plan), fare: fare.id }),
                 plan.date === now.date,
                 results.dataSource,
                 outwardAdvisories,
@@ -267,7 +269,7 @@ export function Results({ search: asked, now }: ResultsProps) {
                   t(locale, "results.inward"),
                   returns,
                   inward,
-                  (train, fare) => update({ back: train.departure.time, backFare: fare.id }),
+                  (train, fare) => update({ back: trainKey(train, plan), backFare: fare.id }),
                   false,
                   results.returnDataSource ?? results.dataSource,
                   returnAdvisories,

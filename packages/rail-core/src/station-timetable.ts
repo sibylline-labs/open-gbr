@@ -19,7 +19,8 @@ import { weekdayIndex, type IsoDate } from "./feeds/fixed-width.ts";
 import type { FixedLinkMode } from "./feeds/rsps5046.ts";
 import { isFixedLink, trainsOf, type Journey, type JourneyLeg } from "./planner.ts";
 import { greatCircleMiles, LONDON_TRANSFER_LINKS, type LondonTransferLink } from "./network/graph.ts";
-import { getGbStation, getGbStations } from "./stations/index.ts";
+import { getGbStation, getGbStations, type GbStation } from "./stations/index.ts";
+import { MAX_STATION_PAIRS, rankStationPairs, type StationPair } from "./station-pairs.ts";
 
 export const STATION_TIMETABLE_SCHEMA_VERSION = 1 as const;
 export const STATION_TIMETABLE_MANIFEST_KEY = "timetable/manifest.json";
@@ -31,6 +32,10 @@ const LINK_MUST_SAVE_MINUTES = 60;
 const MAX_LINK_INTERCHANGES = 4;
 /** Below this many journeys, interchanges are read too. Not the caller's limit: a sale searches again with a limit of one. */
 const ENOUGH_JOURNEYS = 5;
+/** Interchanges read to find how a city is reached when few direct trains are left. */
+const MAX_PAIR_INTERCHANGES = 4;
+/** Pairs searched with every file they ask for, when the timetable shows no way between two cities in one change. */
+const MAX_WIDE_PAIRS = 2;
 const DAY_MS = 86_400_000;
 
 /** Fail-closed error when a populated timetable store is corrupt or unreadable. */
@@ -617,6 +622,9 @@ interface LinkedSearch {
   readonly inboundByOrigin: ReadonlyMap<string, readonly InboundHop[]>;
   readonly fromCrs: string;
   readonly toCrs: string;
+  /** Out of `fromCrs`, and out of `toCrs`. */
+  readonly startLinks: readonly LondonTransferLink[];
+  readonly endLinks: readonly LondonTransferLink[];
   readonly departAfter: number;
 }
 
@@ -624,15 +632,15 @@ interface LinkedSearch {
  * A direct train from a terminal linked to `fromCrs`, or to one linked to `toCrs`. Needs no other file: a
  * station's file holds every train that calls there, whichever terminal it uses.
  */
-function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, departAfter }: LinkedSearch): Journey[] {
+function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, startLinks, endLinks, departAfter }: LinkedSearch): Journey[] {
   const out: Journey[] = [];
-  for (const link of linksFrom(fromCrs)) {
+  for (const link of startLinks) {
     for (const train of collectDirectJourneys(toTrips, link.to, toCrs, departAfter)) {
       const journey = startWithLink(link, train, departAfter);
       if (journey) out.push(journey);
     }
   }
-  for (const { to: terminal, mode, minutes } of linksFrom(toCrs)) {
+  for (const { to: terminal, mode, minutes } of endLinks) {
     for (const train of collectDirectJourneys(fromTrips, fromCrs, terminal, departAfter)) {
       out.push(endWithLink(train, { from: terminal, to: toCrs, mode, minutes }));
     }
@@ -644,7 +652,7 @@ function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, departAfter
 function collectLinkedJourneysVia(
   hubCrs: string,
   hubTrips: readonly DecodedTrip[],
-  { fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter }: LinkedSearch,
+  { fromTrips, inboundByOrigin, fromCrs, toCrs, startLinks, endLinks, departAfter }: LinkedSearch,
 ): Journey[] {
   const out: Journey[] = [];
   const change = stationChangeMinutes(hubCrs);
@@ -653,16 +661,16 @@ function collectLinkedJourneysVia(
     if (!hop) return null;
     return { departure: first.departure, arrival: hop.arr, changes: 1, legs: [...first.legs, sliceLeg(hop.trip, hop.fromIdx, hop.toIdx)] };
   };
-  for (const link of linksFrom(fromCrs)) {
+  for (const link of startLinks) {
     for (const first of collectDirectJourneys(hubTrips, link.to, hubCrs, departAfter)) {
       const both = join(first, inboundByOrigin.get(hubCrs));
       const journey = both && startWithLink(link, both, departAfter);
       if (journey) out.push(journey);
     }
   }
-  const toHub = linksFrom(toCrs).length > 0 ? collectDirectJourneys(fromTrips, fromCrs, hubCrs, departAfter) : [];
+  const toHub = endLinks.length > 0 ? collectDirectJourneys(fromTrips, fromCrs, hubCrs, departAfter) : [];
   if (toHub.length > 0) {
-    for (const { to: terminal, mode, minutes } of linksFrom(toCrs)) {
+    for (const { to: terminal, mode, minutes } of endLinks) {
       const onward = indexInboundByOrigin(hubTrips, terminal, departAfter).get(hubCrs);
       for (const first of toHub) {
         const both = join(first, onward);
@@ -673,21 +681,25 @@ function collectLinkedJourneysVia(
   return out;
 }
 
+function nearestHubs(near: GbStation, reachable: readonly string[], limit: number): readonly string[] {
+  return reachable
+    .flatMap((crs) => getGbStation(crs) ?? [])
+    .map((station) => ({ crs: station.crs, isHub: station.isHub, miles: greatCircleMiles(near, station) }))
+    .toSorted((a, b) => Number(b.isHub) - Number(a.isHub) || a.miles - b.miles || a.crs.localeCompare(b.crs))
+    .slice(0, limit)
+    .map(({ crs }) => crs);
+}
+
 /** The interchanges to read for `collectLinkedJourneysVia`: hubs on the far side's trains, nearest the linked terminals first. */
-function pickLinkInterchanges({ fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter }: LinkedSearch): readonly string[] {
+function pickLinkInterchanges({ fromTrips, inboundByOrigin, fromCrs, toCrs, startLinks, endLinks, departAfter }: LinkedSearch): readonly string[] {
   const nearest = (near: string, reachable: Iterable<string>): readonly string[] => {
     const terminal = getGbStation(near);
     if (!terminal) return [];
-    return [...new Set(reachable)]
-      .filter((crs) => crs !== fromCrs && crs !== toCrs && !areLinked(near, crs))
-      .flatMap((crs) => getGbStation(crs) ?? [])
-      .map((station) => ({ crs: station.crs, isHub: station.isHub, miles: greatCircleMiles(terminal, station) }))
-      .toSorted((a, b) => Number(b.isHub) - Number(a.isHub) || a.miles - b.miles || a.crs.localeCompare(b.crs))
-      .slice(0, MAX_LINK_INTERCHANGES)
-      .map(({ crs }) => crs);
+    const usable = [...new Set(reachable)].filter((crs) => crs !== fromCrs && crs !== toCrs && !areLinked(near, crs));
+    return nearestHubs(terminal, usable, MAX_LINK_INTERCHANGES);
   };
-  const outward = linksFrom(fromCrs).length > 0 ? nearest(fromCrs, inboundByOrigin.keys()) : [];
-  if (linksFrom(toCrs).length === 0) return outward;
+  const outward = startLinks.length > 0 ? nearest(fromCrs, inboundByOrigin.keys()) : [];
+  if (endLinks.length === 0) return outward;
   const reached = fromTrips.flatMap((trip) => {
     const at = trip.indexByCrs.get(fromCrs);
     const call = at === undefined ? undefined : trip.calls[at];
@@ -763,6 +775,24 @@ export interface StationTimetableSearchInput {
   readonly date: IsoDate;
   readonly departAfter: number;
   readonly limit: number;
+  /** Which ends stand for a city. Its other stations are searched in pairs of their own, so no link leads to them. */
+  readonly cityEnds?: { readonly from: boolean; readonly to: boolean };
+  /** False when the two stations' own files hold the trains, so that no interchange is read. True without it. */
+  readonly readInterchanges?: boolean;
+}
+
+/** One pair of stations to search for a city, with how `planJourneys` should search it. */
+export interface ChosenPair extends StationPair {
+  readonly cityEnds: { readonly from: boolean; readonly to: boolean };
+  readonly readInterchanges: boolean;
+}
+
+export interface StationPairsInput {
+  /** The stations of each end, the principal one first. */
+  readonly from: readonly string[];
+  readonly to: readonly string[];
+  readonly date: IsoDate;
+  readonly departAfter: number;
 }
 
 /** Journeys that use another terminal in place of the one asked for. */
@@ -846,11 +876,109 @@ function findDiversions(journeys: readonly Journey[], fromCrs: string, toCrs: st
   return ends.length === 0 ? [] : ends.map((each) => ({ ...each, usuallyDirect: usuallyDirect() }));
 }
 
+interface TimedPair extends StationPair {
+  readonly departure: number;
+  readonly arrival: number;
+}
+
+const byArrival = (a: TimedPair, b: TimedPair): number => a.arrival - b.arrival || b.departure - a.departure;
+
+/** Where a train is boarded and left: the first station in each list, principal first, that it serves in that order. */
+function rideOn(trip: DecodedTrip, from: readonly string[], to: readonly string[], departAfter: number): TimedPair | null {
+  for (const origin of from) {
+    const start = trip.indexByCrs.get(origin);
+    const board = start === undefined ? undefined : trip.calls[start];
+    if (start === undefined || !board?.canBoard || board.dep < departAfter) continue;
+    for (const destination of to) {
+      const end = trip.indexByCrs.get(destination);
+      const alight = end === undefined ? undefined : trip.calls[end];
+      if (end !== undefined && end > start && alight?.canAlight) {
+        return { from: origin, to: destination, departure: board.dep, arrival: alight.arr };
+      }
+    }
+  }
+  return null;
+}
+
+/** Gives each direct train to one pair, and puts the pairs with the quickest train first. */
+function directPairs(trips: readonly DecodedTrip[], from: readonly string[], to: readonly string[], departAfter: number) {
+  const quickest = new Map<string, TimedPair>();
+  const minutes = ({ departure, arrival }: TimedPair) => arrival - departure;
+  const trains = new Set<string>();
+  for (const trip of trips) {
+    const ride = rideOn(trip, from, to, departAfter);
+    if (!ride) continue;
+    trains.add(trip.uid);
+    const key = `${ride.from}-${ride.to}`;
+    const best = quickest.get(key);
+    if (!best || minutes(ride) < minutes(best)) quickest.set(key, ride);
+  }
+  return { trains: trains.size, pairs: [...quickest.values()].toSorted((a, b) => minutes(a) - minutes(b)) };
+}
+
+/** Stations on the smaller side's trains where a train of the larger side may be changed for, hubs nearest the larger side first. */
+function pickPairInterchanges(
+  trips: readonly DecodedTrip[],
+  from: readonly string[],
+  to: readonly string[],
+  fromIsNear: boolean,
+  departAfter: number,
+): readonly string[] {
+  const near = fromIsNear ? from : to;
+  const reached = new Set<string>();
+  for (const { calls } of trips) {
+    const isEnd = (call: DecodedCall) => near.includes(call.crs) && (fromIsNear ? call.canBoard && call.dep >= departAfter : call.canAlight);
+    const at = fromIsNear ? calls.findIndex(isEnd) : calls.findLastIndex(isEnd);
+    if (at < 0) continue;
+    for (const call of fromIsNear ? calls.slice(at + 1) : calls.slice(0, at)) {
+      if (fromIsNear ? call.canAlight : call.canBoard && call.dep >= departAfter) reached.add(call.crs);
+    }
+  }
+  const far = getGbStation((fromIsNear ? to : from)[0] ?? "");
+  if (!far) return [];
+  return nearestHubs(far, [...reached].filter((crs) => !from.includes(crs) && !to.includes(crs)), MAX_PAIR_INTERCHANGES);
+}
+
+/** The pairs joined by one change at `hub`, each with its earliest arrival. */
+function connectingPairs(
+  hub: { readonly crs: string; readonly trips: readonly DecodedTrip[] },
+  near: readonly { readonly trips: readonly DecodedTrip[] }[],
+  from: readonly string[],
+  to: readonly string[],
+  fromIsNear: boolean,
+  departAfter: number,
+): readonly TimedPair[] {
+  const nearTrips = near.flatMap(({ trips }) => trips);
+  const rides = (trips: readonly DecodedTrip[], a: readonly string[], b: readonly string[]) =>
+    trips.flatMap((trip) => rideOn(trip, a, b, departAfter) ?? []);
+  const first = rides(fromIsNear ? nearTrips : hub.trips, from, [hub.crs]);
+  const second = rides(fromIsNear ? hub.trips : nearTrips, [hub.crs], to);
+  const change = stationChangeMinutes(hub.crs);
+  const best = new Map<string, TimedPair>();
+  for (const a of first) {
+    for (const b of second) {
+      if (b.departure < a.arrival + change || b.departure > a.arrival + MAX_INTERCHANGE_WAIT_MINUTES) continue;
+      const pair = { from: a.from, to: b.to, departure: a.departure, arrival: b.arrival };
+      const key = `${pair.from}-${pair.to}`;
+      const known = best.get(key);
+      if (!known || byArrival(pair, known) < 0) best.set(key, pair);
+    }
+  }
+  return [...best.values()];
+}
+
 export interface StationTimetablePlanner {
   readonly getManifest: () => Effect.Effect<StationTimetableManifest | null, StationTimetableError>;
   readonly planJourneys: (
     input: StationTimetableSearchInput,
   ) => Effect.Effect<StationTimetablePlanResult | null, StationTimetableError>;
+  /**
+   * The pairs of stations worth searching between two cities, quickest first and at most `MAX_STATION_PAIRS`. `null` when
+   * no timetable is published for the date.
+   */
+  readonly stationPairs: (
+    input: StationPairsInput,
+  ) => Effect.Effect<readonly ChosenPair[] | null, StationTimetableError>;
   /** `null` when no timetable is published or `date` falls outside its window. */
   readonly departures: (
     input: StationDeparturesInput,
@@ -1014,10 +1142,13 @@ export function createStationTimetablePlanner(
     const toTrips = activeOnly(toRaw);
     // Two linked terminals are a Tube ride apart, whatever the trains do.
     const mayLink = !areLinked(fromCrs, toCrs);
+    const { cityEnds, readInterchanges = true } = input;
+    const startLinks = cityEnds?.from ? [] : linksFrom(fromCrs);
+    const endLinks = cityEnds?.to ? [] : linksFrom(toCrs);
 
     const search = heraFn("RailCore.searchStationTimetable")(function* (departAfter: number, limit: number, wholeDay = false) {
       const inboundByOrigin = indexInboundByOrigin(toTrips, toCrs, departAfter);
-      const linkedSearch: LinkedSearch = { fromTrips, toTrips, inboundByOrigin, fromCrs, toCrs, departAfter };
+      const linkedSearch: LinkedSearch = { fromTrips, toTrips, inboundByOrigin, fromCrs, toCrs, startLinks, endLinks, departAfter };
       const onFoundTrains = [
         ...collectDirectJourneys(fromTrips, fromCrs, toCrs, departAfter),
         ...collectOneChangeJourneys(fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter),
@@ -1028,7 +1159,7 @@ export function createStationTimetablePlanner(
         ...(mayLink ? withoutNeedlessLinks(ordinary, collectLinkedJourneys(linkedSearch)) : []),
       ];
 
-      if (mayLink && ordinary.length === 0 && (wholeDay || pruneJourneys(allCandidates, ENOUGH_JOURNEYS).length < ENOUGH_JOURNEYS)) {
+      if (readInterchanges && mayLink && ordinary.length === 0 && (wholeDay || pruneJourneys(allCandidates, ENOUGH_JOURNEYS).length < ENOUGH_JOURNEYS)) {
         const hubs = pickLinkInterchanges(linkedSearch);
         const shards = yield* Effect.all(
           hubs.map((hub) => loadStationShard(hub, dow)),
@@ -1042,7 +1173,7 @@ export function createStationTimetablePlanner(
       let pruned = pruneJourneys(allCandidates, limit);
 
       // 2-change hub bridge when direct + 1-change did not fill the requested limit (e.g. rural -> hub -> mainline -> rural).
-      if (pruned.length < limit && fromTrips.length > 0 && toTrips.length > 0) {
+      if (readInterchanges && pruned.length < limit && fromTrips.length > 0 && toTrips.length > 0) {
         const hubs = pickBridgeHubs(fromTrips, fromCrs, toCrs, departAfter);
         if (hubs.length > 0) {
           const hubShards = yield* Effect.all(
@@ -1075,6 +1206,44 @@ export function createStationTimetablePlanner(
       diversions: findDiversions(journeys, fromCrs, toCrs, () => missesUsualTrains(fromRaw, fromCrs, toCrs, dayIndex, manifest.horizonDays)),
       ...(latest ? { latest } : {}),
     } satisfies StationTimetablePlanResult;
+  });
+
+  const stationPairs = heraFn("RailCore.stationPairs")(function* (input: StationPairsInput) {
+    const manifest = yield* loadManifest();
+    if (manifest === null) return null;
+    const dayIndex = isoDaysBetween(manifest.validFrom, input.date);
+    if (dayIndex < 0 || dayIndex >= manifest.horizonDays || input.date > manifest.validTo) return null;
+
+    const { from, to } = input;
+    const dow = weekdayIndex(input.date);
+    const dayBit = 1n << BigInt(dayIndex);
+    const load = (stations: readonly string[]) =>
+      Effect.all(
+        stations.map((crs) =>
+          Effect.map(loadStationShard(crs, dow), (trips) => ({ crs, trips: trips.filter(({ bits }) => (bits & dayBit) !== 0n) })),
+        ),
+        { concurrency: 2 },
+      );
+    const choose = (pairs: readonly StationPair[], readInterchanges: boolean): readonly ChosenPair[] =>
+      pairs.map((pair) => ({ ...pair, cityEnds: { from: from.length > 1, to: to.length > 1 }, readInterchanges }));
+
+    // A station's file holds every train that calls there, so the files of the smaller side name every direct train.
+    const fromIsNear = from.length < to.length;
+    const near = yield* load(fromIsNear ? from : to);
+    const nearTrips = near.flatMap(({ trips }) => trips);
+    const direct = directPairs(nearTrips, from, to, input.departAfter);
+    let found = direct.pairs;
+    if (direct.trains < ENOUGH_JOURNEYS) {
+      const hubs = yield* load(pickPairInterchanges(nearTrips, from, to, fromIsNear, input.departAfter));
+      found = [...found, ...hubs.flatMap((hub) => connectingPairs(hub, near, from, to, fromIsNear, input.departAfter)).toSorted(byArrival)];
+    }
+    // Nothing is left today. The pairs with the latest trains tell the passenger when the last one went.
+    if (found.length === 0) found = nearTrips.flatMap((trip) => rideOn(trip, from, to, 0) ?? []).toSorted((a, b) => b.departure - a.departure);
+    if (found.length > 0) {
+      const unique = new Map(found.map(({ from: a, to: b }) => [`${a}-${b}`, { from: a, to: b }]));
+      return choose([...unique.values()].slice(0, MAX_STATION_PAIRS), false);
+    }
+    return choose(rankStationPairs(from, to, MAX_WIDE_PAIRS), true);
   });
 
   const departures = heraFn("RailCore.stationDepartures")(function* (input: StationDeparturesInput) {
@@ -1113,6 +1282,7 @@ export function createStationTimetablePlanner(
   return {
     getManifest: loadManifest,
     planJourneys,
+    stationPairs,
     departures,
   };
 }

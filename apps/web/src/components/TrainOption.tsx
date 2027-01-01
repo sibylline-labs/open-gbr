@@ -82,6 +82,8 @@ export interface TrainOptionProps {
   readonly chosen: FareChoice | null;
   readonly onChoose: (train: Train, fare: FareChoice) => void;
   readonly nameOf: (crs: string) => string;
+  /** Names the two stations, for a list whose trains do not all share them. */
+  readonly showStations?: boolean;
   /** How it is running, when it leaves today. */
   readonly running?: DepartureBoardRow | undefined;
 }
@@ -274,18 +276,21 @@ function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOpti
 
 /** One train: when it runs, where it calls, and once chosen, every fare it can be travelled on. */
 export function TrainOption(props: TrainOptionProps) {
-  const { locale, train, trip, chosen, onChoose, nameOf, running } = props;
+  const { locale, train, trip, chosen, onChoose, nameOf, showStations, running } = props;
   const cheapest = fareChoices(train, trip)[0];
   const operators = [
     ...new Set(train.legs.filter(isRide).map(({ toc }) => operatorName(toc))),
     ...(train.legs.some(isReplacementBus) ? [t(locale, "results.withBus")] : []),
   ];
   const when = `${clockTime(train.departure)} \u2013 ${clockTime(train.arrival)}`;
+  const ends = showStations ? journeyEnds(train) : null;
+  const route = ends && t(locale, "home.route", { from: nameOf(ends.from.crs), to: nameOf(ends.to.crs) });
   return (
     <Card render={<li />} className={cn("list-none", chosen && "border-ink")}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h3 className="font-mono text-h3 font-semibold tabular-nums text-ink">{when}</h3>
+          {route && <p className="mt-1 text-body font-semibold text-ink">{route}</p>}
           <p className="mt-1 text-row text-ink-2">
             {duration(train.durationMinutes, locale)},{" "}
             {train.changes === 0 ? t(locale, "results.direct") : t(locale, "results.changes", { count: train.changes })}
@@ -303,7 +308,7 @@ export function TrainOption(props: TrainOptionProps) {
             <button
               type="button"
               onClick={() => onChoose(train, cheapest)}
-              aria-label={fareLabel(t(locale, "results.chooseTrain", { when, amount: formatGbp(cheapest.totalPence) }), cheapest, locale)}
+              aria-label={fareLabel(t(locale, "results.chooseTrain", { when: route ? `${when}, ${route}` : when, amount: formatGbp(cheapest.totalPence) }), cheapest, locale)}
               className={cn(FARE_BUTTON, "w-auto min-w-28 px-4")}
             >
               <FarePrice locale={locale} fare={cheapest}>

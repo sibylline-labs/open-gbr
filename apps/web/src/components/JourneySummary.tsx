@@ -2,7 +2,7 @@ import { formatGbp, type Pence, ZERO_PENCE, addPence } from "@open-gbr/rail-core
 import type { ReactNode } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { PlannableSearch } from "../lib/journey-search.ts";
-import type { FareChoice, Selection } from "../lib/journeys.ts";
+import { journeyEnds, type FareChoice, type Selection } from "../lib/journeys.ts";
 import { clockTime, StationLinks } from "./TrainOption.tsx";
 
 const dates: Record<Locale, Intl.DateTimeFormat> = {
@@ -48,26 +48,30 @@ export function JourneySummary({ locale, search, outward, inward, nameOf, childr
   ];
   return (
     <div className="grid gap-4">
-      {rows.map(({ key, chosen, from, to, date }) => (
-        <div key={key} className="grid gap-1 border-b border-hairline pb-4">
-          <p className="text-ui font-semibold text-ink-2">
-            {t(locale, key)}, {longDate(date, locale)}
-          </p>
-          <p className="text-row font-semibold text-ink">
-            {t(locale, "home.route", { from: nameOf(from), to: nameOf(to) })}
-          </p>
-          <p className="flex flex-wrap justify-between gap-x-4 text-row text-ink-2">
-            <span>
-              <span className="font-mono tabular-nums">
-                {clockTime(chosen.train.departure)} {"\u2013"} {clockTime(chosen.train.arrival)}
+      {rows.map(({ key, chosen, date, ...asked }) => {
+        const ends = journeyEnds(chosen.train);
+        const [from, to] = [ends?.from.crs ?? asked.from, ends?.to.crs ?? asked.to];
+        return (
+          <div key={key} className="grid gap-1 border-b border-hairline pb-4">
+            <p className="text-ui font-semibold text-ink-2">
+              {t(locale, key)}, {longDate(date, locale)}
+            </p>
+            <p className="text-row font-semibold text-ink">
+              {t(locale, "home.route", { from: nameOf(from), to: nameOf(to) })}
+            </p>
+            <p className="flex flex-wrap justify-between gap-x-4 text-row text-ink-2">
+              <span>
+                <span className="font-mono tabular-nums">
+                  {clockTime(chosen.train.departure)} {"\u2013"} {clockTime(chosen.train.arrival)}
+                </span>
+                , {fareName(chosen.fare, locale)}
               </span>
-              , {fareName(chosen.fare, locale)}
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-ink">{formatGbp(chosen.fare.totalPence)}</span>
-          </p>
-          <StationLinks locale={locale} train={chosen.train} nameOf={nameOf} />
-        </div>
-      ))}
+              <span className="font-mono font-semibold tabular-nums text-ink">{formatGbp(chosen.fare.totalPence)}</span>
+            </p>
+            <StationLinks locale={locale} train={chosen.train} nameOf={nameOf} />
+          </div>
+        );
+      })}
       <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-row text-ink-2">
         <dt>{t(locale, "summary.party")}</dt>
         <dd className="text-right">{partyText(search, locale)}</dd>
