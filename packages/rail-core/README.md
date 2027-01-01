@@ -2,6 +2,10 @@
 
 Pure UK rail domain code: no I/O, no clock, no randomness, money only as integer pence (`Pence`). It is built on [Hera](https://docs.sibylline.group/hera/) core (Effect v4 LTS) and checked by [Pragma 2.0](https://docs.sibylline.group/pragma/).
 
+## Policy grounding (`src/policy/`)
+
+`evaluatePolicy(query, context)` answers a passenger question with citations, or abstains with a `HumanEscalationPacket`. Clause summaries paraphrase the [National Rail Conditions of Travel](https://www.nationalrail.co.uk/nrcot/) (30 July 2026 edition); Delay Repay bands and Railcard terms are cited as operator and Railcard terms, not as Conditions. It is built on [Hera](https://docs.sibylline.group/hera/) and checked by [Pragma 2.0](https://docs.sibylline.group/pragma/).
+
 ## Feed files
 
 `buildRailDataset(feeds)` takes whole feed files as text and returns a `RailDataset`. `planJourneys`, `findFares`, `searchStations`, `tripsOn`, and `optimizeJourneySplit` read from it.
