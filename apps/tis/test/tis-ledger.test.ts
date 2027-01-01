@@ -290,7 +290,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     });
   });
 
-  // admits: integration: proves fail-closed mandate enforcement, RCS revocation refusal, and RARS2 hold release rollback on signing failure.
+  // admits: integration: proves fail-closed mandate enforcement, RCS revocation refusal, and that a signing outage leaves the order open with its seat.
   test("TisLedger refuses mandate/RCS violations and keeps an order open when RSP signing gives no answer", async () => {
     const twins = createRailTwinSuite({ defaultRars2Capacity: 6 });
     const portsLayer = makeTwinBackedTisPortsLayer(twins);

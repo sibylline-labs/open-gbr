@@ -131,6 +131,8 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
           await said(page, T[words]);
           await said(page, T[`${words}Note`]);
           expect(await main(page).getByRole("button", { name: T["order.dismiss"] }).count()).toBe(closed ? 1 : 0);
+          // Nobody is told to wait for an order that is over.
+          expect(await main(page).getByText(T["order.notBought"].split("{route}")[1]!).count()).toBe(closed ? 0 : 1);
           expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
           await shot(page, `${status}-${locale}`);
           await page.unroute("**/api/orders/**");

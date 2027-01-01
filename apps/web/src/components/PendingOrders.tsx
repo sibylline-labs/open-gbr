@@ -62,6 +62,7 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
 
   const route = (from: string, to: string) => t(locale, "home.route", { from: stationName(from, locale), to: stationName(to, locale) });
   if (standing === "issued") return null;
+  const closed = standing === "refunded" || standing === "refused";
   return (
     <Card render={<li />} className="grid list-none gap-3">
       <div>
@@ -75,9 +76,9 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
       </Status>
       <p className="max-w-copy text-row text-ink">{t(locale, `order.${standing}Note`)}</p>
       {notBought && (
-        <p className="max-w-copy text-row text-ink-2">{t(locale, "order.notBought", { route: route(notBought.from, notBought.to) })}</p>
+        <p className="max-w-copy text-row text-ink-2">{t(locale, closed ? "order.notBoughtEither" : "order.notBought", { route: route(notBought.from, notBought.to) })}</p>
       )}
-      {(standing === "refunded" || standing === "refused") && (
+      {closed && (
         <Button size="sm" onClick={() => forgetOrder(reconcileKey)} className="justify-self-start">
           {t(locale, "order.dismiss")}
         </Button>
@@ -92,9 +93,9 @@ export function PendingOrders({ locale }: { readonly locale: Locale }) {
   const [arrived, setArrived] = useState(false);
   return (
     <>
-      <p role="status" className="mb-6 text-row text-ink empty:hidden">
-        {arrived && t(locale, "order.arrived")}
-      </p>
+      <div role="status" className="mb-6 empty:hidden">
+        {arrived && <Status tone="good">{t(locale, "order.arrived")}</Status>}
+      </div>
       {orders.length > 0 && (
         <ul aria-label={t(locale, "order.list")} className="mb-6 grid list-none gap-5 p-0">
           {orders.map((order) => (
