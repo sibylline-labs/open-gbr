@@ -106,6 +106,7 @@ const GATES = {
   oxlint: (ctx) => run(ctx, [bin("oxlint", ctx.root), "--deny-warnings"]),
   "ast-grep": (ctx) => runAstGrepGate(ctx.root, ctx.env),
   "pragma-snapshot": (ctx) => run(ctx, [process.execPath, "scripts/sync-pragma-snapshot.ts", "--check"]),
+  "audit-docs": (ctx) => run(ctx, [process.execPath, "scripts/audit-docs.ts", "--check"]),
   "openapi-fresh": (ctx) => run(ctx, [process.execPath, "scripts/openapi.ts", "--check"]),
   "pragma-lint": (ctx) => run(ctx, [bin("pragma", ctx.root), "lint", ".", "--strict"]),
   "cf-build": (ctx) =>

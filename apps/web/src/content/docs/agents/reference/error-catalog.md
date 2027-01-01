@@ -1,0 +1,59 @@
+---
+title: Error Catalog & Codes
+description: Closed catalog of Open GBR's RFC 7807 problem+json codes, OAuth 2.1 RFC 6749 token errors, and MCP JSON-RPC error codes with concrete recovery steps.
+pillar: Agents & Verification
+tier: reference
+---
+
+Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Every HTTP failure uses **RFC 7807 `application/problem+json`** with a stable machine-readable `code` (except `POST /oauth/token`, which uses standard **RFC 6749** `{ error, error_description }`, and `/mcp`, which uses **JSON-RPC 2.0** error objects).
+
+## Gateway, Ticketing & Mandate Codes
+
+| HTTP | `code` | Surface | Cause & Recovery |
+|---|---|---|---|
+| `400` | `invalid_query` / `invalid_params` / `invalid_request` | Journey, Live, Web BFF | Malformed CRS code, date, `bbox`, or `returnDate < date`. Fix parameters to match schema. |
+| `403` | `forbidden` | `/v1/tickets/issue`, `/v1/tickets/delay-repay`, MCP | Mandate verification failed (`missing_proof`, `not_covered`, `expired`, `replayed`, `rp_mismatch`). Re-approve with a passkey covering the exact route/UTN and integer pence cap. |
+| `404` | `not_found` | All surfaces | Unknown station CRS, unobserved TD signalling area, or unmapped path. |
+| `405` | `method_not_allowed` | Web BFF, `/mcp` | Wrong HTTP verb; check `Allow` response header. |
+| `409` | `conflict` | `/v1/tickets/delay-repay` | `DelayUnknownError` (no confirmed delay yet) or `WrongTravelDayError` (ticket date does not match today's service). |
+| `413` | `payload_too_large` | `/mcp`, write routes | Request body exceeded `64 KiB` (`16 KiB` on `/oauth/token`). |
+| `503` | `gateway_unbound` | Web BFF local dev | Local `apps/web` running without `GATEWAY` binding; boot with `cf` / workerd topology for writes and live feeds. |
+| `503` | `google_wallet_unavailable` | `/v1/tickets/google-wallet` | `GOOGLE_WALLET_ISSUER_ID` or `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` is malformed. |
+
+## Live Rail Engine Codes (`apps/live-ingest`)
+
+| HTTP | `code` | Cause & Recovery |
+|---|---|---|
+| `429` | `live_stream_full` | Viewer cap (`2,000` global / `10` per IP) reached. Response sets `X-Live-Fallback: poll` — poll `GET /v1/live/snapshot` every 3 seconds. |
+| `503` | `live_ingest_disabled` | `LIVE_INGEST_ENABLED` is not `"true"`. |
+| `503` | `live_ingest_starting` | Container is booting; retry after `Retry-After`. |
+| `503` | `live_ingest_unavailable` | Live engine unreachable (`Retry-After: 5`). |
+
+## Public API Door & OAuth 2.1 Codes
+
+| HTTP | `code` / `error` | Surface | Cause & Recovery |
+|---|---|---|---|
+| `401` | `unauthenticated` / `invalid_client` | `api.opengbr.sibylline.group` | Missing, expired, or invalid ES256 Bearer token (check `WWW-Authenticate` RFC 9728 metadata) or deleted/retired `client_id`. |
+| `403` | `insufficient_scope` | Public API | Token lacks the route's required scope (`rail:read`, `live:read`, `account:read`, `tickets:read`) or a `bff` token called a passenger route. |
+| `403` | `origin_not_allowed` / `origin_not_registered` | Public API / `OPTIONS` | `Origin` header does not exactly match an active app's registered `https://` origin. |
+| `403` | `contact_unverified` / `client_suspended` | Public API | Verify the app's 6-digit contact code at `/developers` or contact the operator if suspended. |
+| `400` / `401` | `invalid_request` / `invalid_client` / `invalid_grant` / `invalid_scope` | `POST /oauth/token` | RFC 6749 token exchange failure (expired/replayed code or refresh token, PKCE mismatch, bad `client_assertion` `jti`/`aud`/`exp`). |
+| `429` | `slow_down` / `rate_limited` | `/oauth/token`, Public API | Edge rate limit exceeded; back off using `Retry-After`. |
+| `503` | `sign_in_unset` / `temporarily_unavailable` | OAuth / Discovery | `OAUTH_ISSUER`, `API_ORIGIN`, or `OAUTH_JWT_SIGNING_KEY` is not configured on this deployment. |
+
+## Accounts & Developer Portal Codes
+
+- **Auth & Vault (`apps/accounts`):** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403` — sign in again within 15 minutes), `cross_site_request` (`403`), `already_linked` (`409`), `consent_required` (`409` — grant `assist_profile` consent first), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`).
+- **Developer Registry (`apps/clients`):** `github_required` (`403`), `builder_closed` (`403`), `app_not_found` (`404`), `github_off` (`404`), `too_many_apps` (`409`), `mode_fixed` (`409`), `app_not_active` (`409`), `contact_confirmed` (`409`), `github_in_use` (`409`), `key_refused` (`422` — never include private `d` field), `loopback_refused` (`422`), `contact_refused` (`422`), `github_refused` (`422`).
+
+## MCP JSON-RPC 2.0 Codes (`POST /mcp`)
+
+| JSON-RPC Code | HTTP Status | Meaning |
+|---|---|---|
+| `-32700` | `400` | Malformed JSON body. |
+| `-32600` | `400` | Invalid JSON-RPC 2.0 envelope. |
+| `-32601` | `200` | Unknown JSON-RPC method. |
+| `-32602` | `200` | Unknown tool or invalid/extra tool arguments (Effect `Schema` failure). |
+| `-32002` | `200` | Unknown MCP resource URI on `resources/read`. |
+| `-32003` | `403` | Cryptographic Mandate verification failed closed before touching `open-gbr-tis`. |
+| `-32603` | `200` | Upstream resource read failed. |

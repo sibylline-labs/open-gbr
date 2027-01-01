@@ -60,6 +60,7 @@ import {
 import { CEREMONY_RETURN_PATH, GITHUB_CALLBACK_PATH, handleAccount, handleCeremonyReturn, handleGithubReturn, isAccountRoute } from "./account.ts";
 import { handleOAuth, isOAuthPath } from "./oauth.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
+import { getDocMarkdownByPath, getLlmsFullTxt, getLlmsOverviewText, getLlmsTxt } from "../lib/docs/registry.ts";
 
 export type { WebEnv };
 
@@ -784,8 +785,45 @@ export interface WebFetchHandler {
   fetch(request: Request, env: WebEnv, ctx: WorkerWaitUntil): Response | Promise<Response>;
 }
 
+function handleDocsDiscovery(request: Request, pathname: string, env: WebEnv): Response | null {
+  const isOverviewOrFull = pathname === "/llms-overview.txt" || pathname === "/llms-full.txt";
+  const isLlmsFallback = pathname === "/llms.txt" && !env.GATEWAY;
+  const isDocMd = pathname === "/docs.md" || (pathname.startsWith("/docs/") && pathname.endsWith(".md"));
+  if (!isOverviewOrFull && !isLlmsFallback && !isDocMd) return null;
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return problemJson(405, "method_not_allowed", "Method not allowed", `GET is required for ${pathname}`, {
+      allow: "GET, HEAD",
+    });
+  }
+
+  let body: string | null = null;
+  let contentType = "text/plain; charset=utf-8";
+  if (pathname === "/llms-overview.txt") {
+    body = getLlmsOverviewText();
+  } else if (pathname === "/llms-full.txt") {
+    body = getLlmsFullTxt();
+  } else if (pathname === "/llms.txt") {
+    body = getLlmsTxt();
+  } else {
+    body = getDocMarkdownByPath(pathname);
+    contentType = "text/markdown; charset=utf-8";
+  }
+
+  if (body === null) {
+    return problemJson(404, "not_found", "Documentation page not found", `No Markdown document at ${pathname}`);
+  }
+  return new Response(request.method === "HEAD" ? null : body, {
+    status: 200,
+    headers: {
+      "content-type": contentType,
+      "cache-control": "public, max-age=300",
+    },
+  });
+}
+
 /**
- * Routes `/healthz`, `/api/*` and the sign-in addresses for other apps through the governed BFF gateway seam and falls through
+ * Routes `/healthz`, `/api/*`, `/llms-overview.txt`, `/llms-full.txt`, `/docs/*.md`, and the sign-in addresses for other apps through the governed BFF gateway seam and falls through
  * to TanStack Start SSR for HTML/asset requests, attaching strict security headers on every response.
  */
 export function createWebFetchHandler(
@@ -799,14 +837,27 @@ export function createWebFetchHandler(
         url.protocol = "https:";
         return Response.redirect(url.href, 308);
       }
-      const response =
-        url.pathname === "/healthz" || url.pathname === "/mcp" || url.pathname.startsWith("/api/")
-          ? await handleApiRequest(request, env)
-          : isOAuthPath(url.pathname)
-            ? await handleOAuth(request, env, url)
-            : url.pathname === CEREMONY_RETURN_PATH
-              ? await handleCeremonyReturn(request, env, url)
-              : await ssrFetch(request);
+      const docsDiscovery = handleDocsDiscovery(request, url.pathname, env);
+      let response: Response;
+      if (docsDiscovery !== null) {
+        response = docsDiscovery;
+      } else if (url.pathname === "/healthz" || url.pathname === "/mcp" || url.pathname.startsWith("/api/")) {
+        response = await handleApiRequest(request, env);
+      } else if (isOAuthPath(url.pathname)) {
+        const oauthRes = await handleOAuth(request, env, url);
+        if (url.pathname === "/llms.txt" && oauthRes.status === 503) {
+          response = new Response(request.method === "HEAD" ? null : getLlmsTxt(), {
+            status: 200,
+            headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" },
+          });
+        } else {
+          response = oauthRes;
+        }
+      } else if (url.pathname === CEREMONY_RETURN_PATH) {
+        response = await handleCeremonyReturn(request, env, url);
+      } else {
+        response = await ssrFetch(request);
+      }
       return withSecurityHeaders(response);
     },
   };
