@@ -461,7 +461,10 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     await spy.alarm("5 seconds");
     expect(await status()).toEqual({ reconcileKey, status: "issued", updatedAt: expect.any(String) });
     const collected = (await call("rail_check_order_status", { reconcileKey, pickupSecret })).result.structuredContent;
-    expect(collected).toMatchObject({ status: "issued", ticket: { totalPence: 6020, barcode233: expect.stringMatching(/^.{233}$/) } });
+    expect(collected).toMatchObject({ status: "issued", ticket: { totalPence: 6020 } });
+    // Read before it is matched: Bun 1.4 writes a matcher over the value that `toMatchObject` was given.
+    const { barcode233 } = collected.ticket;
+    expect(barcode233).toMatch(/^.{233}$/);
     // Whoever opened the purchase knows all of the request. Signed by another key it is good, has the same key, and gets nothing.
     const copied = await (await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN })).signRootProof(asked);
     expect(await computeProofChainDigest(copied)).toBe(await computeProofChainDigest(mandate));
@@ -471,9 +474,9 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(robbed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
     const resold = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate: copied })).result;
     expect(resold.isError).toBe(true);
-    expect(JSON.stringify(resold)).not.toContain(collected.ticket.barcode233);
+    expect(JSON.stringify(resold)).not.toContain(barcode233);
     const repeated = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate })).result;
-    expect(repeated.structuredContent.eticket.barcode233).toBe(collected.ticket.barcode233);
+    expect(repeated.structuredContent.eticket.barcode233).toBe(barcode233);
     const guessed = (await call("rail_check_order_status", { reconcileKey, pickupSecret: "A".repeat(43) })).result;
     expect(guessed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
 
