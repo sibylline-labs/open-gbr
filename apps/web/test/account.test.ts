@@ -16,7 +16,7 @@ function site(answer: () => Response) {
       new Request(`${SITE}${path}`, {
         method,
         headers: { ...(origin === "" ? {} : { origin }), ...headers },
-        ...(method === "POST" ? { body: "{}" } : {}),
+        ...(method === "POST" ? { body: "{}" } : method === "PATCH" ? { body: '{"label":"Old phone"}' } : {}),
       }),
       { GATEWAY },
       { waitUntil() {} },
@@ -162,12 +162,19 @@ describe("the profile, the export and the deletion", () => {
     expect((await put("/api/account/railcards", {})).status).toBe(200);
     expect((await ask("/api/account/railcards/YNG", { method: "DELETE", cookie: COOKIE })).status).toBe(200);
     expect((await ask("/api/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", { method: "DELETE", cookie: COOKIE })).status).toBe(200);
+    expect((await ask("/api/account/passkeys/AQID-_9", { method: "DELETE", cookie: COOKIE })).status).toBe(200);
+    expect((await ask("/api/account/passkeys/AQID-_9", { method: "PATCH", cookie: COOKIE })).status).toBe(200);
+    expect((await ask("/api/account/passkeys/AQID-_9", { method: "PATCH", cookie: COOKIE, origin: "https://elsewhere.example" })).status).toBe(403);
+    expect((await ask("/api/account/passkeys/AQID.9", { method: "DELETE", cookie: COOKIE })).status).not.toBe(200);
+    expect(await seen.at(-1)!.text()).toBe('{"label":"Old phone"}');
     expect((await ask("/api/account/railcards/yng", { method: "DELETE", cookie: COOKIE })).status).not.toBe(200);
     expect((await ask("/api/account/railcards", { method: "PATCH", cookie: COOKIE })).status).toBe(405);
     expect(seen.map(({ method, url }) => `${method} ${new URL(url).pathname}`)).toEqual([
       "PUT /v1/account/railcards",
       "DELETE /v1/account/railcards/YNG",
       "DELETE /v1/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11",
+      "DELETE /v1/account/passkeys/AQID-_9",
+      "PATCH /v1/account/passkeys/AQID-_9",
     ]);
   });
 });

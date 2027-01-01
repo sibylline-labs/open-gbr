@@ -14,6 +14,8 @@ import type {
   PasskeyAssertion,
   PasskeyEnrolment,
   PasskeyRegistration,
+  PasskeyRemoval,
+  PasskeyRename,
   Presented,
   RailcardRemoval,
   RailcardSave,
@@ -33,6 +35,10 @@ const operations = (env: AccountsEnv, mailer: SendEmail | undefined) => ({
   verifyPasskeySignIn: (body: typeof PasskeyAssertion.Type) => signIn.verifyPasskeySignIn(env, body),
   startPasskeyEnrolment: (presented: typeof Presented.Type) => signIn.startPasskeyEnrolment(env, presented),
   finishPasskeyEnrolment: (body: typeof PasskeyEnrolment.Type) => signIn.finishPasskeyEnrolment(env, body),
+  removePasskey: ({ presented, id }: typeof PasskeyRemoval.Type) =>
+    vault(env, presented.userId).removePasskey({ hash: presented.credentialHash, id }),
+  renamePasskey: ({ presented, id, label }: typeof PasskeyRename.Type) =>
+    vault(env, presented.userId).renamePasskey({ hash: presented.credentialHash, id, label }),
   signOut: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).signOut({ hash }),
   account: ({ userId, credentialHash: hash }: typeof Presented.Type) => vault(env, userId).account({ hash }),
   consentedAccount: ({ userId }: typeof Consented.Type) => vault(env, userId).consentedAccount({}),

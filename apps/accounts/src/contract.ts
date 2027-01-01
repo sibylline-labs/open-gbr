@@ -43,19 +43,23 @@ export const EmailVerify = HeraSchema.closedStruct({ email: EmailAddress, code: 
 /** A single-use WebAuthn challenge: 256 random bits. */
 export const Challenge = text(new RegExp(`^${SECRET}$`), 43);
 
+/** A passkey's WebAuthn credential id. */
+export const CredentialId = base64Url(1024);
+/** What the passenger calls a passkey. */
+export const PasskeyLabel = text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 64);
+
 export const PasskeyRegistration = HeraSchema.closedStruct({
   challenge: Challenge,
-  id: base64Url(1024),
+  id: CredentialId,
   clientDataJSON: base64Url(4096),
   attestationObject: base64Url(8192),
-  /** What the passenger calls this passkey. */
-  label: Schema.optionalKey(text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 64)),
+  label: Schema.optionalKey(PasskeyLabel),
 });
 export type PasskeyRegistration = typeof PasskeyRegistration.Type;
 
 export const PasskeyAssertion = HeraSchema.closedStruct({
   challenge: Challenge,
-  id: base64Url(1024),
+  id: CredentialId,
   clientDataJSON: base64Url(4096),
   authenticatorData: base64Url(4096),
   signature: base64Url(1024),
@@ -66,6 +70,10 @@ export const PasskeyEnrolment = HeraSchema.closedStruct({
   presented: Presented,
   registration: PasskeyRegistration,
 });
+
+export const PasskeyRemoval = HeraSchema.closedStruct({ presented: Presented, id: CredentialId });
+export const PasskeyName = HeraSchema.closedStruct({ label: PasskeyLabel });
+export const PasskeyRename = HeraSchema.closedStruct({ presented: Presented, id: CredentialId, label: PasskeyLabel });
 
 /** `assist_profile` covers accessibility needs, which are health data and need their own consent. */
 export const ConsentPurpose = Schema.Literals(["terms", "privacy", "marketing", "assist_profile"]);
@@ -281,6 +289,8 @@ export const AccountsCodes = HeraError.codes("open_gbr", {
   commute_refused: { status: 422, publicMessage: "That commute cannot be saved" },
   reauth_required: { status: 403, publicMessage: "Sign in again to do this" },
   already_linked: { status: 409, publicMessage: "This passkey cannot be added" },
+  last_way_in: { status: 409, publicMessage: "An account must keep an email address or one passkey" },
+  passkey_not_found: { status: 404, publicMessage: "That passkey is not on this account" },
   too_many_tickets: { status: 409, publicMessage: "This account holds as many tickets as it can" },
   ticket_refused: { status: 422, publicMessage: "That ticket cannot be saved" },
   unavailable: { status: 503, publicMessage: "Accounts are unavailable. Try again later" },
@@ -310,6 +320,12 @@ export interface AccountsBinding {
   verifyPasskeySignIn: Rpc<typeof PasskeyAssertion.Encoded, SignedIn>;
   startPasskeyEnrolment: Rpc<typeof Presented.Encoded, PasskeyCreation>;
   finishPasskeyEnrolment: Rpc<typeof PasskeyEnrolment.Encoded, { readonly enrolled: true }>;
+  /**
+   * Needs a recent sign-in. Ends every session but this one, and frees the passkey. Refused with `last_way_in` when
+   * nothing else signs in to the account. A passkey the account does not hold changes nothing.
+   */
+  removePasskey: Rpc<typeof PasskeyRemoval.Encoded, Account>;
+  renamePasskey: Rpc<typeof PasskeyRename.Encoded, Account>;
   signOut: Rpc<typeof Presented.Encoded, { readonly signedOut: true }>;
   account: Rpc<typeof Presented.Encoded, Account>;
   consentedAccount: Rpc<typeof Consented.Encoded, ConsentedAccount>;

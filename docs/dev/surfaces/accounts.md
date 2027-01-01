@@ -96,3 +96,19 @@ skipping identity/app release, or clearing the purge alarm before `deleteAll` su
 
 **Check mode:** hybrid. `tests/e2e/accounts.e2e.test.ts` checks reauth and erasure; alarm retry
 paths require review.
+
+## A7: Removed passkey still works, or the last way in removed
+
+**Shape:** `removePasskey` runs without a sign-in within the last 15 minutes, leaves another session
+open, deletes the account's only way to sign in, or drops the `IdentityDO` release it owes.
+
+**Why it kills:** a lost device keeps its access, a passenger is locked out of their own vault, or a
+credential id is held for good by an account that no longer has it.
+
+**Fingerprint:** `vault-do.ts` counting the ways in outside the deleting transaction, scheduling the
+`release` job outside it, erasing without reading the owed releases, or `sign-in.ts` adding a passkey
+without the second claim.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.

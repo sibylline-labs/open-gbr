@@ -14,6 +14,7 @@ export const log = createHeraLogger({
     "accounts.erasure_deferred",
     "accounts.misconfigured",
     "accounts.proof_refused",
+    "accounts.release_deferred",
   ],
 });
 

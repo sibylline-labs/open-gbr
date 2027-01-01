@@ -19,7 +19,7 @@ import type {
   TicketsImported,
 } from "../../../accounts/src/contract.ts";
 import type { ConnectedApp } from "../../../clients/src/contract.ts";
-import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
+import { ApiError, callApi, deleteApi, patchApi, postApi, putApi } from "./api.ts";
 
 const ES256 = -7;
 
@@ -134,6 +134,12 @@ export async function addPasskey(name: string, label: string): Promise<void> {
   const passkey = await makePasskey(creation, name);
   await postApi("/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
 }
+
+/** Needs a sign-in from the last 15 minutes. Every other session ends. */
+export const removePasskey = async (id: string): Promise<Account> =>
+  (await deleteApi<Account>(`/api/account/passkeys/${id}`)).data;
+export const renamePasskey = async (id: string, label: string): Promise<Account> =>
+  (await patchApi<Account>(`/api/account/passkeys/${id}`, { label })).data;
 
 export const signOut = () => postApi("/api/auth/sign-out", {});
 

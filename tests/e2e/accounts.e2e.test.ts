@@ -134,6 +134,31 @@ describe("open-gbr-accounts in workerd", () => {
     expect(value(await accounts.consents(claim))).toHaveLength(1);
   });
 
+  // admits: integration: the delete, the sessions and the pointer are in real objects with real alarms, and the id has to be free at once.
+  test("refuses a removed passkey, ends its sessions, and lets its id be enrolled again", async () => {
+    const [kept, lost] = [await softPasskey(SITE), await softPasskey(SITE)];
+    const user = await signUp(accounts, kept);
+    const claim = (await presentBearer(user.credential))!;
+    expect(await accounts.removePasskey({ presented: claim, id: kept.id })).toMatchObject({ ok: false, status: 409, code: "last_way_in" });
+    const enrol = async () => {
+      const { challenge } = value(await accounts.startPasskeyEnrolment(claim));
+      return accounts.finishPasskeyEnrolment({ presented: claim, registration: await lost.register(challenge) });
+    };
+    const signIn = async () =>
+      accounts.verifyPasskeySignIn(await lost.assert(value(await accounts.startPasskeySignIn()).challenge, 0));
+    expect(value(await enrol())).toEqual({ enrolled: true });
+    value(await accounts.renamePasskey({ presented: claim, id: lost.id, label: "Lost phone" }));
+    const held = (await presentBearer(value(await signIn()).credential))!;
+    expect(value(await accounts.account(held)).passkeys.map(({ label }) => label)).toContain("Lost phone");
+
+    expect(value(await accounts.removePasskey({ presented: claim, id: lost.id })).passkeys).toMatchObject([{ id: kept.id }]);
+    expect(await accounts.account(held)).toMatchObject({ ok: false, status: 401, code: "unauthenticated" });
+    expect(await signIn()).toMatchObject(REFUSED);
+    expect(await query(topology, "IdentityDO", `passkey:${await digest(lost.id)}`, "SELECT * FROM owner")).toEqual([]);
+    expect(value(await enrol())).toEqual({ enrolled: true });
+    expect(value(await signIn()).userId).toBe(user.userId);
+  });
+
   // admits: integration: an account is spread over a vault and one object per email and passkey, and all of them must go, the append-only ledger too.
   test("erases an account, its pointers and its consent ledger", async () => {
     const email = "ada@example.com";

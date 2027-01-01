@@ -19,6 +19,8 @@ import {
   PasskeyAssertion,
   PasskeyEnrolment,
   PasskeyRegistration,
+  PasskeyRemoval,
+  PasskeyRename,
   Presented,
   RailcardRemoval,
   RailcardSave,
@@ -73,6 +75,14 @@ export class AccountsEntrypoint extends WorkerEntrypoint<AccountsEnv> implements
   finishPasskeyEnrolment(input: Input<"finishPasskeyEnrolment">, meta?: HeraRpcInvokeMeta) {
     return answer("finishPasskeyEnrolment", PasskeyEnrolment, input, (body) =>
       passenger(this.env, (door) => door.finishPasskeyEnrolment(body)), meta);
+  }
+  removePasskey(input: Input<"removePasskey">, meta?: HeraRpcInvokeMeta) {
+    return answer("removePasskey", PasskeyRemoval, input, (body) =>
+      passenger(this.env, (door) => door.removePasskey(body)), meta);
+  }
+  renamePasskey(input: Input<"renamePasskey">, meta?: HeraRpcInvokeMeta) {
+    return answer("renamePasskey", PasskeyRename, input, (body) =>
+      passenger(this.env, (door) => door.renamePasskey(body)), meta);
   }
   signOut(input: Input<"signOut">, meta?: HeraRpcInvokeMeta) {
     return answer("signOut", Presented, input, (body) =>

@@ -36,6 +36,19 @@ async function enrol({ accounts }: World, user: SignedIn, passkey: SoftPasskey, 
   return accounts.finishPasskeyEnrolment({ presented: claim, registration: await passkey.register(challenge, site) });
 }
 
+const signInWith = async ({ accounts }: World, passkey: SoftPasskey) =>
+  accounts.verifyPasskeySignIn(await passkey.assert(value(await accounts.startPasskeySignIn()).challenge, 1));
+const remove = async ({ accounts }: World, user: SignedIn, { id }: SoftPasskey) =>
+  accounts.removePasskey({ presented: await presented(user), id });
+const pointers = (world: World) => world.stored().filter((name) => name.startsWith("passkey:"));
+/** An account with an email address and one passkey, and the session that added it. */
+const withPasskey = async (world: World) => {
+  const user = await signIn(world);
+  const passkey = await softPasskey(SITE);
+  value(await enrol(world, user, passkey));
+  return { user, passkey };
+};
+
 describe("an emailed code", () => {
   // admits: algorithmic: an off-by-one in the guess counter, or a counter rolled back with the refusal, gives endless tries.
   test("locks on the fifth wrong guess", async () => {
@@ -141,13 +154,14 @@ describe("a passkey", () => {
     expect(await register()).toMatchObject(REFUSED);
   });
 
-  // admits: algorithmic: adding a passkey or deleting the account with an old stolen bearer turns on one clock comparison.
-  test("cannot be added, nor the account deleted, by a session older than 15 minutes", async () => {
+  // admits: algorithmic: adding or removing a passkey or deleting the account with an old stolen bearer turns on one clock comparison.
+  test("cannot be added or removed, nor the account deleted, by a session older than 15 minutes", async () => {
     const world = makeWorld();
     const claim = await presented(await signIn(world));
     world.pass(15 * MINUTE + 1);
     const stale = { ok: false, status: 403, code: "reauth_required" };
     expect(await world.accounts.startPasskeyEnrolment(claim)).toMatchObject(stale);
+    expect(await world.accounts.removePasskey({ presented: claim, id: "gone" })).toMatchObject(stale);
     expect(await world.accounts.deleteAccount(claim)).toMatchObject(stale);
     expect((await world.accounts.account(claim)).ok).toBe(true);
   });
@@ -188,6 +202,117 @@ describe("a passkey", () => {
     await world.settle(MINUTE);
     const { challenge } = value(await world.accounts.startPasskeySignIn());
     expect((await world.accounts.verifyPasskeySignIn(await passkey.assert(challenge, 1))).ok).toBe(true);
+  });
+});
+
+describe("removing a passkey", () => {
+  // admits: integration: the vault, the pointer and the sessions must all let go, and the id must be free for anyone after.
+  test("shuts it out with every other session, and frees its id", async () => {
+    const world = makeWorld();
+    const { user, passkey } = await withPasskey(world);
+    const lost = value(await signInWith(world, passkey));
+    const mailed = await signIn(world);
+    expect(value(await remove(world, user, passkey)).passkeys).toEqual([]);
+    for (const other of [lost, mailed]) {
+      expect(await world.accounts.account(await presented(other))).toMatchObject({ ok: false, code: "unauthenticated" });
+    }
+    expect(await signInWith(world, passkey)).toMatchObject(REFUSED);
+    expect((await remove(world, user, passkey)).ok).toBe(true);
+    expect((await world.accounts.account(await presented(user))).ok).toBe(true);
+    const ben = await signIn(world, "ben@example.com");
+    expect(await enrol(world, ben, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+    expect(value(await signInWith(world, passkey)).userId).toBe(ben.userId);
+  });
+
+  // admits: integration: the count and the delete share a transaction, so two removals at once cannot each leave the other's passkey as the last.
+  test("is refused when nothing else signs in, also to two removals at once", async () => {
+    const world = makeWorld();
+    const { accounts } = world;
+    const [first, second] = [await softPasskey(SITE), await softPasskey(SITE)];
+    const { challenge } = value(await accounts.startPasskeyRegister());
+    const user = value(await accounts.finishPasskeyRegister(await first.register(challenge)));
+    const last = { ok: false, status: 409, code: "last_way_in" };
+    expect(await remove(world, user, first)).toMatchObject(last);
+    value(await enrol(world, user, second));
+    // A passkey made for another site is no way in to this one.
+    const vault = `user:${user.userId}`;
+    world.rows(vault, `UPDATE passkeys SET rp_id = 'elsewhere' WHERE id = '${second.id}'`);
+    expect(await remove(world, user, first)).toMatchObject(last);
+    world.rows(vault, `UPDATE passkeys SET rp_id = '${SITE.rpId}'`);
+    const both = await Promise.all([first, second].map((passkey) => remove(world, user, passkey)));
+    expect(both.map(({ ok }) => ok).toSorted()).toEqual([false, true]);
+    const left = both[0]!.ok ? second : first;
+    expect((await signInWith(world, left)).ok).toBe(true);
+  });
+
+  // admits: integration: the row and the pointer are in two objects, so a release that got no answer must be finished by someone.
+  test.each(["the alarm", "an erasure"])("leaves no pointer when its release is lost and %s comes next", async (next) => {
+    const world = makeWorld();
+    const { user, passkey } = await withPasskey(world);
+    for (let minute = 0; minute < 2; minute += 1) await world.settle(MINUTE); // the identity has asked about its claim, and will not ask again
+    world.onCall((object, method) => {
+      if (method === "release" && object.startsWith("passkey:")) throw new Error("no answer");
+    });
+    expect(value(await remove(world, user, passkey)).passkeys).toEqual([]);
+    expect(await signInWith(world, passkey)).toMatchObject(REFUSED);
+    expect(await enrol(world, user, passkey)).toMatchObject(DOWN);
+    world.onCall(() => undefined);
+    if (next === "an erasure") {
+      value(await world.accounts.deleteAccount(await presented(user)));
+      await world.settle(SECOND); // the storage goes before the release falls due
+      expect(world.stored()).not.toContain(`user:${user.userId}`);
+    }
+    for (let minute = 0; minute < 3; minute += 1) await world.settle(MINUTE);
+    expect(pointers(world)).toEqual([]);
+  });
+
+  // admits: integration: the release of a passkey can land between another enrolment's claim of it and its add, and only an interleaving shows who holds it then.
+  test("does not take the pointer from an enrolment that claimed it first", async () => {
+    const world = makeWorld();
+    const { user, passkey } = await withPasskey(world);
+    const claimed = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    world.onCall(async (_object, method) => {
+      if (method === "release") await claimed.promise;
+      if (method === "addPasskey") {
+        claimed.resolve();
+        await released.promise;
+      }
+    });
+    const removal = remove(world, user, passkey).then((answer) => (released.resolve(), answer));
+    while (world.rows(`user:${user.userId}`, "SELECT id FROM passkeys").length > 0) await Bun.sleep(1);
+    expect(await enrol(world, user, passkey)).toEqual({ ok: true, value: { enrolled: true } });
+    expect((await removal).ok).toBe(true);
+    world.onCall(() => undefined);
+    for (let minute = 0; minute < 3; minute += 1) await world.settle(MINUTE);
+    expect((await signInWith(world, passkey)).ok).toBe(true);
+  });
+
+  // admits: integration: an enrolment that was under way on the lost device must not outlive the sessions.
+  test("ends an enrolment another session had begun", async () => {
+    const world = makeWorld();
+    const { user, passkey } = await withPasskey(world);
+    const lost = value(await signInWith(world, passkey));
+    world.onCall(async (_object, method) => {
+      if (method !== "addPasskey") return;
+      world.onCall(() => undefined);
+      value(await remove(world, user, passkey));
+    });
+    expect(await enrol(world, lost, await softPasskey(SITE))).toMatchObject({ ok: false, code: "unauthenticated" });
+    for (let minute = 0; minute < 3; minute += 1) await world.settle(MINUTE);
+    expect(pointers(world)).toEqual([]);
+  });
+
+  // admits: integration: a rename must change one row's label and nothing that signs in.
+  test("is not what a rename does", async () => {
+    const world = makeWorld();
+    const { user, passkey } = await withPasskey(world);
+    const claim = await presented(user);
+    world.pass(HOUR);
+    const renamed = value(await world.accounts.renamePasskey({ presented: claim, id: passkey.id, label: "Old phone" }));
+    expect(renamed.passkeys).toMatchObject([{ id: passkey.id, label: "Old phone" }]);
+    expect(await world.accounts.renamePasskey({ presented: claim, id: "gone", label: "x" })).toMatchObject({ ok: false, status: 404, code: "passkey_not_found" });
+    expect((await signInWith(world, passkey)).ok).toBe(true);
   });
 });
 

@@ -159,6 +159,8 @@ describe("passenger sign-in routes", () => {
     const { ask, calls } = gateway({ allow: 50 });
     const routes = [
       ["/v1/account/export", "GET", undefined],
+      ["/v1/account/passkeys/AQID-_9", "DELETE", undefined],
+      ["/v1/account/passkeys/AQID-_9", "PATCH", { label: "Old phone" }],
       ["/v1/account/railcards", "GET", undefined],
       ["/v1/account/railcards", "PUT", { code: "DIS", isDefault: true }],
       ["/v1/account/railcards/YNG", "DELETE", undefined],
@@ -181,6 +183,8 @@ describe("passenger sign-in routes", () => {
     }
     expect(calls.map(([method]) => method)).toEqual([
       "exportAccount",
+      "removePasskey",
+      "renamePasskey",
       "railcards",
       "saveRailcard",
       "removeRailcard",
@@ -197,7 +201,8 @@ describe("passenger sign-in routes", () => {
       "deleteAccount",
       "closeBuilder",
     ]);
-    expect(calls[3]![1]).toMatchObject({ code: "YNG" });
+    expect(calls[2]![1]).toMatchObject({ id: "AQID-_9", label: "Old phone" });
+    expect(calls[5]![1]).toMatchObject({ code: "YNG" });
     for (const [path, body] of [
       ["/v1/account/railcards", { code: "XXX", isDefault: false }],
       ["/v1/account/commutes", { originCrs: "rdg", destCrs: "PAD" }],
@@ -209,14 +214,16 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(routes.length + 3);
   });
 
-  // admits: boundary-io: a path that names an app would give each app its own allowance.
-  test("counts revokes by network, whichever app they name", async () => {
+  // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
+  test("counts revokes and removals by network, whichever app or passkey they name", async () => {
     const { ask, calls } = gateway();
     const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
     expect((await revoke(USER)).status).toBe(200);
     const asked = calls.length;
     expect((await revoke("01JGBR0000000000000000000A")).status).toBe(429);
     expect(calls).toHaveLength(asked);
+    const shut = (id: string) => ask(`/v1/account/passkeys/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+    expect([(await shut("AAAA")).status, (await shut("BBBB")).status]).toEqual([200, 429]);
     const unlimited = gateway({ limited: false });
     expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
     expect(unlimited.calls).toEqual([]);

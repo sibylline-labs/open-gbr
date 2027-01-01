@@ -8,6 +8,8 @@
  *  - Two reads take no credential: what an app sees once the passenger has agreed. They need only a live account.
  *  - A vault nobody signed in to answers `unauthenticated` and stores nothing.
  *  - An `erasing` vault has no session and opens none, and its `erase` job is owed until the storage is gone.
+ *  - A removed passkey signs nobody in from that transaction on. Letting go of its identity is owed from the same
+ *    transaction, as the `release` job under its id, and no passkey is added again while its release is owed.
  *  - A minute after it is made, a vault that none of its own identities points to erases itself.
  */
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
@@ -31,8 +33,10 @@ import {
   ConsentChange,
   type ConsentEvent,
   CredentialHash,
+  CredentialId,
   DelayRepayPreference,
   PasskeyAssertion,
+  PasskeyLabel,
   type PasskeySigner,
   RailcardCode,
   RailcardInput,
@@ -43,7 +47,7 @@ import {
 import { type AccountsEnv, SERVICE } from "./env.ts";
 import { VAULTS } from "./lifecycle.ts";
 import { errorName, log } from "./log.ts";
-import { CONFIRM_AFTER_MS, identity, identityName, vaultKey } from "./namer.ts";
+import { CONFIRM_AFTER_MS, type IdentityKind, identity, identityName, vaultKey } from "./namer.ts";
 import { relyingParty, verifyAssertion } from "./passkeys.ts";
 import { answer } from "./rpc.ts";
 import * as profile from "./vault-profile.ts";
@@ -53,14 +57,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SESSION_TTL_MS = 30 * DAY_MS;
 const SESSIONS_PER_USER = 20;
 const PASSKEYS_PER_USER = 10;
-/** How recent a sign-in must be to add a passkey or delete the account, so an old stolen bearer can do neither. */
+/** How recent a sign-in must be to add or remove a passkey or delete the account, so an old stolen bearer can do none of them. */
 const FRESH_MS = 15 * 60 * 1000;
 /** How soon an erasure deletes the storage: long enough for its own answer to leave first. */
 const ERASE_AFTER_MS = 1000;
-/** How long an erasure's caller waits for the identities. The `erase` job lets go of any that did not answer. */
+/** How long a caller waits for the identities to be let go. A job lets go of any that did not answer. */
 const RELEASE_LIMIT_MS = 5000;
-/** When a step of an erasure that failed is run again. */
-const ERASE_RETRY_MS = 30 * 1000;
+/** When a release or a step of an erasure that failed is run again. */
+const RETRY_MS = 30 * 1000;
 
 const Nothing = HeraSchema.closedStruct({});
 const ByIdentity = HeraSchema.closedStruct({ identity: Schema.String });
@@ -75,6 +79,8 @@ const NewPasskey = HeraSchema.closedStruct({
 const WithEmail = HeraSchema.closedStruct({ hash: CredentialHash, email: Schema.String });
 const WithNewPasskey = HeraSchema.closedStruct({ hash: CredentialHash, passkey: NewPasskey });
 const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion: PasskeyAssertion });
+const WithPasskeyId = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId });
+const WithPasskeyName = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId, label: PasskeyLabel });
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
 
 const Railcards = HeraSchema.closedStruct({ hash: CredentialHash, railcard: RailcardInput });
@@ -137,7 +143,7 @@ const savedTickets = (tx: Tx) =>
     return (yield* tx.query<TicketRow>("SELECT * FROM saved_tickets ORDER BY travel_date DESC, utn")).map(ticketOf);
   });
 
-type Jobs = HeraJobScheduler<"confirm" | "erase">;
+type Jobs = HeraJobScheduler<"confirm" | "erase" | "release">;
 type ConsentRow = {
   seq: number;
   purpose: string;
@@ -222,6 +228,8 @@ export class PassengerVaultDO extends Base {
   static readonly jobs = {
     confirm: (_now: number, self: PassengerVaultDO): Effect.Effect<null, unknown> => Effect.as(self.#confirm(), null),
     erase: (_now: number, self: PassengerVaultDO): Effect.Effect<null, unknown> => Effect.as(self.#finishErasure(), null),
+    release: (_now: number, self: PassengerVaultDO, ids: ReadonlyArray<string>): Effect.Effect<null, unknown> =>
+      Effect.as(Effect.forEach(ids, (id) => self.#release("passkey", id)), null),
   };
   declare readonly jobs: Jobs;
 
@@ -312,6 +320,7 @@ export class PassengerVaultDO extends Base {
   }
 
   addPasskey(input: typeof WithNewPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
+    const { jobs } = this;
     const now = this.now();
     return answer("vault.addPasskey", WithNewPasskey, input, ({ hash, passkey }) =>
       this.#authed(hash, (tx) =>
@@ -320,9 +329,59 @@ export class PassengerVaultDO extends Base {
           if (held.includes(passkey.id) || held.length >= PASSKEYS_PER_USER) {
             return yield* AccountsCodes.make("already_linked");
           }
+          if (jobs.nextAt("release", passkey.id) !== null) return yield* AccountsCodes.make("unavailable");
           yield* insertPasskey(tx, passkey, now);
           return { enrolled: true as const };
         }), FRESH_MS), meta);
+  }
+
+  /**
+   * Deletes a passkey and ends every session but this one: a session does not say what opened it, and the lost device may
+   * hold one. What is left to sign in with is counted in the same transaction, so two removals cannot leave nothing.
+   */
+  removePasskey(input: typeof WithPasskeyId.Encoded, meta?: HeraRpcInvokeMeta) {
+    const userId = this.key;
+    const { jobs } = this;
+    const now = this.now();
+    return answer("vault.removePasskey", WithPasskeyId, input, ({ hash, id }) =>
+      Effect.gen({ self: this }, function* () {
+        const rp = yield* relyingParty(this.env);
+        const account = yield* this.#authed(hash, (tx) =>
+          tx.gen(function* () {
+            if ((yield* passkeyIds(tx)).includes(id)) {
+              // A passkey made for another site does not sign in to this one.
+              const [left] = yield* tx.query<{ ways: number }>(
+                "SELECT (SELECT COUNT(*) FROM identities WHERE kind = 'email') + (SELECT COUNT(*) FROM passkeys WHERE id <> ? AND rp_id = ?) AS ways",
+                [id, rp.rpId],
+              );
+              if (left?.ways === 0) return yield* AccountsCodes.make("last_way_in");
+              yield* tx.exec("DELETE FROM passkeys WHERE id = ?", [id]);
+              yield* tx.exec("DELETE FROM sessions WHERE hash <> ?", [hash]);
+              yield* jobs.schedule("release", id, now + RETRY_MS);
+            }
+            return yield* accountOf(tx, userId);
+          }), FRESH_MS);
+        if (jobs.nextAt("release", id) !== null) {
+          yield* this.#release("passkey", id).pipe(
+            Effect.timeout(RELEASE_LIMIT_MS),
+            Effect.andThen(jobs.cancel("release", id)),
+            Effect.catch((error) => log.warn("accounts.release_deferred", { error_name: errorName(error) })),
+          );
+        }
+        return account;
+      }), meta);
+  }
+
+  renamePasskey(input: typeof WithPasskeyName.Encoded, meta?: HeraRpcInvokeMeta) {
+    const userId = this.key;
+    return answer("vault.renamePasskey", WithPasskeyName, input, ({ hash, id, label }) =>
+      this.#authed(hash, (tx) =>
+        tx.gen(function* () {
+          const named = yield* tx.query("UPDATE passkeys SET label = ? WHERE id = ? RETURNING id", [label, id]);
+          if (named.length === 0) return yield* AccountsCodes.make("passkey_not_found");
+          return yield* accountOf(tx, userId);
+        }),
+      ), meta);
   }
 
   /** What an app the passenger agreed to may see of the account. */
@@ -511,7 +570,7 @@ export class PassengerVaultDO extends Base {
     const now = this.now();
     return answer("vault.erase", ByHash, input, ({ hash }) =>
       Effect.gen({ self: this }, function* () {
-        yield* this.#authed(hash, (tx) => beginErasure(tx, jobs, now + ERASE_RETRY_MS), FRESH_MS);
+        yield* this.#authed(hash, (tx) => beginErasure(tx, jobs, now + RETRY_MS), FRESH_MS);
         yield* this.#releaseIdentities().pipe(
           Effect.timeout(RELEASE_LIMIT_MS),
           Effect.andThen(jobs.schedule("erase", now + ERASE_AFTER_MS)),
@@ -548,7 +607,7 @@ export class PassengerVaultDO extends Base {
         if ((yield* pointer.owner()) === this.key) return;
       }
       const { jobs } = this;
-      const retryAt = this.now() + ERASE_RETRY_MS;
+      const retryAt = this.now() + RETRY_MS;
       yield* this.db.transactSync((tx) => beginErasure(tx, jobs, retryAt));
       yield* this.#finishErasure();
     });
@@ -562,13 +621,18 @@ export class PassengerVaultDO extends Base {
     );
   }
 
+  /** Those the account holds, and those of removed passkeys, whose owed release would go with the storage. */
   #releaseIdentities(): Effect.Effect<void, unknown> {
     return Effect.gen({ self: this }, function* () {
-      const userId = this.key;
-      for (const { kind, subject } of yield* this.#identities()) {
-        const pointer = yield* Effect.promise(() => identity(this.env, kind, subject));
-        yield* pointer.release({ userId });
-      }
+      for (const { kind, subject } of yield* this.#identities()) yield* this.#release(kind, subject);
+      for (const { key } of this.jobs.rows("release")) yield* this.#release("passkey", key);
+    });
+  }
+
+  #release(kind: IdentityKind, subject: string): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const pointer = yield* Effect.promise(() => identity(this.env, kind, subject));
+      yield* pointer.release({ userId: this.key });
     });
   }
 
