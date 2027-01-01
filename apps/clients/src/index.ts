@@ -13,6 +13,7 @@ import {
   ByApp,
   ByBuilder,
   ByCheckout,
+  ByPassenger,
   CheckoutSettled,
   ClientRef,
   type ClientsBinding,
@@ -20,6 +21,7 @@ import {
   ConsentRequest,
   ContactProof,
   GithubProof,
+  GrantRevocation,
   NewCheckout,
   Nothing,
   OriginQuery,
@@ -55,6 +57,12 @@ export class ClientsEntrypoint extends WorkerEntrypoint<ClientsEnv> implements C
   }
   unlinkGithub(input: Input<"unlinkGithub">, meta?: HeraRpcInvokeMeta) {
     return answer("unlinkGithub", ByBuilder, input, (body) => registry(this.env, (door) => door.unlinkGithub(body)), meta);
+  }
+  listGrants(input: Input<"listGrants">, meta?: HeraRpcInvokeMeta) {
+    return answer("listGrants", ByPassenger, input, (body) => registry(this.env, (door) => door.listGrants(body)), meta);
+  }
+  revokeGrant(input: Input<"revokeGrant">, meta?: HeraRpcInvokeMeta) {
+    return answer("revokeGrant", GrantRevocation, input, (body) => registry(this.env, (door) => door.revokeGrant(body)), meta);
   }
   registerApp(input: Input<"registerApp">, meta?: HeraRpcInvokeMeta) {
     return answer("registerApp", AppRegistration, input, (body) => registry(this.env, (door) => door.registerApp(body)), meta);

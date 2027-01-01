@@ -115,7 +115,7 @@ curl -s \
 :::
 
 :::caution[Single-use refresh tokens — coordinate across browser tabs]
-Access tokens last **5 minutes** (`300s`); refresh tokens last **30 days** and rotate on every `grant_type=refresh_token` call. **Both authorization codes and refresh tokens work strictly once.** Replaying a used code or refresh token revokes the entire grant and every token under it. Use a BroadcastChannel or Web Locks lock (`navigator.locks`) so two open tabs never refresh with the same token simultaneously.
+Access tokens last **5 minutes** (`300s`); refresh tokens last **30 days** and rotate on every `grant_type=refresh_token` call. **Both authorization codes and refresh tokens work strictly once.** Replaying a used code or refresh token revokes the entire grant and every token under it. A passenger can also revoke your app from `/account`, after which a refresh answers `invalid_grant`: send them through sign-in again. Use a BroadcastChannel or Web Locks lock (`navigator.locks`) so two open tabs never refresh with the same token simultaneously.
 :::
 
 ## Next Steps

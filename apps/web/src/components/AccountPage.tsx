@@ -16,6 +16,7 @@ import {
 import { ApiError } from "../lib/api.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
+import { ConnectedApps } from "./ConnectedApps.tsx";
 import { Page } from "./Page.tsx";
 import { useAction } from "./use-action.ts";
 import { Problem } from "./Problem.tsx";
@@ -384,6 +385,7 @@ export function AccountPage() {
             <SavedCommutes locale={locale} />
             <SavedDelayRepay locale={locale} />
             <SavedAssist locale={locale} />
+            <ConnectedApps locale={locale} />
             <SavedData
               locale={locale}
               onDeleted={() => change("account.deleted")}

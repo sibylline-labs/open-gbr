@@ -18,6 +18,7 @@ import type {
   SignInMethods,
   TicketsImported,
 } from "../../../accounts/src/contract.ts";
+import type { ConnectedApp } from "../../../clients/src/contract.ts";
 import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
 
 const ES256 = -7;
@@ -170,6 +171,13 @@ export const delayRepayQuery = queryOptions({
   queryKey: ["vault-delay-repay"],
   queryFn: async () => (await callApi<DelayRepayPreference | null>("/api/account/delay-repay")).data,
 });
+
+/** The apps the passenger lets act for them. */
+export const connectedAppsQuery = queryOptions({
+  queryKey: ["vault-apps"],
+  queryFn: async () => (await callApi<{ readonly apps: readonly ConnectedApp[] }>("/api/account/apps")).data.apps,
+});
+export const revokeApp = (clientId: string) => deleteApi(`/api/account/apps/${clientId}`);
 
 export const saveRailcard = async (railcard: RailcardInput): Promise<readonly SavedRailcard[]> =>
   (await putApi<readonly SavedRailcard[]>("/api/account/railcards", railcard)).data;

@@ -91,6 +91,8 @@ describe("signing in to apps, in workerd", () => {
   };
   const redeem = (clientId: string, code: string, over: Form = {}, origin: string | undefined = ORIGIN) =>
     token({ grant_type: "authorization_code", client_id: clientId, code, code_verifier: VERIFIER, redirect_uri: CALLBACK, ...over }, origin);
+  /** The tokens of a passenger who has just agreed to the app. */
+  const held = async (clientId: string) => (await redeem(clientId, await allow(clientId))).body;
   const refresh = (clientId: string, refresh_token: string) =>
     token({ grant_type: "refresh_token", client_id: clientId, refresh_token }, ORIGIN);
 
@@ -224,5 +226,33 @@ describe("signing in to apps, in workerd", () => {
     await eventually(journeys, 401);
     const grants = await topology.miniflare.unsafeGetDurableObjectStorage("open-gbr-clients", "OAuthGrantsDO", { name: `user:${read(access_token).sub}` });
     await eventually(async () => JSON.stringify(await grants.exec("SELECT * FROM grants")).includes(clientId), false);
+  });
+
+  // admits: integration: revoking joins the site, the gateway and the passenger's grant object, and only a real exchange shows the grant gone.
+  test("a passenger sees the apps they let in, and revoking one ends its sign-in", async () => {
+    const [kept, dropped] = [await activated(ada, spa), await activated(ada, spa)];
+    const [first, second] = [await held(kept), await held(dropped)];
+    const listed = async () => (await ada("/api/account/apps")).body.data.apps as Record<string, unknown>[];
+    const ids = async () => (await listed()).map(({ clientId }) => clientId);
+    expect((await listed()).find(({ clientId }) => clientId === dropped)).toEqual({
+      clientId: dropped,
+      name: "Cheap Trains",
+      origins: [ORIGIN],
+      scopes: ["rail:read", "account:read"],
+      grantedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    });
+    // An app's token opens neither the list nor the revoke.
+    expect((await get("/v1/account/apps", first.access_token, ORIGIN)).status).toBe(404);
+    const revoked = await api(`/v1/account/apps/${kept}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${first.access_token}`, origin: ORIGIN },
+    });
+    expect(revoked.status).toBe(404);
+
+    expect((await ada(`/api/account/apps/${dropped}`, undefined, "DELETE")).status).toBe(200);
+    expect(told(await refresh(dropped, second.refresh_token))).toEqual([400, "invalid_grant"]);
+    expect(await ids()).not.toContain(dropped);
+    expect(await ids()).toContain(kept);
+    expect((await refresh(kept, first.refresh_token)).status).toBe(200);
   });
 });

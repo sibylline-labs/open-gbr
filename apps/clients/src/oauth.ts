@@ -14,12 +14,15 @@ import { Effect, Option, Schema } from "effect";
 import { loopbackAllowed } from "./developers.ts";
 import {
   type AppDetails,
+  type ByPassenger,
   ClientId,
   ClientsCodes,
+  type ConnectedApp,
   type ConsentDecision,
   type ConsentRefusal,
   type ConsentRequest,
   type ConsentView,
+  type GrantRevocation,
   isLoopback,
   Scope,
   SCOPES_OF,
@@ -136,6 +139,43 @@ export const decideConsent = Hera.fn("clients.decideConsent")(function* (
   const code = yield* mintCredential("code", passenger);
   yield* grantsOf(env, passenger).storeCode({ code: code.hash, clientId, redirectUri, challenge, scopes });
   return { to: answer({ code: code.value }) };
+});
+
+// ── what a passenger has let in ───────────────────────────────────────────────────────────────────────────────────────
+
+/** An app that was deleted is left out: its grants are already being forgotten. A suspended one still holds its grant. */
+export const connectedApps = Hera.fn("clients.connectedApps")(function* (
+  env: ClientsEnv,
+  { passenger }: typeof ByPassenger.Type,
+) {
+  const { grants } = yield* grantsOf(env, passenger).listGrants({});
+  const held = new Map<ClientId, (typeof grants)[number][]>();
+  for (const grant of grants) held.set(grant.clientId, [...(held.get(grant.clientId) ?? []), grant]);
+  const apps = yield* Effect.forEach(
+    [...held],
+    ([clientId, mine]) =>
+      Effect.map(registeredClient(env, clientId).credentials({}), (app): ConnectedApp | null => {
+        if (app === null || app.details.mode !== "spa") return null;
+        const asked = new Set(mine.flatMap((grant) => grant.scopes));
+        return {
+          clientId,
+          name: app.details.name,
+          origins: app.details.origins,
+          scopes: Scope.literals.filter((scope) => asked.has(scope)),
+          grantedAt: new Date(mine[0]!.createdAt).toISOString(),
+        };
+      }),
+    { concurrency: 5 },
+  );
+  return { apps: apps.filter((app) => app !== null) };
+});
+
+export const revokeApp = Hera.fn("clients.revokeApp")(function* (
+  env: ClientsEnv,
+  { passenger, clientId }: typeof GrantRevocation.Type,
+) {
+  yield* grantsOf(env, passenger).forget({ clientId });
+  return { revoked: true as const };
 });
 
 // ── tokens ────────────────────────────────────────────────────────────────────────────────────────────────────────────
