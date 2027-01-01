@@ -1,0 +1,28 @@
+schema: check-pack@1
+pack: open-gbr-governance@1
+description: Structural, architecture, surface-registry, public-scrub, docs/OpenAPI, and threat-sim gates for Open GBR.
+checks:
+  - id: open-gbr/public-scrub
+    kind: shell
+    command: ["bun", "scripts/ci.ts", "--only", "public-scrub"]
+    timeout_ms: 60000
+  - id: open-gbr/surfaces-and-review
+    kind: shell
+    command: ["bun", "scripts/ci.ts", "--only", "surfaces"]
+    timeout_ms: 60000
+  - id: open-gbr/pragma
+    kind: shell
+    command: ["bun", "scripts/ci.ts", "--only", "pragma-lint,pragma-snapshot"]
+    timeout_ms: 120000
+  - id: open-gbr/ast-grep
+    kind: shell
+    command: ["bun", "scripts/ci.ts", "--only", "ast-grep"]
+    timeout_ms: 120000
+  - id: open-gbr/docs-and-openapi
+    kind: shell
+    command: ["bun", "scripts/ci.ts", "--only", "audit-docs,openapi-fresh"]
+    timeout_ms: 120000
+  - id: open-gbr/threat-sim
+    kind: shell
+    command: ["bun", "scripts/ci.ts", "--only", "threat-sim"]
+    timeout_ms: 120000

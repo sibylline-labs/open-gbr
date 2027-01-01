@@ -1,0 +1,9 @@
+schema: gates-policy@2
+packs:
+  - ./checks/open-gbr-governance.yaml
+rules:
+  - id: governance
+    when:
+      always: true
+    require:
+      - open-gbr-governance@1

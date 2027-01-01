@@ -102,6 +102,7 @@ async function runLiveContainerGate(ctx: Context): Promise<GateOutput> {
 
 const GATES = {
   "public-scrub": async (ctx) => checkRetiredAndScrub(ctx.root),
+  surfaces: (ctx) => run(ctx, [process.execPath, "scripts/check-surfaces.ts"]),
   typecheck: (ctx) => run(ctx, [bin("tsc", ctx.root), "--noEmit"]),
   oxlint: (ctx) => run(ctx, [bin("oxlint", ctx.root), "--deny-warnings"]),
   "ast-grep": (ctx) => runAstGrepGate(ctx.root, ctx.env),
