@@ -5,15 +5,14 @@
  * It is removed when there is a ticket, or a clear answer that there is none.
  */
 import { computeProofChainDigest, type MandateOfflineProof } from "@sibylline-labs/mandate";
-import { type CouponType, formatGbp, pence, saleReconcileKey, TEST_UNACCREDITED_WATERMARK_BANNER } from "@open-gbr/rail-core";
+import { type CouponType, formatGbp, orderPickupSecret, pence, saleReconcileKey, TEST_UNACCREDITED_WATERMARK_BANNER } from "@open-gbr/rail-core";
 import { useSyncExternalStore } from "react";
-import type { OrderStatus } from "../../../tis/src/contract.ts";
-import { ApiError, callApi } from "./api.ts";
+import type { CollectedOrder, CollectOrderRequest, OrderStatus } from "../../../tis/src/contract.ts";
+import { ApiError, callApi, postApi } from "./api.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 
-export interface PendingOrder {
-  /** Opens the order to whoever holds it, so it is never shown. */
-  readonly reconcileKey: string;
+/** The secret collects the order's ticket for whoever holds it, so it is never shown, and never in an address. */
+export interface PendingOrder extends CollectOrderRequest {
   readonly savedAtIso: string;
   readonly trip: StoredTrip;
   /** The other direction of the same basket, which was not sent because this one had no answer. */
@@ -34,8 +33,8 @@ const listeners = new Set<() => void>();
 let read: { readonly raw: string | null; readonly orders: readonly PendingOrder[] } = { raw: null, orders: NONE };
 
 const isOrder = (value: unknown): value is PendingOrder => {
-  const { reconcileKey, savedAtIso, trip } = (value ?? {}) as Partial<PendingOrder>;
-  return typeof reconcileKey === "string" && typeof savedAtIso === "string" && typeof trip?.from === "string";
+  const { reconcileKey, pickupSecret, savedAtIso, trip } = (value ?? {}) as Partial<PendingOrder>;
+  return typeof reconcileKey === "string" && typeof pickupSecret === "string" && typeof savedAtIso === "string" && typeof trip?.from === "string";
 };
 
 export function readPendingOrders(): readonly PendingOrder[] {
@@ -79,11 +78,14 @@ export const usePendingOrders = (): readonly PendingOrder[] => useSyncExternalSt
 export const isForTrain = ({ trip }: PendingOrder, other: Pick<StoredTrip, "from" | "to" | "date" | "departure">): boolean =>
   trip.from === other.from && trip.to === other.to && trip.date === other.date && trip.departure === other.departure;
 
-export async function orderKey(
+/** What asks about an order and collects its ticket. The gateway works out the same from the same proof. */
+export async function orderTokens(
   mandate: MandateOfflineProof,
   { from, to, farePence, couponType }: Pick<StoredTrip, "from" | "to" | "farePence"> & { readonly couponType: CouponType },
-): Promise<string> {
-  return saleReconcileKey({ chainDigest: await computeProofChainDigest(mandate), crsRoute: `${from}-${to}`, farePence, couponType });
+): Promise<CollectOrderRequest> {
+  const chainDigest = await computeProofChainDigest(mandate);
+  const reconcileKey = saleReconcileKey({ chainDigest, crsRoute: `${from}-${to}`, farePence, couponType });
+  return { reconcileKey, pickupSecret: await orderPickupSecret({ chainDigest, reconcileKey }) };
 }
 
 /** A clear no: the order was not taken, and will not be. */
@@ -107,15 +109,22 @@ export async function sendOrder<T>(order: Omit<PendingOrder, "savedAtIso">, send
 }
 
 /** What the page knows of an order. `unknown`: the ticketing system has never heard of it. */
-export type OrderNews = Pick<OrderStatus, "ticket"> & { readonly status: OrderStatus["status"] | "unknown" };
+export type OrderNews = Pick<CollectedOrder, "ticket"> & { readonly status: OrderStatus["status"] | "unknown" };
 
-export async function fetchOrderStatus(reconcileKey: string): Promise<OrderNews> {
+const askStatus = async (reconcileKey: string): Promise<OrderNews["status"]> => {
   try {
-    return (await callApi<OrderStatus>(`/api/orders/${encodeURIComponent(reconcileKey)}/status`)).data;
+    return (await callApi<OrderStatus>(`/api/orders/${encodeURIComponent(reconcileKey)}/status`)).data.status;
   } catch (reason) {
-    if (reason instanceof ApiError && reason.code === "order_not_found") return { status: "unknown", ticket: null };
+    if (reason instanceof ApiError && reason.code === "order_not_found") return "unknown";
     throw reason;
   }
+};
+
+/** Where the order stands, with its ticket once it has one. A ticket that could not be collected is an error, so the order is kept. */
+export async function fetchOrder({ reconcileKey, pickupSecret }: CollectOrderRequest): Promise<OrderNews> {
+  const status = await askStatus(reconcileKey);
+  if (status !== "issued" && status !== "resolved_retry") return { status, ticket: null };
+  return (await postApi<CollectedOrder>("/api/orders/pickup", { reconcileKey, pickupSecret })).data;
 }
 
 /** The ticket as the wallet keeps it. */

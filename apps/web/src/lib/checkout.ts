@@ -5,7 +5,7 @@ import type { CheckoutView } from "../../../clients/src/contract.ts";
 import type { CheckoutReceipt } from "../../../gateway/src/checkout.ts";
 import { callApi, postApi } from "./api.ts";
 import { claimScope, issueScope, signMandate } from "./mandate-signer.ts";
-import { orderKey, sendOrder } from "./orders.ts";
+import { orderTokens, sendOrder } from "./orders.ts";
 import type { StoredTrip } from "./pwa-wallet.ts";
 
 export type Purchase = Extract<CheckoutView, { kind: "ask" }>;
@@ -64,7 +64,7 @@ export async function approve(intent: string, purchase: Purchase): Promise<Check
   const send = async () => (await postApi<CheckoutReceipt>(`/api/checkout/intents/${intent}/ceremony`, { mandate })).data;
   if (order.kind !== "ticket") return send();
   const trip = tripOf(order, most);
-  return sendOrder({ reconcileKey: await orderKey(mandate, trip), trip }, send);
+  return sendOrder({ ...(await orderTokens(mandate, trip)), trip }, send);
 }
 
 /** Leaves for the app by way of this site's Worker, which knows the address. */

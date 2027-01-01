@@ -19,7 +19,7 @@ import { isLivePath, makeLiveRoutes } from "./live.ts";
 import { makeMcpHandler } from "./mcp.ts";
 import { isConsentPath, isDiscoveryPath, makeConsentRoutes, makeDiscoveryRoutes, type OAuthEnv, tokenChallenge } from "./oauth.ts";
 import type { OperatorEnv } from "./operator.ts";
-import { isOrderPath, makeOrderRoutes } from "./orders.ts";
+import { isOrderPath, makeOrderRoutes, type OrderLimitEnv } from "./orders.ts";
 import { answerPublic, type Authenticate, serveInPublic } from "./public.ts";
 import type { QuotaEnv } from "./quota.ts";
 
@@ -77,7 +77,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv, AftercareEnv, CampaignGatewayEnv, ChatGatewayEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
+export interface GatewayEnv extends AccountsEnv, AftercareEnv, CampaignGatewayEnv, ChatGatewayEnv, OAuthEnv, OperatorEnv, OrderLimitEnv, QuotaEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**

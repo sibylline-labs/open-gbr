@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { computeProofChainDigest } from "@sibylline-labs/mandate";
+import { orderPickupHash, orderPickupSecret } from "../../packages/rail-core/src/index.ts";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { OPERATOR_TOKEN } from "./support/site.ts";
@@ -8,6 +10,9 @@ const SITE = { origin: "http://localhost:3000", rpId: "localhost" };
 const QUEUE = "/v1/operator/recovery";
 const LEDGER = "org:org_01JGBR00000000000000000000";
 const TRAIN = { trainKey: "GW:2027-01-12:09:18:PAD-CDF", seats: 1 };
+
+/** Collects the orders that are written to storage here. */
+const PICKUP = "p".repeat(43);
 
 const resolve = (key: string) => `${QUEUE}/${encodeURIComponent(key)}/resolve`;
 
@@ -68,8 +73,8 @@ describe("orders that were cut off, in workerd", () => {
   const leave = async ({ reconcileKey, payload }: ReturnType<typeof stored>, status: string, attempts: number, due: number | null) => {
     await sql(`INSERT INTO tis_reconcile_keys VALUES ('${reconcileKey}', 'ticket_issue', 6020, 'pending', '{}', 0)`);
     await sql(`INSERT INTO tis_recovery_cases
-      (reconcile_key, kind, status, attempt_count, next_retry_at_ms, payload_json, created_at, updated_at)
-      VALUES ('${reconcileKey}', 'ticket_issue', '${status}', ${attempts}, ${due}, '${payload}', 0, 0)`);
+      (reconcile_key, kind, status, attempt_count, next_retry_at_ms, payload_json, pickup_hash, created_at, updated_at)
+      VALUES ('${reconcileKey}', 'ticket_issue', '${status}', ${attempts}, ${due}, '${payload}', '${await orderPickupHash(PICKUP)}', 0, 0)`);
     return reconcileKey;
   };
   const buy = async () => {
@@ -89,7 +94,16 @@ describe("orders that were cut off, in workerd", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: "PAD", to: "CDF", date: "2027-01-12", mandate }),
     });
-    return { status: reply.status, body: (await reply.json()) as any };
+    return { status: reply.status, body: (await reply.json()) as any, chainDigest: await computeProofChainDigest(mandate) };
+  };
+  const collect = async (reconcileKey: string, pickupSecret: string) => {
+    const reply = await fetch(`${topology.url}/api/orders/pickup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reconcileKey, pickupSecret }),
+    });
+    const body = (await reply.json()) as any;
+    return { http: reply.status, cache: reply.headers.get("cache-control"), ...(body.data ?? { code: body.code }) };
   };
   const status = async (key: string) => {
     const reply = await fetch(`${topology.url}/api/orders/${encodeURIComponent(key)}/status`);
@@ -97,7 +111,7 @@ describe("orders that were cut off, in workerd", () => {
     return { http: reply.status, cache: reply.headers.get("cache-control"), ...(body.data ?? { status: body.code }) };
   };
   const reaches = async (key: string, wanted: string) => {
-    for (const until = Date.now() + 20_000; Date.now() < until; await Bun.sleep(250)) {
+    for (const until = Date.now() + 20_000; Date.now() < until; await Bun.sleep(1_000)) {
       if ((await status(key)).status === wanted) return;
     }
     throw new Error(`${key} is ${(await status(key)).status}, not ${wanted}`);
@@ -117,10 +131,14 @@ describe("orders that were cut off, in workerd", () => {
   test("the alarm finishes one, gives up on another, and an operator settles the rest", async () => {
     const first = await buy();
     expect(first.status).toBe(200);
-    const bought = await status(first.body.data.reconcileKey);
-    expect(bought).toMatchObject({ http: 200, cache: "private, no-store", status: "issued", ticket: { barcode233: first.body.data.eticket.barcode233 } });
+    const { reconcileKey, eticket } = first.body.data;
+    expect(await status(reconcileKey)).toEqual({ http: 200, cache: "private, no-store", reconcileKey, status: "issued", updatedAt: expect.any(String) });
+    expect(await collect(reconcileKey, PICKUP)).toMatchObject({ http: 404, code: "order_not_found" });
+    const pickupSecret = await orderPickupSecret({ chainDigest: first.chainDigest, reconcileKey });
+    expect(await collect(reconcileKey, pickupSecret)).toMatchObject({ http: 200, cache: "private, no-store", ticket: { barcode233: eticket.barcode233 } });
     expect(await status("sale:nobody-has-this-order")).toMatchObject({ http: 404, status: "order_not_found" });
-    expect(await operator(`/v1/orders/${encodeURIComponent(first.body.data.reconcileKey)}/status`, null)).toMatchObject({ status: 401, cors: [] });
+    expect(await operator(`/v1/orders/${encodeURIComponent(reconcileKey)}/status`, null)).toMatchObject({ status: 401, cors: [] });
+    expect(await operator("/v1/orders/pickup", null, { reconcileKey, pickupSecret })).toMatchObject({ status: 401, cors: [] });
 
     const cutOff = await leave(stored("E2E000001"), "pending", 0, 1);
     const hopeless = await leave(stored("E2E000002", 99), "reconciling", 2, 1);
@@ -129,7 +147,7 @@ describe("orders that were cut off, in workerd", () => {
     // Any sale sets the alarm, and one wake does everything that is due.
     await buy();
     await Promise.all([reaches(cutOff, "issued"), reaches(hopeless, "needs_review")]);
-    expect((await status(cutOff)).ticket.utn).toBe("ZZE2E000001");
+    expect((await collect(cutOff, PICKUP)).ticket.utn).toBe("ZZE2E000001");
     expect(await sql("SELECT COUNT(*) AS n FROM tis_tickets")).toEqual([{ n: 3 }]);
 
     const decision = { action: "safe_retry", note: "The railway confirmed the seat" };
@@ -139,7 +157,7 @@ describe("orders that were cut off, in workerd", () => {
     }
     const queue = await operator(QUEUE);
     expect(queue).toMatchObject({ status: 200, cors: [], data: { waiting: 2 } });
-    expect(queue.data.orders.map(({ reconcileKey }: { reconcileKey: string }) => reconcileKey).toSorted()).toEqual([hopeless, waiting].toSorted());
+    expect(queue.data.orders.map((order: { reconcileKey: string }) => order.reconcileKey).toSorted()).toEqual([hopeless, waiting].toSorted());
 
     for (const odd of [{ action: "erase", note: "x" }, { action: "safe_retry" }, { ...decision, note: " " }, { ...decision, pence: 1 }]) {
       expect((await operator(resolve(waiting), OPERATOR_TOKEN, odd)).status).toBe(400);
@@ -150,7 +168,8 @@ describe("orders that were cut off, in workerd", () => {
     const refund = { action: "agreed_refund", note: "Agreed by phone" };
     expect(await operator(resolve(hopeless), OPERATOR_TOKEN, refund)).toMatchObject({ status: 200, data: { status: "resolved_refund", utn: null } });
     expect(await operator(resolve(hopeless), OPERATOR_TOKEN, refund)).toMatchObject({ status: 200, data: { duplicate: true } });
-    expect(await status(hopeless)).toMatchObject({ status: "resolved_refund", ticket: null });
+    expect(await status(hopeless)).toMatchObject({ status: "resolved_refund" });
+    expect(await collect(hopeless, PICKUP)).toMatchObject({ status: "resolved_refund", ticket: null });
     expect((await operator(QUEUE)).data).toEqual({ waiting: 0, orders: [] });
 
     const net = "SUM(CASE side WHEN 'debit' THEN amount_pence ELSE -amount_pence END)";

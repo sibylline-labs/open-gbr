@@ -28,6 +28,8 @@ import {
   type IssuedTicketPayload,
   type IssueTicketRequest,
   type LennonNightlyExport,
+  type CollectedOrder,
+  type CollectOrderRequest,
   type OrderStatus,
   type RecoveryQueue,
   type RefundQuote,
@@ -195,6 +197,8 @@ const issueOperations = (env: TisEnv) => ({
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteRefundRpc(request))),
   orderStatus: (reconcileKey: string): Effect.Effect<OrderStatus, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.orderStatusRpc(reconcileKey))),
+  collectOrder: (request: CollectOrderRequest): Effect.Effect<CollectedOrder, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.collectOrderRpc(request))),
 });
 
 /** What an operator may ask of the orders that recovery could not finish. */
@@ -352,6 +356,14 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
       service: service.name,
       handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.orderStatus(reconcileKey)),
     })(reconcileKey, meta);
+  }
+
+  collectOrder(orgId: OrgId, request: CollectOrderRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<CollectedOrder>> {
+    return Hera.rpcMethod({
+      name: "collectOrder",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.collectOrder(request)),
+    })(request, meta);
   }
 
   recoveryQueue(orgId: OrgId, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RecoveryQueue>> {

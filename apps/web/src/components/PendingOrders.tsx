@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
-import { fetchOrderStatus, forgetOrder, type OrderNews, type PendingOrder, toWalletTicket, usePendingOrders } from "../lib/orders.ts";
+import { fetchOrder, forgetOrder, type OrderNews, type PendingOrder, toWalletTicket, usePendingOrders } from "../lib/orders.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
 import { longDate } from "./JourneySummary.tsx";
@@ -40,7 +40,7 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
   const { reconcileKey, trip, notBought } = order;
   const { data: news } = useQuery({
     queryKey: ["order", reconcileKey],
-    queryFn: () => fetchOrderStatus(reconcileKey),
+    queryFn: () => fetchOrder(order),
     staleTime: 0,
     retry: false,
     refetchInterval: ({ state }) => {

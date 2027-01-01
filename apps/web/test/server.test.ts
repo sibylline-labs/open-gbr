@@ -378,6 +378,35 @@ describe("open-gbr-web BFF Worker boundary", () => {
     expect(seen).toEqual([{ path: "/v1/chat/stream", authorization: `Bearer ${bearer}`, body: turn }]);
   });
 
+  // admits: boundary-io: the gateway counts by an address that only a header carries, and a secret must reach it in a body and no URL.
+  test("passes on questions about orders with the caller's address, and refuses them with no gateway", async () => {
+    const seen: object[] = [];
+    const env = {
+      GATEWAY: {
+        fetch: async (request: Request) => {
+          const { headers, method, url } = request;
+          seen.push({ call: `${method} ${url.slice("https://open-gbr-gateway".length)}`, ip: headers.get("cf-connecting-ip"), cookie: headers.get("cookie"), body: await request.text() });
+          return Response.json({ data: {} });
+        },
+      },
+    } as unknown as WebEnv;
+    const headers = { "cf-connecting-ip": "192.0.2.1", cookie: "a=b" };
+    const ask = (path: string, init: RequestInit, bound: WebEnv = env) =>
+      worker.fetch(new Request(`https://open-gbr.example${path}`, { headers, ...init }), bound, mockCtx);
+    const post = { method: "POST", body: '{"pickupSecret":"s"}' };
+    await ask("/api/orders/sale%3Ak/status", {});
+    await ask("/api/orders/pickup?pickupSecret=s", post);
+    await ask("/mcp", { method: "POST", body: "{}" });
+    expect(seen).toEqual([
+      { call: "GET /v1/orders/sale%3Ak/status", ip: "192.0.2.1", cookie: null, body: "" },
+      { call: "POST /v1/orders/pickup", ip: "192.0.2.1", cookie: null, body: '{"pickupSecret":"s"}' },
+      { call: "POST /mcp", ip: "192.0.2.1", cookie: null, body: "{}" },
+    ]);
+    expect([(await ask("/api/orders/pickup", {})).status, (await ask("/api/orders/k/status", post)).status]).toEqual([405, 405]);
+    expect([(await ask("/api/orders/pickup", post, {})).status, (await ask("/api/orders/k/status", {}, {})).status]).toEqual([503, 503]);
+    expect((await ask("/api/orders/pickup", { method: "POST", body: "x".repeat(66_000) })).status).toBe(413);
+  });
+
   // admits: boundary-io: a WebSocket lives on the very response the gateway returned, and its upgrade and caller's address travel in headers.
   test("forwards /api/live/* one to one, hands an accepted socket back untouched, and never makes trains up", async () => {
     const seen: { readonly url: string; readonly upgrade: string | null; readonly ip: string | null }[] = [];

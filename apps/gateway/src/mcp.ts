@@ -29,10 +29,18 @@ import {
   RefundTicketRequest,
   refundTicket,
 } from "./aftercare.ts";
+import type { CollectOrderRequest } from "../../tis/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
+<<<<<<< HEAD
 import { OrderKey, orderStatus } from "./orders.ts";
+=======
+import { getLiveJson } from "./live.ts";
+import { getJourneyJson } from "./mcp-upstream.ts";
+import { StationOrGroup } from "../../journey/src/contract.ts";
+import { collectOrder, type OrderLimitEnv, OrderQuestion, orderStatus } from "./orders.ts";
+>>>>>>> c6a8043 (fix(gateway): an order's key no longer opens its ticket, and questions about orders are counted)
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -104,6 +112,7 @@ function toolFailure(error: {
   readonly status: number;
   readonly message: string;
   readonly reconcileKey?: string;
+  readonly pickupSecret?: string;
 }) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
@@ -182,9 +191,9 @@ function invalidArguments(request: Request, id: JsonRpcId, sessionId: string | u
 const decodeArgs = <S extends Schema.Decoder<unknown>>(schema: S, args: unknown) =>
   HeraSchema.decode(schema, args === undefined ? {} : args).pipe(Effect.mapError(() => new InvalidToolArgumentsError({})));
 
-/** A failure that may still end in a ticket says what to ask about it with. After a clear no there is nothing to ask. */
-const openOrder = ({ code, status }: { readonly code: string; readonly status: number }, reconcileKey: string | undefined) =>
-  reconcileKey !== undefined && (status >= 500 || code === "order_reconciling") ? { reconcileKey } : {};
+/** A failure that may still end in a ticket says what to ask about and collect it with. After a clear no there is nothing to ask. */
+const openOrder = ({ code, status }: { readonly code: string; readonly status: number }, order: CollectOrderRequest | undefined) =>
+  order !== undefined && (status >= 500 || code === "order_reconciling") ? order : {};
 
 function runToolEffect<A, E>(
   request: Request,
@@ -192,7 +201,7 @@ function runToolEffect<A, E>(
   sessionId: string | undefined,
   eff: Effect.Effect<A, E>,
   /** The order the call placed, if it got that far. */
-  order?: () => string | undefined,
+  order?: () => CollectOrderRequest | undefined,
 ) {
   return eff.pipe(
     Effect.map((data) => mcpResponse(request, jsonRpcResult(id, toolSuccess(data)), 200, sessionId)),
@@ -224,7 +233,7 @@ function runToolEffect<A, E>(
  * Wires all 16 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  door: AftercareDoor & { readonly clients: Pick<GatewayClients, "live"> },
+  door: AftercareDoor & { readonly env: OrderLimitEnv } & { readonly clients: Pick<GatewayClients, "live"> },
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const ports: RailReadPorts = { ...door.clients, openBarcode: openBarcodeWithTis(door.clients) };
@@ -236,6 +245,7 @@ export function makeMcpHandler(
     rawBody: Uint8Array,
     id: JsonRpcId,
     sessionId: string | undefined,
+<<<<<<< HEAD
   ) => {
     const signed = { ...options, httpRequest: request, rawBody };
     const answer = <A, E>(eff: Effect.Effect<A, E>) => runToolEffect(request, id, sessionId, eff);
@@ -254,6 +264,246 @@ export function makeMcpHandler(
           Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, { ...signed, onOrder })),
           () => order,
         );
+=======
+  ) =>
+    Effect.gen(function* () {
+      const args = rawArgs === undefined ? {} : rawArgs;
+
+      switch (name) {
+        case "rail_search_split_tickets": {
+          const decoded = yield* HeraSchema.decode(SearchSplitArgs, args).pipe(
+            Effect.map((v) => ({ ok: true as const, value: v })),
+            Effect.catch(() => Effect.succeed({ ok: false as const })),
+          );
+          if (!decoded.ok) {
+            return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
+          }
+          return yield* runToolEffect(request, id, sessionId, queryCorridorSplit(door, decoded.value));
+        }
+
+        case "rail_live_departures": {
+          const decoded = yield* HeraSchema.decode(LiveDeparturesArgs, args).pipe(
+            Effect.map((v) => ({ ok: true as const, value: v })),
+            Effect.catch(() => Effect.succeed({ ok: false as const })),
+          );
+          if (!decoded.ok) {
+            return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
+          }
+          return yield* runToolEffect(request, id, sessionId, readDarwinBoard(decoded.value));
+        }
+
+        case "rail_book_with_mandate": {
+          const decoded = yield* HeraSchema.decode(IssueTicketRequest, args).pipe(
+            Effect.map((v) => ({ ok: true as const, value: v })),
+            Effect.catch(() => Effect.succeed({ ok: false as const })),
+          );
+          if (!decoded.ok) {
+            return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
+          }
+          let order: CollectOrderRequest | undefined;
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            bookTicketWithMandate(door, decoded.value, {
+              ...options,
+              httpRequest: request,
+              rawBody,
+              onOrder: (placed) => {
+                order = placed;
+              },
+            }),
+            () => order,
+          );
+        }
+
+        case "rail_inspect_eticket": {
+          const decoded = yield* HeraSchema.decode(InspectEticketArgs, args).pipe(
+            Effect.map((v) => ({ ok: true as const, value: v })),
+            Effect.catch(() => Effect.succeed({ ok: false as const })),
+          );
+          const barcode233 = decoded.ok ? (decoded.value.barcode ?? decoded.value.payload) : undefined;
+          if (!decoded.ok || barcode233 === undefined) {
+            return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
+          }
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            verifyEticketWithTis(door, {
+              barcode233,
+              ...(decoded.value.utn === undefined ? {} : { utn: decoded.value.utn }),
+            }),
+          );
+        }
+
+        case "rail_check_delay_repay": {
+          const decoded = yield* HeraSchema.decode(CheckDelayRepayArgs, args).pipe(
+            Effect.map((v) => ({ ok: true as const, value: v })),
+            Effect.catch(() => Effect.succeed({ ok: false as const })),
+          );
+          if (!decoded.ok) {
+            return mcpResponse(request, jsonRpcError(id, -32602, "Invalid tool arguments"), 200, sessionId);
+          }
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            Effect.gen(function* () {
+              const singleLegPence = yield* mintPence(decoded.value.farePence);
+              const ticket = {
+                singleLegPence,
+                isReturnTicket: decoded.value.ticket === "return",
+                scheme: decoded.value.scheme ?? "dr15",
+              } as const;
+              const board = yield* readDarwinBoard({
+                crs: decoded.value.crs,
+                ...(decoded.value.to === undefined ? {} : { to: decoded.value.to }),
+                ...(decoded.value.rows === undefined ? {} : { rows: decoded.value.rows }),
+              });
+              return {
+                ...board,
+                ticket: {
+                  ...ticket,
+                  singleLegDisplay: formatGbp(singleLegPence),
+                },
+                notice: "Estimate only. The operator decides a claim on the actual arrival time.",
+                services: board.services.map((service) => ({
+                  ...service,
+                  delayRepay:
+                    service.delay === null
+                      ? null
+                      : (() => {
+                          const assessed = assessDelayRepay(service.delay, ticket);
+                          return {
+                            ...assessed,
+                            refundDisplay: formatGbp(assessed.refundPence),
+                          };
+                        })(),
+                })),
+              };
+            }),
+          );
+        }
+
+        case "rail_search_stations": {
+          const decoded = yield* decodeArgs(SearchStationsArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          const params = new URLSearchParams();
+          if (decoded.value.q !== undefined) params.set("q", decoded.value.q);
+          if (decoded.value.limit !== undefined) params.set("limit", String(decoded.value.limit));
+          return yield* runToolEffect(request, id, sessionId, getJourneyJson(door.clients, "/v1/stations", params));
+        }
+
+        case "rail_get_fares": {
+          const decoded = yield* decodeArgs(GetFaresArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          const { from, to, date, departAt, railcards, ticketType, adults, children } = decoded.value;
+          const params = new URLSearchParams({ from, to, date: date ?? DEFAULT_TRAVEL_DATE });
+          if (departAt !== undefined) params.set("departAt", departAt);
+          if (railcards !== undefined) params.set("railcards", railcards.join(","));
+          if (ticketType !== undefined) params.set("ticketType", ticketType);
+          if (adults !== undefined) params.set("adults", String(adults));
+          if (children !== undefined) params.set("children", String(children));
+          return yield* runToolEffect(request, id, sessionId, getJourneyJson(door.clients, "/v1/fares", params));
+        }
+
+        case "rail_live_trains": {
+          const decoded = yield* decodeArgs(LiveQuery, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            readScope(decoded.value).pipe(
+              Effect.flatMap((scope) => getLiveJson(() => door.clients.live, `${LIVE_PATHS.snapshot}${scopeSearch(scope)}`)),
+            ),
+          );
+        }
+
+        case "rail_live_train_detail": {
+          const decoded = yield* decodeArgs(LiveDetailArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            getLiveJson(() => door.clients.live, LIVE_PATHS.train.replace(":id", encodeURIComponent(decoded.value.train))),
+          );
+        }
+
+        case "rail_live_signals": {
+          const decoded = yield* decodeArgs(LiveSignalsArgs, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            getLiveJson(() => door.clients.live, LIVE_PATHS.area.replace(":areaId", decoded.value.areaId)),
+          );
+        }
+
+        case "rail_check_order_status": {
+          const decoded = yield* decodeArgs(OrderQuestion, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          const { reconcileKey, pickupSecret } = decoded.value;
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            pickupSecret === undefined ? orderStatus(door, request, reconcileKey) : collectOrder(door, request, { reconcileKey, pickupSecret }),
+          );
+        }
+
+        case "rail_claim_delay_repay": {
+          const strayKey = isRecord(args) && Object.keys(args).some((key) => !CLAIM_KEYS.has(key));
+          const decoded = yield* decodeArgs(DelayRepayClaim, args);
+          if (strayKey || !decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            claimDelayRepay(door, decoded.value, { ...options, httpRequest: request, rawBody }),
+          );
+        }
+
+        case "rail_quote_refund": {
+          const decoded = yield* decodeArgs(RefundQuoteRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(request, id, sessionId, quoteTicketRefund(door, decoded.value));
+        }
+
+        case "rail_refund_ticket": {
+          const decoded = yield* decodeArgs(RefundTicketRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            refundTicket(door, decoded.value, { ...options, httpRequest: request, rawBody }),
+          );
+        }
+
+        case "rail_quote_change": {
+          const decoded = yield* decodeArgs(ChangeQuoteRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(request, id, sessionId, quoteTicketChange(door, decoded.value));
+        }
+
+        case "rail_change_ticket": {
+          const decoded = yield* decodeArgs(ChangeTicketRequest, args);
+          if (!decoded.ok) return invalidArguments(request, id, sessionId);
+          return yield* runToolEffect(
+            request,
+            id,
+            sessionId,
+            changeTicket(door, decoded.value, { ...options, httpRequest: request, rawBody }),
+          );
+        }
+
+        default:
+          return mcpResponse(request, jsonRpcError(id, -32602, "Unknown MCP tool"), 200, sessionId);
+>>>>>>> c6a8043 (fix(gateway): an order's key no longer opens its ticket, and questions about orders are counted)
       }
       case "rail_check_order_status":
         return answer(

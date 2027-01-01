@@ -14,6 +14,7 @@
  *   - `POST /v1/tickets/{refund,change}` and `/quote` under each
  *   - `POST /v1/tickets/google-wallet`
  *   - `GET  /v1/orders/:reconcileKey/status`
+ *   - `POST /v1/orders/pickup`, whose secret is in the body
  *   - `/v1/auth/*`, `/v1/account*`, `/v1/oauth/*` and `/v1/checkout/*`, in `account.ts`, which holds the session cookie
  *   - `POST /v1/chat/stream`, in `chat.ts`
  *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
@@ -111,6 +112,7 @@ const FORWARDED_POST_HEADERS = [
 
 const FORWARDED_MCP_HEADERS = [
   ...FORWARDED_POST_HEADERS,
+  "cf-connecting-ip",
   "mcp-session-id",
   "mcp-protocol-version",
 ] as const;
@@ -706,6 +708,29 @@ function handleLive(request: Request, env: WebEnv, url: URL): Promise<Response> 
 }
 
 const ORDER_STATUS_RE = /^\/api\/orders\/[^/]{1,512}\/status$/;
+const ORDER_PICKUP_PATH = "/api/orders/pickup";
+
+/** An order's status, or its ticket for the buyer's secret. The gateway counts both by the caller's network. */
+async function handleOrder(request: Request, env: WebEnv, pathname: string): Promise<Response> {
+  const method = pathname === ORDER_PICKUP_PATH ? "POST" : "GET";
+  if (request.method !== method) {
+    return problemJson(405, "method_not_allowed", "Method not allowed", `${method} is required for this route`, { allow: method });
+  }
+  if (!env.GATEWAY) {
+    return gatewayUnbound("Gateway binding required for orders", "Orders require the open-gbr-gateway service binding");
+  }
+  const headers = new Headers({ accept: "application/json" });
+  const address = request.headers.get("cf-connecting-ip");
+  if (address !== null) headers.set("cf-connecting-ip", address);
+  let body: ArrayBuffer | null = null;
+  if (method === "POST") {
+    const read = await readCappedBody(request);
+    if (read instanceof Response) return read;
+    body = read;
+    headers.set("content-type", "application/json");
+  }
+  return proxyToGateway(env.GATEWAY, { method, pathAndQuery: pathname.replace(/^\/api\//, "/v1/"), headers, body });
+}
 const STATION_SUBROUTE_RE = /^\/api\/stations\/([^/]+)\/(departures|delay-repay)$/;
 
 async function handleApiRequest(request: Request, env: WebEnv): Promise<Response> {
@@ -744,6 +769,10 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
     return handleTicketAction(request, env, url.pathname);
   }
 
+  if (url.pathname === ORDER_PICKUP_PATH || ORDER_STATUS_RE.test(url.pathname)) {
+    return handleOrder(request, env, url.pathname);
+  }
+
   // All remaining BFF endpoints are strictly read-only GET routes.
   if (request.method !== "GET") {
     return problemJson(
@@ -753,13 +782,6 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
       `GET is required for ${url.pathname}`,
       { allow: "GET" },
     );
-  }
-
-  if (ORDER_STATUS_RE.test(url.pathname)) {
-    if (!env.GATEWAY) {
-      return gatewayUnbound("Gateway binding required for orders", "An order's status requires the open-gbr-gateway service binding");
-    }
-    return proxyToGateway(env.GATEWAY, { method: "GET", pathAndQuery: url.pathname.replace(/^\/api\//, "/v1/") });
   }
 
   if (url.pathname === "/api/journeys/search") {

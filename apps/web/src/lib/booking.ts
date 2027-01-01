@@ -5,7 +5,7 @@ import { addDays, type PlannableSearch } from "./journey-search.ts";
 import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import { operatorName } from "./operators.ts";
-import { orderKey, sendOrder } from "./orders.ts";
+import { orderTokens, sendOrder } from "./orders.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
@@ -89,7 +89,7 @@ export async function buyTickets(
 
   for (const [at, trip] of trips.entries()) {
     const notBought = trips[at + 1];
-    await sendOrder({ reconcileKey: await orderKey(mandate, trip), trip, ...(notBought ? { notBought } : {}) }, async () => {
+    await sendOrder({ ...(await orderTokens(mandate, trip)), trip, ...(notBought ? { notBought } : {}) }, async () => {
       const { data } = await postApi<IssuedTicket>("/api/tickets/issue", {
         from: trip.from,
         to: trip.to,

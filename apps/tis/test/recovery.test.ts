@@ -1,6 +1,7 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { Effect, Layer } from "effect";
+import { orderPickupHash } from "../../../packages/rail-core/src/index.ts";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import type { ChangeTicketRequest, IssueTicketRequest } from "../src/contract.ts";
 import { makeTestSignerTisPortsLayer } from "../src/eticket.ts";
@@ -69,6 +70,11 @@ const sale = (id: string, train = "GW:1"): IssueTicketRequest => ({
   },
   mandate: { mandateId: "m-sale", maxPence: 20_000, ...route },
 });
+const SECRET = "a-secret-that-only-the-buyer-can-work-out";
+const forBuyer = async (order: IssueTicketRequest): Promise<IssueTicketRequest> => ({
+  ...order,
+  quote: { ...order.quote, pickupHash: await orderPickupHash(SECRET) },
+});
 const changeOf = (from: string, to: string): ChangeTicketRequest => ({
   utn: `ZZ${from}`,
   quote: { ...sale(to).quote, reconcileKey: `change-${to}` },
@@ -127,9 +133,7 @@ describe("the alarm", () => {
     await harness.triggerAlarm("1 second");
 
     const status = await ledger.orderStatusRpc("sale-ALM000002");
-    expect(status).toMatchObject({ ok: true, value: { status: "issued", ticket: { utn: "ZZALM000002", totalPence: 6020 } } });
-    const again = await ledger.issueTicket(unclear, ports);
-    expect(status.ok && status.value.ticket?.barcode233).toBe(again.barcode.payload);
+    expect(status).toMatchObject({ ok: true, value: { status: "issued" } });
     expect(twins.rars2.allocatedSeats("GW:1")).toBe(2);
     expect(await ledger.getLedgerSummary()).toMatchObject({ ticketCount: 2, totalDebitPence: 12_040, balanced: true });
     expect(history("sale-ALM000002")).toEqual(["ledger:pending>reconciling:rail_unclear", "ledger:reconciling>issued:retry"]);
@@ -382,11 +386,41 @@ test("the history of an order cannot be changed, replaced or deleted", async () 
 test("tells of sales and changes only", async () => {
   const { ledger, ports, at } = open();
   expect(await at("sale-KND000001")).toBe("order_not_found");
-  await ledger.issueTicket(sale("KND000001"), ports);
+  const bought = await forBuyer(sale("KND000001"));
+  await ledger.issueTicket(bought, ports);
   await ledger.claimDelayRepay({ claimReconcileKey: "dr-1", utn: "ZZKND000001", legIndex: 0, delayMinutes: 20, delayedToc: "GW", mandate: { mandateId: "m", maxPence: 9_000, ...route } });
   const refund = { refundReconcileKey: "rf-1", utn: "ZZKND000001", circumstance: "disruption", mandate: { mandateId: "m", maxPence: 9_000, ticketUtn: "ZZKND000001" } } as const;
   await ledger.refundTicket(refund);
   expect([await at("dr-1"), await at("rf-1")]).toEqual(["order_not_found", "order_not_found"]);
   // A ticket that is no longer good is not handed out again.
-  expect(await ledger.orderStatusRpc("sale-KND000001")).toMatchObject({ ok: true, value: { status: "issued", ticket: null } });
+  expect(await ledger.collectOrderRpc({ reconcileKey: "sale-KND000001", pickupSecret: SECRET })).toMatchObject({ ok: true, value: { status: "issued", ticket: null } });
+});
+
+// admits: integration: the key that the nightly accounts print has to be worthless to whoever reads them, and only the real export prints it.
+test("gives a ticket to the buyer's secret, and nothing of it to a key read from the accounts", async () => {
+  const { ledger, ports, twins, harness } = open();
+  const clean = await ledger.issueTicket(await forBuyer(sale("PCK000001")), ports);
+  await ledger.issueTicket(sale("PCK000002"), ports);
+  const nightly = await ledger.exportNightlyLennon(
+    { batchId: "b", reconcileKey: "night", businessDate: "2027-01-12", mandate: { mandateId: "m", maxPence: 50_000, ...route } },
+    ports,
+  );
+  const key = /^TXN\|(sale-PCK000001):/m.exec(nightly.records.join("\n"))?.[1] ?? "";
+  const status = await ledger.orderStatusRpc(key);
+  expect(status.ok && Object.keys(status.value).toSorted()).toEqual(["reconcileKey", "status", "updatedAt"]);
+
+  const collect = (reconcileKey: string, pickupSecret: string) => ledger.collectOrderRpc({ reconcileKey, pickupSecret });
+  const ticket = { utn: clean.utn, barcode233: clean.barcode.payload, totalPence: 6020 };
+  expect(await collect(key, SECRET)).toMatchObject({ ok: true, value: { status: "issued", ticket } });
+  // The stored hash does not open it, nor does another order's secret, nor is an order without one open to all.
+  for (const [asked, secret] of [[key, key], [key, await orderPickupHash(SECRET)], ["sale-PCK000002", SECRET], ["sale-PCK000002", ""], ["sale-none", SECRET]] as const) {
+    expect(await collect(asked, secret)).toMatchObject({ ok: false, code: "order_not_found" });
+  }
+
+  // An order that the alarm finishes is collected with the secret it was placed with.
+  twins.tod.failNextCall("transient_unavailable");
+  await ledger.issueTicketRpc(await forBuyer(sale("PCK000003")));
+  expect(await collect("sale-PCK000003", SECRET)).toMatchObject({ ok: true, value: { status: "reconciling", ticket: null } });
+  await harness.triggerAlarm("5 seconds");
+  expect(await collect("sale-PCK000003", SECRET)).toMatchObject({ ok: true, value: { status: "issued", ticket: { utn: "ZZPCK000003" } } });
 });

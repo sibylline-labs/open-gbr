@@ -41,7 +41,7 @@ const buy = async (page: Page, locale: Locale) => {
 /** Answers the page's questions about its orders in place of the ticketing system. */
 const answer = (page: Page, status: string) =>
   page.route("**/api/orders/**", (route) =>
-    route.fulfill({ json: { data: { reconcileKey: "k", status, updatedAt: "2027-01-12T09:00:00Z", ticket: null } } }),
+    route.fulfill({ json: { data: { reconcileKey: "k", status, updatedAt: "2027-01-12T09:00:00Z" } } }),
   );
 
 describe.skipIf(browser === null)("an order with no clear answer", () => {
@@ -114,6 +114,7 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
             JSON.stringify([
               {
                 reconcileKey: "sale:abcdefghijklmnopqrstuvwx:PAD-CDF:6020:single",
+                pickupSecret: "a".repeat(43),
                 savedAtIso: "2027-01-01T09:00:00.000Z",
                 trip: { from: "PAD", to: "CDF", date: "2027-01-12", departure: "09:18", farePence: 6020 },
                 notBought: { from: "CDF", to: "PAD" },

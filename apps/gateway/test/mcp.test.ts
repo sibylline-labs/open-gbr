@@ -1,4 +1,5 @@
 import "@sibylline-labs/hera/testing/bun-preload";
+import type { HeraRateLimitBinding } from "@sibylline-labs/hera";
 import { describe, expect, test } from "bun:test";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
@@ -62,6 +63,7 @@ function makeRealTis() {
     quoteChange: (...args) => realEntrypoint.quoteChange(...args),
     quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
     orderStatus: (...args) => realEntrypoint.orderStatus(...args),
+    collectOrder: (...args) => realEntrypoint.collectOrder(...args),
     recoveryQueue: (...args) => realEntrypoint.recoveryQueue(...args),
     resolveOrder: (...args) => realEntrypoint.resolveOrder(...args),
     fulfilEticket(request, meta) {
@@ -88,6 +90,7 @@ function makeEnv(tis: TisBinding, journey?: JourneyBinding) {
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
     JOURNEY: journey ?? (Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding),
     TIS: tis,
+    ORDER_LIMIT: { limit: async () => ({ success: true }) } as HeraRateLimitBinding,
   };
 }
 
@@ -448,16 +451,52 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     twins.rars2.setFault({ transientUnavailable: true });
     const held = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate })).result;
     expect(held).toMatchObject({ isError: true, structuredContent: { error: { code: "order_reconciling", status: 409 } } });
-    const { reconcileKey } = held.structuredContent.error;
+    const { reconcileKey, pickupSecret } = held.structuredContent.error;
     const status = async () => (await call("rail_check_order_status", { reconcileKey })).result.structuredContent;
-    expect(await status()).toMatchObject({ status: "reconciling", ticket: null });
+    expect(await status()).toMatchObject({ status: "reconciling" });
     twins.rars2.resetFaults();
     await spy.alarm("5 seconds");
-    expect(await status()).toMatchObject({ status: "issued", ticket: { totalPence: 6020 } });
+    expect(await status()).toEqual({ reconcileKey, status: "issued", updatedAt: expect.any(String) });
+    const collected = (await call("rail_check_order_status", { reconcileKey, pickupSecret })).result.structuredContent;
+    expect(collected).toMatchObject({ status: "issued", ticket: { totalPence: 6020, barcode233: expect.stringMatching(/^.{233}$/) } });
+    const guessed = (await call("rail_check_order_status", { reconcileKey, pickupSecret: "A".repeat(43) })).result;
+    expect(guessed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
 
     const unknown = (await call("rail_check_order_status", { reconcileKey: `${reconcileKey}x` })).result;
     expect(unknown).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
     expect((await call("rail_check_order_status", { reconcileKey: "short" })).error.code).toBe(-32602);
+  });
+
+  // admits: integration: both routes and the tool have to share one count for a network, whatever order they name.
+  test("counts every question about an order by network, and refuses what it cannot count", async () => {
+    const counts = new Map<string, number>();
+    const limiter: HeraRateLimitBinding = {
+      limit: async ({ key }) => {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        return { success: counts.get(key)! <= 3 };
+      },
+    };
+    const env = { ...makeEnv(makeRealTis().tis), ORDER_LIMIT: limiter };
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const headers = { "content-type": "application/json", "cf-connecting-ip": "192.0.2.7" };
+    const ask = (id: string, bound = env) => fetchGateway(new Request(`https://gateway.test/v1/orders/sale:unknown-order-${id}/status`, { headers }), bound);
+    const collect = (body: object, bound = env) =>
+      fetchGateway(new Request("https://gateway.test/v1/orders/pickup", { method: "POST", headers, body: JSON.stringify(body) }), bound);
+    const tool = (bound = env) =>
+      rpc(fetchGateway, bound, { id: 1, method: "tools/call", params: { name: "rail_check_order_status", arguments: { reconcileKey: "sale:unknown-order-3" } } }, { "cf-connecting-ip": "192.0.2.7" });
+    const pickup = { reconcileKey: "sale:unknown-order-2", pickupSecret: "A".repeat(43) };
+
+    expect((await collect({ ...pickup, pickupSecret: "short" })).status).toBe(400);
+    expect([(await ask("1")).status, (await collect(pickup)).status]).toEqual([404, 404]);
+    expect((await tool()).body.result.structuredContent.error.code).toBe("order_not_found");
+    expect([(await ask("4")).status, (await collect(pickup)).status]).toEqual([429, 429]);
+    expect((await tool()).body.result.structuredContent.error.status).toBe(429);
+    expect(counts.size).toBe(1);
+
+    const unset = { ...env };
+    Reflect.deleteProperty(unset, "ORDER_LIMIT");
+    expect([(await ask("1", unset)).status, (await collect(pickup, unset)).status]).toEqual([503, 503]);
+    expect((await tool(unset)).body.result.structuredContent.error.status).toBe(503);
   });
 
   // admits: boundary-io: proves MCP rail_book_with_mandate fails closed with HTTP 403 and zero TisEntrypoint calls on over-budget, wrong-route, expired, or tampered Mandates.

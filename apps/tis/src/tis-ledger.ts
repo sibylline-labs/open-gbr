@@ -46,6 +46,8 @@ import type {
   IssueTicketRequest,
   LennonNightlyExport,
   OrderStatus,
+  CollectedOrder,
+  CollectOrderRequest,
   QuotedTicketInput,
   RecoveryQueue,
   RefundQuote,
@@ -102,6 +104,7 @@ import {
   openOrder,
   type OrderBook,
   orderReconciling,
+  collectOrder,
   readOrderStatus,
   readRecoveryQueue,
   recoverDueOrders,
@@ -525,6 +528,10 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
   orderStatusRpc(reconcileKey: string): Promise<HeraRpcResult<OrderStatus>> {
     return this.answer(readOrderStatus(this.db, reconcileKey));
+  }
+
+  collectOrderRpc(request: CollectOrderRequest): Promise<HeraRpcResult<CollectedOrder>> {
+    return this.answer(collectOrder(this.db, request));
   }
 
   recoveryQueueRpc(): Promise<HeraRpcResult<RecoveryQueue>> {

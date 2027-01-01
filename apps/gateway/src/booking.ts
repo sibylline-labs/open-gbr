@@ -20,6 +20,8 @@ import {
   RSPS3001_SPEC_VERSION,
   type Rsps3030PassJson,
   type StationGroupId,
+  orderPickupHash,
+  orderPickupSecret,
   saleReconcileKey,
   TEST_ISSUING_SYSTEM_ID,
   TEST_UNACCREDITED_WATERMARK_BANNER,
@@ -39,6 +41,7 @@ import {
   type SplitLegSummary,
 } from "@open-gbr/rail-tools";
 import {
+  type CollectOrderRequest,
   OPEN_GBR_DEFAULT_ORG_ID,
   type SplitTicketLegInput,
   type TicketParty,
@@ -184,8 +187,8 @@ export interface IssuedTicketResponse {
 }
 
 export interface BookTicketOptions {
-  /** Told the order's key just before the order is sent, so that a caller with no clear answer can ask about it. */
-  readonly onOrder?: (reconcileKey: string) => void;
+  /** Told of the order just before it is sent, so that a caller with no clear answer can ask about it and collect its ticket. */
+  readonly onOrder?: (order: CollectOrderRequest) => void;
   readonly httpRequest?: Request;
   readonly rawBody?: Uint8Array;
   readonly replayStore?: ReplayStore;
@@ -431,10 +434,13 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
     seats: 1,
   };
 
-  options.onOrder?.(reconcileKey);
+  const pickupSecret = yield* Effect.promise(() => orderPickupSecret({ chainDigest: verified.chainDigest, reconcileKey }));
+  const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
+  options.onOrder?.({ reconcileKey, pickupSecret });
   const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
     quote: {
       reconcileKey,
+      pickupHash,
       sequence9,
       couponType,
       validDate: travelDate,

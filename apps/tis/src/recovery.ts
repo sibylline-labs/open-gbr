@@ -7,16 +7,20 @@
  *    order never has two tickets, or a ticket after a refund.
  *  - An attempt is counted before it runs. One that kills the object still uses up a try.
  *  - Each change of status writes its audit row in the same transaction.
+ *  - An order's key is in the accounts and the operator's queue, so it never opens a ticket. That takes the buyer's secret,
+ *    of which only the hash is kept.
  *  - The stored request is erased once the order is settled and the rail has back what it gave.
  */
 import { Cause, Effect, Exit } from "effect";
 import { Hera, HeraError, type HeraMigration, type HeraSqlClient, type HeraSyncTx } from "@sibylline-labs/hera";
 import { SyncTx, type HeraJobScheduler } from "@sibylline-labs/hera/durable-object";
 import { verifier } from "@sibylline-labs/hera/v1";
-import { mintPence } from "../../../packages/rail-core/src/index.ts";
+import { mintPence, orderPickupHash } from "../../../packages/rail-core/src/index.ts";
 import type { LennonJournalLine, RspSignedBarcode } from "../../../packages/rail-twins/src/index.ts";
 import {
   type ChangeTicketRequest,
+  type CollectedOrder,
+  type CollectOrderRequest,
   type IssueTicketRequest,
   OrderCodes,
   type OrderInReview,
@@ -61,6 +65,7 @@ export const RECOVERY_MIGRATION: HeraMigration = {
       next_retry_at_ms INTEGER,
       last_error_code TEXT,
       payload_json TEXT,
+      pickup_hash TEXT,
       resolution_action TEXT,
       resolved_at_ms INTEGER,
       created_at INTEGER NOT NULL,
@@ -186,6 +191,7 @@ export const openOrder = (book: OrderBook, key: Omit<ReconcileKeyInput, "created
     next_retry_at_ms: nowMs + RECOVERY_WAITS_MS[0],
     last_error_code: null,
     payload_json: JSON.stringify(order),
+    pickup_hash: order.request.quote.pickupHash ?? null,
     updated_at: nowMs,
   };
   return writeReconcileKey(book.db, { ...key, createdAtMs: nowMs }, (tx) =>
@@ -384,11 +390,8 @@ export const readOrderStatus = Hera.fn("Tis.readOrderStatus")(function* (db: Her
         readonly status: OrderStatusName | null;
         readonly at: number;
         readonly utn: string | null;
-        readonly ticket_status: string | null;
-        readonly total_pence: number;
-        readonly barcode_json: string;
       }>(
-        `SELECT c.status, COALESCE(c.updated_at, k.created_at) AS at, t.utn, t.status AS ticket_status, t.total_pence, t.barcode_json
+        `SELECT c.status, COALESCE(c.updated_at, k.created_at) AS at, t.utn
          FROM tis_reconcile_keys k
          LEFT JOIN tis_recovery_cases c ON c.reconcile_key = k.reconcile_key
          LEFT JOIN tis_tickets t ON t.reconcile_key = k.reconcile_key
@@ -399,19 +402,36 @@ export const readOrderStatus = Hera.fn("Tis.readOrderStatus")(function* (db: Her
   const row = rows[0];
   const status = row?.status ?? (row?.utn == null ? null : "issued");
   if (row === undefined || status === null) return yield* OrderCodes.make("order_not_found");
-  return {
-    reconcileKey,
-    status,
-    updatedAt: new Date(row.at).toISOString(),
-    ticket:
-      row.utn !== null && row.ticket_status === "issued"
-        ? {
-            utn: row.utn,
-            barcode233: (JSON.parse(row.barcode_json) as RspSignedBarcode).payload,
-            totalPence: yield* mintPence(row.total_pence),
-          }
-        : null,
-  } satisfies OrderStatus;
+  return { reconcileKey, status, updatedAt: new Date(row.at).toISOString() } satisfies OrderStatus;
+});
+
+/** An order with its ticket, for its buyer. A wrong secret is answered as an unknown order is. */
+export const collectOrder = Hera.fn("Tis.collectOrder")(function* (db: HeraSqlClient, { reconcileKey, pickupSecret }: CollectOrderRequest) {
+  const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
+  const rows = db.isInitialized()
+    ? yield* db.query<{
+        readonly utn: string | null;
+        readonly ticket_status: string | null;
+        readonly total_pence: number;
+        readonly barcode_json: string;
+      }>(
+        `SELECT t.utn, t.status AS ticket_status, t.total_pence, t.barcode_json
+         FROM tis_recovery_cases c LEFT JOIN tis_tickets t ON t.reconcile_key = c.reconcile_key
+         WHERE c.reconcile_key = ? AND c.pickup_hash = ?`,
+        [reconcileKey, pickupHash],
+      )
+    : [];
+  const row = rows[0];
+  if (row === undefined) return yield* OrderCodes.make("order_not_found");
+  const ticket =
+    row.utn !== null && row.ticket_status === "issued"
+      ? {
+          utn: row.utn,
+          barcode233: (JSON.parse(row.barcode_json) as RspSignedBarcode).payload,
+          totalPence: yield* mintPence(row.total_pence),
+        }
+      : null;
+  return { ...(yield* readOrderStatus(db, reconcileKey)), ticket } satisfies CollectedOrder;
 });
 
 export const readRecoveryQueue = Hera.fn("Tis.readRecoveryQueue")(function* (db: HeraSqlClient) {

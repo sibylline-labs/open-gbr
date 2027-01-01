@@ -92,6 +92,8 @@ export interface TicketParty {
 /** @pragma:obj srn:obj:tis/ticket#quoted (entry) */
 export interface QuotedTicketInput {
   readonly reconcileKey: string;
+  /** `orderPickupHash` of the secret that collects the ticket. Without one, only the reply to this request carries it. */
+  readonly pickupHash?: string;
   readonly sequence9: string;
   readonly couponType: CouponType;
   readonly validDate: string;
@@ -325,12 +327,21 @@ export const ORDER_STATUSES = [
 ] as const;
 export type OrderStatusName = (typeof ORDER_STATUSES)[number];
 
-/** What a passenger who holds an order's reconcile key may know about it. */
+/** What anyone who holds an order's reconcile key may know about it. The key is in the accounts, so it opens no ticket. */
 export interface OrderStatus {
   readonly reconcileKey: string;
   readonly status: OrderStatusName;
   readonly updatedAt: string;
-  /** Set once the order has a ticket that is still good for travel. */
+}
+
+/** Asks for an order's ticket. Only the buyer can work out the secret. */
+export interface CollectOrderRequest {
+  readonly reconcileKey: string;
+  readonly pickupSecret: string;
+}
+
+export interface CollectedOrder extends OrderStatus {
+  /** Set while the order has a ticket that is good for travel. */
   readonly ticket: { readonly utn: string; readonly barcode233: string; readonly totalPence: Pence } | null;
 }
 
@@ -486,6 +497,8 @@ export interface TisBinding {
   quoteRefund(orgId: OrgId, request: RefundQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RefundQuote>>;
   /** Where a sale or a change stands, for whoever holds its key. */
   orderStatus(orgId: OrgId, reconcileKey: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<OrderStatus>>;
+  /** The same with its ticket, for the buyer. */
+  collectOrder(orgId: OrgId, request: CollectOrderRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<CollectedOrder>>;
   /** Orders that recovery could not finish. */
   recoveryQueue(orgId: OrgId, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RecoveryQueue>>;
   /** Settles one of them. Needs the gateway's attestation that an operator asked. */

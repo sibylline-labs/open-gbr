@@ -22,6 +22,7 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
 | `GET /v1/orders/{reconcileKey}/status` | `open-gbr-tis` | Where a ticket order stands. See [Order Status](#order-status-v1orders) |
+| `POST /v1/orders/pickup` | `open-gbr-tis` | The ticket of an order, for its buyer. See [Collecting the ticket](#collecting-the-ticket) |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /v1/tickets/{refund,change}` & `/quote` under each | `open-gbr-tis` → `open-gbr-darwin-ingest` / `open-gbr-journey` → `verifyMandate` → `open-gbr-tis` | Gives money back on a ticket, or swaps it for another train on its route. See [Refunds and Changes](#refunds-and-changes-v1ticketsrefund--v1ticketschange) |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
@@ -42,7 +43,7 @@ The railway sometimes gives no clear answer to a purchase. The order is then lef
 curl https://opengbr.sibylline.group/api/orders/<reconcileKey>/status
 ```
 
-The answer is `{ data: { reconcileKey, status, updatedAt, ticket } }`. `ticket` is `{ utn, barcode233, totalPence }` while the order has a ticket that is good for travel, else `null`.
+The answer is `{ data: { reconcileKey, status, updatedAt } }`. It never holds the ticket.
 
 | `status` | Means | Buy again? |
 |---|---|---|
@@ -54,7 +55,21 @@ The answer is `{ data: { reconcileKey, status, updatedAt, ticket } }`. `ticket` 
 | `resolved_refund` | an operator refunded it. It has no ticket and never will | Yes, as a new order |
 | `refused` | the railway said no, and nothing was sold | Yes |
 
-The `reconcileKey` is worked out from the signed purchase, so whoever sent it can compute it. Whoever holds it can read the ticket, so treat it like the barcode. An unknown key gets `404 order_not_found`. The route is for the site and `/mcp`, and is not on the API host for other apps.
+The `reconcileKey` is worked out from the signed purchase, so whoever sent it can compute it. It is also in the accounts and the operator's queue, so it is not a secret. An unknown key gets `404 order_not_found`.
+
+### Collecting the ticket
+
+```bash
+curl -X POST https://opengbr.sibylline.group/api/orders/pickup \
+  -H "content-type: application/json" \
+  -d '{"reconcileKey":"<reconcileKey>","pickupSecret":"<pickupSecret>"}'
+```
+
+The answer is the order's status with `ticket`: `{ utn, barcode233, totalPence }` while the order has a ticket that is good for travel, else `null`.
+
+`pickupSecret` is a SHA-256 over the whole digest of the signed Mandate and the `reconcileKey` ([`order-key.ts`](../packages/rail-core/src/order-key.ts)). Only whoever holds the Mandate can work it out, and the ledger keeps only its hash. Treat it like the barcode, and never put it in an address. A wrong one gets `404 order_not_found`, as an unknown order does.
+
+One network may ask 120 times a minute about orders, over both routes and `/mcp`. After that the answer is `429`. Without its limiter the gateway answers `503`. The routes are for the site and `/mcp`, and are not on the API host for other apps.
 
 ---
 
@@ -384,7 +399,7 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_book_with_mandate` | `from`, `to`, `farePence?`, `couponType?`, `scheme?`, `mandate` | Verifies a WebAuthn ES256 `@sibylline-labs/mandate` proof (`crs_route` + `max_pence`, offline `mandate-proof@1` or HTTP Edge PoP headers); fails closed `403` before `open-gbr-tis` on invalid, expired, wrong-route, or over-budget proofs |
 | `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
 | `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
-| `rail_check_order_status` | `reconcileKey` | Same answer as `GET /v1/orders/{reconcileKey}/status`. When `rail_book_with_mandate` fails in a way that may still end in a ticket, its error carries the `reconcileKey` to ask with |
+| `rail_check_order_status` | `reconcileKey` (`pickupSecret` opt) | Same answer as `GET /v1/orders/{reconcileKey}/status`, or with `pickupSecret` as `POST /v1/orders/pickup`. When `rail_book_with_mandate` fails in a way that may still end in a ticket, its error carries the `reconcileKey` and `pickupSecret` to ask with |
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg`, `serviceId`, `mandate` | Same settlement as `POST /v1/tickets/delay-repay`. The Mandate is scoped `rail:delay_repay` to the ticket's `ticket_utn` and capped by `max_pence`; the delay is read from Darwin. Any extra argument, such as a delay in minutes, is `-32602`. A missing, invalid, expired, other-ticket or over-cap Mandate is `403` before the ledger moves, and a repeated claim is reported as a `duplicate` and pays nothing more |
 | `rail_quote_refund` | `barcode233`, `serviceId?`, `outwardUsed?` | What `POST /v1/tickets/refund/quote` answers. Moves nothing |
 | `rail_refund_ticket` | the same, and `mandate` | Same refund as `POST /v1/tickets/refund`, under a `rail:ticket_refund` Mandate |
