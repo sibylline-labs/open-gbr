@@ -182,6 +182,10 @@ export const readTicketFacts = Hera.fn("Tis.readTicketFacts")(function* (db: Her
     ticketCode: ticket.ticket_code,
     travelDate: ticket.travel_date,
     departureTime: ticket.departure_time,
+    party:
+      ticket.party_adults === null
+        ? null
+        : { adults: ticket.party_adults, children: ticket.party_children ?? 0, railcard: ticket.party_railcard },
     paidBackPence: yield* mintPence(delayRepayPence + refundedPence),
   } satisfies TicketFacts;
 });

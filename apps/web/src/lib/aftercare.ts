@@ -2,6 +2,7 @@
 import type { Pence } from "@open-gbr/rail-core";
 import { ApiError, postApi } from "./api.ts";
 import { toLegs } from "./booking.ts";
+import { addDays } from "./journey-search.ts";
 import type { Selection } from "./journeys.ts";
 import { changeScope, refundScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
@@ -37,6 +38,7 @@ export interface RefundAsk {
 }
 
 export interface ChangeAsk {
+  /** The day searched. A search late in the evening also lists trains that leave after midnight. */
   readonly date: string;
   readonly selection: Selection;
   readonly serviceId: string | undefined;
@@ -73,17 +75,19 @@ export async function refundTicket(
   return postSigned("/api/tickets/refund", { barcode233: payloadHex, ...ask, mandate });
 }
 
-const changeBody = ({ payloadHex, trip }: BoughtTicket, { date, selection: { train, fare }, serviceId }: ChangeAsk) => ({
-  barcode233: payloadHex,
-  date,
-  departs: train.departure.time,
-  ticketCode: fare.ticketCode,
-  travelClass: fare.travelClass,
-  adults: trip.adults,
-  children: trip.children,
-  ...(trip.railcard === undefined ? {} : { railcard: trip.railcard }),
-  ...(serviceId === undefined ? {} : { serviceId }),
-});
+const departureDay = ({ date, selection: { train } }: ChangeAsk): string => addDays(date, train.departure.dayOffset);
+
+const changeBody = ({ payloadHex }: BoughtTicket, ask: ChangeAsk) => {
+  const { selection: { train, fare }, serviceId } = ask;
+  return {
+    barcode233: payloadHex,
+    date: departureDay(ask),
+    departs: train.departure.time,
+    ticketCode: fare.ticketCode,
+    travelClass: fare.travelClass,
+    ...(serviceId === undefined ? {} : { serviceId }),
+  };
+};
 
 export const quoteChange = async (ticket: BoughtTicket, ask: ChangeAsk): Promise<ChangeQuote> =>
   (await postApi<ChangeQuote>("/api/tickets/change/quote", changeBody(ticket, ask))).data;
@@ -119,7 +123,7 @@ export async function changeTicket(
     savedAtIso: new Date().toISOString(),
     trip: {
       ...kept,
-      date: ask.date,
+      date: departureDay(ask),
       departure: train.departure.time,
       arrival: train.arrival.time,
       farePence: receipt.ticket.farePence,

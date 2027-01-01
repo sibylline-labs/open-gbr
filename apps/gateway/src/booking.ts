@@ -29,6 +29,7 @@ import {
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
   type SplitTicketLegInput,
+  type TicketParty,
 } from "../../tis/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
@@ -325,13 +326,22 @@ export function deriveSequence9(seed: string): Effect.Effect<string, HeraError> 
   });
 }
 
+const LONDON = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London", dateStyle: "short", timeStyle: "short" });
+
+/** The day and time on a British clock. A ticket's day is one of these, and a UTC date is not for half the year. */
+export const londonAt = (epochMs: number): { readonly date: string; readonly time: string } => {
+  const [date = "", time = ""] = LONDON.format(epochMs).split(" ");
+  return { date, time };
+};
+
 const BAND_RULES: readonly TicketBand[] = ["advance", "offPeak", "anytime"];
 
 /**
  * Whose refund and change rules a sale follows, or `undefined` when this train sells no such fare at that price.
  *
  * The caller names the ticket code and may name the price, so neither is taken alone: an Advance price under an Anytime
- * code is no fare, and has no band. Where several fares fit, the strictest wins.
+ * code is no fare, and has no band. A split is standard singles, sold under the code of one of its parts. Where several
+ * fares fit, the strictest wins.
  */
 export function bandOf(
   { ticketOptions = [], splitTicket, groupPricing }: PricedTrain,
@@ -349,7 +359,11 @@ export function bandOf(
     if (sale.travelClass !== undefined && option.travelClass !== sale.travelClass) continue;
     bands.add(option.band);
   }
-  if (splitTicket.splitPence === sale.farePence || groupPricing?.totalPence === sale.farePence) {
+  const asSplit =
+    sale.kind === "single" &&
+    sale.travelClass !== "first" &&
+    (sale.ticketCode === undefined || splitTicket.legs.some(({ ticket }) => ticket.code === sale.ticketCode));
+  if (asSplit && (splitTicket.splitPence === sale.farePence || groupPricing?.totalPence === sale.farePence)) {
     for (const leg of splitTicket.legs) bands.add(ticketBand(leg.ticket));
   }
   return BAND_RULES.find((band) => bands.has(band));
@@ -639,6 +653,7 @@ export interface QuotedTicket {
   readonly travelClass?: "standard" | "first";
   readonly ticketCode?: string;
   readonly ticketBand?: TicketBand;
+  readonly party: TicketParty;
 }
 
 /**
@@ -656,7 +671,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   presented: PresentedMandate,
   options: BookTicketOptions = {},
 ) {
-  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode } = quote;
+  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode, party } = quote;
   const band = quote.ticketBand;
   const crsRoute = formatCrsRoute(from, to);
   // Fail-closed cryptographic gate: executes BEFORE any access to the `tis` client.
@@ -714,6 +729,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
       ...(ticketCode === undefined ? {} : { ticketCode }),
       ...(band === undefined ? {} : { ticketBand: band }),
       ...(departureTime === undefined ? {} : { departureTime }),
+      party,
       legs: tisLegs,
       seatReservation,
     },
@@ -902,6 +918,7 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
       ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
       ...(band === undefined ? {} : { ticketBand: band }),
+      party: { adults: rawInput.adults ?? 1, children: rawInput.children ?? 0, railcard: rawInput.railcard ?? null },
     },
     rawInput.mandate,
     options,
@@ -916,7 +933,9 @@ export const trainOnBoard = Hera.fn("Gateway.trainOnBoard")(function* (
 ) {
   const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
   // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
-  const today = board.generatedAt.slice(0, 10);
+  const generatedMs = Date.parse(board.generatedAt);
+  if (Number.isNaN(generatedMs)) return yield* HeraError.serviceUnavailable("The departure board does not say when it is from");
+  const today = londonAt(generatedMs).date;
   const travelsToday =
     claim.leg === "outward" ? ticket.startDateIso === today : ticket.startDateIso <= today;
   if (board.source !== "fixture" && !travelsToday) {

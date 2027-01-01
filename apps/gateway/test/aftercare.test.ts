@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test 
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import { pence } from "@open-gbr/rail-core";
 import type { DarwinBoardBinding, DepartureService } from "../../darwin-ingest/src/contract.ts";
+import type { TicketRecord } from "../../tis/src/contract.ts";
 import type { TisBinding } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
 
@@ -53,10 +54,14 @@ const train = (over: Partial<DepartureService>): DepartureService => ({
   ...over,
 });
 
-/** The stack behind the gateway, with what the live board says and a record of every call that could move money. */
-function open(services: readonly DepartureService[] = []) {
+/**
+ * The stack behind the gateway, with what the live board says and a record of every call that could move money.
+ * `onRecord` changes what the ledger says about a ticket.
+ */
+function open(services: readonly DepartureService[] = [], onRecord: Partial<TicketRecord> = {}) {
   const { tis: real } = makeRealTisHarness();
   const money: string[] = [];
+  const seats: unknown[] = [];
   let toLose = 0;
   const through = async <T>(door: string, call: () => Promise<T>): Promise<T> => {
     money.push(door);
@@ -66,7 +71,14 @@ function open(services: readonly DepartureService[] = []) {
   };
   const tis: TisBinding = {
     ...real,
-    change: (...args) => through("change", () => real.change(...args)),
+    ticketRecord: async (...args) => {
+      const reply = await real.ticketRecord(...args);
+      return reply.ok ? { ...reply, value: { ...reply.value, ...onRecord } } : reply;
+    },
+    change: (...args) => {
+      seats.push(args[1].quote.seatReservation?.seats);
+      return through("change", () => real.change(...args));
+    },
     refund: (...args) => through("refund", () => real.refund(...args)),
   };
   const DARWIN: DarwinBoardBinding = {
@@ -82,7 +94,7 @@ function open(services: readonly DepartureService[] = []) {
     JOURNEY: Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding,
     TIS: tis,
   };
-  const post = async (path: string, body: unknown, over: Partial<Record<keyof typeof env, undefined>> = {}) => {
+  const post = async (path: string, body: unknown, over: Partial<Record<keyof typeof env, string | undefined>> = {}) => {
     const reply = await createGatewayFetch({ now: seconds(), expectedRpId: RP_ID, expectedOrigin: ORIGIN })(
       new Request(`https://gateway.test${path}`, {
         method: "POST",
@@ -100,7 +112,7 @@ function open(services: readonly DepartureService[] = []) {
     expect(status).toBe(200);
     return body.data.eticket;
   };
-  return { post, buy, money, loseNext: () => void (toLose = 1) };
+  return { post, buy, money, seats, loseNext: () => void (toLose = 1) };
 }
 
 const REFUND = "/v1/tickets/refund";
@@ -134,6 +146,9 @@ describe("refunds", () => {
     expect((await post(REFUND, { barcode233, mandate })).body.data).toMatchObject(receipt);
     expect(told(await post(REFUND, { barcode233, mandate: await refundMandate(utn, 5_520) }))).toEqual([409, "ticket_void"]);
     expect(told(await post(`${REFUND}/quote`, { barcode233 }))).toEqual([409, "ticket_void"]);
+    // Workers that disagree on the key are a fault to report. They say nothing about the ticket.
+    const otherKey = { TIS_ATTESTATION_KEY: "another-attestation-key" };
+    expect(told(await post(REFUND, { barcode233, mandate }, otherKey))).toEqual([403, "forbidden"]);
   });
 
   // admits: integration: each row gets past every layer but one, and the money door must not hear of any of them.
@@ -185,6 +200,22 @@ describe("refunds", () => {
     expect(told(await ask(flexible, "slow"))).toEqual([409, "train_not_disrupted"]);
     expect((await ask(flexible, "late")).body.data).toMatchObject({ circumstance: "disruption", netPence: 6_020 });
     expect(told(await ask(flexible))).toEqual([409, "ticket_already_valid"]);
+
+    const unrecorded = open([train({ serviceId: "mine", cancelled: true })], { band: null, departureTime: null });
+    const { barcode233 } = await unrecorded.buy();
+    at(`${DAY}T09:00:00Z`);
+    expect(told(await unrecorded.post(`${REFUND}/quote`, { barcode233, serviceId: "mine" }))).toEqual([409, "sale_record_incomplete"]);
+  });
+
+  // admits: boundary-io: the board's clock is UTC and a ticket's day is London's, so they name different days for an hour each summer night.
+  test("takes the board's day from London's clock", async () => {
+    const { post, buy } = open([train({ serviceId: "mine", cancelled: true })]);
+    at("2027-07-12T09:00:00Z");
+    const [yesterday, today] = [await buy({ date: "2027-07-15", farePence: 6_220 }), await buy({ date: "2027-07-16", farePence: 6_220 })];
+    at("2027-07-15T23:30:00Z");
+    const ask = ({ barcode233 }: { barcode233: string }) => post(`${REFUND}/quote`, { barcode233, serviceId: "mine" });
+    expect(told(await ask(yesterday))).toEqual([409, "conflict"]);
+    expect((await ask(today)).body.data).toMatchObject({ circumstance: "disruption", adminFeePence: 0 });
   });
 
   // admits: integration: a low figure for the used half over-refunds, and it is worked out from three Workers' answers.
@@ -199,6 +230,15 @@ describe("refunds", () => {
     expect((await post(REFUND, { barcode233: ticket.barcode233, outwardUsed: true, mandate })).body.data).toMatchObject({
       status: "partially_refunded",
       netRefundPence: 14_450,
+    });
+
+    // This train sells two off-peak singles. The cheaper one is a Super Off-Peak, which an Off-Peak Return is not.
+    at(TODAY);
+    const offPeak = await buy({ ticketCode: "SVR", farePence: 13_710, couponType: "return" });
+    at("2027-01-22T09:00:00Z");
+    expect((await post(`${REFUND}/quote`, { barcode233: offPeak.barcode233, outwardUsed: true })).body.data).toMatchObject({
+      usedOutwardPence: 8_150,
+      netPence: 5_060,
     });
   });
 });
@@ -247,6 +287,8 @@ describe("changes", () => {
       ["a penny under", CHANGE, { ...ask, mandate: await changeMandate(utn, 9_429) }, 403, "forbidden"],
       ["another ticket", CHANGE, { ...ask, mandate: await changeMandate("ZZ000000000", 9_430) }, 403, "forbidden"],
       ["a Mandate to refund", CHANGE, { ...ask, mandate: await refundMandate(utn, 9_430) }, 403, "forbidden"],
+      ["a party of their own", `${CHANGE}/quote`, { ...ask, adults: 1 }, 400, "invalid_request"],
+      ["a Railcard of their own", `${CHANGE}/quote`, { ...ask, railcard: "DIS" }, 400, "invalid_request"],
       ["a price of their own", CHANGE, { ...ask, newFarePence: 1, mandate: await changeMandate(utn, 9_430) }, 400, "invalid_request"],
       ["a time no train leaves", `${CHANGE}/quote`, { ...ask, departs: "10:17" }, 404, "no_such_fare"],
       ["a fare that train does not sell", `${CHANGE}/quote`, { ...ask, departs: "08:18", ticketCode: "SSS" }, 404, "no_such_fare"],
@@ -256,6 +298,37 @@ describe("changes", () => {
       expect([label, ...told(await post(path, body))]).toEqual([label, status, code]);
     }
     expect(money).toEqual([]);
+  });
+
+  // admits: integration: the sale, the ledger and the new fare have to agree on who is travelling, and then on the next change too.
+  test("prices a change for the party and Railcard the ticket was sold to", async () => {
+    const { post, buy, seats } = open();
+    const two = await buy({ adults: 2, farePence: 12_040 });
+    const quote = (await post(`${CHANGE}/quote`, { barcode233: two.barcode233, ...to })).body.data;
+    expect(quote).toMatchObject({ newFarePence: 29_900, totalDuePence: 18_360 });
+    const mandate = await changeMandate(two.utn, quote.maxPence);
+    const { ticket } = (await post(CHANGE, { barcode233: two.barcode233, ...to, mandate })).body.data;
+    expect(seats).toEqual([2]);
+    expect((await post(`${CHANGE}/quote`, { barcode233: ticket.barcode233, ...to })).body.data).toMatchObject({ newFarePence: 29_900 });
+
+    const withCard = await buy({ railcard: "DIS" });
+    const discounted = (await post(`${CHANGE}/quote`, { barcode233: withCard.barcode233, ...to })).body.data;
+    expect(discounted.newFarePence).toBeLessThan(14_950);
+
+    const unrecorded = open([], { party: null });
+    const { barcode233 } = await unrecorded.buy();
+    expect(told(await unrecorded.post(`${CHANGE}/quote`, { barcode233, ...to }))).toEqual([409, "sale_record_incomplete"]);
+  });
+
+  // admits: integration: a free change still needs a signature, for nothing, and both Workers have to take zero as a real cap.
+  test("moves a passenger off a cancelled train at the same fare for nothing", async () => {
+    const { post, buy } = open([train({ serviceId: "mine", cancelled: true })]);
+    const { barcode233, utn } = await buy({ ticketCode: "SDS", farePence: 14_950 });
+    at(`${DAY}T09:00:00Z`);
+    const ask = { barcode233, ...to, serviceId: "mine" };
+    expect((await post(`${CHANGE}/quote`, ask)).body.data).toMatchObject({ adminFeePence: 0, totalDuePence: 0, maxPence: 0 });
+    expect(told(await post(CHANGE, ask))).toEqual([403, "forbidden"]);
+    expect((await post(CHANGE, { ...ask, mandate: await changeMandate(utn, 0) })).body.data).toMatchObject({ ok: true, totalDuePence: 0 });
   });
 
   // admits: integration: the ledger knows the day alone, so whether the train has gone rests on its booked time, the clock and the board.
@@ -307,4 +380,11 @@ test("a sale takes its band from a fare that matches the code and the price", ()
   expect(bandOf(sold, { kind: "return", farePence: 9_000 })).toBe("offPeak");
   // One Advance part makes the whole split Advance, whatever its first code is.
   expect(bandOf(sold, { ...single, farePence: 5_000, ticketCode: "SDS" })).toBe("advance");
+  const flexible = { ticketOptions: [], splitTicket: { splitPence: 5_000, legs: [leg("SDS", "ANYTIME DAY S")] } } as never;
+  const split = { ...single, farePence: 5_000, ticketCode: "SDS", travelClass: "standard" } as const;
+  expect(bandOf(flexible, split)).toBe("anytime");
+  // A split is standard singles under its own codes. Its price under anything else is no fare.
+  expect(bandOf(flexible, { ...split, ticketCode: "ADV" })).toBeUndefined();
+  expect(bandOf(flexible, { ...split, travelClass: "first" })).toBeUndefined();
+  expect(bandOf(flexible, { ...split, kind: "return" })).toBeUndefined();
 });

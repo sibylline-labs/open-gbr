@@ -7,7 +7,7 @@ tier: guide
 
 A refund pays money out and a change swaps one barcode for another, so both are easy to abuse: claim the full fare after Delay Repay, blame a train that ran on time, or send the same request twice. Open GBR lets the caller name a ticket and a train, and works out the rest itself.
 
-1. **No price, delay or reason from the caller.** The fare paid comes from the ledger, a new fare from the journey planner, and lateness from Darwin. Any extra field is a `400` (`-32602` over MCP).
+1. **No price, delay or reason from the caller.** The fare paid, the passengers and their Railcard come from the ledger, a new fare from the journey planner, and lateness from Darwin. Any extra field is a `400` (`-32602` over MCP).
 2. **A Mandate for one ticket.** A refund needs `rail:ticket_refund` (`ticket_utn`, `max_pence`). A change needs `rail:ticket_change` (`ticket_utn`, `crs_route`, `max_pence`).
 3. **Paid once.** Delay Repay plus a refund never passes the fare, and one Mandate moves money once however often it is sent.
 
@@ -18,7 +18,7 @@ A refund pays money out and a change swaps one barcode for another, so both are 
 | **Refund** | Fare less a £5.00 fee. Ask before the first day the ticket is valid. Not for Advance tickets | Full fare, Advance tickets too |
 | **Change** | Fare difference plus a £5.00 fee. Ask before the booked train leaves | Fare difference and no fee |
 
-A cheaper new ticket does not pay the difference back. For a return whose outward half was used, send `outwardUsed: true`: the price of a single for that trip comes off first. Delay Repay already paid comes off every refund, and a ticket that has had any cannot be changed.
+A cheaper new ticket does not pay the difference back. For a return whose outward half was used, send `outwardUsed: true`: the price of a single for that trip comes off first, at the dearest single of the same type. Delay Repay already paid comes off every refund, and a ticket that has had any cannot be changed.
 
 Passengers do all of this from [`/tickets`](/tickets), under **Refund this ticket** and **Change this ticket**.
 

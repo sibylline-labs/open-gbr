@@ -288,10 +288,10 @@ Each has a `/quote` that says what it would pay or cost and moves nothing. The s
 |---|---|---|
 | `POST /v1/tickets/refund/quote` | `barcode233`, `serviceId?`, `outwardUsed?` | `circumstance`, `farePence`, `alreadyPaidPence`, `usedOutwardPence`, `grossPence`, `adminFeePence`, `netPence`, `maxPence` |
 | `POST /v1/tickets/refund` | the same, and `mandate` | `status` (`refunded`\|`partially_refunded`), `grossReversedPence`, `adminFeePence`, `netRefundPence`, `duplicate` |
-| `POST /v1/tickets/change/quote` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `adults?`, `children?`, `railcard?`, `serviceId?` | `crsRoute`, `circumstance`, `band`, `oldFarePence`, `newFarePence`, `fareDifferencePence`, `adminFeePence`, `totalDuePence`, `maxPence` |
+| `POST /v1/tickets/change/quote` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | `crsRoute`, `circumstance`, `band`, `oldFarePence`, `newFarePence`, `fareDifferencePence`, `adminFeePence`, `totalDuePence`, `maxPence` |
 | `POST /v1/tickets/change` | the same, and `mandate` | the amounts, `oldUtn`, `duplicate`, and the new `ticket` with its `barcode233` |
 
-* **Nobody tells the gateway a price, a delay or a reason.** It reads the sale from the ledger, the new fare from the journey planner and the train from Darwin. `serviceId` only names the passenger's train. It waives the fee, and the Advance rule, when that train was cancelled or is 15 or more minutes late.
+* **Nobody tells the gateway a price, a delay or a reason.** It reads the sale from the ledger, passengers and Railcard included, the new fare from the journey planner and the train from Darwin. `serviceId` only names the passenger's train. It waives the fee, and the Advance rule, when that train was cancelled or is 15 or more minutes late.
 * **Sign for `maxPence`.** The Mandate is `rail:ticket_refund` (`ticket_utn`, `max_pence`) or `rail:ticket_change` (`ticket_utn`, `crs_route`, `max_pence`), lasts at most 15 minutes and works once. Anything missing, expired, for another ticket or route, or a penny under is `403` before the ledger is asked to move money.
 * **Send it again after a lost reply.** The same Mandate brings back the same receipt, marked `duplicate`, and moves nothing more. For a change that receipt holds the new ticket.
 
@@ -304,6 +304,7 @@ Each has a `/quote` that says what it would pay or cost and moves nothing. The s
 | `already_departed`, `new_train_departed` | too late to change from, or to, that train |
 | `ticket_has_payouts` | a ticket that has paid money back cannot be changed |
 | `train_not_disrupted`, `other_train` | the train named was on time, or is not the ticket's |
+| `sale_record_incomplete` | the sale did not record the train or the passengers, as with tickets sold before this was kept |
 | `not_a_return`, `used_fare_unknown` | `outwardUsed` on a single, or a used half that cannot be priced |
 
 `no_such_fare` is a `404`: no train at that time sells that ticket.
@@ -329,7 +330,7 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg`, `serviceId`, `mandate` | Same settlement as `POST /v1/tickets/delay-repay`. The Mandate is scoped `rail:delay_repay` to the ticket's `ticket_utn` and capped by `max_pence`; the delay is read from Darwin. Any extra argument, such as a delay in minutes, is `-32602`. A missing, invalid, expired, other-ticket or over-cap Mandate is `403` before the ledger moves, and a repeated claim is reported as a `duplicate` and pays nothing more |
 | `rail_quote_refund` | `barcode233`, `serviceId?`, `outwardUsed?` | What `POST /v1/tickets/refund/quote` answers. Moves nothing |
 | `rail_refund_ticket` | the same, and `mandate` | Same refund as `POST /v1/tickets/refund`, under a `rail:ticket_refund` Mandate |
-| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `adults?`, `children?`, `railcard?`, `serviceId?` | What `POST /v1/tickets/change/quote` answers. Moves nothing and holds no seat |
+| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | What `POST /v1/tickets/change/quote` answers. Moves nothing and holds no seat |
 | `rail_change_ticket` | the same, and `mandate` | Same change as `POST /v1/tickets/change`, under a `rail:ticket_change` Mandate |
 
 Resources (`resources/list`, `resources/read`, all `application/json`):

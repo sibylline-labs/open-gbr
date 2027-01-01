@@ -82,6 +82,13 @@ export interface LennonNightlyExport {
   readonly records: readonly string[];
 }
 
+/** Who a ticket was sold to. A change is priced for the same people. */
+export interface TicketParty {
+  readonly adults: number;
+  readonly children: number;
+  readonly railcard: string | null;
+}
+
 /** @pragma:obj srn:obj:tis/ticket#quoted (entry) */
 export interface QuotedTicketInput {
   readonly reconcileKey: string;
@@ -100,6 +107,8 @@ export interface QuotedTicketInput {
   readonly ticketBand?: TicketBand;
   /** When the train it was sold for is due out, HH:MM. Says whose cancellation counts, and when a change is too late. */
   readonly departureTime?: string;
+  /** A ticket sold without one cannot be changed. */
+  readonly party?: TicketParty;
   readonly legs: readonly SplitTicketLegInput[];
   readonly seatReservation?: {
     readonly holdId: string;
@@ -223,6 +232,8 @@ export interface TicketRecord {
   readonly travelDate: string;
   /** `null` when the sale did not record a train. */
   readonly departureTime: string | null;
+  /** `null` when the sale did not record who it was for. */
+  readonly party: TicketParty | null;
   /** Delay Repay and refunds already paid on it. */
   readonly paidBackPence: Pence;
 }

@@ -70,7 +70,7 @@ export function writeReconcileKey(
 
 export const TICKET_COLUMNS = `utn, reconcile_key, origin_crs, destination_crs, total_pence, is_return,
   delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json, status, ticket_band, travel_date,
-  ticket_code, departure_time`;
+  ticket_code, departure_time, party_adults, party_children, party_railcard`;
 
 export interface TicketRow {
   readonly utn: string;
@@ -89,6 +89,9 @@ export interface TicketRow {
   readonly travel_date: string | null;
   readonly ticket_code: string | null;
   readonly departure_time: string | null;
+  readonly party_adults: number | null;
+  readonly party_children: number | null;
+  readonly party_railcard: string | null;
 }
 
 export interface JournalRow {
@@ -193,4 +196,7 @@ export const insertIssuedTicket = (
     ticket_band: sale.band,
     travel_date: sale.quote.validDate,
     departure_time: sale.quote.departureTime ?? null,
+    party_adults: sale.quote.party?.adults ?? null,
+    party_children: sale.quote.party?.children ?? null,
+    party_railcard: sale.quote.party?.railcard ?? null,
   });

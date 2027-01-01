@@ -3,8 +3,9 @@
  * the ledger has to take on trust.
  *
  * Invariants:
- *  - A passenger says which ticket, which train and which fare. Whose fault it is, whether the train has gone, what a used
- *    half cost and what a new ticket costs are worked out here, and a request that sends any of them is refused.
+ *  - A passenger says which ticket, which train and which fare. Whose fault it is, whether the train has gone, who the
+ *    ticket is for, what a used half cost and what a new ticket costs are worked out here. A request that sends any of them
+ *    is refused.
  *  - The signed barcode proves the ticket, and the ledger says what it was sold for. Nothing about it is read from the request.
  *  - No money door is called before `verifyMandate` has passed for that ticket and amount. The request is signed last.
  *  - One Mandate moves money once. The same one again gets the first receipt, so a lost reply is safe to ask for again.
@@ -18,16 +19,13 @@ import {
   CrsCode,
   formatGbp,
   mintPence,
-  pence,
-  type Pence,
-  RailcardQuerySchema,
   type TicketOption,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   usedOutwardPence,
   ZERO_PENCE,
 } from "@open-gbr/rail-core";
 import { attestTicketRequest } from "../../tis/src/attestation.ts";
-import { OPEN_GBR_DEFAULT_ORG_ID, type QuotedTicketInput, type TicketRecord } from "../../tis/src/contract.ts";
+import { OPEN_GBR_DEFAULT_ORG_ID, type QuotedTicketInput, type TicketParty, type TicketRecord } from "../../tis/src/contract.ts";
 import {
   AFTERCARE_PATHS,
   type BookTicketOptions,
@@ -35,6 +33,7 @@ import {
   ClockTime,
   DelayRepayClaim,
   deriveSequence9,
+  londonAt,
   lookUpCorridor,
   normalizeTocCode,
   readJsonBody,
@@ -52,9 +51,6 @@ const SERVICE = "open-gbr-gateway";
 const DISRUPTED_MINUTES = 15;
 const BY_CHOICE: AftercareCircumstance = "passenger_choice";
 const DISRUPTION: AftercareCircumstance = "disruption";
-/** The ledger takes no Mandate for nothing, so a free change is still signed for a penny. */
-const LEAST_CAP = pence(1);
-const LONDON = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London", dateStyle: "short", timeStyle: "short" });
 
 const AFTERCARE_PATH_SET: ReadonlySet<string> = new Set(AFTERCARE_PATHS);
 export const isAftercarePath = (pathname: string): boolean => AFTERCARE_PATH_SET.has(pathname);
@@ -80,6 +76,7 @@ export const AftercareCodes = HeraError.codes("open_gbr", {
   already_departed: { status: 409, publicMessage: "The train this ticket was for has left, so it cannot be changed" },
   ticket_has_payouts: { status: 409, publicMessage: "This ticket has had money paid back on it, so it cannot be changed" },
   train_not_disrupted: { status: 409, publicMessage: "That train is not cancelled or 15 minutes late" },
+  sale_record_incomplete: { status: 409, publicMessage: "The sale did not record the train or the passengers, so this cannot be done here" },
   other_train: { status: 409, publicMessage: "This ticket was not for that train" },
   not_a_return: { status: 409, publicMessage: "This ticket has no return half" },
   used_fare_unknown: { status: 409, publicMessage: "The half that was used cannot be priced, so the rest cannot be refunded here" },
@@ -106,9 +103,6 @@ const change = {
   departs: ClockTime,
   ticketCode: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{3}$/u)),
   travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
-  adults: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
-  children: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
-  railcard: Schema.optionalKey(RailcardQuerySchema),
 };
 const signed = { mandate: Schema.optionalKey(Schema.Unknown) };
 
@@ -122,10 +116,7 @@ type ChangeAsk = typeof ChangeQuoteRequest.Type;
 
 // ── what the gateway finds out ────────────────────────────────────────────────────────────────────────────────────────
 
-const londonNow = Effect.map(Clock.currentTimeMillis, (ms) => {
-  const [date = "", time = ""] = LONDON.format(ms).split(" ");
-  return { date, time };
-});
+const londonNow = Effect.map(Clock.currentTimeMillis, londonAt);
 
 const routeOf = Hera.fn("Gateway.routeOf")(function* ({ originCrs, destinationCrs }: TicketRecord) {
   return {
@@ -150,6 +141,7 @@ const circumstanceOf = Hera.fn("Gateway.circumstanceOf")(function* (
   const trip = leg === "outward" ? { from, to } : { from: to, to: from };
   const { service } = yield* trainOnBoard(darwin, { ...trip, leg, serviceId }, { startDateIso: record.travelDate });
   const booked = leg === "outward" ? record.departureTime : null;
+  if (isAdvance(record) && booked === null) return yield* AftercareCodes.make("sale_record_incomplete");
   if (isAdvance(record) && service.scheduledDeparture !== booked) return yield* AftercareCodes.make("other_train");
   const late = service.delay !== null && service.delay.minutes >= DISRUPTED_MINUTES;
   if (!service.cancelled && !late) return yield* AftercareCodes.make("train_not_disrupted");
@@ -190,8 +182,9 @@ const priceUsedOutward = Hera.fn("Gateway.priceUsedOutward")(function* (
   }).pipe(Effect.catch((error) => (error.httpStatus >= 500 ? Effect.fail(error) : AftercareCodes.make("used_fare_unknown"))));
   const fares = (train.ticketOptions ?? []).filter(({ travelClass }) => travelClass === record.travelClass);
   const bought = fares.find(({ kind, ticketCode }) => kind === "return" && ticketCode === record.ticketCode);
+  // Cheapest first. A train may sell two singles in one band, and the lower of them would refund too much.
   const singles = fares.filter(({ kind, band, validForDeparture }) => kind === "single" && band !== "advance" && validForDeparture);
-  const single = singles.find(({ band }) => band === record.band) ?? singles[0];
+  const single = singles.findLast(({ band }) => band === record.band) ?? singles.at(-1);
   if (bought === undefined || single === undefined) return yield* AftercareCodes.make("used_fare_unknown");
   return usedOutwardPence({
     paidPence: record.totalPence,
@@ -200,11 +193,12 @@ const priceUsedOutward = Hera.fn("Gateway.priceUsedOutward")(function* (
   });
 });
 
-/** The new train and fare, at this gateway's own price. */
+/** The new train and fare, at this gateway's own price, for the people the old ticket was sold to. */
 const priceReplacement = Hera.fn("Gateway.priceReplacement")(function* (
   clients: AftercareDoor["clients"],
   record: TicketRecord,
-  { date, departs, ticketCode, travelClass = "standard", adults, children, railcard }: ChangeAsk,
+  { adults, children, railcard }: TicketParty,
+  { date, departs, ticketCode, travelClass = "standard" }: ChangeAsk,
 ) {
   const now = yield* londonNow;
   if (date < now.date || (date === now.date && departs <= now.time)) return yield* AftercareCodes.make("new_train_departed");
@@ -215,9 +209,9 @@ const priceReplacement = Hera.fn("Gateway.priceReplacement")(function* (
     date,
     departAfter: departs,
     limit: 1,
-    ...(adults === undefined ? {} : { adults }),
-    ...(children === undefined ? {} : { children }),
-    ...(railcard === undefined ? {} : { railcard }),
+    adults,
+    children,
+    ...(railcard === null ? {} : { railcard }),
   });
   const kind: TicketOption["kind"] = record.isReturn ? "return" : "single";
   // Cheapest first, as the journey service lists them.
@@ -245,9 +239,12 @@ const isVoid = ({ status }: TicketRecord): boolean => status !== "issued";
 
 const attestationKey = ({ TIS_ATTESTATION_KEY }: AftercareEnv) => gatewaySigningKey(TIS_ATTESTATION_KEY);
 
-/** The ledger knows this Mandate's receipt, or the ticket was ended by another. */
+/**
+ * The ledger knows this Mandate's receipt, or the ticket was ended by another. Only those two refusals say so: a 403 means
+ * the two Workers hold different keys, and calling the ticket void would hide a receipt that is still there.
+ */
 const orVoid = (record: TicketRecord) => (error: HeraError) =>
-  isVoid(record) && error.httpStatus < 500 ? AftercareCodes.make("ticket_void") : Effect.fail(error);
+  isVoid(record) && (error.httpStatus === 400 || error.httpStatus === 409) ? AftercareCodes.make("ticket_void") : Effect.fail(error);
 
 // ── refunds ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -327,11 +324,12 @@ const priceChange = Hera.fn("Gateway.priceChange")(function* (
   ask: ChangeAsk,
 ) {
   if (record.paidBackPence > ZERO_PENCE) return yield* AftercareCodes.make("ticket_has_payouts");
+  if (record.party === null) return yield* AftercareCodes.make("sale_record_incomplete");
   const circumstance = yield* circumstanceOf(clients, record, "outward", ask.serviceId);
   // A train on the board as cancelled or late is one the passenger has not been carried on.
   const departed = circumstance === BY_CHOICE && (yield* hasDeparted(clients, record));
   if (departed) return yield* AftercareCodes.make("already_departed");
-  const replacement = yield* priceReplacement(clients, record, ask);
+  const replacement = yield* priceReplacement(clients, record, record.party, ask);
   const quote = yield* tis.quoteChange(OPEN_GBR_DEFAULT_ORG_ID, {
     utn: record.utn,
     newFarePence: replacement.farePence,
@@ -341,8 +339,6 @@ const priceChange = Hera.fn("Gateway.priceChange")(function* (
   if (!quote.changeable) return yield* AftercareCodes.make(quote.reason);
   return { circumstance, departed, replacement, quote };
 });
-
-const capFor = (duePence: Pence): Pence => (duePence > LEAST_CAP ? duePence : LEAST_CAP);
 
 /** What a change would cost. Nothing moves, and no seat is held. */
 export const quoteTicketChange = Hera.fn("Gateway.quoteTicketChange")(function* ({ clients }: Pick<AftercareDoor, "clients">, ask: ChangeAsk) {
@@ -363,7 +359,7 @@ export const quoteTicketChange = Hera.fn("Gateway.quoteTicketChange")(function* 
     totalDuePence: quote.totalDuePence,
     totalDueDisplay: formatGbp(quote.totalDuePence),
     /** What the Mandate's `max_pence` has to reach. */
-    maxPence: capFor(quote.totalDuePence),
+    maxPence: quote.totalDuePence,
   };
 });
 
@@ -374,7 +370,7 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
   options: BookTicketOptions = {},
 ) {
   const { tis, record } = yield* readRecord(clients, ask.barcode233);
-  const { utn, originCrs, destinationCrs } = record;
+  const { utn, originCrs, destinationCrs, party } = record;
   const { date, departs, ticketCode, travelClass = "standard" } = ask;
   const crsRoute = `${originCrs}-${destinationCrs}`;
   const priced = isVoid(record) ? null : yield* priceChange(clients, tis, record, ask);
@@ -383,7 +379,7 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
     proof: mandate,
     onTicket: { action: "ticket_change", utn },
     crsRoute,
-    farePence: priced === null ? ZERO_PENCE : capFor(priced.quote.totalDuePence),
+    farePence: priced?.quote.totalDuePence ?? ZERO_PENCE,
   });
   const key = yield* attestationKey(env);
   const { ticketChange } = clients;
@@ -404,6 +400,7 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
     travelClass,
     ticketCode,
     departureTime: departs,
+    ...(party === null ? {} : { party }),
     ...(priced === null ? {} : { ticketBand: priced.replacement.fare.band }),
     // A dead ticket is only ever answered with the receipt it has, so there is no fare to share out.
     legs:
@@ -418,7 +415,11 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
               tocShares: [{ tocCode, weight: 1 }],
             },
           ],
-    seatReservation: { holdId: `rars2:${sequence9}`, trainKey: `${tocCode}:${date}:${departs}:${crsRoute}`, seats: 1 },
+    seatReservation: {
+      holdId: `rars2:${sequence9}`,
+      trainKey: `${tocCode}:${date}:${departs}:${crsRoute}`,
+      seats: party === null ? 1 : party.adults + party.children,
+    },
   };
   const request = yield* attestTicketRequest(key, "change", OPEN_GBR_DEFAULT_ORG_ID, {
     utn,

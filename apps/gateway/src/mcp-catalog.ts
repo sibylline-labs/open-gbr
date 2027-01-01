@@ -46,9 +46,6 @@ const CHANGE_PROPERTIES = {
   departs: { ...CLOCK, description: "Departure time of the new train (HH:MM), from rail_search_split_tickets" },
   ticketCode: { type: "string", pattern: "^[A-Z0-9]{3}$", description: "Ticket code of the new fare, from rail_get_fares" },
   travelClass: { type: "string", enum: ["standard", "first"], description: "Class of the new ticket (default: standard)" },
-  adults: PASSENGER_PROPERTIES.adults,
-  children: PASSENGER_PROPERTIES.children,
-  railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, DIS)" },
 } as const;
 const MANDATE = { type: "object", description: "Passkey-signed @sibylline-labs/mandate mandate-proof@1 bundle" } as const;
 
@@ -274,7 +271,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_quote_change",
     description:
-      "What moving a ticket to another train on the same route would cost, in exact integer pence: the fare difference and the fee. Moves nothing, holds no seat and needs no Mandate. The gateway sets the new fare; there is no price input.",
+      "What moving a ticket to another train on the same route would cost, in exact integer pence: the fare difference and the fee. Moves nothing, holds no seat and needs no Mandate. The gateway sets the new fare, for the passengers and Railcard the ticket was sold to; neither is an input.",
     inputSchema: {
       type: "object",
       properties: CHANGE_PROPERTIES,

@@ -26,8 +26,8 @@ Every tool validates inputs with an Effect `Schema` (`additionalProperties: fals
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` | `mandate` | Verifies `rail:delay_repay` Mandate (`ticket_utn` + `max_pence`), reads delay from Darwin (rejects stray delay keys with `-32602`), and settles idempotently in `TisLedger`. |
 | `rail_quote_refund` | `barcode233` | `serviceId`, `outwardUsed` | What a refund would pay: fare, used half, Delay Repay already paid, fee and net. Moves nothing and needs no Mandate. |
 | `rail_refund_ticket` | `barcode233` | `serviceId`, `outwardUsed`, `mandate` | Verifies a `rail:ticket_refund` Mandate (`ticket_utn` + `max_pence`), then refunds and ends the ticket. The same Mandate again returns the same receipt. |
-| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `adults`, `children`, `railcard`, `serviceId` | What moving to another train on the route would cost. Moves nothing and holds no seat. |
-| `rail_change_ticket` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `adults`, `children`, `railcard`, `serviceId`, `mandate` | Verifies a `rail:ticket_change` Mandate (`ticket_utn` + `crs_route` + `max_pence`), then swaps the ticket. The same Mandate again returns the same new ticket. |
+| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `serviceId` | What moving to another train on the route would cost. Moves nothing and holds no seat. |
+| `rail_change_ticket` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `serviceId`, `mandate` | Verifies a `rail:ticket_change` Mandate (`ticket_utn` + `crs_route` + `max_pence`), then swaps the ticket. The same Mandate again returns the same new ticket. |
 
 ## All 3 MCP Resources (`resources/list`, `resources/read`)
 

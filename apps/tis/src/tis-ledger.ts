@@ -399,10 +399,15 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
     ],
   },
   {
-    // A ticket sold before this has no train on record, and is treated as if it could be any.
+    // A ticket sold before this has no train and no party on record. No late train counts as its own, and it cannot be changed.
     version: 3,
-    name: "003_tis_booked_train",
-    sql: ["ALTER TABLE tis_tickets ADD COLUMN departure_time TEXT"],
+    name: "003_tis_booked_train_and_party",
+    sql: [
+      "ALTER TABLE tis_tickets ADD COLUMN departure_time TEXT",
+      "ALTER TABLE tis_tickets ADD COLUMN party_adults INTEGER",
+      "ALTER TABLE tis_tickets ADD COLUMN party_children INTEGER",
+      "ALTER TABLE tis_tickets ADD COLUMN party_railcard TEXT",
+    ],
   },
 ];
 

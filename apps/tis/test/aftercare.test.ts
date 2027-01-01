@@ -548,7 +548,7 @@ test("a ticket sold before the migration follows Advance rules and still gets De
   const { ledger } = open({ sqliteDb: before.sqliteDb as never });
   expect(await ledger.ticketFactsRpc("ZZOLD000001")).toMatchObject({
     ok: true,
-    value: { status: "issued", band: null, travelDate: null, departureTime: null, paidBackPence: 0 },
+    value: { status: "issued", band: null, travelDate: null, departureTime: null, party: null, paidBackPence: 0 },
   });
   expect(reason(await ledger.refundTicketRpc(refundOf("OLD000001")))).toBe("advance_not_refundable");
   expect(reason(await ledger.changeTicketRpc(changeOf("OLD000001", "OLD000002")))).toBe("travel_date_unknown");

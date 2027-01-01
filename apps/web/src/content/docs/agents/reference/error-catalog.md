@@ -20,6 +20,7 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | `409` | `advance_not_refundable`, `ticket_already_valid`, `nothing_to_refund`, `not_a_return`, `used_fare_unknown` | `/v1/tickets/refund` | The ticket cannot be refunded as asked. See [Refund or Change a Ticket](/docs/guides/refund-change-ticket). |
 | `409` | `already_departed`, `new_train_departed`, `ticket_has_payouts` | `/v1/tickets/change` | The booked or the new train has left, or money was already paid back on the ticket. |
 | `409` | `train_not_disrupted`, `other_train` | `/v1/tickets/{refund,change}` | The `serviceId` was on time, or is not the train the ticket was for. |
+| `409` | `sale_record_incomplete` | `/v1/tickets/{refund,change}` | The sale did not record the train or the passengers, as with tickets sold before this was kept. Claim Delay Repay for a late train instead. |
 | `404` | `no_such_fare` | `/v1/tickets/change` | No train at that time sells that ticket. |
 | `413` | `payload_too_large` | `/mcp`, write routes | Request body exceeded `64 KiB` (`16 KiB` on `/oauth/token`). |
 | `503` | `gateway_unbound` | Web BFF local dev | Local `apps/web` running without `GATEWAY` binding; boot with `cf` / workerd topology for writes and live feeds. |

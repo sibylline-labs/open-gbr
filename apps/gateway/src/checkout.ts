@@ -289,6 +289,7 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
       departureTime: order.departs,
       ...(order.ticketBand === undefined ? {} : { ticketBand: order.ticketBand }),
       names: { originName: order.fromName, destinationName: order.toName },
+      party: { adults: 1, children: 0, railcard: order.railcard },
     },
     mandate,
     options,
