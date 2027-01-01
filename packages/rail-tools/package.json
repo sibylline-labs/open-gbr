@@ -1,0 +1,14 @@
+{
+  "name": "@open-gbr/rail-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@open-gbr/darwin-ingest": "workspace:*",
+    "@open-gbr/live-ingest": "workspace:*",
+    "@open-gbr/rail-core": "workspace:*"
+  }
+}

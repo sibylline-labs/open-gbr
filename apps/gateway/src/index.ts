@@ -37,19 +37,14 @@ export {
 export {
   bookTicketWithMandate,
   claimDelayRepay,
-  DEFAULT_TRAVEL_DATE,
   IssueTicketRequest,
   makeBookingRoutes,
-  queryCorridorSplit,
   verifyEticketWithTis,
   type BookingDelayRepayStatus,
   type BookingDoor,
   type BookTicketOptions,
   type FulfilledEticketResponse,
-  type InspectedEticket,
   type IssuedTicketResponse,
-  type SplitLegSummary,
-  type SplitSearchResult,
 } from "./booking.ts";
 export { clientNetwork, isAccountsPath, makeAccountsRoutes, type AccountsEnv } from "./accounts.ts";
 export {

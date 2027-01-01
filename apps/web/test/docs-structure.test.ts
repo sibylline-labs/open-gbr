@@ -17,6 +17,7 @@ function cloneDocsFixture(): string {
     "apps/web/src/components/docs",
     "apps/web/package.json",
     "apps/gateway/src/mcp-catalog.ts",
+    "packages/rail-tools/src/catalog.ts",
     "apps/gateway/src/reads.ts",
     "apps/gateway/src/documents.ts",
     "eval/buyer-stories.json",

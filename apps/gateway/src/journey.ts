@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect";
 import {
   Hera,
-  HeraError,
   type HeraRpcInvokeMeta,
   type HeraRpcResult,
   type HttpRpcReply,
   type HttpRpcRequest,
 } from "@sibylline-labs/hera";
+import { journeyUnavailable } from "@open-gbr/rail-tools";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -16,13 +16,6 @@ export interface JourneyBinding {
 }
 
 export const JOURNEY_PATHS = ["/v1/stations", "/v1/fares", "/v1/journeys/search"] as const;
-
-export const journeyUnavailable = (): HeraError =>
-  new HeraError({
-    code: "journey_unavailable",
-    httpStatus: 503,
-    publicMessage: "Journey planning service binding is not configured",
-  });
 
 const JOURNEY_PATH_SET: ReadonlySet<string> = new Set(JOURNEY_PATHS);
 
