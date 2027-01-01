@@ -37,7 +37,7 @@ curl -s "https://opengbr.sibylline.group/api/auth/methods"
 - **Passkey registration & sign-in:** `POST /v1/auth/passkey/register/start` → `/finish` (creates an account with zero email address) or `POST /v1/auth/passkey/start` → `/verify` (discoverable credential).
 - **Email OTP:** `POST /v1/auth/email/start` always returns `{ "sent": true, "attempt": "…" }` whether or not an account exists (capped at 5 codes/hour for an address from one network, 20/hour for the address in all, 10/minute per network); `POST /v1/auth/email/verify` takes the code and its `attempt`, and opens a session or creates a new account. Requests and wrong guesses from another network never replace or lock a passenger's code, and one network alone cannot use up the address's 20.
 - **Spent before opened:** Every WebAuthn challenge (5-minute TTL) and email code is marked used before writing a session, so a replayed proof opens at most one session.
-- **Browser cookie isolation:** On `opengbr.sibylline.group`, `open-gbr-web` stores the bearer in an `HttpOnly` `__Host-open-gbr-session` cookie and returns `{ "signedIn": true }` — browser scripts never see the raw bearer token. State-changing requests (`POST`/`PUT`/`DELETE`) fail closed with `403 cross_site_request` if `Origin` does not match the site.
+- **Browser cookie isolation:** On `opengbr.sibylline.group`, `open-gbr-web` stores the bearer in an `HttpOnly` `__Host-open-gbr-session` cookie and returns `{ "signedIn": true }` — browser scripts never see the raw bearer token. State-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`) fail closed with `403 cross_site_request` if `Origin` does not match the site.
 
 #### Step 3: Store travel preferences and Passenger Assist (health data)
 
@@ -52,7 +52,15 @@ Inside their vault, a signed-in passenger can save:
 
 **Connected apps** on [`/account`](/account) lists every app you let act for you: its name, origins, scopes and the date you agreed. **Revoke** (`DELETE /v1/account/apps/{clientId}`) ends its grant at once, so its next refresh answers `invalid_grant`. An access token it already holds still works until it expires, at most 5 minutes later.
 
-#### Step 5: Export all personal data or erase the account (UK GDPR) [agent]
+#### Step 5: Rename a passkey, or remove one from a lost device
+
+**Your passkeys** on [`/account`](/account) lists each passkey with **Rename** and **Remove**.
+
+- **Remove (`DELETE /v1/account/passkeys/{id}`):** Needs a sign-in within the last **15 minutes** (`403 reauth_required` otherwise). The passkey stops signing in at once, and every session except the one you are using ends, so a lost phone is signed out however it signed in.
+- **The last way in stays:** An account must keep an email address or one passkey, so removing the only one fails with **`409 last_way_in`**. Add another passkey first.
+- **Rename (`PATCH /v1/account/passkeys/{id}`):** Changes the label and nothing else.
+
+#### Step 6: Export all personal data or erase the account (UK GDPR) [agent]
 
 - **Full portability export (`GET /v1/account/export`):** Reads `account`, `consents`, `railcards`, `commutes`, `assistProfile`, `delayRepay`, and `tickets` in one consistent transaction — containing zero passkey private material and zero session hashes. Served as `open-gbr-account-export.json` at `/api/account/export`.
 - **Right to erasure (`DELETE /v1/account`):** Requires a sign-in within the last **15 minutes** (`403 reauth_required` otherwise). Revokes every session, frees the email and passkeys, deletes any developer apps owned by the user, and schedules a repeating alarm that destroys `PassengerVaultDO` (including the append-only consent ledger). Anonymised `LENNON` clearing rows in `open-gbr-tis` remain untouched.

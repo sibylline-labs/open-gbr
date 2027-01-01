@@ -47,6 +47,8 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `POST /v1/auth/sign-out` | bearer | `{ signedOut: true }` |
 | `GET /v1/account` | bearer | `{ userId, email, passkeys }` |
 | `POST /v1/account/passkeys/start` & `/finish` | bearer, signed in within 15 minutes | as `register`, then `{ enrolled: true }` |
+| `DELETE /v1/account/passkeys/{id}` | bearer, signed in within 15 minutes | the account, as `GET /v1/account`. The passkey stops signing in, its id can be added again, and every session but this one ends. `409 last_way_in` when the account would be left with no email address and no passkey for this site |
+| `PATCH /v1/account/passkeys/{id}` | bearer, `{ label }` (up to 64 characters) | the account. `404 passkey_not_found` when the account does not hold it |
 | `GET /v1/account/railcards` | bearer | `[{ code, label, expiresOn, isDefault }]` |
 | `PUT /v1/account/railcards` | bearer, `{ code, label?, expiresOn?, isDefault }` | the saved list. `code` is `YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM` or `DIS`. One card is kept per code, so saving a code again replaces it, and saving one as the default makes the rest not |
 | `DELETE /v1/account/railcards/{code}` | bearer | the saved list |
@@ -63,7 +65,7 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `DELETE /v1/account` | bearer, signed in within 15 minutes (`403 reauth_required` otherwise) | `{ erasing: true }`. Every session ends, the email address and passkeys are freed and the vault is deleted, consent ledger included. Anonymised ledger entries in `open-gbr-tis` are untouched |
 
 * **Sessions.** The gateway answers one as `{ userId, credential, expiresAt }` and takes the credential back as `Authorization: Bearer`. A browser never sees it: the site serves the same paths under `/api/` in place of `/v1/`, and keeps the credential in an `HttpOnly` cookie. There, a sign-in answers `{ "signedIn": true }`, and `GET /api/account` answers `{ "account": null }` to a visitor who is not signed in.
-* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `already_linked`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
+* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `passkey_not_found` (404), `already_linked`, `last_way_in`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
 
 ---
 

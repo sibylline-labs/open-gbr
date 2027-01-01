@@ -5,7 +5,15 @@ import { pence } from "../../../packages/rail-core/src/index.ts";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import { allocateSplitTicketRevenue, buildTicketSaleJournal } from "../src/lennon.ts";
 import { makeTwinBackedTisPortsLayer } from "../src/ports.ts";
-import type { DelayRepayClaimRequest, ExportNightlyLennonRequest, IssueTicketRequest } from "../src/contract.ts";
+import type {
+  Attested,
+  ChangeTicketRequest,
+  DarwinDelayEventClaimRequest,
+  DelayRepayClaimRequest,
+  ExportNightlyLennonRequest,
+  IssueTicketRequest,
+  RefundTicketRequest,
+} from "../src/contract.ts";
 import type { TisEnv, VerifiedSpendMandate } from "../src/tis-ledger.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
@@ -55,6 +63,36 @@ const batch: ExportNightlyLennonRequest = {
   reconcileKey: "export-shape-01",
   businessDate: "2027-01-08",
   mandate: makeMandate(),
+};
+
+const seatReservation = { holdId: "rars2:000000001", trainKey: "GW:2027-01-08:09:18:PAD-CDF", seats: 1 };
+const darwinClaim: DarwinDelayEventClaimRequest = {
+  kind: "darwin_event",
+  eventId: "fixture/shape-01",
+  boardingCrs: "PAD",
+  alightingCrs: "CDF",
+  delayMinutes: 30,
+  delayedToc: "GW",
+  serviceId: "svc-1",
+  scheduledDeparture: "09:18",
+  observedAt: "2027-01-08T11:46:00Z",
+  source: "fixture",
+};
+const ticketMandate = { mandateId: "mnd_test_01", maxPence: 25_000, ticketUtn: "ZZ000000001" };
+const change: Attested<ChangeTicketRequest> = {
+  utn: "ZZ000000001",
+  circumstance: "passenger_choice",
+  departed: false,
+  quote: sale.quote,
+  mandate: { ...ticketMandate, allowedOriginCrs: "PAD", allowedDestinationCrs: "CDF" },
+  attestation: "unsigned",
+};
+const refund: Attested<RefundTicketRequest> = {
+  utn: "ZZ000000001",
+  circumstance: "passenger_choice",
+  refundReconcileKey: "refund-shape-01",
+  mandate: ticketMandate,
+  attestation: "unsigned",
 };
 
 describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
@@ -674,14 +712,32 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     const issue = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
     const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
     const extra = { discountPence: 1 };
-    const replies = await Promise.all([
-      issue.issue(OPEN_GBR_DEFAULT_ORG_ID, { ...sale, ...extra }),
-      issue.issue(OPEN_GBR_DEFAULT_ORG_ID, { ...sale, quote: { ...sale.quote, legs: [{ ...sale.quote.legs[0]!, ...extra }] } }),
-      issue.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, { ...claim, mandate: { ...claim.mandate, ...extra } }),
-      issue.exportNightlyLennon(OPEN_GBR_DEFAULT_ORG_ID, { ...batch, ...extra }),
-      repay.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, { ...claim, ...extra }),
-    ]);
-    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([400, 400, 400, 400, 400]);
+    const org = OPEN_GBR_DEFAULT_ORG_ID;
+    const leg = sale.quote.legs[0]!;
+    const quoted = (quote: object) => issue.issue(org, { ...sale, quote: { ...sale.quote, ...quote } });
+    // One call per closed struct, so reopening any one of them turns its own row into something other than 400.
+    const calls = {
+      sale: () => issue.issue(org, { ...sale, ...extra }),
+      quote: () => quoted(extra),
+      leg: () => quoted({ legs: [{ ...leg, ...extra }] }),
+      tocShare: () => quoted({ legs: [{ ...leg, tocShares: [{ ...leg.tocShares[0]!, ...extra }] }] }),
+      seatReservation: () => quoted({ seatReservation: { ...seatReservation, ...extra } }),
+      saleMandate: () => issue.issue(org, { ...sale, mandate: { ...sale.mandate, ...extra } }),
+      passengerClaim: () => issue.delayRepay(org, { ...claim, ...extra }),
+      darwinClaim: () => repay.delayRepay(org, { ...darwinClaim, ...extra }),
+      export: () => issue.exportNightlyLennon(org, { ...batch, ...extra }),
+      change: () => issue.change(org, { ...change, ...extra }),
+      changeMandate: () => issue.change(org, { ...change, mandate: { ...change.mandate, ...extra } }),
+      refund: () => issue.refund(org, { ...refund, ...extra }),
+      refundMandate: () => issue.refund(org, { ...refund, mandate: { ...refund.mandate, ...extra } }),
+    };
+    const statuses = await Promise.all(
+      Object.entries(calls).map(async ([name, call]) => {
+        const reply = await call();
+        return [name, reply.ok ? 200 : reply.status];
+      }),
+    );
+    expect(Object.fromEntries(statuses)).toEqual(Object.fromEntries(Object.keys(calls).map((name) => [name, 400])));
     expect(opened).toBe(0);
   });
 

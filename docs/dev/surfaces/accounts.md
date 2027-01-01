@@ -111,3 +111,21 @@ network's cap as high as the address's, or `network` in a public body of `contra
 **Typical severity:** high.
 
 **Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.
+
+## A8: Removed passkey still works, or the last way in removed
+
+**Shape:** `removePasskey` runs without a sign-in within the last 15 minutes, leaves another session
+open, deletes the account's only way to sign in, drops the `IdentityDO` release it owes, or lets the
+passkey be added again while a release is still on its way.
+
+**Why it kills:** a lost device keeps its access, a passenger is locked out of their own vault, or a
+credential id is held for good by an account that no longer has it.
+
+**Fingerprint:** `vault-do.ts` counting the ways in outside the deleting transaction, scheduling the
+`release` job outside it, erasing without reading the owed releases, or `sign-in.ts` adding a passkey
+without the second claim, calling `#release` for a removed passkey outside `#releaseOwed`, or undoing a
+lost enrolment with `removePasskey`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.

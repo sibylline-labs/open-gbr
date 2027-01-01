@@ -9,7 +9,7 @@ export interface WebEnv {
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export interface RawGatewayProxyCall {
   readonly pathAndQuery: string;
-  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly headers?: HeadersInit;
   readonly body?: ArrayBuffer | null;
 }

@@ -6,8 +6,8 @@ and `packages/threat-sim/`.
 
 ## T1: Money route exposed over HTTP or outside declared callers
 
-**Shape:** `open-gbr-tis` exposes ticket issuance, Delay Repay, or LENNON settlement over `fetch()`
-instead of RPC entrypoints (`TisEntrypoint`, `TisDelayRepayEntrypoint`), or widens `allowedCallers`
+**Shape:** `open-gbr-tis` exposes ticket issuance, changes, refunds, Delay Repay, or LENNON settlement over
+`fetch()` instead of RPC entrypoints (`TisEntrypoint`, `TisDelayRepayEntrypoint`), or widens `allowedCallers`
 beyond `open-gbr-gateway` (and `open-gbr-darwin-ingest` for `delayRepay`).
 
 **Why it kills:** bypasses gateway Mandate verification and Pragma `FinancialWorker` isolation.
@@ -45,12 +45,13 @@ double-entry integer-pence conservation or seat quota bounds under concurrent/fa
 settlement totals.
 
 **Fingerprint:** `apps/tis/src/tis-ledger.ts`, `ports.ts`, or `lennon.ts` dropping idempotency keys,
-adding retries on non-idempotent rail calls, or failing `HeraDst` conservation invariants.
+adding retries on non-idempotent rail calls, letting two tickets share a seat hold, UTN or reconcile
+key, or failing `HeraDst` conservation invariants.
 
 **Typical severity:** critical.
 
 **Check mode:** deterministic. `packages/rail-twins/test/rars2-twin.test.ts` (1,000 `HeraDst` seeds
-+ 9 negative mutants) and `bunx pragma lint . --strict`.
++ 19 negative mutants) and `bunx pragma lint . --strict`.
 
 ## T4: Gateway attestation or tenant isolation bypassed
 
@@ -61,7 +62,8 @@ ledger.
 **Why it kills:** allows forged internal requests or cross-tenant ledger access to issue tickets or
 drain refunds.
 
-**Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification or
+**Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification
+(`requireAttestation` in `apps/tis/src/attestation.ts`, called by the `change` and `refund` doors) or
 bypassing tenant routing on `TisLedger`.
 
 **Typical severity:** critical.
@@ -99,3 +101,21 @@ accreditation.
 
 **Check mode:** deterministic. `packages/rail-core/test/rsps3001.test.ts`,
 `apps/tis/test/tis-eticket.test.ts`, and `packages/threat-sim`.
+
+## T7: A dead ticket pays out, verifies, or takes its replacement with it
+
+**Shape:** a `refunded`, `partially_refunded` or `exchanged` ticket takes a payout or still verifies;
+Delay Repay plus refunds pass the fare; a change gives up the old ticket before the new one commits;
+or `circumstance`, `departed` or `usedOutwardFarePence` reaches TIS from a passenger's request body.
+
+**Why it kills:** pays out more than was paid in, lets a refunded passenger travel, or leaves one with
+no ticket.
+
+**Fingerprint:** a payout in `apps/tis/src/` without `requireUnmoved` in its transaction, a ticket status
+written outside `TICKETS`, `verifyEticket` or `fulfilEticket` skipping `isTicketVoidRpc`, or a rail call
+on the old ticket before the commit in `apps/tis/src/aftercare.ts`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `apps/tis/test/aftercare.test.ts` and
+`packages/rail-twins/src/aftercare-dst.ts`.

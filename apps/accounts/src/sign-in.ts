@@ -8,6 +8,7 @@
  */
 import { Hera } from "@sibylline-labs/hera";
 import { sha256Hex } from "@sibylline-labs/hera/core";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Clock, Effect } from "effect";
 import {
   AccountsCodes,
@@ -19,7 +20,7 @@ import {
   type PasskeyRegistration,
   type Presented,
   type SignInMethods,
-  type UserId,
+  UserId,
   formatBearer,
 } from "./contract.ts";
 import { type AccountsEnv, setting } from "./env.ts";
@@ -27,10 +28,10 @@ import { log, misconfigured } from "./log.ts";
 import { codeRoute, sendCode } from "./mail.ts";
 import { ceremony, identity, vault } from "./namer.ts";
 import { relyingParty, verifyRegistration } from "./passkeys.ts";
-import { mintUserId, randomSecret, usablePepper, userHandle } from "./secrets.ts";
+import { randomSecret, usablePepper, userHandle } from "./secrets.ts";
 
 const identityOf = (...args: Parameters<typeof identity>) => Effect.promise(() => identity(...args));
-const newUserId = Effect.map(Clock.currentTimeMillis, mintUserId);
+const newUserId = Effect.map(Clock.currentTimeMillis, (now) => UserId.make(HeraSchema.mintUlid(now)));
 
 const mintBearer = (userId: UserId) =>
   Effect.promise(async () => {
@@ -155,6 +156,9 @@ export const startPasskeyEnrolment = Hera.fn("accounts.startPasskeyEnrolment")(f
  * The vault checks the session and its room before the credential id is claimed, so a refused caller claims nothing. A
  * claim the vault then refuses is left alone, since another enrolment may be using it: the identity lets go of it by
  * itself when the vault turns out not to hold it.
+ *
+ * The same passkey may have been removed a moment ago, and the release of it may land after the claim. The vault refuses
+ * it until that release has been answered, so a second claim, made once the vault holds it, is one no release can undo.
  */
 export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")(function* (
   env: AccountsEnv,
@@ -170,5 +174,10 @@ export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")
   if (held.includes(passkey.id)) return yield* AccountsCodes.make("already_linked");
   const pointer = yield* identityOf(env, "passkey", passkey.id);
   if ((yield* pointer.claim({ userId })) !== userId) return yield* AccountsCodes.make("already_linked");
-  return yield* own.addPasskey({ hash, passkey });
+  const added = yield* own.addPasskey({ hash, passkey });
+  if ((yield* pointer.claim({ userId })) !== userId) {
+    yield* own.dropPasskey({ id: passkey.id });
+    return yield* AccountsCodes.make("already_linked");
+  }
+  return added;
 });

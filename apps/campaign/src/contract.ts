@@ -57,16 +57,28 @@ export const ListSignatories = HeraSchema.closedStruct({
   offset: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))),
 });
 
-export const StartVerification = HeraSchema.closedStruct({
-  email: EmailAddress,
-  purpose: VerificationPurpose,
-});
+const starting = { email: EmailAddress, purpose: VerificationPurpose };
+export const StartVerification = HeraSchema.closedStruct(starting);
 
-export const VerifyCode = HeraSchema.closedStruct({
+/** Names one emailed code (a ULID). Only whoever asked for the code is told it. */
+const Attempt = text(/^[0-9A-HJKMNP-TV-Z]{26}$/, 26);
+
+/** With no `attempt`, the code is the last one sent for the caller's network. */
+const verifying = {
   email: EmailAddress,
   code: text(/^\d{6}$/, 6),
   purpose: VerificationPurpose,
-});
+  attempt: Schema.optionalKey(Attempt),
+};
+export const VerifyCode = HeraSchema.closedStruct(verifying);
+
+/**
+ * The network a caller is on, which the gateway works out and no caller can choose: the public bodies above have no such
+ * field. Callers sent on with none count as one network.
+ */
+const network = Schema.optionalKey(text(/^\S+$/, 64));
+export const StartVerificationFrom = HeraSchema.closedStruct({ ...starting, network });
+export const VerifyCodeFrom = HeraSchema.closedStruct({ ...verifying, network });
 
 export const SignOpenLetter = HeraSchema.closedStruct({
   token: VerificationToken,
@@ -162,6 +174,8 @@ export interface OpenLetterSummary {
 
 export interface VerificationStarted {
   readonly sent: true;
+  /** Sent back with the code, it finds the code from any network. */
+  readonly attempt: string;
   /** Returned only on a loopback local Worker with `CAMPAIGN_ALLOW_DEV_OTP=true` and no sender. */
   readonly devCode?: string;
 }
@@ -222,8 +236,8 @@ type Rpc<Input, Output> = (input: Input, meta?: HeraRpcInvokeMeta) => Promise<He
 export interface CampaignBinding {
   lookupMp: Rpc<typeof PostcodeLookup.Encoded, MpContact>;
   summary: Rpc<typeof ListSignatories.Encoded, OpenLetterSummary>;
-  startVerification: Rpc<typeof StartVerification.Encoded, VerificationStarted>;
-  verifyCode: Rpc<typeof VerifyCode.Encoded, VerificationConfirmed>;
+  startVerification: Rpc<typeof StartVerificationFrom.Encoded, VerificationStarted>;
+  verifyCode: Rpc<typeof VerifyCodeFrom.Encoded, VerificationConfirmed>;
   signLetter: Rpc<typeof SignOpenLetter.Encoded, SignedResult>;
   sendMpEmail: Rpc<typeof SendMpEmail.Encoded, MpEmailSentResult>;
   recordMailto: Rpc<typeof RecordMailto.Encoded, MailtoRecordedResult>;

@@ -4,11 +4,15 @@
  */
 import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/core";
+import { AFTERCARE_CIRCUMSTANCES, TICKET_BANDS } from "../../../packages/rail-core/src/index.ts";
 import type {
+  Attested,
+  ChangeTicketRequest,
   DarwinDelayEventClaimRequest,
   DelayRepayClaimRequest,
   ExportNightlyLennonRequest,
   IssueTicketRequest,
+  RefundTicketRequest,
 } from "./contract.ts";
 
 const VerifiedSpendMandate = HeraSchema.closedStruct({
@@ -37,6 +41,7 @@ const QuotedTicket = HeraSchema.closedStruct({
   delayRepayScheme: Schema.Literals(["dr15", "dr30"]),
   travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
   ticketCode: Schema.optionalKey(Schema.String),
+  ticketBand: Schema.optionalKey(Schema.Literals(TICKET_BANDS)),
   legs: Schema.Array(SplitTicketLeg),
   seatReservation: Schema.optionalKey(
     HeraSchema.closedStruct({ holdId: Schema.String, trainKey: Schema.String, seats: Schema.Int }),
@@ -77,13 +82,58 @@ export const ExportNightlyLennon = HeraSchema.closedStruct({
   mandate: VerifiedSpendMandate,
 });
 
-/** Fails to compile when a schema and its contract type stop naming the same keys. */
-type SameKeys<A, B> = [keyof A, keyof B] extends [keyof B, keyof A] ? A : never;
-const matchesContract: [
-  SameKeys<typeof IssueTicket.Type, IssueTicketRequest>,
-  SameKeys<typeof IssueTicket.Type.quote, IssueTicketRequest["quote"]>,
-  SameKeys<typeof PassengerClaim.Type, DelayRepayClaimRequest>,
-  SameKeys<typeof DarwinClaim.Type, DarwinDelayEventClaimRequest>,
-  SameKeys<typeof ExportNightlyLennon.Type, ExportNightlyLennonRequest>,
-] | null = null;
-void matchesContract;
+const VerifiedChangeMandate = HeraSchema.closedStruct({
+  mandateId: Schema.String,
+  maxPence: Schema.Int,
+  ticketUtn: Schema.String,
+  allowedOriginCrs: Schema.String,
+  allowedDestinationCrs: Schema.String,
+});
+
+const VerifiedTicketMandate = HeraSchema.closedStruct({
+  mandateId: Schema.String,
+  maxPence: Schema.Int,
+  ticketUtn: Schema.String,
+});
+
+export const ChangeTicket = HeraSchema.closedStruct({
+  utn: Schema.String,
+  circumstance: Schema.Literals(AFTERCARE_CIRCUMSTANCES),
+  departed: Schema.Boolean,
+  quote: QuotedTicket,
+  mandate: VerifiedChangeMandate,
+  attestation: Schema.String,
+});
+
+export const RefundTicket = HeraSchema.closedStruct({
+  utn: Schema.String,
+  circumstance: Schema.Literals(AFTERCARE_CIRCUMSTANCES),
+  usedOutwardFarePence: Schema.optionalKey(Schema.Int),
+  refundReconcileKey: Schema.String,
+  mandate: VerifiedTicketMandate,
+  attestation: Schema.String,
+});
+
+/** Every key that only one of the two types has, however deeply it is nested. `never` when they agree. */
+type KeyDrift<A, B> = A extends string | number | boolean | null | undefined
+  ? never
+  : A extends ReadonlyArray<infer Item>
+    ? B extends ReadonlyArray<infer Other>
+      ? KeyDrift<Item, Other>
+      : never
+    :
+        | Exclude<keyof A, keyof B>
+        | Exclude<keyof B, keyof A>
+        | { [K in keyof A & keyof B]-?: KeyDrift<NonNullable<A[K]>, NonNullable<B[K]>> }[keyof A & keyof B];
+
+/** Compiles only for `never`; otherwise the error names the keys that drifted. */
+type NoDrift<Keys extends never> = Keys;
+
+export type SchemasMatchContract = [
+  NoDrift<KeyDrift<typeof IssueTicket.Type, IssueTicketRequest>>,
+  NoDrift<KeyDrift<typeof PassengerClaim.Type, DelayRepayClaimRequest>>,
+  NoDrift<KeyDrift<typeof DarwinClaim.Type, DarwinDelayEventClaimRequest>>,
+  NoDrift<KeyDrift<typeof ExportNightlyLennon.Type, ExportNightlyLennonRequest>>,
+  NoDrift<KeyDrift<typeof ChangeTicket.Type, Attested<ChangeTicketRequest>>>,
+  NoDrift<KeyDrift<typeof RefundTicket.Type, Attested<RefundTicketRequest>>>,
+];

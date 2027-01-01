@@ -216,6 +216,33 @@ export async function defectsByWidth(page: Page): Promise<Record<string, Record<
   return found;
 }
 
+/** A device that can make passkeys and says yes to every request. */
+export async function addDevice(context: BrowserContext, page: Page) {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  const plug = async () =>
+    (
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      })
+    ).authenticatorId;
+  let current = await plug();
+  return {
+    /** Puts it down and picks up another, which has none of its passkeys. */
+    swap: async () => {
+      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: current });
+      current = await plug();
+    },
+  };
+}
+
 /** Reads the 6-digit code that a development server shows beside the field. */
 export async function shownCode(page: Page, locale: Locale): Promise<string> {
   const note = page.getByRole("main").getByText(DICTIONARIES[locale]["account.codeNoteDev"].split("{code}")[0]!);

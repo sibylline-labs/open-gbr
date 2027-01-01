@@ -4,6 +4,8 @@
  * Invariants:
  *  - Every POST and MP lookup is rate-limited against the caller's network before the campaign Worker hears of it.
  *  - Direct MP sends and verification code sends use the strict `EMAIL_LIMIT` binding.
+ *  - A verification code is asked for and redeemed in the name of the caller's network, which comes from the runtime's header
+ *    and never from the body.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,7 +19,7 @@ import {
   VerifyCode,
   WithdrawSignature,
 } from "../../campaign/src/contract.ts";
-import { count } from "./accounts.ts";
+import { count, networkOf } from "./accounts.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -79,7 +81,7 @@ export function makeCampaignRoutes({
       path: "/v1/open-letter/verify/start",
       body: StartVerification,
       handler: ({ request, body }) =>
-        Effect.andThen(count(request, env.EMAIL_LIMIT), campaign.startVerification(body)),
+        Effect.andThen(count(request, env.EMAIL_LIMIT), campaign.startVerification({ ...body, network: networkOf(request) })),
     }),
     Hera.publicRoute({
       ...post,
@@ -87,7 +89,7 @@ export function makeCampaignRoutes({
       path: "/v1/open-letter/verify/confirm",
       body: VerifyCode,
       handler: ({ request, body }) =>
-        Effect.andThen(count(request, env.CAMPAIGN_LIMIT), campaign.verifyCode(body)),
+        Effect.andThen(count(request, env.CAMPAIGN_LIMIT), campaign.verifyCode({ ...body, network: networkOf(request) })),
     }),
     Hera.publicRoute({
       ...post,
