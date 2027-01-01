@@ -22,6 +22,7 @@ import {
   quoteNationalFares,
   searchGbStations,
   searchStations,
+  trainsOf,
   type DataSourceProvenance,
   type FareMatrixTier,
   type FareQuote,
@@ -297,16 +298,18 @@ const nationalJourneyBodies = heraFn("Journey.nationalJourneyBodies")(function* 
   const fares = yield* quoteNationalFares({ from: from.crs, to: to.crs, date });
   const bodies = [];
   for (const item of input.items) {
+    // A ticket is valid by the time of the train, not of the Tube to it.
+    const departureMinutes = trainsOf(item.journey)[0]?.departure ?? item.journey.departure;
     const ticketOptions = yield* priceTicketOptions({
       fares,
       date,
-      departureMinutes: item.journey.departure,
+      departureMinutes,
       passengers,
       originCrs: from.crs,
       inNetworkArea: isLseRegion(from) && isLseRegion(to),
       allows: (code) =>
         Effect.succeed(
-          isNationalRestrictionValid(code, date, item.journey.departure, DEFAULT_UK_BANK_HOLIDAYS),
+          isNationalRestrictionValid(code, date, departureMinutes, DEFAULT_UK_BANK_HOLIDAYS),
         ),
     });
     bodies.push(

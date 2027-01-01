@@ -17,14 +17,20 @@ import * as Schema from "effect/Schema";
 import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
 import { weekdayIndex, type IsoDate } from "./feeds/fixed-width.ts";
 import type { FixedLinkMode } from "./feeds/rsps5046.ts";
-import type { Journey, JourneyLeg } from "./planner.ts";
-import { LONDON_TRANSFER_LINKS, type LondonTransferLink } from "./network/graph.ts";
+import { isFixedLink, trainsOf, type Journey, type JourneyLeg } from "./planner.ts";
+import { greatCircleMiles, LONDON_TRANSFER_LINKS, type LondonTransferLink } from "./network/graph.ts";
 import { getGbStation, getGbStations } from "./stations/index.ts";
 
 export const STATION_TIMETABLE_SCHEMA_VERSION = 1 as const;
 export const STATION_TIMETABLE_MANIFEST_KEY = "timetable/manifest.json";
 export const DEFAULT_MAX_STATION_SHARDS = 48;
 const MAX_INTERCHANGE_WAIT_MINUTES = 180;
+/** How much sooner a linked terminal has to get a passenger there before it is offered beside the asked station's own trains. */
+const LINK_MUST_SAVE_MINUTES = 60;
+/** Interchanges read at each end when no train runs from the asked station. Each read is about 1 MB. */
+const MAX_LINK_INTERCHANGES = 4;
+/** Below this many journeys, interchanges are read too. Not the caller's limit: a sale searches again with a limit of one. */
+const ENOUGH_JOURNEYS = 5;
 const DAY_MS = 86_400_000;
 
 /** Fail-closed error when a populated timetable store is corrupt or unreadable. */
@@ -590,6 +596,120 @@ function collectTwoChangeJourneys(
   return results;
 }
 
+const linksFrom = (crs: string): readonly LondonTransferLink[] => TRANSFERS_BY_CRS.get(crs) ?? [];
+const areLinked = (a: string, b: string): boolean => linksFrom(a).some(({ to }) => to === b);
+
+/** The link out of `fromCrs`, left as late as the first train allows. A change like any other, so it never outranks a direct train. */
+function startWithLink(link: LondonTransferLink, rest: Journey, departAfter: number): Journey | null {
+  const departure = rest.departure - stationChangeMinutes(link.to) - link.minutes;
+  if (departure < departAfter) return null;
+  return { departure, arrival: rest.arrival, changes: rest.changes + 1, legs: [transferLeg(link, departure), ...rest.legs] };
+}
+
+function endWithLink(rest: Journey, link: LondonTransferLink): Journey {
+  const leg = transferLeg(link, rest.arrival + stationChangeMinutes(link.from));
+  return { departure: rest.departure, arrival: leg.arrival, changes: rest.changes + 1, legs: [...rest.legs, leg] };
+}
+
+interface LinkedSearch {
+  readonly fromTrips: readonly DecodedTrip[];
+  readonly toTrips: readonly DecodedTrip[];
+  readonly inboundByOrigin: ReadonlyMap<string, readonly InboundHop[]>;
+  readonly fromCrs: string;
+  readonly toCrs: string;
+  readonly departAfter: number;
+}
+
+/**
+ * A direct train from a terminal linked to `fromCrs`, or to one linked to `toCrs`. Needs no other file: a
+ * station's file holds every train that calls there, whichever terminal it uses.
+ */
+function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, departAfter }: LinkedSearch): Journey[] {
+  const out: Journey[] = [];
+  for (const link of linksFrom(fromCrs)) {
+    for (const train of collectDirectJourneys(toTrips, link.to, toCrs, departAfter)) {
+      const journey = startWithLink(link, train, departAfter);
+      if (journey) out.push(journey);
+    }
+  }
+  for (const { to: terminal, mode, minutes } of linksFrom(toCrs)) {
+    for (const train of collectDirectJourneys(fromTrips, fromCrs, terminal, departAfter)) {
+      out.push(endWithLink(train, { from: terminal, to: toCrs, mode, minutes }));
+    }
+  }
+  return out;
+}
+
+/** Two trains by way of `hubCrs`, with the link before the first or after the second. */
+function collectLinkedJourneysVia(
+  hubCrs: string,
+  hubTrips: readonly DecodedTrip[],
+  { fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter }: LinkedSearch,
+): Journey[] {
+  const out: Journey[] = [];
+  const change = stationChangeMinutes(hubCrs);
+  const join = (first: Journey, onward: readonly InboundHop[] | undefined): Journey | null => {
+    const hop = onward && findBestConnectingHop(onward, first.arrival + change, first.arrival + MAX_INTERCHANGE_WAIT_MINUTES, first.legs[0]!.uid);
+    if (!hop) return null;
+    return { departure: first.departure, arrival: hop.arr, changes: 1, legs: [...first.legs, sliceLeg(hop.trip, hop.fromIdx, hop.toIdx)] };
+  };
+  for (const link of linksFrom(fromCrs)) {
+    for (const first of collectDirectJourneys(hubTrips, link.to, hubCrs, departAfter)) {
+      const both = join(first, inboundByOrigin.get(hubCrs));
+      const journey = both && startWithLink(link, both, departAfter);
+      if (journey) out.push(journey);
+    }
+  }
+  const toHub = linksFrom(toCrs).length > 0 ? collectDirectJourneys(fromTrips, fromCrs, hubCrs, departAfter) : [];
+  if (toHub.length > 0) {
+    for (const { to: terminal, mode, minutes } of linksFrom(toCrs)) {
+      const onward = indexInboundByOrigin(hubTrips, terminal, departAfter).get(hubCrs);
+      for (const first of toHub) {
+        const both = join(first, onward);
+        if (both) out.push(endWithLink(both, { from: terminal, to: toCrs, mode, minutes }));
+      }
+    }
+  }
+  return out;
+}
+
+/** The interchanges to read for `collectLinkedJourneysVia`: hubs on the far side's trains, nearest the linked terminals first. */
+function pickLinkInterchanges({ fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter }: LinkedSearch): readonly string[] {
+  const nearest = (near: string, reachable: Iterable<string>): readonly string[] => {
+    const terminal = getGbStation(near);
+    if (!terminal) return [];
+    return [...new Set(reachable)]
+      .filter((crs) => crs !== fromCrs && crs !== toCrs && !areLinked(near, crs))
+      .flatMap((crs) => getGbStation(crs) ?? [])
+      .map((station) => ({ crs: station.crs, isHub: station.isHub, miles: greatCircleMiles(terminal, station) }))
+      .toSorted((a, b) => Number(b.isHub) - Number(a.isHub) || a.miles - b.miles || a.crs.localeCompare(b.crs))
+      .slice(0, MAX_LINK_INTERCHANGES)
+      .map(({ crs }) => crs);
+  };
+  const outward = linksFrom(fromCrs).length > 0 ? nearest(fromCrs, inboundByOrigin.keys()) : [];
+  if (linksFrom(toCrs).length === 0) return outward;
+  const reached = fromTrips.flatMap((trip) => {
+    const at = trip.indexByCrs.get(fromCrs);
+    const call = at === undefined ? undefined : trip.calls[at];
+    if (at === undefined || !call?.canBoard || call.dep < departAfter) return [];
+    return trip.calls.slice(at + 1).flatMap(({ crs, canAlight }) => (canAlight ? [crs] : []));
+  });
+  return [...new Set([...outward, ...nearest(toCrs, reached)])];
+}
+
+/** True for a journey on the asked stations' own trains, which neither links to another terminal nor rides away to reach one. */
+function isOrdinary({ legs }: Journey, fromCrs: string, toCrs: string): boolean {
+  return !legs.some((leg) => isFixedLink(leg) && (leg.from === fromCrs || leg.to === toCrs || areLinked(fromCrs, leg.to) || areLinked(leg.from, toCrs)));
+}
+
+/** Leaves out a linked journey when a later ordinary one gets there nearly as soon. */
+function withoutNeedlessLinks(ordinary: readonly Journey[], linked: readonly Journey[]): Journey[] {
+  return linked.filter(
+    (journey) =>
+      !ordinary.some(({ departure, arrival }) => departure >= journey.departure && arrival <= journey.arrival + LINK_MUST_SAVE_MINUTES),
+  );
+}
+
 /** Pareto-prunes dominated itineraries and returns up to `limit` chronological journeys. */
 function pruneJourneys(candidates: readonly Journey[], limit: number): Journey[] {
   if (candidates.length === 0) return [];
@@ -645,9 +765,25 @@ export interface StationTimetableSearchInput {
   readonly limit: number;
 }
 
+/** Journeys that use another terminal in place of the one asked for. */
+export interface TerminalDiversion {
+  readonly end: "origin" | "destination";
+  readonly asked: string;
+  /** The terminals the trains use, in the order they first appear. */
+  readonly used: readonly string[];
+  /**
+   * The asked terminal has direct trains on most dates in the timetable with the same day of the week, and none
+   * on this one. That is what engineering work looks like, but the timetable does not give the reason.
+   */
+  readonly usuallyDirect: boolean;
+}
+
 export interface StationTimetablePlanResult {
   readonly manifest: StationTimetableManifest;
   readonly journeys: readonly Journey[];
+  readonly diversions: readonly TerminalDiversion[];
+  /** The last journey of the day, when there is none after the time asked for. */
+  readonly latest?: Journey;
 }
 
 export interface StationDeparturesInput {
@@ -679,6 +815,35 @@ export interface StationDeparture {
 export interface StationDeparturesResult {
   readonly manifest: StationTimetableManifest;
   readonly departures: readonly StationDeparture[];
+}
+
+/** Does `from` have a direct train to `to` on most other dates that share this date's weekday, but not on the date itself? */
+function missesUsualTrains(trips: readonly DecodedTrip[], from: string, to: string, dayIndex: number, horizonDays: number): boolean {
+  let direct = 0n;
+  for (const trip of trips) {
+    const start = trip.indexByCrs.get(from);
+    const end = trip.indexByCrs.get(to);
+    if (start !== undefined && end !== undefined && end > start && trip.calls[start]!.canBoard && trip.calls[end]!.canAlight) direct |= trip.bits;
+  }
+  const runsOn = (day: number) => (direct & (1n << BigInt(day))) !== 0n;
+  if (runsOn(dayIndex)) return false;
+  let days = 0;
+  let served = 0;
+  for (let day = dayIndex % 7; day < horizonDays; day += 7) {
+    if (day === dayIndex) continue;
+    days++;
+    if (runsOn(day)) served++;
+  }
+  return served * 2 > days;
+}
+
+function findDiversions(journeys: readonly Journey[], fromCrs: string, toCrs: string, usuallyDirect: () => boolean): readonly TerminalDiversion[] {
+  const used = (end: (journey: Journey) => string, asked: string) => [...new Set(journeys.map(end).filter((crs) => crs !== asked))];
+  const ends = [
+    { end: "origin" as const, asked: fromCrs, used: used((journey) => trainsOf(journey)[0]!.from, fromCrs) },
+    { end: "destination" as const, asked: toCrs, used: used((journey) => trainsOf(journey).at(-1)!.to, toCrs) },
+  ].filter((each) => each.used.length > 0);
+  return ends.length === 0 ? [] : ends.map((each) => ({ ...each, usuallyDirect: usuallyDirect() }));
 }
 
 export interface StationTimetablePlanner {
@@ -832,7 +997,7 @@ export function createStationTimetablePlanner(
     const fromCrs = input.from.toUpperCase();
     const toCrs = input.to.toUpperCase();
     if (fromCrs === toCrs) {
-      return { manifest, journeys: [] } satisfies StationTimetablePlanResult;
+      return { manifest, journeys: [], diversions: [] } satisfies StationTimetablePlanResult;
     }
 
     const dow = weekdayIndex(input.date);
@@ -847,45 +1012,69 @@ export function createStationTimetablePlanner(
 
     const fromTrips = activeOnly(fromRaw);
     const toTrips = activeOnly(toRaw);
+    // Two linked terminals are a Tube ride apart, whatever the trains do.
+    const mayLink = !areLinked(fromCrs, toCrs);
 
-    const direct = collectDirectJourneys(fromTrips, fromCrs, toCrs, input.departAfter);
-    const inboundByOrigin = indexInboundByOrigin(toTrips, toCrs, input.departAfter);
-    const oneChange = collectOneChangeJourneys(
-      fromTrips,
-      inboundByOrigin,
-      fromCrs,
-      toCrs,
-      input.departAfter,
-    );
+    const search = heraFn("RailCore.searchStationTimetable")(function* (departAfter: number, limit: number, wholeDay = false) {
+      const inboundByOrigin = indexInboundByOrigin(toTrips, toCrs, departAfter);
+      const linkedSearch: LinkedSearch = { fromTrips, toTrips, inboundByOrigin, fromCrs, toCrs, departAfter };
+      const onFoundTrains = [
+        ...collectDirectJourneys(fromTrips, fromCrs, toCrs, departAfter),
+        ...collectOneChangeJourneys(fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter),
+      ];
+      const ordinary = onFoundTrains.filter((journey) => isOrdinary(journey, fromCrs, toCrs));
+      let allCandidates: Journey[] = [
+        ...onFoundTrains,
+        ...(mayLink ? withoutNeedlessLinks(ordinary, collectLinkedJourneys(linkedSearch)) : []),
+      ];
 
-    let allCandidates: Journey[] = [...direct, ...oneChange];
-    let pruned = pruneJourneys(allCandidates, input.limit);
-
-    // 2-change hub bridge when direct + 1-change did not fill the requested limit (e.g. rural -> hub -> mainline -> rural).
-    if (pruned.length < input.limit && fromTrips.length > 0 && toTrips.length > 0) {
-      const hubs = pickBridgeHubs(fromTrips, fromCrs, toCrs, input.departAfter);
-      if (hubs.length > 0) {
-        const hubShards = yield* Effect.all(
+      if (mayLink && ordinary.length === 0 && (wholeDay || pruneJourneys(allCandidates, ENOUGH_JOURNEYS).length < ENOUGH_JOURNEYS)) {
+        const hubs = pickLinkInterchanges(linkedSearch);
+        const shards = yield* Effect.all(
           hubs.map((hub) => loadStationShard(hub, dow)),
           { concurrency: 2 },
         );
-        for (let i = 0; i < hubs.length; i++) {
-          const twoChange = collectTwoChangeJourneys(
-            fromTrips,
-            activeOnly(hubShards[i]!),
-            hubs[i]!,
-            inboundByOrigin,
-            fromCrs,
-            toCrs,
-            input.departAfter,
-          );
-          allCandidates = [...allCandidates, ...twoChange];
-        }
-        pruned = pruneJourneys(allCandidates, input.limit);
+        allCandidates = [
+          ...allCandidates,
+          ...hubs.flatMap((hub, i) => collectLinkedJourneysVia(hub, activeOnly(shards[i]!), linkedSearch)),
+        ];
       }
-    }
+      let pruned = pruneJourneys(allCandidates, limit);
 
-    return { manifest, journeys: pruned } satisfies StationTimetablePlanResult;
+      // 2-change hub bridge when direct + 1-change did not fill the requested limit (e.g. rural -> hub -> mainline -> rural).
+      if (pruned.length < limit && fromTrips.length > 0 && toTrips.length > 0) {
+        const hubs = pickBridgeHubs(fromTrips, fromCrs, toCrs, departAfter);
+        if (hubs.length > 0) {
+          const hubShards = yield* Effect.all(
+            hubs.map((hub) => loadStationShard(hub, dow)),
+            { concurrency: 2 },
+          );
+          for (let i = 0; i < hubs.length; i++) {
+            const twoChange = collectTwoChangeJourneys(
+              fromTrips,
+              activeOnly(hubShards[i]!),
+              hubs[i]!,
+              inboundByOrigin,
+              fromCrs,
+              toCrs,
+              departAfter,
+            );
+            allCandidates = [...allCandidates, ...twoChange];
+          }
+          pruned = pruneJourneys(allCandidates, limit);
+        }
+      }
+      return pruned;
+    });
+
+    const journeys = yield* search(input.departAfter, input.limit);
+    const latest = journeys.length === 0 && input.departAfter > 0 ? (yield* search(0, Number.POSITIVE_INFINITY, true)).at(-1) : undefined;
+    return {
+      manifest,
+      journeys,
+      diversions: findDiversions(journeys, fromCrs, toCrs, () => missesUsualTrains(fromRaw, fromCrs, toCrs, dayIndex, manifest.horizonDays)),
+      ...(latest ? { latest } : {}),
+    } satisfies StationTimetablePlanResult;
   });
 
   const departures = heraFn("RailCore.stationDepartures")(function* (input: StationDeparturesInput) {
