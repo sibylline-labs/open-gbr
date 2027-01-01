@@ -27,6 +27,11 @@ export interface SplitLegSummary {
   readonly tocCode: string;
 }
 
+interface StationPlace {
+  readonly crs: string;
+  readonly name: string;
+}
+
 export interface SplitSearchResult {
   readonly source: "open-gbr-journey";
   readonly from: CrsCode;
@@ -38,6 +43,9 @@ export interface SplitSearchResult {
   readonly departureTime: string | null;
   readonly arrivalTime: string | null;
   readonly operatorCode: string;
+  /** Where the first train leaves from and the last one arrives. Not `from` or `to` when trains use another terminal. */
+  readonly boardAt: StationPlace;
+  readonly alightAt: StationPlace;
   readonly legs: ReadonlyArray<SplitLegSummary>;
   readonly isSplit: boolean;
   readonly splitStations: ReadonlyArray<string>;
@@ -55,6 +63,8 @@ export interface SplitSearchResult {
     readonly matchedMaps: ReadonlyArray<string>;
   } | null;
   readonly journeysCount: number;
+  /** As in the reply to `GET /v1/journeys/search`. */
+  readonly advisories?: ReadonlyArray<Record<string, unknown>>;
 }
 
 interface JourneySearchWireLeg {
@@ -70,7 +80,8 @@ interface JourneySearchWireLeg {
 export interface PricedTrain {
   readonly departure: { readonly time: string; readonly dayOffset: number };
   readonly arrival: { readonly time: string; readonly dayOffset: number };
-  readonly legs: ReadonlyArray<{ readonly toc: string }>;
+  /** `toc` is null on the Tube or a walk, which can come first or last. */
+  readonly legs: ReadonlyArray<{ readonly toc: string | null; readonly from: StationPlace; readonly to: StationPlace }>;
   readonly ticketOptions?: ReadonlyArray<TicketOption>;
   readonly groupPricing?: { readonly totalPence: number };
   readonly splitTicket: {
@@ -94,9 +105,10 @@ interface JourneySearchWireResponse {
   readonly to: { readonly crs: string; readonly name: string };
   readonly date: string;
   readonly journeys: ReadonlyArray<PricedTrain>;
+  readonly advisories?: ReadonlyArray<Record<string, unknown>>;
 }
 
-export function normalizeTocCode(raw: string | undefined, fallback?: string): string {
+export function normalizeTocCode(raw: string | null | undefined, fallback?: string): string {
   const upper = (raw ?? "").trim().toUpperCase();
   if (TOC_CODE_RE.test(upper)) return upper;
   const mapped = FARE_SETTER_TO_ATOC_TOC[upper];
@@ -192,7 +204,8 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
     return yield* HeraError.notFound("No priced fare found for that corridor and date");
   }
 
-  const trainToc = normalizeTocCode(bestJourney.legs[0]?.toc);
+  const trains = bestJourney.legs.filter(({ toc }) => toc !== null);
+  const trainToc = normalizeTocCode(trains[0]?.toc);
   const split = bestJourney.splitTicket;
   const bookingFeePence = yield* mintPence(split.bookingFeePence);
   const throughPence = split.throughPence === null ? null : yield* mintPence(split.throughPence);
@@ -234,6 +247,8 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
     departureTime: bestJourney.departure.time,
     arrivalTime: bestJourney.arrival.time,
     operatorCode: trainToc,
+    boardAt: trains[0]?.from ?? payload.from,
+    alightAt: trains.at(-1)?.to ?? payload.to,
     legs,
     isSplit: !input.throughOnly && split.isSplit,
     splitStations: input.throughOnly ? [] : split.splitStations,
@@ -247,6 +262,7 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
     bookingFeeDisplay: formatGbp(bookingFeePence),
     routeing: split.routeing,
     journeysCount: payload.journeys.length,
+    ...(payload.advisories === undefined ? {} : { advisories: payload.advisories }),
   };
   return { split: summary, train: bestJourney };
 });

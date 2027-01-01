@@ -19,7 +19,7 @@ import {
   type Pence,
   pence,
 } from "../money.ts";
-import type { Journey } from "../planner.ts";
+import { trainsOf, type Journey } from "../planner.ts";
 import {
   evaluateRailcardDiscount,
   normalizeRailcardCode,
@@ -1039,6 +1039,32 @@ export const planNationalJourneys = heraFn("RailCore.planNationalJourneys")(func
 });
 
 /**
+ * The journey from its first train to its last, as a ticket between `from` and `to` covers it. A ticket names a
+ * terminal and is good at any other it is linked to, so the Tube or walk at either end adds nothing to the fare.
+ */
+function rideBetween(journey: Journey, from: string, to: string): Journey {
+  const rides = trainsOf(journey);
+  const first = rides[0];
+  const last = rides.at(-1);
+  if (!first || !last) return journey;
+  const links = Number(rides[0] !== journey.legs[0]) + Number(last !== journey.legs.at(-1));
+  return {
+    departure: first.departure,
+    arrival: last.arrival,
+    changes: journey.changes - links,
+    legs: rides.map((leg) => ({
+      ...leg,
+      ...(leg === first ? { from } : {}),
+      ...(leg === last ? { to } : {}),
+      calls: leg.calls.map((call, i) => {
+        if (leg === first && i === 0) return { ...call, crs: from };
+        return leg === last && i === leg.calls.length - 1 ? { ...call, crs: to } : call;
+      }),
+    })),
+  };
+}
+
+/**
  * Prices an externally-supplied real timetable `Journey` (e.g. from a published National Rail
  * timetable snapshot) using the integer-pence fare estimator and Condition 19 split-ticket DP
  * strictly over the real train's own calling points.
@@ -1055,12 +1081,13 @@ export const evaluatePublishedJourneyWithModelFares = heraFn(
 }) {
   const { journey, from, to, date, passengers } = input;
   const bankHolidays = input.bankHolidays ?? DEFAULT_UK_BANK_HOLIDAYS;
-  const flat = flattenNationalJourneyStops(journey);
+  const ride = rideBetween(journey, from.crs, to.crs);
+  const flat = flattenNationalJourneyStops(ride);
   const totalDistanceTenths =
     flat.length >= 2 ? segmentDistanceTenths(flat, 0, flat.length - 1) : railDistanceTenths(from, to);
 
   const londonSeen = new Set<string>();
-  for (const leg of journey.legs) {
+  for (const leg of ride.legs) {
     if (LONDON_TERMINALS.has(leg.from)) londonSeen.add(leg.from);
     if (LONDON_TERMINALS.has(leg.to)) londonSeen.add(leg.to);
     for (const call of leg.calls) {
@@ -1077,11 +1104,12 @@ export const evaluatePublishedJourneyWithModelFares = heraFn(
     crossLondonTransfer: londonSeen.size >= 2,
   };
 
-  return yield* evaluateNationalJourney({
+  const priced = yield* evaluateNationalJourney({
     route,
-    journey,
+    journey: ride,
     date,
     passengers,
     bankHolidays,
   });
+  return { ...priced, journey };
 });

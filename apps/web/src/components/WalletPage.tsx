@@ -21,6 +21,26 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Sheet } from "@/components/ui/sheet";
 
+/** The station to go to, when the trains on a ticket do not use the one it is sold from or to. */
+function OtherStations({ locale, trip }: { readonly locale: Locale; readonly trip: StoredTrip }) {
+  const first = trip.legs?.[0];
+  const last = trip.legs?.at(-1);
+  return (
+    <>
+      {first?.fromCrs && first.fromCrs !== trip.from && (
+        <p className="mt-2 text-row font-semibold text-ink">
+          {t(locale, "wallet.boardAt", { station: stationName(first.fromCrs, locale), time: first.departureTime })}
+        </p>
+      )}
+      {last?.toCrs && last.toCrs !== trip.to && last.arrivalTime && (
+        <p className="mt-2 text-row font-semibold text-ink">
+          {t(locale, "wallet.alightAt", { station: stationName(last.toCrs, locale), time: last.arrivalTime })}
+        </p>
+      )}
+    </>
+  );
+}
+
 function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: StoredTrip }) {
   const seats = (["quiet", "table", "window", "power"] as const).filter((seat) => trip.seats[seat]);
   const facts = [
@@ -114,6 +134,7 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
               </span>
             </p>
           )}
+          {trip && <OtherStations locale={locale} trip={trip} />}
         </div>
         <p role="status" className="text-body font-semibold text-ink empty:hidden">
           {ended === undefined && replaces && t(locale, "wallet.replaces")}

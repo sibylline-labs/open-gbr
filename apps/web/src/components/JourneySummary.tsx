@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { PlannableSearch } from "../lib/journey-search.ts";
 import type { FareChoice, Selection } from "../lib/journeys.ts";
-import { clockTime } from "./TrainOption.tsx";
+import { clockTime, StationLinks } from "./TrainOption.tsx";
 
 const dates: Record<Locale, Intl.DateTimeFormat> = {
   "en-GB": new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
@@ -65,6 +65,7 @@ export function JourneySummary({ locale, search, outward, inward, nameOf, childr
             </span>
             <span className="font-mono font-semibold tabular-nums text-ink">{formatGbp(chosen.fare.totalPence)}</span>
           </p>
+          <StationLinks locale={locale} train={chosen.train} nameOf={nameOf} />
         </div>
       ))}
       <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-row text-ink-2">

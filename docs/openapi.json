@@ -999,6 +999,13 @@
                             "$ref": "#/components/schemas/Journey"
                           }
                         },
+                        "advisories": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ServiceAdvisory"
+                          },
+                          "description": "What to tell a passenger about the stations or times found. Absent when there is nothing to say"
+                        },
                         "fares": {
                           "type": "array",
                           "items": {
@@ -4381,6 +4388,26 @@
         ],
         "additionalProperties": true
       },
+      "Moment_1": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "dayOffset": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "1 when the time is on the morning after"
+          }
+        },
+        "required": [
+          "time",
+          "dayOffset"
+        ],
+        "additionalProperties": true,
+        "description": "With no_later_trains: when the day's last journey sets out"
+      },
       "Place": {
         "type": "object",
         "properties": {
@@ -4564,6 +4591,56 @@
         "required": [
           "code",
           "description"
+        ],
+        "additionalProperties": true
+      },
+      "ServiceAdvisory": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "diverted",
+              "alternative_station",
+              "no_later_trains"
+            ],
+            "description": "diverted: the station asked for has direct trains on most dates with this day of the week, has none on this one, and these trains use another station. alternative_station: these trains use another station, and that is not out of the ordinary. no_later_trains: nothing runs after the time asked for"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outward",
+              "return"
+            ]
+          },
+          "end": {
+            "type": "string",
+            "enum": [
+              "origin",
+              "destination"
+            ],
+            "description": "Which end of the journey it is about"
+          },
+          "asked": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "used": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "description": "The stations the trains use. A journey includes the way between them and the one asked for"
+          },
+          "lastDeparture": {
+            "$ref": "#/components/schemas/Moment_1"
+          }
+        },
+        "required": [
+          "code",
+          "direction",
+          "end",
+          "asked",
+          "used"
         ],
         "additionalProperties": true
       },

@@ -30,8 +30,9 @@ export interface TrainCall extends StationRef {
 
 export interface TrainLeg {
   readonly trainUid: string;
-  readonly toc: string;
-  /** Present for a walk, a bus or the Underground. */
+  /** The operator, or `null` for a way between stations that no operator sells: the Underground, a walk, a tram. */
+  readonly toc: string | null;
+  /** Present for a walk, the Underground, or a bus that stands in for a train. */
   readonly mode?: string;
   readonly from: StationRef;
   readonly to: StationRef;
@@ -65,6 +66,42 @@ export interface Train {
   readonly ticketOptions?: readonly TicketOption[];
 }
 
+/** A leg someone rides on a rail ticket: a train, or the bus in its place. */
+export type RideLeg = TrainLeg & { readonly toc: string };
+export const isRide = (leg: TrainLeg): leg is RideLeg => leg.toc !== null;
+export const isReplacementBus = ({ mode, toc }: TrainLeg): boolean => mode === "BUS" && toc !== null;
+
+/**
+ * The stations at the two ends of a journey, and the way between each and the train when the train uses another
+ * station. A ticket is sold between `from` and `to`, whatever was typed into the search.
+ */
+export function journeyEnds({ legs }: Pick<Train, "legs">) {
+  const first = legs[0];
+  const last = legs.at(-1);
+  const rides = legs.filter(isRide);
+  const boards = rides[0];
+  const alights = rides.at(-1);
+  if (!first || !last || !boards || !alights) return null;
+  return {
+    from: first.from,
+    to: last.to,
+    boards,
+    alights,
+    ...(first === boards ? {} : { linkBefore: first }),
+    ...(last === alights ? {} : { linkAfter: last }),
+  };
+}
+
+/** Something about the stations or times found that a passenger should be told. */
+export interface ServiceAdvisory {
+  readonly code: "diverted" | "alternative_station" | "no_later_trains";
+  readonly direction: "outward" | "return";
+  readonly end: "origin" | "destination";
+  readonly asked: StationRef;
+  readonly used: readonly StationRef[];
+  readonly lastDeparture?: Moment;
+}
+
 export interface JourneyResults {
   readonly dataSource?: DataSourceProvenance;
   /** Present when the trains back come from a different source from the trains out. */
@@ -74,6 +111,7 @@ export interface JourneyResults {
   readonly date: string;
   readonly journeys: readonly Train[];
   readonly returnJourneys?: readonly Train[];
+  readonly advisories?: readonly ServiceAdvisory[];
 }
 
 export const SPLIT_FARE = "split";
