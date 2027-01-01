@@ -1,16 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { HeraDst } from "@sibylline-labs/hera/testing/dst";
 import {
+  AFTERCARE_NEGATIVE_MUTANTS,
   DELAY_REPAY_NEGATIVE_MUTANTS,
   LENNON_NEGATIVE_MUTANTS,
   RARS2_NEGATIVE_MUTANTS,
   allocateMultiTocRevenuePence,
+  createRars2Twin,
+  makeAftercareDstSuite,
   makeDelayRepayDstSuite,
   makeLennonValueConservationDstSuite,
   makeRars2QuotaDstSuite,
+  runAftercareDst,
   runDelayRepayDst,
   runLennonValueConservationDst,
   runRars2QuotaDst,
+  type AftercareNegativeMutant,
   type DelayRepayNegativeMutant,
   type LennonNegativeMutant,
 } from "../src/index.ts";
@@ -82,6 +87,41 @@ describe("rail-twins 1,000-seed DST proofs", () => {
       expect(expectedByMutant[mutant]).toContain(report.shrunkCounterexample?.invariantViolated ?? "");
     }
   }, 30_000);
+
+  // admits: algorithmic: refunds, changes and Delay Repay race on one ticket across 1,000 crash and duplicate schedules, which no static check can enumerate.
+  test("aftercare-payout-and-seat-conservation passes across 1,000 seeds", () => {
+    const report = runAftercareDst({ startSeed: 1, count: 1_000 });
+    HeraDst.assertPassed(report);
+    expect(report.seedsRun).toBe(1_000);
+  }, 30_000);
+
+  // admits: algorithmic: proves each aftercare invariant can fail, and fails for the bug it is there to catch.
+  test("aftercare-payout-and-seat-conservation catches all negative mutants", () => {
+    const expectedByMutant: Readonly<Record<AftercareNegativeMutant, string>> = {
+      "refund-ignores-delay-repay": "payouts-never-exceed-the-fare",
+      "void-ticket-still-pays": "void-tickets-pay-nothing-more",
+      "release-before-reserve": "valid-tickets-keep-their-seat",
+      "change-skips-recheck": "void-tickets-pay-nothing-more",
+      "refund-drops-fee-line": "every-posting-balances",
+      "forget-old-hold": "void-tickets-hold-nothing",
+    };
+    for (const mutant of AFTERCARE_NEGATIVE_MUTANTS) {
+      const report = HeraDst.run(makeAftercareDstSuite({ mutant }), { seeds: { start: 1, count: 250 } });
+      expect(report.shrunkCounterexample?.invariantViolated).toBe(expectedByMutant[mutant]);
+    }
+  }, 30_000);
+
+  // admits: algorithmic: a retry after a compensated failure reuses its hold id, and must end up with a seat.
+  test("a released hold reserved again takes its seats afresh", () => {
+    const rars2 = createRars2Twin({ defaultCapacity: 1 });
+    rars2.reserve({ holdId: "h1", trainKey: "k", seats: 1 });
+    rars2.release("h1");
+    expect(rars2.reserve({ holdId: "h1", trainKey: "k", seats: 1 })).toMatchObject({ ok: true, value: { duplicate: false } });
+    expect(rars2.allocatedSeats("k")).toBe(1);
+    rars2.release("h1");
+    rars2.reserve({ holdId: "h2", trainKey: "k", seats: 1 });
+    expect(rars2.reserve({ holdId: "h1", trainKey: "k", seats: 1 })).toMatchObject({ ok: false, code: "quota_exhausted" });
+  });
 
   // admits: algorithmic: pins exact largest-remainder integer-pence conservation on non-divisible prime/3-way TOC splits.
   test("allocateMultiTocRevenuePence conserves exact integer pence on 3-way splits", () => {
