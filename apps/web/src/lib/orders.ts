@@ -91,14 +91,14 @@ export async function orderTokens(
 const isRefusal = (reason: unknown): boolean =>
   reason instanceof ApiError && reason.status < 500 && reason.code !== "order_reconciling";
 
-/** Sends an order that is written down first, and keeps it written down unless the answer is clear. */
-export async function sendOrder<T>(order: Omit<PendingOrder, "savedAtIso">, send: () => Promise<T>): Promise<T> {
+/** Sends an order that is written down first, and keeps it written down until there is a clear no or a ticket that is `safe`. */
+export async function sendOrder<T>(order: Omit<PendingOrder, "savedAtIso">, send: () => Promise<T>, safe: (answer: T) => boolean): Promise<T> {
   const { reconcileKey } = order;
   const others = readPendingOrders().filter((kept) => kept.reconcileKey !== reconcileKey);
   const kept = write([{ ...order, savedAtIso: new Date().toISOString() }, ...others]);
   try {
     const answer = await send();
-    forgetOrder(reconcileKey);
+    if (safe(answer)) forgetOrder(reconcileKey);
     return answer;
   } catch (reason) {
     if (isRefusal(reason)) forgetOrder(reconcileKey);

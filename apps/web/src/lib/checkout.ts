@@ -64,7 +64,7 @@ export async function approve(intent: string, purchase: Purchase): Promise<Check
   const send = async () => (await postApi<CheckoutReceipt>(`/api/checkout/intents/${intent}/ceremony`, { mandate })).data;
   if (order.kind !== "ticket") return send();
   const trip = tripOf(order, most);
-  return sendOrder({ ...(await orderTokens(mandate, trip)), trip }, send);
+  return sendOrder({ ...(await orderTokens(mandate, trip)), trip }, send, (receipt) => receipt.kind !== "ticket" || receipt.saved);
 }
 
 /** Leaves for the app by way of this site's Worker, which knows the address. */

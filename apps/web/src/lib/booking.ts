@@ -6,7 +6,7 @@ import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } fro
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import { operatorName } from "./operators.ts";
 import { orderTokens, sendOrder } from "./orders.ts";
-import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
+import { hasOfflineTicket, type StoredTrip, type WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
 export interface SeatPreferences {
@@ -113,7 +113,8 @@ export async function buyTickets(
         savedAtIso: new Date().toISOString(),
         trip,
       });
-    });
+      return data.eticket.utn;
+    }, hasOfflineTicket);
   }
 }
 
