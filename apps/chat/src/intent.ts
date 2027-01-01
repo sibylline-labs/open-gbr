@@ -1,0 +1,125 @@
+/** Reads a passenger's question without a model: what they want, and between which stations. English first, and common Welsh. */
+import { type GbStation, getGbStation, searchGbStations } from "@open-gbr/rail-core";
+import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
+import type { PassengerContext, RouteContext } from "./contract.ts";
+
+export const asksToBuy = (question: string): boolean =>
+  /\b(buy|book|purchase|order|get me|prynu|archebu|bwcio)\b/iu.test(question);
+export const asksToClaim = (question: string): boolean =>
+  /\b(claim|delay repay|compensation|refund|money back|hawlio|iawndal|ad-?daliad)\b/iu.test(question);
+
+const BARCODE = /\b[A-Z0-9]{233}\b/u;
+const WORDS = {
+  signals: /\b(signals?|signalling|berths?|signalau)\b/iu,
+  area: /\barea\s+([A-Z0-9]{2})\b/iu,
+  where: /\b(live trains?|train map|trains? (?:running )?near|where are the trains)\b/iu,
+  train: /\btrain\s+([0-9][A-Z][0-9]{2})\b/iu,
+  assist: /\b(assistance|assist|wheelchair|ramp|accessib\w*|cymorth|cadair olwyn)\b/iu,
+  board: /\b(departures?|next trains?|trains? (?:from|to|at)|leav(?:e|es|ing)|delay(?:s|ed)?|late|on time|cancel\w*|platform|trenau?|nesaf|hwyr|gohirio)\b/iu,
+  split: /\b(split|cheap\w*|save|best price|rhataf|hollti)\b/iu,
+  fares: /\b(fares?|prices?|cost|how much|tickets?|pris|faint|tocyn\w*)\b/iu,
+  station: /\b(station|crs|code for|gorsaf)\b/iu,
+} as const;
+
+/** The best station for a name a passenger typed, or null. A loose match counts only when the name starts with it. */
+function stationCalled(name: string): GbStation | null {
+  const wanted = name.trim();
+  if (/^[A-Z]{3}$/u.test(wanted)) return getGbStation(wanted) ?? null;
+  if (wanted.length < 3) return null;
+  const [best] = searchGbStations(wanted, 1);
+  const starts = (text: string) => text.toLowerCase().startsWith(wanted.toLowerCase());
+  return best !== undefined && (starts(best.name) || (best.aliases ?? []).some(starts)) ? best : null;
+}
+
+const MOST_WORDS = 5;
+/** The longest run of words at one end of `text` that names a station. */
+function stationAt(text: string, end: "start" | "end"): GbStation | null {
+  const words = text.split(/[^\p{L}\p{N}'&-]+/u).filter((word) => word !== "");
+  for (let take = Math.min(MOST_WORDS, words.length); take > 0; take -= 1) {
+    const found = stationCalled((end === "start" ? words.slice(0, take) : words.slice(-take)).join(" "));
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+export interface Trip {
+  readonly from: string | null;
+  readonly to: string | null;
+}
+/** What the question names, and for the rest what the page shows. */
+export function tripIn(question: string, route: RouteContext | undefined): Trip {
+  const between = /^(.*?)\s+(?:to|i)\s+(.*)$/isu;
+  let rest = question;
+  let before = "";
+  // "I want to go from Cardiff to London" has two: the first that has a station on each side is the one.
+  for (let parts = between.exec(rest); parts !== null; parts = between.exec(rest)) {
+    before = `${before} ${parts[1]!}`;
+    rest = parts[2]!;
+    const [from, to] = [stationAt(before, "end"), stationAt(rest, "start")];
+    if (from !== null && to !== null) return { from: from.crs, to: to.crs };
+  }
+  const at = /\b(?:from|at|for|leaving|near|o|yn)\s+(.*)$/isu.exec(question);
+  const only = at === null ? null : stationAt(at[1]!, "start");
+  const toward = /\b(?:to|i)\s+(.*)$/isu.exec(question);
+  const goal = toward === null ? null : stationAt(toward[1]!, "start");
+  if (only !== null) return { from: only.crs, to: null };
+  return { from: route?.from ?? null, to: goal?.crs ?? route?.to ?? null };
+}
+
+export type Reading =
+  | { readonly tool: ReadOnlyToolName; readonly args: Readonly<Record<string, unknown>> }
+  | { readonly say: "help" | "assist" | "whichStations" | "whichTicket" };
+
+const use = (tool: ReadOnlyToolName, args: Readonly<Record<string, unknown>>): Reading => ({ tool, args });
+
+export function readQuestion(
+  question: string,
+  route: RouteContext | undefined,
+  passenger: PassengerContext | null,
+): Reading {
+  const barcode = BARCODE.exec(question)?.[0];
+  if (barcode !== undefined) return use("rail_inspect_eticket", { barcode });
+  const { from, to } = tripIn(question, route);
+
+  if (asksToClaim(question)) {
+    const held = passenger?.tickets ?? [];
+    const ticket =
+      held.find(({ utn }) => utn === route?.utn) ??
+      held.find((saved) => saved.from === from && saved.to === to) ??
+      (held.length === 1 ? held[0] : undefined);
+    if (ticket === undefined) return { say: "whichTicket" };
+    return use("rail_check_delay_repay", { crs: ticket.from, to: ticket.to, farePence: ticket.farePence });
+  }
+  if (WORDS.assist.test(question)) return { say: "assist" };
+  if (WORDS.signals.test(question)) {
+    const areaId = WORDS.area.exec(question)?.[1]?.toUpperCase();
+    if (areaId !== undefined) return use("rail_live_signals", { areaId });
+  }
+  const train = WORDS.train.exec(question)?.[1]?.toUpperCase();
+  if (train !== undefined) return use("rail_live_train_detail", { train });
+  if (WORDS.where.test(question)) {
+    const area = WORDS.area.exec(question)?.[1]?.toUpperCase();
+    return use("rail_live_trains", area === undefined ? {} : { area });
+  }
+
+  const date = route?.date === undefined ? {} : { date: route.date };
+  if (asksToBuy(question) || WORDS.split.test(question)) {
+    const railcard = passenger?.railcards[0];
+    return from !== null && to !== null
+      ? use("rail_search_split_tickets", { from, to, ...date, ...(railcard === undefined ? {} : { railcard }) })
+      : { say: "whichStations" };
+  }
+  if (WORDS.board.test(question)) {
+    return from === null ? { say: "whichStations" } : use("rail_live_departures", { crs: from, ...(to === null ? {} : { to }), rows: 5 });
+  }
+  if (WORDS.fares.test(question)) {
+    return from !== null && to !== null ? use("rail_get_fares", { from, to, ...date }) : { say: "whichStations" };
+  }
+  if (WORDS.station.test(question)) {
+    const name = /^.*\b(?:for|called|named|is|yw)\s+(.*)$/isu.exec(question)?.[1] ?? question;
+    const q = name.replace(/\b(the|station|crs|code)\b|[^\p{L}\p{N}' -]/giu, " ").replace(/\s+/gu, " ").trim().slice(0, 60);
+    return q === "" ? { say: "whichStations" } : use("rail_search_stations", { q, limit: 5 });
+  }
+  if (from !== null && to !== null && question.length < 60) return use("rail_search_split_tickets", { from, to, ...date });
+  return { say: "help" };
+}

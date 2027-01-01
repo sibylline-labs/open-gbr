@@ -2,11 +2,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
-import { assessDelayRepay, BoardQuery } from "@open-gbr/darwin-ingest/contract";
+import { assessDelayRepay, BoardQuery, type DepartureBoard, type DepartureService } from "@open-gbr/darwin-ingest/contract";
 import { AreaId, LIVE_PATHS, LiveQuery, readScope, scopeSearch, TrainId } from "@open-gbr/live-ingest/contract";
 import {
   type CouponType,
   CrsCode,
+  type DelayRepayResult,
+  type DelayRepayScheme,
   formatGbp,
   mintPence,
   type Pence,
@@ -17,7 +19,7 @@ import {
 } from "@open-gbr/rail-core";
 import type { ReadOnlyToolName } from "./catalog.ts";
 import type { RailReadPorts } from "./ports.ts";
-import { DEFAULT_TRAVEL_DATE, queryCorridorSplit } from "./split.ts";
+import { DEFAULT_TRAVEL_DATE, queryCorridorSplit, type SplitSearchResult } from "./split.ts";
 import { getJourneyJson, getLiveJson } from "./upstream.ts";
 
 const DEFAULT_DEPARTURE_ROWS = 10;
@@ -100,6 +102,28 @@ export interface InspectedEticket {
   readonly couponType: CouponType;
   readonly totalPence?: Pence;
   readonly totalDisplay?: string;
+}
+
+/** A departure board with what Delay Repay would owe on each train for one fare. */
+export interface DelayRepayBoard extends DepartureBoard {
+  readonly ticket: {
+    readonly singleLegPence: Pence;
+    readonly isReturnTicket: boolean;
+    readonly scheme: DelayRepayScheme;
+    readonly singleLegDisplay: string;
+  };
+  readonly notice: string;
+  readonly services: ReadonlyArray<
+    DepartureService & { readonly delayRepay: (DelayRepayResult & { readonly refundDisplay: string }) | null }
+  >;
+}
+
+/** What each tool answers. `unknown` is JSON passed on from the Worker that owns it. */
+export interface ReadOnlyToolResults extends Record<ReadOnlyToolName, unknown> {
+  readonly rail_search_split_tickets: SplitSearchResult;
+  readonly rail_live_departures: DepartureBoard;
+  readonly rail_inspect_eticket: InspectedEticket;
+  readonly rail_check_delay_repay: DelayRepayBoard;
 }
 
 /** The arguments do not fit the tool's schema. */
@@ -220,20 +244,20 @@ const searchStations = (ports: RailReadPorts, { q, limit }: typeof SearchStation
   return getJourneyJson(ports, "/v1/stations", params);
 };
 
-type Run = (ports: RailReadPorts, args: unknown) => Effect.Effect<unknown, unknown>;
+type Run<A> = (ports: RailReadPorts, args: unknown) => Effect.Effect<A, unknown>;
 
 const tool =
-  <S extends Schema.Decoder<unknown>>(
+  <S extends Schema.Decoder<unknown>, A>(
     schema: S,
-    run: (ports: RailReadPorts, args: S["Type"]) => Effect.Effect<unknown, unknown>,
-  ): Run =>
+    run: (ports: RailReadPorts, args: S["Type"]) => Effect.Effect<A, unknown>,
+  ): Run<A> =>
   (ports, args) =>
     HeraSchema.decode(schema, args).pipe(
       Effect.mapError(() => new InvalidToolArgumentsError({})),
       Effect.flatMap((decoded) => run(ports, decoded)),
     );
 
-const TOOLS: Readonly<Record<ReadOnlyToolName, Run>> = {
+const TOOLS: { readonly [N in ReadOnlyToolName]: Run<ReadOnlyToolResults[N]> } = {
   rail_search_split_tickets: tool(SearchSplitArgs, queryCorridorSplit),
   rail_live_departures: tool(LiveDeparturesArgs, readBoard),
   rail_inspect_eticket: tool(InspectEticketArgs, inspectEticket),
@@ -252,5 +276,8 @@ const TOOLS: Readonly<Record<ReadOnlyToolName, Run>> = {
 };
 
 /** Decodes `args` for the tool and runs it. Arguments that do not fit fail with `InvalidToolArgumentsError`. */
-export const runReadOnlyTool = (ports: RailReadPorts, name: ReadOnlyToolName, args: unknown): Effect.Effect<unknown, unknown> =>
-  TOOLS[name](ports, args === undefined ? {} : args);
+export const runReadOnlyTool = <N extends ReadOnlyToolName>(
+  ports: RailReadPorts,
+  name: N,
+  args: unknown,
+): Effect.Effect<ReadOnlyToolResults[N], unknown> => TOOLS[name](ports, args === undefined ? {} : args);

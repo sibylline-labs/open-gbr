@@ -1,11 +1,11 @@
 ---
 title: Self-Host with cf CLI
-description: Deploy all eight Open GBR Cloudflare Workers to your own Cloudflare account in topological order using the GA cf CLI, custom domains, and live HTTPS smoke checks.
+description: Deploy all ten Open GBR Cloudflare Workers to your own Cloudflare account in topological order using the GA cf CLI, custom domains, and live HTTPS smoke checks.
 pillar: Agents & Verification
 tier: guide
 ---
 
-Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflare.config.ts` files — zero `wrangler` binaries or config files exist in this repository. `scripts/deploy.ts` builds all 8 Workers, validates passkey and OAuth domain alignment before touching Cloudflare, creates US-jurisdiction queues, deploys in topological dependency order (`1. open-gbr-tis` → `2. open-gbr-journey` → `3. open-gbr-live-ingest` → `4. open-gbr-darwin-ingest` → `5. open-gbr-accounts` → `6. open-gbr-clients` → `7. open-gbr-gateway` → `8. open-gbr-web`), binds secrets via stdin, and runs live HTTPS smoke tests.
+Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflare.config.ts` files — zero `wrangler` binaries or config files exist in this repository. `scripts/deploy.ts` builds all 10 Workers, validates passkey and OAuth domain alignment before touching Cloudflare, creates US-jurisdiction queues, deploys in topological dependency order (`1. open-gbr-tis` → `2. open-gbr-journey` → `3. open-gbr-live-ingest` → `4. open-gbr-darwin-ingest` → `5. open-gbr-accounts` → `6. open-gbr-clients` → `7. open-gbr-campaign` → `8. open-gbr-chat` → `9. open-gbr-gateway` → `10. open-gbr-web`), binds secrets via stdin, and runs live HTTPS smoke tests.
 
 Requires Bun `>= 1.4`, Node.js `>= 22.19`, a running Docker daemon (for `open-gbr-live-ingest`'s container image), and a Cloudflare account authenticated via `bunx cf auth login`.
 
@@ -25,7 +25,7 @@ To deploy under your own domain instead of `opengbr.sibylline.group`, update the
 
 `scripts/deploy.ts` fails closed during preflight if `PASSKEY_ORIGIN`, `API_ORIGIN`, and the Worker `domains` disagree, or if `ACCOUNTS_ALLOW_DEV_OTP` is non-blank.
 
-#### Step 2: Run a dry-run preflight across all 8 Workers
+#### Step 2: Run a dry-run preflight across all 10 Workers
 
 Pass your 32-hex Cloudflare account ID at runtime via `CLOUDFLARE_ACCOUNT_ID`:
 
@@ -34,20 +34,20 @@ CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy -- --dry-run
 ```
 
 ```text title="Example output"
-==> Building all 8 Workers via cf build (preflight)
-  OK: built 8/8 Workers (zero wrangler)
+==> Building all 10 Workers via cf build (preflight)
+  OK: built 8/10 Workers (zero wrangler)
   OK: passkeys are for https://rail.yourdomain.example
 ==> Ensuring Cloudflare Queues (US jurisdiction)
   [dry-run] would create queue rail-events-dlq (jurisdiction: us)
   [dry-run] would create queue rail-events (jurisdiction: us)
   [dry-run] would create queue tis-events (jurisdiction: us)
-==> Deploying 8 Workers in topological order via GA cf deploy
+==> Deploying 10 Workers in topological order via GA cf deploy
 DRY RUN COMPLETE
 ```
 
-#### Step 3: Deploy all 8 Workers and verify live HTTPS smoke checks
+#### Step 3: Deploy all 10 Workers and verify live HTTPS smoke checks
 
-Optionally export any live rail credentials (`RDM_DARWIN_API_KEY`, `RDM_KAFKA_*`, `NROD_STOMP`, `GITHUB_OAUTH_CLIENT_ID`/`SECRET`, `GOOGLE_WALLET_*`) in your shell environment — `scripts/deploy.ts` uploads them via stdin and auto-generates required test-only signing secrets (`TIS_ATTESTATION_KEY`, `SESSION_SIGNING_KEY`, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`) if not already bound:
+Optionally export any live rail credentials (`RDM_DARWIN_API_KEY`, `RDM_KAFKA_*`, `NROD_STOMP`, `GITHUB_OAUTH_CLIENT_ID`/`SECRET`, `GOOGLE_WALLET_*`, `CHAT_LLM_API_KEY` with `CHAT_LLM_BASE_URL`) in your shell environment — `scripts/deploy.ts` uploads them via stdin and auto-generates required test-only signing secrets (`TIS_ATTESTATION_KEY`, `SESSION_SIGNING_KEY`, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`) if not already bound:
 
 ```bash
 CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy

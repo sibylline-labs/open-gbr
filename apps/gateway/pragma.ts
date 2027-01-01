@@ -23,6 +23,7 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:clients/checkout-intent#presented",
         "srn:obj:campaign/mp-query#raw",
         "srn:obj:campaign/signature#presented",
+        "srn:obj:chat/turn#raw",
       ],
       allowedCallers: ["open-gbr-web"],
       open: {
@@ -80,6 +81,11 @@ export default defineService("open-gbr-gateway", {
       to: "srn:door:open-gbr-campaign/campaign",
       via: "binding",
       entrypoint: "CampaignEntrypoint",
+    }),
+    chat: defineClient({
+      to: "srn:door:open-gbr-chat/concierge",
+      via: "binding",
+      entrypoint: "ChatEntrypoint",
     }),
   },
 });

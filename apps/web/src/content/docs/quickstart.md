@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 8-Worker stack in under two minutes.
+description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
 pillar: Start Here
 tier: quickstart
 ---
@@ -90,4 +90,4 @@ Scorecard: 7/7 attacks blocked · 7/7 bug mutants caught
 
 - Connect an AI assistant directly to the live `/mcp` server in [Agent & MCP Setup](/docs/agent-setup).
 - Register a third-party browser or server app in [Build & OAuth Apps Quickstart](/docs/developers/quickstart).
-- Deploy all 8 Workers to your own Cloudflare account in [Self-Host with cf CLI](/docs/guides/self-host-cf-deploy).
+- Deploy all 10 Workers to your own Cloudflare account in [Self-Host with cf CLI](/docs/guides/self-host-cf-deploy).

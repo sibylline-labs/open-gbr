@@ -32,6 +32,15 @@
       "name": "@open-gbr/campaign",
       "version": "0.1.0",
     },
+    "apps/chat": {
+      "name": "@open-gbr/chat",
+      "version": "0.1.0",
+      "dependencies": {
+        "@open-gbr/darwin-ingest": "workspace:*",
+        "@open-gbr/rail-core": "workspace:*",
+        "@open-gbr/rail-tools": "workspace:*",
+      },
+    },
     "apps/clients": {
       "name": "@open-gbr/clients",
       "version": "0.1.0",
@@ -345,6 +354,8 @@
     "@open-gbr/accounts": ["@open-gbr/accounts@workspace:apps/accounts"],
 
     "@open-gbr/campaign": ["@open-gbr/campaign@workspace:apps/campaign"],
+
+    "@open-gbr/chat": ["@open-gbr/chat@workspace:apps/chat"],
 
     "@open-gbr/clients": ["@open-gbr/clients@workspace:apps/clients"],
 

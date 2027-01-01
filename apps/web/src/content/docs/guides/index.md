@@ -36,5 +36,5 @@ Every guide below solves one concrete engineering or operational job from start 
 :::cards
 - [Cap Agent Rail Spend](/docs/guides/cap-agent-rail-spend) — Bind AI agent ticket purchases and Delay Repay claims to WebAuthn passkey Mandates (`rail:ticket_issue`, `rail:delay_repay`).
 - [Run Threat Simulation](/docs/guides/run-threat-sim) — Execute the 7-vector adversarial threat simulator, 1,000-seed `HeraDst` suites, and static `pragma lint --strict` boundary checks.
-- [Self-Host with cf CLI](/docs/guides/self-host-cf-deploy) — Deploy all 8 Workers in topological order via `bun run deploy`, pin a custom domain, and rotate OAuth signing keys with zero downtime.
+- [Self-Host with cf CLI](/docs/guides/self-host-cf-deploy) — Deploy all 10 Workers in topological order via `bun run deploy`, pin a custom domain, and rotate OAuth signing keys with zero downtime.
 :::

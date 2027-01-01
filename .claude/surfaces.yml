@@ -216,6 +216,37 @@ surfaces:
       L4. `darwin.delay` queue events carry band-keyed idempotent `eventId`s; cancelled or
       unestimated trains return `delay: null` and `delayRepay: null` (never `0` or ineligible).
 
+  chat:
+    paths:
+      - "apps/chat/src/**"
+      - "apps/chat/pragma.ts"
+      - "apps/chat/eris.config.ts"
+      - "apps/chat/cloudflare.config.ts"
+      - "packages/rail-tools/src/**"
+    class_taxonomy: docs/dev/surfaces/chat.md
+    severity_floor: high
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      The AI concierge (`open-gbr-chat`, `DomainWorker` under `ChatTenant`) and the nine read-only
+      rail tools it shares with `/mcp` (`packages/rail-tools`): `ChatBudgetDO` in the EU, reachable
+      only over `ChatEntrypoint` from `open-gbr-gateway`.
+
+      Load-bearing invariants:
+      H1. Nothing is spent that was not reserved: conversation, account and site-wide limits are
+      checked and counted in one transaction before every model round and tool batch, and
+      `CHAT_DAILY_BUDGET_PENCE=0` or a malformed value refuses every turn.
+      H2. The Worker has no `open-gbr-tis` client and no money door; its dispatcher accepts only the
+      closed union of nine read-only tools.
+      H3. `MandateActionProposal` is built from tool results and the passenger's own tickets, never
+      from model text, in integer pence, and is not authority until the passenger signs it.
+      H4. Passenger context is read from the vault by the gateway on every request; no field of the
+      request body can name a passenger or an account.
+      H5. Messages, ticket numbers and accessibility needs never reach a log; ticket numbers,
+      barcodes and accessibility needs never reach the model.
+      H6. A missing model key or address refuses with `503` and never falls back to another mode.
+
   governance:
     paths:
       - ".claude/surfaces.yml"

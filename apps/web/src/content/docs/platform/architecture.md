@@ -1,15 +1,15 @@
 ---
 title: Architecture
-description: Understand Open GBR's eight isolated Cloudflare Workers, Pragma 2.0 trust boundaries, Service Binding topology, and why public search never touches settlement state.
+description: Understand Open GBR's ten isolated Cloudflare Workers, Pragma 2.0 trust boundaries, Service Binding topology, and why public search never touches settlement state.
 pillar: Platform & Evaluation
 tier: security-platform
 ---
 
-Open GBR separates UK rail retail into **eight small Cloudflare Workers** connected by typed Cloudflare Service Bindings (`WorkerEntrypoint` RPC) and checked statically at CI time by **Pragma 2.0 (`@sibylline-labs/pragma`)**. There is no monolithic backend, no hand-drawn diagram that drifts from code, and no shared database credential crossing service boundaries.
+Open GBR separates UK rail retail into **ten small Cloudflare Workers** connected by typed Cloudflare Service Bindings (`WorkerEntrypoint` RPC) and checked statically at CI time by **Pragma 2.0 (`@sibylline-labs/pragma`)**. There is no monolithic backend, no hand-drawn diagram that drifts from code, and no shared database credential crossing service boundaries.
 
 Explore the live interactive topology and mutate boundaries in your browser on [`/architecture`](/architecture).
 
-## The Eight Workers
+## The Ten Workers
 
 | Worker | Archetype | Responsibility & Custody Boundary |
 |---|---|---|
@@ -21,6 +21,8 @@ Explore the live interactive topology and mutate boundaries in your browser on [
 | `open-gbr-live-ingest` | `IngestWorker` | Single in-memory container owned by `LiveEngine` DO consuming RDM Kafka / NROD STOMP (or labelled replay), serving 1 Hz gzip WebSockets and 3 s edge-cached snapshots. Zero persistence. |
 | `open-gbr-accounts` | `DomainWorker` | EU-jurisdiction `CeremonyDO`, `IdentityDO`, and per-passenger `PassengerVaultDO` for passwordless passkey/email sign-in, saved tickets, Railcards, commutes, assist profile, and UK GDPR export/erasure. |
 | `open-gbr-clients` | `DomainWorker` | EU-jurisdiction `ClientRegistryDO`, `OAuthGrantsDO`, and `CheckoutIntentDO` governing third-party app registration, exact origins, OAuth 2.1 token issuance, and JWKS publication. |
+| `open-gbr-campaign` | `DomainWorker` | EU-jurisdiction ledger of open-letter signatures and MP letters, confirmed by email code. |
+| `open-gbr-chat` | `DomainWorker` | The AI concierge: nine read-only rail tools, hard spend limits in an EU-jurisdiction `ChatBudgetDO`, and purchase offers only a passenger can sign. No binding to `open-gbr-tis`. |
 
 ## End-to-End Request Flow
 
@@ -34,6 +36,10 @@ flowchart LR
   Gw --> Live["open-gbr-live-ingest"]
   Gw --> Accounts["open-gbr-accounts (EU)"]
   Gw --> Clients["open-gbr-clients (EU)"]
+  Gw --> Chat["open-gbr-chat (EU)"]
+  Chat -->|"read only"| Journey
+  Chat -->|"read only"| Darwin
+  Chat -->|"read only"| Live
   Gw -->|"Verified Mandate"| Tis["open-gbr-tis (Money)"]
 ```
 
@@ -48,7 +54,7 @@ All business logic lives in zero-I/O workspace packages under `packages/` so uni
 
 ## Inspecting the Live Estate
 
-Run Pragma 2.0 inspection locally against any of the eight services:
+Run Pragma 2.0 inspection locally against any of the ten services:
 
 ```bash
 bunx pragma inspect open-gbr-tis

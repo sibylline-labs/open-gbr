@@ -5,7 +5,7 @@ pillar: Start Here
 tier: overview
 ---
 
-Open GBR is an **MIT-licensed UK national rail retail reference implementation** running live at `https://opengbr.sibylline.group` across eight isolated Cloudflare Workers. Built in response to DFTO tender `069/25` (£804m inc-VAT ceiling over 10 years), it proves what modern edge software, exact integer-pence financial boundaries, and deterministic simulation deliver in the open.
+Open GBR is an **MIT-licensed UK national rail retail reference implementation** running live at `https://opengbr.sibylline.group` across ten isolated Cloudflare Workers. Built in response to DFTO tender `069/25` (£804m inc-VAT ceiling over 10 years), it proves what modern edge software, exact integer-pence financial boundaries, and deterministic simulation deliver in the open.
 
 - **Fares, Routeing & £0-fee split-ticketing** — Evaluates `RSPS5045` fares, permitted routes, Railcard discounts (5p floor, £12.00 morning minimum, July/August exemption), and NRCoT Condition 19 splits across all 2,632 GB stations in integer `Pence`.
 - **Live GB train map & TD signalling** — Streams 1 Hz train positions and Traksy-style berth schematics over `WS /v1/live/stream` with explicit `FeedHealth` provenance (`live`, `stale`, or `simulated`).
@@ -28,7 +28,7 @@ Reading with a coding agent or chat UI? Fetch [`https://opengbr.sibylline.group/
 ## High-Signal Starting Points
 
 :::cards
-- [Quickstart](/docs/quickstart) — Boot the local journey API, passenger web app, 8-Worker build, and 7-vector threat simulator in 30 seconds with zero API keys.
+- [Quickstart](/docs/quickstart) — Boot the local journey API, passenger web app, 10-Worker build, and 7-vector threat simulator in 30 seconds with zero API keys.
 - [Agent & MCP Setup](/docs/agent-setup) — Copy-paste Streamable HTTP `/mcp` setup for every major coding agent and inspect all 11 tools and 3 resources.
 - [Six Real Walls](/docs/platform/six-real-walls) — Honest breakdown of why test eTickets carry `ZZ` watermarks today and the exact accreditation milestones to open station barriers.
 - [Write to Your MP & Open Letter](/open-letter) — Look up your local UK MP by postcode, email them the `DFTO 069/25` receipts, and add your verified name to the public open letter.

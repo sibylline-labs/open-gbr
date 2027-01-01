@@ -1,0 +1,42 @@
+import { describe, expect, test } from "bun:test";
+import { readQuestion, type Reading } from "../src/intent.ts";
+
+const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020 };
+const passenger = { railcards: ["YNG"], tickets: [ticket], assist: null };
+
+describe("a question read without a model", () => {
+  // admits: algorithmic: station names run into the words around them, and the intents overlap ("ticket", "delay", "cheap").
+  test("becomes one tool and its arguments", () => {
+    const cases: readonly [string, Reading][] = [
+      ["What's the cheapest ticket from Cardiff to London Paddington?", { tool: "rail_search_split_tickets", args: { from: "CDF", to: "PAD" } }],
+      ["I want to go from Bristol Temple Meads to Reading, can I buy a ticket", { tool: "rail_search_split_tickets", args: { from: "BRI", to: "RDG" } }],
+      ["PAD to CDF", { tool: "rail_search_split_tickets", args: { from: "PAD", to: "CDF" } }],
+      ["how much is a ticket from PAD to CDF", { tool: "rail_get_fares", args: { from: "PAD", to: "CDF" } }],
+      ["next trains from Reading", { tool: "rail_live_departures", args: { crs: "RDG", rows: 5 } }],
+      ["is anything delayed from PAD to CDF?", { tool: "rail_live_departures", args: { crs: "PAD", to: "CDF", rows: 5 } }],
+      ["show the signals in area D1", { tool: "rail_live_signals", args: { areaId: "D1" } }],
+      ["where are the trains in area D1", { tool: "rail_live_trains", args: { area: "D1" } }],
+      ["what is the station code for Swansea?", { tool: "rail_search_stations", args: { q: "Swansea", limit: 5 } }],
+      ["I need a wheelchair ramp", { say: "assist" }],
+      ["buy me a ticket", { say: "whichStations" }],
+      ["claim delay repay", { say: "whichTicket" }],
+      ["tell me a joke", { say: "help" }],
+      [`is this real? ${"A1B".repeat(78).slice(0, 233)}`, { tool: "rail_inspect_eticket", args: { barcode: "A1B".repeat(78).slice(0, 233) } }],
+    ];
+    for (const [question, reading] of cases) expect([question, readQuestion(question, undefined, null)]).toEqual([question, reading]);
+  });
+
+  // admits: algorithmic: what the page shows and what the vault holds fill in only what the question left out.
+  test("takes the rest from the page and the passenger's own tickets", () => {
+    const route = { page: "results", from: "EUS", to: "MAN", date: "2027-01-13" } as const;
+    expect(readQuestion("can I split this?", route, passenger)).toEqual({
+      tool: "rail_search_split_tickets",
+      args: { from: "EUS", to: "MAN", date: "2027-01-13", railcard: "YNG" },
+    });
+    expect(readQuestion("next trains from Reading", route, null)).toEqual({ tool: "rail_live_departures", args: { crs: "RDG", rows: 5 } });
+    expect(readQuestion("I want my money back, it was late", undefined, passenger)).toEqual({
+      tool: "rail_check_delay_repay",
+      args: { crs: "PAD", to: "CDF", farePence: 6_020 },
+    });
+  });
+});

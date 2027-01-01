@@ -1,6 +1,6 @@
 ---
 title: Self-Hosting & Operations
-description: Deploy all eight Open GBR Workers to your own Cloudflare account with the GA cf CLI, align custom domains for passkeys and OAuth, manage secrets, and rotate keys with zero downtime.
+description: Deploy all ten Open GBR Workers to your own Cloudflare account with the GA cf CLI, align custom domains for passkeys and OAuth, manage secrets, and rotate keys with zero downtime.
 pillar: Platform & Evaluation
 tier: security-platform
 ---
@@ -9,7 +9,7 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 
 ## Topological Deploy Order
 
-`scripts/deploy.ts` builds all 8 Workers, runs preflight domain and secret checks, ensures US-jurisdiction queues (`rail-events-dlq`, `rail-events`, `tis-events`), deploys in dependency order, uploads missing required secrets via stdin, and runs live HTTPS smoke verification:
+`scripts/deploy.ts` builds all 10 Workers, runs preflight domain and secret checks, ensures US-jurisdiction queues (`rail-events-dlq`, `rail-events`, `tis-events`), deploys in dependency order, uploads missing required secrets via stdin, and runs live HTTPS smoke verification:
 
 1. `open-gbr-tis` (`TIS_ATTESTATION_KEY`)
 2. `open-gbr-journey` (no secrets)
@@ -17,8 +17,10 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 4. `open-gbr-darwin-ingest` (optional `RDM_DARWIN_API_KEY`)
 5. `open-gbr-accounts` (`OTP_PEPPER`, min 32 chars)
 6. `open-gbr-clients` (`OTP_PEPPER` min 32 chars, `OAUTH_JWT_SIGNING_KEY`, optional `GITHUB_OAUTH_CLIENT_ID` & `GITHUB_OAUTH_CLIENT_SECRET`)
-7. `open-gbr-gateway` (`SESSION_SIGNING_KEY`, optional `GOOGLE_WALLET_ISSUER_ID` & `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`)
-8. `open-gbr-web` (binds `InternalGatewayEntrypoint`, owns the public site domain)
+7. `open-gbr-campaign` (`OTP_PEPPER`, min 32 chars)
+8. `open-gbr-chat` (optional `CHAT_LLM_API_KEY` & `CHAT_LLM_BASE_URL`)
+9. `open-gbr-gateway` (`SESSION_SIGNING_KEY`, optional `GOOGLE_WALLET_ISSUER_ID` & `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`)
+10. `open-gbr-web` (binds `InternalGatewayEntrypoint`, owns the public site domain)
 
 ## Required & Optional Worker Secrets
 
@@ -31,8 +33,17 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 | `open-gbr-clients` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes 6-digit developer app contact verification codes. |
 | `open-gbr-clients` | `OAUTH_JWT_SIGNING_KEY` | Yes | Versioned ES256 PKCS#8 hex keyring: `v1:<hex>` (or `v1:<old>,v2:<new>` during rotation). Blank makes `/oauth/token` return `503`. |
 | `open-gbr-clients` | `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` | Optional | When both are set, builders must link a GitHub account before registering an app (`https://<domain>/api/developers/github/callback`). |
+| `open-gbr-campaign` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes open-letter email codes. |
+| `open-gbr-chat` | `CHAT_LLM_API_KEY`, `CHAT_LLM_BASE_URL` | Optional | Any OpenAI-compatible service, such as Cloudflare AI Gateway. Without both, `POST /v1/chat/stream` returns `503 chat_model_unconfigured`; `CHAT_MODE=deterministic` answers from the rail tools with no model. |
 | `open-gbr-darwin-ingest` | `RDM_DARWIN_API_KEY` | Optional | Free Rail Data Marketplace LDBWS key. Unset falls back to R2 published timetable + live overlay (or labelled fixture). |
 | `open-gbr-live-ingest` | `RDM_KAFKA_DARWIN`, `RDM_KAFKA_TD`, `RDM_KAFKA_TRUST`, `NROD_STOMP` | Optional | JSON feed credentials. With none set, the engine runs the labelled 80-train replay. |
+
+## What the Concierge May Spend
+
+`apps/chat/cloudflare.config.ts` sets the limits on a language model's bill. All are whole pence:
+
+- `CHAT_DAILY_BUDGET_PENCE` (default `500`) — the most the concierge spends in a UTC day. `0` turns it off.
+- `CHAT_LLM_INPUT_PENCE_PER_MILLION` and `CHAT_LLM_OUTPUT_PENCE_PER_MILLION` — what your model costs for a million tokens. The daily limit is only as true as these, so change them whenever you change `CHAT_LLM_MODEL`.
 
 ## Custom Domain Alignment
 

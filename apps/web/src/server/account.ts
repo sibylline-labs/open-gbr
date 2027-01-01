@@ -78,7 +78,7 @@ const cookie = (value: string, seconds: number): string =>
 const keep = (bearer: string): string => cookie(bearer, COOKIE_SECONDS);
 const DROP = cookie("", 0);
 
-function readBearer(request: Request): string | null {
+export function readBearer(request: Request): string | null {
   for (const pair of (request.headers.get("cookie") ?? "").split("; ")) {
     const value = pair.startsWith(`${COOKIE}=`) ? pair.slice(COOKIE.length + 1) : "";
     if (BEARER_RE.test(value)) return value;
@@ -138,7 +138,7 @@ async function readAccount(upstream: Response): Promise<Response> {
 }
 
 /** What the gateway is sent: the address it counts by, and the bearer when the route uses one. */
-function onward(request: Request, bearer: string | null): Headers {
+export function onward(request: Request, bearer: string | null): Headers {
   const headers = new Headers({ accept: "application/json", "content-type": "application/json" });
   const address = request.headers.get("cf-connecting-ip");
   if (address !== null) headers.set("cf-connecting-ip", address);

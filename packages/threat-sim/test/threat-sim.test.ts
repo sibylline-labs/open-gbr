@@ -146,7 +146,8 @@ describe("@open-gbr/threat-sim", () => {
     }
 
     const liveWorkspace: Record<string, string> = {};
-    for (const relPath of Object.keys(DEFAULT_OPEN_GBR_WORKSPACE)) {
+    // The live doors also name the concierge as a caller, so its own declaration has to be there to be checked.
+    for (const relPath of [...Object.keys(DEFAULT_OPEN_GBR_WORKSPACE), "apps/chat/pragma.ts"]) {
       liveWorkspace[relPath] = readFileSync(join(REPO_ROOT, relPath), "utf8");
     }
     expect(verifyVirtualRepo(DEFAULT_OPEN_GBR_WORKSPACE).errors).toHaveLength(0);

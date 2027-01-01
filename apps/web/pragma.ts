@@ -12,6 +12,7 @@ export default defineService("open-gbr-web", {
         "srn:obj:accounts/session#presented",
         "srn:obj:campaign/mp-query#raw",
         "srn:obj:campaign/signature#presented",
+        "srn:obj:chat/turn#raw",
       ],
     }),
   },

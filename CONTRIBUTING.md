@@ -75,10 +75,10 @@ Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`
 
 ```bash
 bun install --frozen-lockfile
-bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (8 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
-bun run build:workers         # build & verify all 8 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
-bun run test:e2e              # boot all 8 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts, developer apps and their sign-in end to end
-CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 8 Workers in topological order, bind test keys & smoke-verify
+bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (10 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
+bun run build:workers         # build & verify all 10 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
+bun run test:e2e              # boot all 10 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts, developer apps and their sign-in end to end
+CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 10 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
 bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds
@@ -129,7 +129,7 @@ If you have built a UK rail interface mockup, journey planner, or alternate skin
 
 ### Change the Public API
 
-The routes an app can read are the table in [`apps/gateway/src/reads.ts`](apps/gateway/src/reads.ts), each with its query and reply schemas. `/openapi.json`, `/llms.txt` and `/developers/setup.md` are made from it when they are asked for. After a change, run `bun scripts/openapi.ts` and commit [`docs/openapi.json`](docs/openapi.json), so that the change shows in review. The `openapi-fresh` gate fails until you do. `tests/e2e/third-party.e2e.test.ts` drives a small app from another origin through all eight Workers, and needs Docker and Google Chrome.
+The routes an app can read are the table in [`apps/gateway/src/reads.ts`](apps/gateway/src/reads.ts), each with its query and reply schemas. `/openapi.json`, `/llms.txt` and `/developers/setup.md` are made from it when they are asked for. After a change, run `bun scripts/openapi.ts` and commit [`docs/openapi.json`](docs/openapi.json), so that the change shows in review. The `openapi-fresh` gate fails until you do. `tests/e2e/third-party.e2e.test.ts` drives a small app from another origin through all ten Workers, and needs Docker and Google Chrome.
 
 ### Plug In a Free OGL3 Darwin Key (`RDM_DARWIN_API_KEY`) in 2 Minutes
 
