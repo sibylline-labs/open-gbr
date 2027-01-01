@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSigningKeys } from "../../../scripts/deploy.ts";
+import { checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSharedSecrets, newSigningKeys } from "../../../scripts/deploy.ts";
+
+const has = (...names: string[]) => new Set(names);
 
 describe("what a deploy refuses", () => {
   // admits: algorithmic: a passkey is bound to its domain for good, so a wrong pair of settings strands everyone who signs up.
@@ -51,5 +53,18 @@ describe("what a deploy refuses", () => {
     expect(() => checkApiOrigin([api, api], ["api.other.example"])).toThrow("not where the gateway is served");
     expect(() => checkApiOrigin([api, "https://api.other.example"], ["api.rail.example"])).toThrow("not where");
     expect(() => checkApiOrigin([undefined, undefined], ["api.rail.example"])).toThrow("not where");
+  });
+
+  // admits: algorithmic: two Workers with a key each look healthy, and every refund between them is refused.
+  test("a shared key that only some of its Workers would get", () => {
+    const key = { name: "SHARED", shared: true as const };
+    const targets = ["signer", "checker"].map((workerName) => ({ workerName, appDir: workerName, secrets: [key, { name: "OWN" }] }));
+    let made = 0;
+    const fresh = (signer: ReadonlySet<string> | null, checker: ReadonlySet<string> | null, rotate = false) =>
+      Object.fromEntries(newSharedSecrets(targets, new Map([["signer", signer], ["checker", checker]]), rotate, () => `value-${++made}`));
+    expect(fresh(has("SHARED"), has("SHARED"))).toEqual({});
+    expect(fresh(has("OWN"), has("SHARED", "OWN"))).toEqual({ SHARED: "value-1" });
+    expect(fresh(has("SHARED"), null)).toEqual({ SHARED: "value-2" });
+    expect(fresh(has("SHARED"), has("SHARED"), true)).toEqual({ SHARED: "value-3" });
   });
 });

@@ -35,6 +35,8 @@ export interface DeployTarget {
     readonly shape?: RegExp;
     /** Makes a value of that shape. Without it, a missing secret is made of random text. */
     readonly make?: () => string;
+    /** Every Worker that lists this name has to hold one value, so a new one is given to all of them or to none. */
+    readonly shared?: true;
   }[];
 }
 
@@ -75,7 +77,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
     appDir: "apps/tis",
     workerName: "open-gbr-tis",
-    secrets: [{ name: "TIS_ATTESTATION_KEY" }],
+    secrets: [{ name: "TIS_ATTESTATION_KEY", shared: true }],
   },
   {
     appDir: "apps/journey",
@@ -119,6 +121,8 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     workerName: "open-gbr-gateway",
     secrets: [
       { name: "SESSION_SIGNING_KEY" },
+      // Signs refunds and changes for `open-gbr-tis`, which refuses them under any other value.
+      { name: "TIS_ATTESTATION_KEY", shared: true },
       // Opens the routes that suspend an app. Without it they refuse everyone.
       { name: "OPERATOR_ADMIN_TOKEN", optional: true, minLength: 32 },
       { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
@@ -300,6 +304,25 @@ function generateEphemeralTestKey(): string {
   return `test-ephemeral-${randomBytes(32).toString("hex")}`;
 }
 
+/**
+ * New values for shared secrets that some Worker lacks, or for all of them on a rotation. Cloudflare never gives a secret
+ * back, so one that is already on a Worker cannot be copied to another. `held` lists what each Worker has now.
+ */
+export function newSharedSecrets(
+  targets: readonly DeployTarget[],
+  held: ReadonlyMap<string, ReadonlySet<string> | null>,
+  rotate: boolean,
+  make: () => string = generateEphemeralTestKey,
+): ReadonlyMap<string, string> {
+  const fresh = new Map<string, string>();
+  for (const { workerName, secrets } of targets) {
+    for (const { name, shared } of secrets) {
+      if (shared && !fresh.has(name) && (rotate || !held.get(workerName)?.has(name))) fresh.set(name, make());
+    }
+  }
+  return fresh;
+}
+
 /** Refuses a secret from the environment that its Worker would ignore. */
 export function checkSecretLengths(env: Readonly<Record<string, string | undefined>>): void {
   for (const { name, minLength = 0, shape } of DEPLOY_ORDER.flatMap(({ secrets }) => secrets)) {
@@ -400,7 +423,11 @@ function readPasskeySite(): PasskeySite {
 function ensureWorkerSecrets(
   target: DeployTarget,
   accountId: string,
-  options: { readonly dryRun: boolean; readonly rotateSecrets: boolean },
+  options: {
+    readonly dryRun: boolean;
+    readonly rotateSecrets: boolean;
+    readonly sharedSecrets: ReadonlyMap<string, string>;
+  },
 ): void {
   if (target.secrets.length === 0) return;
 
@@ -417,7 +444,8 @@ function ensureWorkerSecrets(
       continue;
     }
 
-    if (alreadySet && !options.rotateSecrets && envOverride.length === 0) {
+    const shared = options.sharedSecrets.get(spec.name);
+    if (alreadySet && !options.rotateSecrets && envOverride.length === 0 && shared === undefined) {
       console.log(`  OK: secret ${spec.name} already bound on ${target.workerName} (pass --rotate-secrets to rotate)`);
       continue;
     }
@@ -428,7 +456,7 @@ function ensureWorkerSecrets(
       continue;
     }
 
-    const value = envOverride.length > 0 ? envOverride : (spec.make ?? generateEphemeralTestKey)();
+    const value = envOverride.length > 0 ? envOverride : (shared ?? (spec.make ?? generateEphemeralTestKey)());
     runCf(
       ["workers", "secrets", "update", spec.name, "--worker", target.workerName, "--type", "secret_text"],
       { accountId, stdin: value },
@@ -454,6 +482,9 @@ function buildAndCheck(): void {
 
 function deployWorkers(accountId: string, options: DeployOptions): void {
   console.log(`==> Deploying ${DEPLOY_ORDER.length} Workers in topological order via GA cf deploy`);
+  const sharing = DEPLOY_ORDER.filter(({ secrets }) => secrets.some(({ shared }) => shared));
+  const held = new Map(sharing.map(({ workerName }) => [workerName, listExistingSecretNames(workerName, accountId)]));
+  const sharedSecrets = newSharedSecrets(sharing, held, options.rotateSecrets);
   for (const target of DEPLOY_ORDER) {
     const appDir = resolve(ROOT, target.appDir);
     const args = options.dryRun
@@ -468,6 +499,7 @@ function deployWorkers(accountId: string, options: DeployOptions): void {
     ensureWorkerSecrets(target, accountId, {
       dryRun: options.dryRun,
       rotateSecrets: options.rotateSecrets,
+      sharedSecrets,
     });
   }
 }

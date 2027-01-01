@@ -24,9 +24,11 @@ import {
   RAIL_DELAY_REPAY_ACTION,
   RAIL_DELAY_REPAY_DOMAIN,
   RAIL_DELAY_REPAY_VERB,
+  RAIL_TICKET_CHANGE_VERB,
   RAIL_TICKET_ISSUE_ACTION,
   RAIL_TICKET_ISSUE_DOMAIN,
   RAIL_TICKET_ISSUE_VERB,
+  RAIL_TICKET_REFUND_VERB,
 } from "../../tis/src/contract.ts";
 
 export { RAIL_TICKET_ISSUE_ACTION, RAIL_TICKET_ISSUE_DOMAIN, RAIL_TICKET_ISSUE_VERB };
@@ -63,6 +65,31 @@ export const RAIL_MANDATE_REGISTRY: MandateRegistry = {
     internal: false,
     defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
     template: "Claim Delay Repay on ticket {ticket_utn} up to {max_pence} pence",
+  },
+  [RAIL_TICKET_CHANGE_VERB]: {
+    params: {
+      crs_route: { type: "set", required: true },
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      ticket_utn: { type: "set", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Change ticket {ticket_utn} on {crs_route} for up to {max_pence} pence",
+  },
+  [RAIL_TICKET_REFUND_VERB]: {
+    params: {
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      ticket_utn: { type: "set", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Refund ticket {ticket_utn} for up to {max_pence} pence",
   },
 };
 
@@ -116,6 +143,38 @@ export function buildDelayRepayScope(input: { readonly utn: string; readonly max
   });
 }
 
+/** The Mandate v1 scope a passenger signs to refund one ticket. `maxPence` is the most they expect to be paid. */
+export function buildTicketRefundScope(input: { readonly utn: string; readonly maxPence: Pence }): string {
+  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
+  return printScope({
+    domain: "rail",
+    action: "ticket_refund",
+    params: [
+      ["max_pence", String(input.maxPence)],
+      ["ticket_utn", input.utn],
+    ],
+  });
+}
+
+/** The Mandate v1 scope a passenger signs to change one ticket. `maxPence` is the most they agree to pay. */
+export function buildTicketChangeScope(input: {
+  readonly utn: string;
+  readonly crsRoute: string;
+  readonly maxPence: Pence;
+}): string {
+  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
+  if (!CRS_ROUTE_RE.test(input.crsRoute)) throw new RangeError("crsRoute must be a CRS-CRS station pair");
+  return printScope({
+    domain: "rail",
+    action: "ticket_change",
+    params: [
+      ["crs_route", input.crsRoute],
+      ["max_pence", String(input.maxPence)],
+      ["ticket_utn", input.utn],
+    ],
+  });
+}
+
 /** Closed HTTP 403 refusal raised whenever cryptographic Mandate verification fails. */
 export class MandateVerificationError extends HeraError.define("MandateVerificationError", {
   code: "forbidden",
@@ -151,8 +210,8 @@ export interface VerifyRailMandateInput {
   readonly crsRoute: string;
   /** What the Mandate must cover: the fare, or for a claim the most it could pay. */
   readonly farePence: Pence;
-  /** Asks for a Delay Repay Mandate on this ticket in place of a ticket-issue one. */
-  readonly claimUtn?: string;
+  /** What is being done to a ticket already issued. Without it, the Mandate must be for buying one. */
+  readonly onTicket?: { readonly action: "delay_repay" | "ticket_change" | "ticket_refund"; readonly utn: string };
   readonly httpRequest?: Request;
   readonly rawBody?: Uint8Array;
   readonly replayStore?: ReplayStore;
@@ -160,6 +219,17 @@ export interface VerifyRailMandateInput {
   readonly expectedOrigin?: string;
   readonly expectedRequestOrigin?: string;
   readonly now?: number;
+}
+
+const names = (params: ReadonlyMap<string, string>, key: string, value: string): boolean =>
+  (params.get(key) ?? "").split(",").includes(value);
+
+/** The narrowest scope that covers what is asked. */
+function requiredScopeOf({ onTicket, crsRoute }: VerifyRailMandateInput, maxPence: Pence): string {
+  if (onTicket === undefined) return buildRailTicketScope({ crsRoute, maxPence });
+  const { action, utn } = onTicket;
+  if (action === "ticket_change") return buildTicketChangeScope({ utn, crsRoute, maxPence });
+  return (action === "ticket_refund" ? buildTicketRefundScope : buildDelayRepayScope)({ utn, maxPence });
 }
 
 const defaultReplayStore = createMemoryReplayStore();
@@ -215,18 +285,14 @@ export const verifyMandate = verifier(
       const farePence = yield* mintPence(input.farePence).pipe(
         Effect.catch(() => failMandate("invalid_fare_pence", "scope")),
       );
-      const { claimUtn } = input;
-      if (claimUtn !== undefined && !UTN_RE.test(claimUtn)) {
+      const { onTicket } = input;
+      if (onTicket !== undefined && !UTN_RE.test(onTicket.utn)) {
         return yield* failMandate("invalid_utn", "scope");
       }
-      const requiredScope =
-        claimUtn === undefined
-          ? buildRailTicketScope({ crsRoute: input.crsRoute, maxPence: farePence })
-          : buildDelayRepayScope({ utn: claimUtn, maxPence: farePence });
+      const requiredScope = requiredScopeOf(input, farePence);
       const covers = (params: ReadonlyMap<string, string>): boolean =>
-        claimUtn === undefined
-          ? (params.get("crs_route") ?? "").split(",").includes(input.crsRoute)
-          : (params.get("ticket_utn") ?? "").split(",").includes(claimUtn);
+        (onTicket === undefined || names(params, "ticket_utn", onTicket.utn)) &&
+        ((onTicket !== undefined && onTicket.action !== "ticket_change") || names(params, "crs_route", input.crsRoute));
 
       const hasPopHeader =
         input.httpRequest !== undefined &&
