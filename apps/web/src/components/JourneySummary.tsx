@@ -1,17 +1,13 @@
 import { formatGbp, type Pence, ZERO_PENCE, addPence } from "@open-gbr/rail-core";
 import type { ReactNode } from "react";
+import { formatLocaleShortDate } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { PlannableSearch } from "../lib/journey-search.ts";
 import { journeyEnds, type FareChoice, type Selection } from "../lib/journeys.ts";
 import { clockTime, StationLinks } from "./TrainOption.tsx";
 
-const dates: Record<Locale, Intl.DateTimeFormat> = {
-  "en-GB": new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
-  "cy-GB": new Intl.DateTimeFormat("cy-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
-};
-
 export const longDate = (date: string, locale: Locale): string =>
-  dates[locale].format(new Date(`${date}T00:00:00Z`));
+  formatLocaleShortDate(`${date}T00:00:00Z`, locale, "UTC");
 
 export function partyText(search: PlannableSearch, locale: Locale): string {
   return [

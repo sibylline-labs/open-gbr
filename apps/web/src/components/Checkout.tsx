@@ -87,11 +87,11 @@ function DemoTicketModal({
           </p>
           <p>{t(locale, "demo.detail")}</p>
         </div>
-        <div className="flex flex-wrap justify-end gap-3 border-t border-hairline-strong px-5 py-3">
-          <Button variant="secondary" size="md" disabled={buying} onClick={onCancel}>
+        <div className="flex flex-col-reverse gap-3 border-t border-hairline-strong px-5 py-3 sm:flex-row sm:justify-end">
+          <Button variant="secondary" size="md" className="w-full sm:w-auto" disabled={buying} onClick={onCancel}>
             {t(locale, "demo.cancel")}
           </Button>
-          <Button ref={confirmRef} variant="primary" size="md" disabled={buying} onClick={onConfirm}>
+          <Button ref={confirmRef} variant="primary" size="md" className="w-full sm:w-auto" disabled={buying} onClick={onConfirm}>
             <Ticket aria-hidden="true" />
             {t(locale, "demo.confirm")}
           </Button>
