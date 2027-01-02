@@ -12,6 +12,21 @@ const { isDevelopersPath, makeDevelopersRoutes } = await import("../src/develope
 const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
 const USER = "01JGBR00000000000000000000";
+const TICKET = {
+  utn: "ABCDEFGH123",
+  barcode233: "A".repeat(233),
+  originCrs: "PAD",
+  destCrs: "CDF",
+  travelDate: "2027-01-12",
+  farePence: 4520,
+  meta: "{}",
+};
+const PASSKEY = {
+  challenge: "A".repeat(43),
+  id: "AQID-_9",
+  clientDataJSON: "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0",
+  attestationObject: "o2NmbXRkbm9uZQ",
+};
 const DOWN = { ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" };
 
 /**
@@ -152,19 +167,10 @@ describe("passenger sign-in routes", () => {
     expect(calls).toEqual([]);
     expect((await ask("/v1/account/tickets", { method: "GET", bearer: BEARER })).status).toBe(200);
     expect((await ask("/v1/account/signers", { method: "GET", bearer: BEARER })).status).toBe(200);
-    const ticket = {
-      utn: "ABCDEFGH123",
-      barcode233: "A".repeat(233),
-      originCrs: "PAD",
-      destCrs: "CDF",
-      travelDate: "2027-01-12",
-      farePence: 4520,
-      meta: "{}",
-    };
-    expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [ticket] } })).status).toBe(200);
+    expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [TICKET] } })).status).toBe(200);
     expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets"]);
-    expect(calls[2]![1]).toMatchObject({ import: { tickets: [ticket] }, presented: { userId: "01JGBR00000000000000000000" } });
-    for (const bad of [{ tickets: [{ ...ticket, farePence: 45.5 }] }, { tickets: [{ ...ticket, utn: "x" }] }, { tickets: [ticket], extra: 1 }]) {
+    expect(calls[2]![1]).toMatchObject({ import: { tickets: [TICKET] }, presented: { userId: "01JGBR00000000000000000000" } });
+    for (const bad of [{ tickets: [{ ...TICKET, farePence: 45.5 }] }, { tickets: [{ ...TICKET, utn: "x" }] }, { tickets: [TICKET], extra: 1 }]) {
       expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: bad })).status).toBe(400);
     }
     expect(calls).toHaveLength(3);
@@ -189,6 +195,10 @@ describe("passenger sign-in routes", () => {
       ["/v1/account/delay-repay", "PUT", { scheme: "dr30", autoClaim: true, payout: "bank_transfer" }],
       ["/v1/account/consents", "POST", { purpose: "assist_profile", action: "granted", documentVersion: "v1" }],
       ["/v1/account", "DELETE", undefined],
+      ["/v1/account/passkeys/start", "POST", undefined],
+      ["/v1/account/passkeys/finish", "POST", PASSKEY],
+      ["/v1/account/tickets/import", "POST", { tickets: [TICKET] }],
+      ["/v1/account/apps/01JGBR0000000000000000000A", "DELETE", undefined],
     ] as const;
     for (const [path, method, body] of routes) {
       expect((await ask(path, { method, body })).status).toBe(401);
@@ -222,6 +232,11 @@ describe("passenger sign-in routes", () => {
       "builderPortal",
       "deleteAccount",
       "closeBuilder",
+      "startPasskeyEnrolment",
+      "finishPasskeyEnrolment",
+      "importTickets",
+      "account",
+      "revokeGrant",
     ]);
     expect(calls[2]![1]).toMatchObject({ id: "AQID-_9", label: "Old phone" });
     expect(calls[5]![1]).toMatchObject({ code: "YNG" });
@@ -236,18 +251,17 @@ describe("passenger sign-in routes", () => {
     for (const label of ["\u0000", "a\u001bb", "Old\u0085phone", " "]) {
       expect((await ask("/v1/account/passkeys/AQID-_9", { method: "PATCH", bearer: BEARER, body: { label } })).status).toBe(400);
     }
-    expect(calls).toHaveLength(routes.length + 3);
+    expect(calls).toHaveLength(routes.length + 4);
   });
 
   // admits: integration: a caller past its limit must be refused before its bearer is read or the accounts Worker hears of it, and nothing else pins that order on a member route.
   test("counts a member route before it reads the bearer", async () => {
-    const ticket = { utn: "ABCDEFGH123", barcode233: "A".repeat(233), originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520, meta: "{}" };
     const counted = [
       ["/v1/account", "DELETE", undefined],
       ["/v1/account/passkeys/AQID-_9", "DELETE", undefined],
       ["/v1/account/passkeys/AQID-_9", "PATCH", { label: "Old phone" }],
       ["/v1/account/apps/01JGBR0000000000000000000A", "DELETE", undefined],
-      ["/v1/account/tickets/import", "POST", { tickets: [ticket] }],
+      ["/v1/account/tickets/import", "POST", { tickets: [TICKET] }],
       ["/v1/account/consents", "POST", { purpose: "assist_profile", action: "granted", documentVersion: "v1" }],
       ["/v1/account/railcards", "PUT", { code: "DIS", isDefault: true }],
       ["/v1/account/railcards/YNG", "DELETE", undefined],

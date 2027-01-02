@@ -466,6 +466,28 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: a refusal raised on a route that shows no notice leaks onto a later page only when a real router and provider carry it across, which only a browser over the real vaults shows.
+  test(
+    "a refused save on a page with no notice does not show its refusal on the next page",
+    async () => {
+      const { context, page } = await open("/account");
+      await arrive(page, "leaver-proofs@example.com");
+      await page.getByRole("link", { name: EN["nav.proofs"], exact: true }).first().click();
+      await page.waitForURL("**/proofs");
+      await handOver(page, "arrival-proofs@example.com", "in another tab that cannot say so");
+      const refused = page.waitForResponse((reply) => reply.url().endsWith("/api/account/tickets/import"));
+      await page.getByRole("button", { name: "Save Offline", exact: true }).click();
+      expect((await refused).status()).toBe(409);
+
+      await page.getByRole("link", { name: EN["nav.account"], exact: true }).first().click();
+      await page.waitForURL("**/account");
+      await main(page).getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a tab asks who is signed in once for each thing it is told, and only a browser with both tabs open shows an answer that comes after a newer one.
   test(
     "an answer about the last session that comes late does not end the next passenger's",
