@@ -1,6 +1,6 @@
 import { makeDstRandom } from "@sibylline-labs/hera/dst";
 import { createPassengerAssistTwin, type PassengerAssistTwin } from "./passenger-assist-twin.ts";
-import { consumeOneShotFault, makeFaultState, type TwinFaultCode, type TwinFaultState, type TwinResult } from "./twin-faults.ts";
+import { consumeOneShotFault, faultControls, makeFaultState, type TwinFaultCode, type TwinFaultState, type TwinResult } from "./twin-faults.ts";
 
 /**
  * Pure browser-safe deterministic Rail Twins (`RARS2`, `RCS`, `ToD`, `RSP` test signer, `LENNON`, Passenger Assist).
@@ -215,21 +215,7 @@ export function createRars2Twin(options?: {
       return [...holds.values()].filter((h) => h.active);
     },
 
-    setFault(patch) {
-      Object.assign(faultState, patch);
-    },
-
-    failNextCall(code) {
-      faultState.nextOneShotFault = code;
-    },
-
-    resetFaults() {
-      faultState.timeoutAfterMutation = false;
-      faultState.transientUnavailable = false;
-      faultState.quotaExhausted = false;
-      faultState.channelRevoked = false;
-      faultState.nextOneShotFault = null;
-    },
+    ...faultControls(faultState),
   };
 }
 
@@ -306,21 +292,7 @@ export function createRcsTwin(options?: {
       };
     },
 
-    setFault(patch) {
-      Object.assign(faultState, patch);
-    },
-
-    failNextCall(code) {
-      faultState.nextOneShotFault = code;
-    },
-
-    resetFaults() {
-      faultState.timeoutAfterMutation = false;
-      faultState.transientUnavailable = false;
-      faultState.quotaExhausted = false;
-      faultState.channelRevoked = false;
-      faultState.nextOneShotFault = null;
-    },
+    ...faultControls(faultState),
   };
 }
 
@@ -424,21 +396,7 @@ export function createTodTwin(options?: {
       return records.get(reconcileKey) ?? null;
     },
 
-    setFault(patch) {
-      Object.assign(faultState, patch);
-    },
-
-    failNextCall(code) {
-      faultState.nextOneShotFault = code;
-    },
-
-    resetFaults() {
-      faultState.timeoutAfterMutation = false;
-      faultState.transientUnavailable = false;
-      faultState.quotaExhausted = false;
-      faultState.channelRevoked = false;
-      faultState.nextOneShotFault = null;
-    },
+    ...faultControls(faultState),
   };
 }
 
@@ -554,21 +512,7 @@ export function createRspSigningTwin(options?: {
       return hotlist.has(utn);
     },
 
-    setFault(patch) {
-      Object.assign(faultState, patch);
-    },
-
-    failNextCall(code) {
-      faultState.nextOneShotFault = code;
-    },
-
-    resetFaults() {
-      faultState.timeoutAfterMutation = false;
-      faultState.transientUnavailable = false;
-      faultState.quotaExhausted = false;
-      faultState.channelRevoked = false;
-      faultState.nextOneShotFault = null;
-    },
+    ...faultControls(faultState),
   };
 }
 
@@ -724,21 +668,7 @@ export function createLennonTwin(options?: {
       return sum;
     },
 
-    setFault(patch) {
-      Object.assign(faultState, patch);
-    },
-
-    failNextCall(code) {
-      faultState.nextOneShotFault = code;
-    },
-
-    resetFaults() {
-      faultState.timeoutAfterMutation = false;
-      faultState.transientUnavailable = false;
-      faultState.quotaExhausted = false;
-      faultState.channelRevoked = false;
-      faultState.nextOneShotFault = null;
-    },
+    ...faultControls(faultState),
   };
 }
 

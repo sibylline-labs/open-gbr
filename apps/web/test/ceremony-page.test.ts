@@ -266,4 +266,72 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: a late recovery reply for a previous passenger must not overwrite the next passenger's ceremony cache after BroadcastChannel handover.
+  test(
+    "drops a late recovery reply that arrives after another tab signs someone else in",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains"))();
+      const intentId = new URL(link).searchParams.get("intent")!;
+
+      await page.evaluate(
+        ([key, kept]) => localStorage.setItem(key!, kept!),
+        [
+          "open-gbr:pending-orders:v1",
+          JSON.stringify([
+            {
+              reconcileKey: "sale:alice-recovery-test:PAD-CDF:11200:single",
+              pickupSecret: "a".repeat(43),
+              savedAtIso: new Date().toISOString(),
+              trip: { from: "PAD", to: "CDF", date: "2027-01-12", departure: "09:18", farePence: 11200 },
+              intentId,
+            },
+          ]),
+        ],
+      );
+
+      let stubUsed = true;
+      await page.route(`**/api/checkout/intents/${intentId}`, async (route) => {
+        if (stubUsed) {
+          stubUsed = false;
+          await route.fulfill({ json: { data: { kind: "closed", reason: "used", back: null } } });
+          return;
+        }
+        await route.continue();
+      });
+
+      const { promise: sent, resolve: markSent } = Promise.withResolvers<void>();
+      const { promise: release, resolve: finish } = Promise.withResolvers<void>();
+      await page.route(`**/api/checkout/intents/${intentId}/recover`, async (route) => {
+        markSent();
+        await release;
+        await route.fulfill({
+          json: { data: { kind: "closed", reason: "settled", back: `${BOUGHT}?intent=${intentId}&utn=ZZALICE1234` } },
+        });
+      });
+
+      await page.goto(link);
+      await sent;
+
+      await signInUnseen(page, "bob-late-recover@example.com");
+      await page.evaluate(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a channel reaches this site's own tabs alone
+        new BroadcastChannel("open-gbr:session").postMessage(null);
+      });
+      await said(page, en["ceremony.closed.unknown"]);
+
+      finish();
+      await page.waitForTimeout(300);
+      await said(page, en["ceremony.closed.unknown"]);
+      expect(await main(page).getByText(en["ceremony.closed.settled"], { exact: true }).count()).toBe(0);
+      expect(await main(page).getByRole("link", { name: en["consent.back"], exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

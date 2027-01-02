@@ -46,38 +46,20 @@ export const issueScope = (routes: readonly string[], maxPence: Pence): string =
     ],
   });
 
-export const claimScope = (utn: string, maxPence: Pence): string =>
+const ticketScope = (action: string, utn: string, maxPence: Pence, route?: string): string =>
   printScope({
     domain: "rail",
-    action: "delay_repay",
-    params: [
-      ["max_pence", String(maxPence)],
-      ["ticket_utn", utn],
-    ],
+    action,
+    params: [...(route === undefined ? [] : [["crs_route", route] as const]), ["max_pence", String(maxPence)], ["ticket_utn", utn]],
   });
+
+export const claimScope = (utn: string, maxPence: Pence): string => ticketScope("delay_repay", utn, maxPence);
 
 /** Leave to hand one ticket back, for up to this much. */
-export const refundScope = (utn: string, maxPence: Pence): string =>
-  printScope({
-    domain: "rail",
-    action: "ticket_refund",
-    params: [
-      ["max_pence", String(maxPence)],
-      ["ticket_utn", utn],
-    ],
-  });
+export const refundScope = (utn: string, maxPence: Pence): string => ticketScope("ticket_refund", utn, maxPence);
 
 /** Leave to move one ticket to another train on its route, paying up to this much. */
-export const changeScope = (utn: string, route: string, maxPence: Pence): string =>
-  printScope({
-    domain: "rail",
-    action: "ticket_change",
-    params: [
-      ["crs_route", route],
-      ["max_pence", String(maxPence)],
-      ["ticket_utn", utn],
-    ],
-  });
+export const changeScope = (utn: string, route: string, maxPence: Pence): string => ticketScope("ticket_change", utn, maxPence, route);
 
 interface Signed {
   readonly publicKey: P256PublicJwk;

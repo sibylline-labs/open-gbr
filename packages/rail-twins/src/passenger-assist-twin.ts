@@ -5,7 +5,7 @@
  *  - Booking is safe to repeat. The newest revision of a request stands, and an older one arriving late changes nothing.
  *  - A cancel is final, even when it arrives before the booking it cancels, and it drops what the passenger needed.
  */
-import { consumeOneShotFault, makeFaultState, type TwinFaultCode, type TwinFaultState, type TwinResult } from "./twin-faults.ts";
+import { consumeOneShotFault, faultControls, makeFaultState, type TwinFaultCode, type TwinFaultState, type TwinResult } from "./twin-faults.ts";
 
 /** The code for a company nobody could name. No desk holds it, so a booking with it is never answered. */
 export const UNKNOWN_OPERATOR = "ZZ" as const;
@@ -122,17 +122,6 @@ export function createPassengerAssistTwin(options?: {
       silent.add(operator);
     },
 
-    setFault(patch) {
-      Object.assign(faults, patch);
-    },
-
-    failNextCall(code) {
-      faults.nextOneShotFault = code;
-    },
-
-    resetFaults() {
-      Object.assign(faults, makeFaultState());
-      silent.clear();
-    },
+    ...faultControls(faults, () => silent.clear()),
   };
 }

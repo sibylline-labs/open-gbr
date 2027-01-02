@@ -3,8 +3,13 @@ import { Effect } from "effect";
 import type { HeraSqlClient, HeraSyncTx, SyncEffect } from "@sibylline-labs/hera";
 import { SyncTx } from "@sibylline-labs/hera/durable-object";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
-import type { Pence, TicketBand } from "../../../packages/rail-core/src/index.ts";
-import { LENNON_ENTRY_KINDS, type LennonJournalLine } from "../../../packages/rail-twins/src/index.ts";
+import { mintPence, type Pence, type TicketBand } from "../../../packages/rail-core/src/index.ts";
+import {
+  LENNON_ENTRY_KINDS,
+  type LennonJournalLine,
+  type RspSignedBarcode,
+  type TocRevenueAllocation,
+} from "../../../packages/rail-twins/src/index.ts";
 import type { IssuedTicketPayload, QuotedTicketInput } from "./contract.ts";
 import { TICKETS } from "./lifecycle.ts";
 import { TisLedgerError } from "./ports.ts";
@@ -209,3 +214,20 @@ export const insertIssuedTicket = (
     party_children: sale.quote.party?.children ?? null,
     party_railcard: sale.quote.party?.railcard ?? null,
   });
+
+export const allocationsOf = (ticket: Pick<TicketRow, "allocations_json">) =>
+  JSON.parse(ticket.allocations_json) as readonly TocRevenueAllocation[];
+
+/** Rebuilds an issued ticket payload from its stored ledger row. */
+export const ticketRowToPayload = (row: TicketRow) =>
+  Effect.map(mintPence(row.total_pence), (totalPence): IssuedTicketPayload => ({
+    utn: row.utn,
+    reconcileKey: row.reconcile_key,
+    originCrs: row.origin_crs,
+    destinationCrs: row.destination_crs,
+    totalPence,
+    tocAllocations: allocationsOf(row),
+    rars2HoldId: row.rars2_hold_id,
+    todCtr: row.tod_ctr,
+    barcode: JSON.parse(row.barcode_json) as RspSignedBarcode,
+  }));
