@@ -22,5 +22,5 @@ These limits are enforced structurally in `apps/clients/src/contract.ts`, `apps/
 
 - **Vault capacity caps:** Up to **200 saved tickets** per passenger vault (max 12 per import batch), up to **10 saved commutes** (`409 too_many_commutes`), one saved Railcard per code, and max **500 characters** in `assist-profile.notes`.
 - **Re-authentication window:** Enrolling an additional passkey or deleting an account (`DELETE /v1/account`) requires a fresh sign-in within the last **15 minutes** (`403 reauth_required`).
-- **Edge rate limits:** Sign-in routes allow **30 tries/minute** per route per network (IPv4 or IPv6 `/64`), **10 emailed codes/minute** per network (5/hour per mailbox), and **120 token requests/minute** per network on `/oauth/token`.
+- **Edge rate limits:** Sign-in routes allow **30 tries/minute** per route per network (IPv4 or IPv6 `/64`), **10 emailed codes/minute** per network (5/hour for an address from one network, 20/hour in all, and 5 more for networks that have signed in to it), and **120 token requests/minute** per network on `/oauth/token`.
 - **App suspension lag:** A suspended or deleted app is blocked across edge isolates within **5 seconds** (4.5 s standing cache); already-minted access tokens expire in at most 5 minutes.
