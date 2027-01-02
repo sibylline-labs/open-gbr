@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { setSkin } from "@/lib/sibylline-skin";
 import { isSkinName } from "@/lib/sibylline-skin-names";
-import { accountQuery, importTickets, type Passenger, sameSession, sessionChanged, vaultTicketsQuery } from "../lib/account.ts";
+import { accountQuery, importTickets, type Passenger, sessionChanged, useSameSession, vaultTicketsQuery } from "../lib/account.ts";
 import type { Locale } from "../lib/i18n.ts";
 import {
   clearOfflineTickets,
@@ -97,8 +97,9 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const passengerFor = useCallback((shown: Passenger["userId"]): Passenger => ({ userId: shown, onReplaced, onSend: forgetReplaced }), [onReplaced, forgetReplaced]);
   const userId = account?.userId;
   const passenger = useMemo(() => (userId === undefined ? null : passengerFor(userId)), [userId, passengerFor]);
-  // Bound to this passenger's session so a checkout that outlives a switch or sign-out skips the upload.
-  const stillSame = useMemo(() => (passenger === null ? null : sameSession(queryClient)), [passenger, queryClient]);
+  // Bound to this render's session epoch so a checkout that outlives a switch, sign-out, or re-auth skips the upload,
+  // while a later checkout after the same passenger returns binds to the new epoch.
+  const stillSame = useSameSession(queryClient);
   const { data: saved, error: vaultError } = useQuery({ ...vaultTicketsQuery, enabled: signedIn });
   const vaultTickets = useMemo(
     () => (saved ?? []).flatMap((row) => fromSaved(row) ?? []),
@@ -185,10 +186,10 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
         setTickets(await saveOfflineTicket(ticket));
         // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
         // wallet offers to save it.
-        const row = passenger === null || !stillSame?.() || deviceOnly ? null : toSaved(ticket);
+        const row = passenger === null || !stillSame() || deviceOnly ? null : toSaved(ticket);
         if (passenger !== null && row !== null) {
           await importTickets(passenger, [row]).then(
-            () => (stillSame?.() ? queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }) : undefined),
+            () => (stillSame() ? queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }) : undefined),
             () => undefined,
           );
         }

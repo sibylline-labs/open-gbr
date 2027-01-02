@@ -206,4 +206,86 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: a throttled background-tab BroadcastChannel re-auth racing an in-flight purchase and a subsequent SPA checkout meet only in a browser.
+  test(
+    "same-user re-auth from another tab skips the interrupted ticket and still uploads the next checkout",
+    async () => {
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => {
+        const real = window.setTimeout.bind(window);
+        window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
+          real(fn, (globalThis as { clampTimers?: boolean }).clampTimers && (delay === 0 || delay === undefined) ? 100 : delay, ...args)) as typeof window.setTimeout;
+      });
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      const first = "usr_01J00000000000000000000001";
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: { userId: first, email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => {
+        const { pathname } = new URL(route.request().url());
+        return route.fulfill({ json: { data: pathname.endsWith("/assist-profile") || pathname.endsWith("/delay-repay") ? null : [] } });
+      });
+      const uploads: (string | undefined)[] = [];
+      await context.route("**/api/account/tickets/import", (route) => {
+        uploads.push(route.request().headers()[PASSENGER_HEADER]);
+        return route.fulfill({ json: { data: { added: 1, total: uploads.length } } });
+      });
+      const second = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let sales = 0;
+      await page.route("**/api/tickets/issue", async (route) => {
+        if (++sales === 2) {
+          second.resolve();
+          await release.promise;
+        }
+        await route.fallback();
+      });
+
+      await page.goto(`${site()}/checkout?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await second.promise;
+      expect(uploads).toEqual([first]);
+
+      // Another tab re-authenticates as the same passenger while React's timers are throttled.
+      const read = page.waitForResponse("**/api/account");
+      await page.evaluate(() => {
+        (globalThis as { clampTimers?: boolean }).clampTimers = true;
+        const channel = new BroadcastChannel("open-gbr:session");
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a channel reaches this site's own tabs alone
+        channel.postMessage(null);
+        channel.close();
+      });
+      await read;
+      await page.waitForTimeout(150);
+      await page.evaluate(() => {
+        (globalThis as { clampTimers?: boolean }).clampTimers = false;
+      });
+      release.resolve();
+
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(1).waitFor();
+      expect(uploads).toEqual([first]);
+
+      // Stay in the same SPA session and buy a fresh single ticket: it must still upload.
+      await page.getByRole("link", { name: EN["nav.brand"] }).click();
+      await page.getByRole("region", { name: EN["home.popular"] }).getByRole("link").first().click();
+      await page.waitForURL("**/results**");
+      await main(page).getByRole("link", { name: EN["results.continue"] }).first().click();
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).waitFor();
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(2).waitFor();
+      expect(uploads).toEqual([first, first]);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

@@ -1,6 +1,7 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
 import { type DataTag, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 import type {
   Account,
   AssistProfile,
@@ -66,12 +67,22 @@ export async function stillShown({ userId, onReplaced }: Passenger): Promise<voi
 
 /** Counts the sessions a client has seen end, so a reply can tell whether the one it was asked in is still the one. */
 const sessions = new WeakMap<QueryClient, number>();
+const sessionListeners = new WeakMap<QueryClient, Set<() => void>>();
 const sessionOf = (client: QueryClient): number => sessions.get(client) ?? 0;
+const listenersOf = (client: QueryClient): Set<() => void> => {
+  let listeners = sessionListeners.get(client);
+  if (listeners === undefined) {
+    listeners = new Set();
+    sessionListeners.set(client, listeners);
+  }
+  return listeners;
+};
 
 /** What the vault held belongs to the session that is over: the next one must not be shown it, or a reply still to come. */
 const dropVault = (client: QueryClient): void => {
   sessions.set(client, sessionOf(client) + 1);
   client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
+  for (const listener of listenersOf(client)) listener();
 };
 
 /** `null` when nobody is signed in. Read again on every return to the page, since another tab may have signed out. */
@@ -91,6 +102,26 @@ export const accountQuery = queryOptions({
 export const sameSession = (client: QueryClient) => {
   const asked = sessionOf(client);
   return () => sessionOf(client) === asked;
+};
+
+/** Whether the session a component rendered in is still the session. Re-renders whenever `dropVault` ends one. */
+export const useSameSession = (client: QueryClient): (() => boolean) => {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const listeners = listenersOf(client);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    [client],
+  );
+  const asked = useSyncExternalStore(
+    subscribe,
+    () => sessionOf(client),
+    () => 0,
+  );
+  return useCallback(() => sessionOf(client) === asked, [client, asked]);
 };
 
 /**
