@@ -54,25 +54,32 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
     </Button>
   );
 
+  const brandLink = (
+    <Link
+      to="/"
+      className="flex shrink-0 items-center gap-2.5 font-display text-lead font-medium whitespace-nowrap text-ink no-underline"
+    >
+      <BrandMark />
+      {t(locale, "nav.brand")}
+    </Link>
+  );
+
   return (
     <>
       <div className="site-masthead sticky top-0 z-40">
-        {/* Navigation links and preference controls stay cleanly separated on desktop. */}
+        {/* Brand and preference controls sit on the upper row on desktop so all nav links stay on one line. */}
         <div className="reg-masthead hidden border-b-0 xl:block">
-          <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">
+          <div className="mx-auto flex max-w-site items-center gap-3 px-6 pt-2">
+            <div className="mr-auto shrink-0">{brandLink}</div>
             {preferences}
             {help("sm", "")}
           </div>
         </div>
         <NavHeader
           brand={
-            <Link
-              to="/"
-              className="flex shrink-0 items-center gap-2.5 font-display text-lead font-medium whitespace-nowrap text-ink no-underline"
-            >
-              <BrandMark />
-              {t(locale, "nav.brand")}
-            </Link>
+            <div data-masthead-desktop-moved className="xl:hidden">
+              {brandLink}
+            </div>
           }
           items={NAV_ROUTES.map(({ href, labelKey, quiet = false }) => ({ href, label: t(locale, labelKey), quiet }))}
           renderLink={({ href, ...props }) => <Link to={href} {...props} />}
@@ -80,7 +87,11 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
           navLabel={t(locale, "a11y.primaryNav")}
           menuLabel={t(locale, "a11y.menu")}
           closeLabel={t(locale, "a11y.closeMenu")}
-          preferences={<div className="grid gap-3 xl:hidden">{preferences}</div>}
+          preferences={
+            <div data-masthead-desktop-moved className="grid gap-3 xl:hidden">
+              {preferences}
+            </div>
+          }
           actions={
             <>
               {help("md", "max-sm:px-3 xl:hidden")}

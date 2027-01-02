@@ -1069,4 +1069,68 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: real font metrics and CSS flexbox decide whether desktop nav links wrap or overflow across en-GB/cy-GB and all three skins at 1280x840; happy-dom computes none of them.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "desktop top navigation stays on one row without overflow (%s)",
+    async (locale) => {
+      const words = DICTIONARIES[locale];
+      const { page, context } = await openPage("/", VIEWPORTS[2], locale);
+      for (const skin of SKIN_NAMES) {
+        await page.evaluate((id) => {
+          document.documentElement.dataset.skin = id;
+        }, skin);
+        await settled(page);
+
+        const navReport = await page.evaluate(() => {
+          const header = document.querySelector<HTMLElement>(".site-masthead header")!;
+          const nav = header.querySelector<HTMLElement>("nav")!;
+          const links = [...nav.querySelectorAll<HTMLAnchorElement>("a")].map((link) => {
+            const rect = link.getBoundingClientRect();
+            const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+            let lines = 0;
+            let node: Node | null;
+            while ((node = walker.nextNode())) {
+              if (!node.textContent?.trim()) continue;
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              lines += range.getClientRects().length;
+            }
+            return {
+              text: link.textContent?.trim() ?? "",
+              lines,
+              centerY: rect.top + rect.height / 2,
+              right: rect.right,
+              left: rect.left,
+            };
+          });
+          return {
+            links,
+            navOverflow: nav.scrollWidth - nav.clientWidth,
+            headerOverflow: header.scrollWidth - header.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            headerRight: header.getBoundingClientRect().right,
+          };
+        });
+
+        expect(navReport.links).toHaveLength(NAV_ROUTES.length);
+        expect(
+          navReport.links.filter((link) => link.lines !== 1),
+          `${locale} ${skin} wrapped nav links`,
+        ).toEqual([]);
+        const centers = navReport.links.map((link) => link.centerY);
+        expect(Math.max(...centers) - Math.min(...centers), `${locale} ${skin} uneven vertical alignment`).toBeLessThanOrEqual(1);
+        expect(navReport.navOverflow, `${locale} ${skin} nav overflow`).toBeLessThanOrEqual(1);
+        expect(navReport.headerOverflow, `${locale} ${skin} header overflow`).toBeLessThanOrEqual(1);
+        expect(navReport.docOverflow, `${locale} ${skin} document overflow`).toBeLessThanOrEqual(0);
+        expect(Math.max(...navReport.links.map((link) => link.right)), `${locale} ${skin} link clipped`).toBeLessThanOrEqual(
+          navReport.headerRight,
+        );
+        expect(await page.getByRole("link", { name: words["nav.brand"], exact: true }).count(), `${locale} ${skin} visible brand link`).toBe(1);
+        expect(await defects(page), `${locale} ${skin} layout/a11y defects`).toEqual([]);
+      }
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

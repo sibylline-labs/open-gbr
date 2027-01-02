@@ -116,6 +116,19 @@
 }
 
 /*
+ * At xl (1280px+) the brand and preferences sit on the upper masthead row so every desktop nav
+ * link (including longer Welsh labels) stays on one row without modifying the NavHeader component.
+ */
+@media (min-width: 80rem) {
+  .site-masthead header > div > div:has(> [data-masthead-desktop-moved]) {
+    display: none;
+  }
+  .site-masthead header nav a {
+    white-space: nowrap;
+  }
+}
+
+/*
  * On short viewports (a phone with its keyboard open, landscape, high zoom) a sticky header would cover
  * the page, so the masthead unpins and scrolls with the document without shifting layout.
  */
