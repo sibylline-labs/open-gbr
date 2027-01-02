@@ -9,7 +9,7 @@ import { printScope } from "@sibylline-labs/mandate";
 import { assessDelayRepay } from "@open-gbr/darwin-ingest/contract";
 import { formatGbp, isPence } from "@open-gbr/rail-core";
 import { Option, Schema } from "effect";
-import type { ChatMessage, MandateActionProposal, PassengerContext } from "./contract.ts";
+import { isValidDivertedRoute, type ChatMessage, type MandateActionProposal, type PassengerContext } from "./contract.ts";
 import { asksToBuy, asksToChange, asksToClaim, asksToRefund, changeThreadOf, legFare } from "./intent.ts";
 import type { ToolAnswer } from "./tools.ts";
 
@@ -62,8 +62,16 @@ function toClaim(answer: ToolAnswer<"rail_check_delay_repay">, passenger: Passen
   for (const service of services) {
     if (service.delay === null) continue;
     const ticket = tickets.find(
-      ({ from, to, travelDate }) =>
-        from === crs && to === service.alightingCrs && (source === "fixture" || travelDate === generatedAt.slice(0, 10)),
+      ({ from, to, boardAt, alightAt, travelDate }) =>
+        isValidDivertedRoute({
+          from,
+          to,
+          ...(boardAt === undefined ? {} : { boardAt }),
+          ...(alightAt === undefined ? {} : { alightAt }),
+        }) &&
+        (boardAt ?? from) === crs &&
+        (alightAt ?? to) === service.alightingCrs &&
+        (source === "fixture" || travelDate === generatedAt.slice(0, 10)),
     );
     if (ticket === undefined || !isPence(ticket.farePence)) continue;
     const maxPence = ticket.farePence;
@@ -86,6 +94,8 @@ function toClaim(answer: ToolAnswer<"rail_check_delay_repay">, passenger: Passen
       }),
       from: ticket.from,
       to: ticket.to,
+      ...(ticket.boardAt === undefined ? {} : { boardAt: ticket.boardAt }),
+      ...(ticket.alightAt === undefined ? {} : { alightAt: ticket.alightAt }),
       ticketUtn: ticket.utn,
       leg: "outward",
       serviceId: service.serviceId,

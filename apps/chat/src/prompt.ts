@@ -30,7 +30,12 @@ export function promptFor({ messages, locale, route, passenger }: ChatTurnInput,
       if (!barcodes.includes(barcode)) barcodes.push(barcode);
       return `BARCODE-${barcodes.indexOf(barcode) + 1}`;
     });
-  const trips = passenger?.tickets.map(({ from, to, travelDate, farePence }) => `${from} to ${to} on ${travelDate}, ${farePence} pence`) ?? [];
+  const trips =
+    passenger?.tickets.map(({ from, to, boardAt, alightAt, travelDate, farePence }) => {
+      const diverted =
+        boardAt !== undefined || alightAt !== undefined ? ` (trains ${boardAt ?? from} to ${alightAt ?? to})` : "";
+      return `${from} to ${to}${diverted} on ${travelDate}, ${farePence} pence`;
+    }) ?? [];
   const facts = [
     `Today is ${today}.`,
     locale === "cy-GB" ? "Answer in Welsh." : "Answer in British English.",
