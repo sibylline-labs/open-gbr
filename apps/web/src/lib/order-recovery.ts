@@ -6,11 +6,26 @@
  *    any replaced wallet ticket has been marked `changed` (waiting for `ticketsComplete`), and any third-party
  *    checkout intent (`intentId`) has been reported to a terminal state (or passed CheckoutIntentDO retention).
  */
+import type { StatusTone } from "../components/ui/status.tsx";
 import type { CheckoutView } from "../../../clients/src/contract.ts";
 import type { Passenger } from "./account.ts";
 import { recoverCheckout } from "./checkout.ts";
 import { forgetOrder, type OrderNews, type PendingOrder, toWalletTicket } from "./orders.ts";
 import { hasOfflineTicket, type WalletTicket } from "./pwa-wallet.ts";
+
+/** UI standing shared by `/tickets` (`PendingOrders`) and chat (`OrderStatusCard`). */
+export type OrderStanding = "checking" | "review" | "issued" | "refunded" | "refused" | "unknown";
+
+export const ORDER_TONES = { checking: "busy", review: "ask", issued: "good", refunded: "quiet", refused: "quiet", unknown: "quiet" } as const satisfies Record<OrderStanding, StatusTone>;
+
+const STANDING_BY_STATUS = {
+  pending: "checking", reconciling: "checking", needs_review: "review", issued: "issued",
+  resolved_retry: "issued", resolved_refund: "refunded", refused: "refused", unknown: "unknown",
+} as const satisfies Record<OrderNews["status"], OrderStanding>;
+
+/** Maps a Slide 11 order status to its UI standing, leaving `"unknown"` handling to each surface. */
+export const orderStanding = (status: OrderNews["status"] | undefined): OrderStanding =>
+  status === undefined ? "checking" : STANDING_BY_STATUS[status];
 
 /** Matches CheckoutIntentDO's 10m TTL plus 24h post-expiry retention before self-purge. */
 const INTENT_RETENTION_MS = (24 * 60 + 10) * 60 * 1000;
