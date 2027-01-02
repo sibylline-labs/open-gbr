@@ -1,6 +1,6 @@
 /** Buys the chosen trains and claims Delay Repay, both through the gateway to the ticketing system. */
 import type { MandateOfflineProof } from "@sibylline-labs/mandate";
-import { type CouponType, pence } from "@open-gbr/rail-core";
+import { type CouponType, pence, type Rsps3030ItineraryLeg } from "@open-gbr/rail-core";
 import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
 import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
@@ -31,19 +31,38 @@ interface IssuedTicket {
   readonly eticket: { readonly utn: string; readonly barcode233: string; readonly watermarkBanner: string };
 }
 
+/** One ride leg (train or rail-replacement bus) formatted as a ticket itinerary entry. */
+export const rideLeg = (leg: {
+  readonly fromCrs: string;
+  readonly toCrs: string;
+  readonly toc: string;
+  readonly departs: string;
+  readonly arrives: string;
+  readonly replacementBus?: boolean;
+}): Rsps3030ItineraryLeg => ({
+  departureTime: leg.departs,
+  tocName: leg.replacementBus ? `${operatorName(leg.toc)}${RAIL_REPLACEMENT}` : operatorName(leg.toc),
+  fromName: stationName(leg.fromCrs, "en-GB"),
+  toName: stationName(leg.toCrs, "en-GB"),
+  fromCrs: leg.fromCrs,
+  toCrs: leg.toCrs,
+  arrivalTime: leg.arrives,
+});
+
 /** The trains (and rail-replacement buses) of a journey as a ticket lists them, without the walks or Tube transfers between. */
 export const toLegs = ({ legs }: Train): NonNullable<StoredTrip["legs"]> =>
   legs
     .filter(isRide)
-    .map((leg) => ({
-      departureTime: leg.departure.time,
-      tocName: isReplacementBus(leg) ? `${operatorName(leg.toc)}${RAIL_REPLACEMENT}` : operatorName(leg.toc),
-      fromName: stationName(leg.from.crs, "en-GB"),
-      toName: stationName(leg.to.crs, "en-GB"),
-      fromCrs: leg.from.crs,
-      toCrs: leg.to.crs,
-      arrivalTime: leg.arrival.time,
-    }));
+    .map((leg) =>
+      rideLeg({
+        fromCrs: leg.from.crs,
+        toCrs: leg.to.crs,
+        toc: leg.toc,
+        departs: leg.departure.time,
+        arrives: leg.arrival.time,
+        replacementBus: isReplacementBus(leg),
+      }),
+    );
 
 export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, chosen: Selection, direction: "outward" | "return"): StoredTrip {
   const { search } = request;

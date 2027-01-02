@@ -25,7 +25,7 @@ const Crs = text(/^[A-Z]{3}$/, 3);
 const IsoDate = text(/^\d{4}-\d{2}-\d{2}$/, 10);
 const ClockTime = text(/^([01]\d|2[0-3]):[0-5]\d$/, 5);
 const Utn = text(/^[A-Z0-9]{11}$/, 11);
-const OrderKey = text(/^[A-Za-z0-9:_-]{16,256}$/, 256);
+export const OrderKey = text(/^[A-Za-z0-9:_-]{16,256}$/, 256);
 const KeyHash = text(/^[0-9a-f]{64}$/, 64);
 const PenceInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }));
 const ErrorCode = text(/^[a-z0-9_]{1,64}$/, 64);
@@ -182,6 +182,16 @@ export const ChatRefundQuoteLookup = Schema.Union([
 ]);
 export type ChatRefundQuoteLookup = typeof ChatRefundQuoteLookup.Type;
 
+export const ChatChangeLeg = HeraSchema.closedStruct({
+  from: Crs,
+  to: Crs,
+  operator: text(/^[A-Z0-9]{2}$/, 2),
+  departs: ClockTime,
+  arrives: ClockTime,
+  replacementBus: Schema.optionalKey(Schema.Boolean),
+});
+export type ChatChangeLeg = typeof ChatChangeLeg.Type;
+
 export const ChatChangeQuoteLookup = Schema.Union([
   HeraSchema.closedStruct({
     ok: Schema.Literal(true),
@@ -195,6 +205,8 @@ export const ChatChangeQuoteLookup = Schema.Union([
     ticketCode: text(/^[A-Z0-9]{3}$/, 3),
     ticketName: text(/\S/, 120),
     travelClass: Schema.Literals(["standard", "first"]),
+    restrictionCode: Schema.optionalKey(text(/^[A-Z0-9]{2}$/, 2)),
+    legs: Schema.optionalKey(Schema.Array(ChatChangeLeg).check(Schema.isMaxLength(8))),
     circumstance: Circumstance,
     serviceId: Schema.NullOr(ServiceId),
     oldFarePence: PenceInt,
@@ -297,6 +309,8 @@ export type MandateActionProposal =
       readonly ticketCode: string;
       readonly ticketName: string;
       readonly travelClass: "standard" | "first";
+      readonly restrictionCode?: string;
+      readonly legs?: readonly ChatChangeLeg[];
       readonly circumstance: "passenger_choice" | "disruption" | "abandoned_journey";
       readonly serviceId: string | null;
       readonly oldFarePence: Pence;

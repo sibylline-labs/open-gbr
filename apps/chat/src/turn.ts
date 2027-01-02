@@ -101,7 +101,7 @@ const lookUp = Hera.fn("Chat.lookUp")(function* (turn: Turn, id: string, tool: C
       ? { type: "tool_result", id, tool, ok: true, provenance: answer.provenance, data: forCard(answer.data) }
       : { type: "tool_result", id, tool, ok: false, code: answer.code, message: answer.message },
   );
-  const offers = proposalsFrom(question, args, answer, input.passenger);
+  const offers = proposalsFrom(question, args, answer, input.passenger, input.messages);
   for (const proposal of offers) yield* emit({ type: "action_proposal", proposal });
   return { answer, offers: offers.length };
 });

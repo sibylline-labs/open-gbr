@@ -44,13 +44,16 @@ const readPassenger = heraFn("Gateway.readPassenger")(function* (
     { concurrency: "unbounded" },
   );
   const today = new Date(yield* Clock.currentTimeMillis).toISOString().slice(0, 10);
-  const sorted = tickets.toSorted((a, b) => b.travelDate.localeCompare(a.travelDate));
+  const live = tickets
+    .filter(({ ended }) => ended === undefined)
+    .toSorted((a, b) => b.travelDate.localeCompare(a.travelDate))
+    .slice(0, MOST_TICKETS);
   const context: PassengerContext = {
     railcards: railcards
       .filter(({ expiresOn }) => expiresOn === null || expiresOn >= today)
       .toSorted((a, b) => Number(b.isDefault) - Number(a.isDefault))
       .map(({ code }) => code),
-    tickets: sorted.slice(0, MOST_TICKETS).map(({ utn, originCrs, destCrs, travelDate, farePence, meta }) => ({
+    tickets: live.map(({ utn, originCrs, destCrs, travelDate, farePence, meta }) => ({
       utn,
       from: originCrs,
       to: destCrs,
@@ -64,7 +67,7 @@ const readPassenger = heraFn("Gateway.readPassenger")(function* (
         ? null
         : { wheelchair: assist.wheelchair, rampNeeded: assist.rampNeeded, visualAid: assist.visualAid, hearingAid: assist.hearingAid },
   };
-  return { userId, context, savedTickets: sorted.filter(({ ended }) => ended === undefined).slice(0, MOST_TICKETS) } satisfies KnownPassenger;
+  return { userId, context, savedTickets: live } satisfies KnownPassenger;
 });
 
 /** The passenger whose session this is, or null for a guest. */

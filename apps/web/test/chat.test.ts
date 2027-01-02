@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { pence } from "@open-gbr/rail-core";
+import { createPassengerAssistTwin } from "../../../packages/rail-twins/src/passenger-assist-twin.ts";
 import { readQuestion } from "../../chat/src/intent.ts";
 import type { MandateActionProposal } from "../../chat/src/contract.ts";
+import { signForChatChange } from "../src/lib/aftercare.ts";
+import { outwardTrains } from "../src/lib/assist.ts";
 import { MAX_MESSAGES, messagesFor, newTurn, type Turn, withEvent } from "../src/lib/chat.ts";
 import { quickQuestions, routeContext } from "../src/lib/chat-context.ts";
 import type { Locale } from "../src/lib/i18n.ts";
-import type { WalletTicket } from "../src/lib/pwa-wallet.ts";
+import type { StoredTrip, WalletTicket } from "../src/lib/pwa-wallet.ts";
 
 const turn = (question: string, text: string): Turn => ({ ...newTurn(question, question), text, state: "done" });
 const TICKET = { utn: "ZZP3BJ5QF5U", trip: { from: "PAD", to: "CDF", date: "2027-01-12" } } as WalletTicket;
@@ -104,5 +108,121 @@ describe("what the page asks the concierge", () => {
     expect(ctx).toMatchObject({ page: "tickets", utn: TICKET.utn, orderKey });
     expect(JSON.stringify(ctx)).not.toContain("SUPER_SECRET_PICKUP_TOKEN");
     expect(JSON.stringify(ctx)).not.toContain("pickupSecret");
+  });
+
+  // admits: integration: crosses aftercare.ts, booking.ts, assist.ts, and createPassengerAssistTwin to prove chat-changed tickets preserve real operator legs and restrictionCode.
+  test("signForChatChange preserves replacement legs (acknowledged by Passenger Assist twin) and restrictionCode", async () => {
+    const kept = new Map<string, string>();
+    const prevWindow = Reflect.get(globalThis, "window");
+    const prevFetch = globalThis.fetch;
+    Reflect.set(globalThis, "window", {
+      location: { hostname: "localhost", origin: "http://localhost" },
+      localStorage: {
+        getItem: (key: string) => kept.get(key) ?? null,
+        setItem: (key: string, value: string) => void kept.set(key, value),
+        removeItem: (key: string) => void kept.delete(key),
+      },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    });
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            ticket: {
+              utn: "ZZCHGD12345",
+              barcode233: "2".repeat(233),
+              watermarkBanner: "TEST / UNACCREDITED ISSUER",
+              farePence: 6_520,
+              fareDisplay: "£65.20",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    try {
+      const oldTrip: StoredTrip = {
+        from: "PAD",
+        to: "CDF",
+        date: "2027-01-12",
+        departure: "10:16",
+        arrival: "12:10",
+        farePence: pence(6_020),
+        ticketCode: "SOS",
+        ticketName: "Off-Peak Single",
+        travelClass: "standard",
+        couponType: "single",
+        restrictionCode: "YU",
+        adults: 1,
+        children: 0,
+        passengerName: "",
+        seats: { quiet: false, table: false, window: false, power: false },
+        signer: "test",
+      };
+      const oldTicket = {
+        utn: "ZZOLD123456",
+        corridorLabel: "PAD -> CDF",
+        fareDisplay: "£60.20",
+        watermark: "TEST",
+        payloadHex: "1".repeat(233),
+        savedAtIso: "2027-01-02T00:00:00Z",
+        trip: oldTrip,
+      };
+      const send = await signForChatChange(
+        oldTicket,
+        {
+          date: "2027-01-13",
+          departs: "12:18",
+          arrives: "14:06",
+          ticketCode: "SOS",
+          ticketName: "Off-Peak Single",
+          travelClass: "standard",
+          newFarePence: pence(6_520),
+          serviceId: null,
+          restrictionCode: "B1",
+          legs: [{ from: "PAD", to: "CDF", operator: "GW", departs: "12:18", arrives: "14:06" }],
+        },
+        pence(1_000),
+        "test",
+      );
+      let savedTicket: WalletTicket | undefined;
+      const created = await send(async (next) => {
+        savedTicket = next;
+        kept.set("open-gbr:offline-tickets:v1", JSON.stringify([next]));
+      });
+      expect(savedTicket).toBeDefined();
+      expect(created.trip?.restrictionCode).toBe("B1");
+      expect(created.trip?.legs).toHaveLength(1);
+      const trains = outwardTrains(created.trip!);
+      expect(trains).toEqual([{ from: "PAD", to: "CDF", operator: "GW", departs: "12:18" }]);
+
+      // Prove the Passenger Assist twin actually acknowledges the chat-changed ticket's operator (unlike UNKNOWN_OPERATOR "ZZ").
+      const twin = createPassengerAssistTwin();
+      const requestId = "11111111-2222-4333-8444-555555555555";
+      const booked = twin.book(
+        {
+          requestId,
+          revision: 1,
+          date: "2027-01-13",
+          trains: [...trains],
+          needs: { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false },
+          notes: "",
+        },
+        0,
+      );
+      expect(booked.ok).toBe(true);
+      const afterAck = twin.lookup(requestId, 10_000);
+      expect(afterAck.ok).toBe(true);
+      if (afterAck.ok && afterAck.value !== null) {
+        expect(afterAck.value.acknowledged).toEqual([true]);
+      } else {
+        throw new Error("expected AssistAnswer from twin");
+      }
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevWindow === undefined) Reflect.deleteProperty(globalThis, "window");
+      else Reflect.set(globalThis, "window", prevWindow);
+    }
   });
 });

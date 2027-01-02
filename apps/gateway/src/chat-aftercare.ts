@@ -12,24 +12,27 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Hera, HeraError } from "@sibylline-labs/hera";
 import { CrsCode, type TicketOption } from "@open-gbr/rail-core";
-import { type PricedTrain } from "@open-gbr/rail-tools";
+import { normalizeTocCode, type PricedTrain } from "@open-gbr/rail-tools";
 import { Schema } from "effect";
+import type { SavedTicket } from "../../accounts/src/contract.ts";
 import type {
   AftercareSnapshot,
   ChatAssistItem,
   ChatAssistLookup,
+  ChatChangeLeg,
   ChatChangeQuoteLookup,
   ChatOrderLookup,
   ChatRefundQuoteLookup,
   ChatRequest,
 } from "../../chat/src/contract.ts";
+import { changeThreadOf, orderKeysInText, tripIn, utnIn } from "../../chat/src/intent.ts";
 import { type AssistRequest, OPEN_GBR_DEFAULT_ORG_ID, type TicketRecord } from "../../tis/src/contract.ts";
 import { quoteTicketChange, quoteTicketRefund } from "./aftercare.ts";
 import { TURN_UP_AND_GO } from "./assist.ts";
 import { londonAt } from "./booking.ts";
 import type { KnownPassenger } from "./chat-turn.ts";
 import type { GatewayClients } from "./clients.ts";
-import { type OrderLimitEnv, orderStatus } from "./orders.ts";
+import { OrderKey, type OrderLimitEnv, orderStatus } from "./orders.ts";
 
 export interface ChatAftercareClients {
   readonly darwin?: GatewayClients["darwin"] | undefined;
@@ -47,9 +50,11 @@ const MAX_CHANGE_QUOTES = 3;
 const DISRUPTED_MINUTES = 15;
 
 const BARCODE_RE = /\b[A-Z0-9]{233}\b/u;
-const ORDER_KEY_RE = /\b(?:sale|change):[A-Za-z0-9:_-]{10,240}\b/gu;
 const ISO_DATE_RE = /\b(\d{4}-\d{2}-\d{2})\b/u;
 const CLOCK_RE = /\b([01]?\d|2[0-3]):([0-5]\d)\b/u;
+const RESTRICTION_CODE_RE = /^[A-Z0-9]{2}$/u;
+const CRS_RE = /^[A-Z]{3}$/u;
+const CLOCK_EXACT_RE = /^([01]\d|2[0-3]):[0-5]\d$/u;
 
 const WANTS_ASSIST_RE = /\b(assist\w*|wheelchair|ramp|accessib\w*|visual|hearing|cymorth|cadair olwyn)\b/iu;
 const WANTS_TICKET_STATUS_RE = /\b(status|confirmed|request|statws|cadarnh\w*)\b/iu;
@@ -62,8 +67,19 @@ const OUTWARD_USED_RE = /\b(outward used|used (?:the )?outward|return half|way b
 const TRAIN_DISRUPTED_RE =
   /\b(?:train|service|it)\b[^.?!]{0,40}\b(?:cancell?ed|delay\w*|late|disrupt\w*)\b|\b(?:cancell?ed|delay\w*|late|disrupt\w*)\b[^.?!]{0,40}\b(?:train|service)\b|\bdisruption\b/iu;
 const TOMORROW_RE = /\b(tomorrow|yfory)\b/iu;
+const TODAY_RE = /\b(today|heddiw)\b/iu;
 const FIRST_CLASS_RE = /\b(first class|dosbarth cyntaf)\b/iu;
 const STANDARD_CLASS_RE = /\b(standard class|dosbarth safonol)\b/iu;
+
+const isGatewayOrderKey = (candidate: string): boolean => Option.isSome(Schema.decodeUnknownOption(OrderKey)(candidate));
+
+function dateMentionIn(msg: string, today: string): string | undefined {
+  const iso = ISO_DATE_RE.exec(msg)?.[1];
+  if (iso !== undefined) return iso;
+  if (TOMORROW_RE.test(msg)) return addIsoDays(today, 1);
+  if (TODAY_RE.test(msg)) return today;
+  return undefined;
+}
 
 const refusalOf = (error: unknown): { readonly code: string; readonly message: string } => {
   if (HeraError.is(error) || HeraError.isDefinedError(error)) {
@@ -102,28 +118,57 @@ const sanitizeAssist = (item: AssistRequest): ChatAssistItem => ({
   ...(item.status === "pending_timeout" ? { turnUpAndGo: TURN_UP_AND_GO } : {}),
 });
 
-/** Picks the live vault ticket the passenger is asking about: page UTN, route match, or newest live ticket. */
-function pickTicket(body: ChatRequest, passenger: KnownPassenger | null) {
+/** Matches a live ticket named in one message (`null` = explicit UTN or corridor did not match any live ticket; `undefined` = no selector). */
+function pickTicketFromMessage(live: readonly SavedTicket[], msg: string): SavedTicket | null | undefined {
+  const explicitUtn = utnIn(msg);
+  if (explicitUtn !== undefined) {
+    return live.find(({ utn }) => utn === explicitUtn) ?? null;
+  }
+  const askedTrip = tripIn(msg, undefined);
+  if (askedTrip.from !== null && askedTrip.to !== null && askedTrip.from !== askedTrip.to) {
+    return live.find(({ originCrs, destCrs }) => originCrs === askedTrip.from && destCrs === askedTrip.to) ?? null;
+  }
+  if (askedTrip.from !== null || askedTrip.to !== null) {
+    const single = askedTrip.from ?? askedTrip.to;
+    const matches = live.filter(({ originCrs, destCrs }) => originCrs === single || destCrs === single);
+    if (matches.length === 1) return matches[0];
+  }
+  return undefined;
+}
+
+/** Picks the live vault ticket the passenger is asking about: explicit UTN/corridor, prior change turn, page UTN/corridor, or sole live ticket. */
+function pickTicket(
+  body: ChatRequest,
+  passenger: KnownPassenger | null,
+  question: string,
+  priorTurns: readonly string[],
+) {
   const live = passenger?.savedTickets ?? [];
   if (live.length === 0) return undefined;
+  const fromQuestion = pickTicketFromMessage(live, question);
+  if (fromQuestion !== undefined) return fromQuestion ?? undefined;
+  for (const earlier of priorTurns) {
+    const fromEarlier = pickTicketFromMessage(live, earlier);
+    if (fromEarlier !== undefined) return fromEarlier ?? undefined;
+  }
   return (
     (body.route?.utn === undefined ? undefined : live.find(({ utn }) => utn === body.route?.utn)) ??
     (body.route?.from !== undefined && body.route?.to !== undefined
       ? live.find(({ originCrs, destCrs }) => originCrs === body.route?.from && destCrs === body.route?.to)
       : undefined) ??
-    live[0]
+    (live.length === 1 ? live[0] : undefined)
   );
 }
 
-/** Collects explicit reconcileKeys in the latest message and (when relevant) the device's pending orderKey. */
+/** Collects OrderKey-valid reconcileKeys in the latest message and (when relevant) the device's pending orderKey. */
 function orderKeysIn(body: ChatRequest, question: string): readonly string[] {
   const found: string[] = [];
-  for (const match of question.matchAll(ORDER_KEY_RE)) {
-    if (!found.includes(match[0])) found.push(match[0]);
+  for (const candidate of orderKeysInText(question)) {
+    if (isGatewayOrderKey(candidate) && !found.includes(candidate)) found.push(candidate);
     if (found.length >= MAX_KEYS) return found;
   }
   const routeKey = body.route?.orderKey;
-  if (routeKey !== undefined && !found.includes(routeKey) && WANTS_ORDER_RE.test(question)) {
+  if (routeKey !== undefined && isGatewayOrderKey(routeKey) && !found.includes(routeKey) && WANTS_ORDER_RE.test(question)) {
     found.push(routeKey);
   }
   return found.slice(0, MAX_KEYS);
@@ -157,11 +202,12 @@ const resolveAssist = Hera.fn("Gateway.chatAssistLookup")(function* (
   ticket: { readonly utn: string; readonly barcode233: string } | undefined,
   pastedBarcode: string | undefined,
 ) {
-  const barcode = ticket?.barcode233 ?? pastedBarcode;
+  const barcode = pastedBarcode ?? ticket?.barcode233;
   if (barcode === undefined) return [] as readonly ChatAssistLookup[];
+  const knownUtn = pastedBarcode === undefined ? ticket?.utn : undefined;
   const result = yield* tis.readAssist(OPEN_GBR_DEFAULT_ORG_ID, barcode).pipe(
     Effect.flatMap((rows) => {
-      const utn = ticket?.utn ?? rows[0]?.utn;
+      const utn = knownUtn ?? rows[0]?.utn;
       if (utn !== undefined) {
         return Effect.succeed({ ok: true as const, utn, requests: rows.map(sanitizeAssist) } satisfies ChatAssistLookup);
       }
@@ -172,7 +218,7 @@ const resolveAssist = Hera.fn("Gateway.chatAssistLookup")(function* (
     Effect.catch((error): Effect.Effect<ChatAssistLookup> =>
       Effect.succeed({
         ok: false,
-        ...(ticket?.utn === undefined ? {} : { utn: ticket.utn }),
+        ...(knownUtn === undefined ? {} : { utn: knownUtn }),
         ...refusalOf(error),
       }),
     ),
@@ -263,8 +309,47 @@ const resolveRefund = Hera.fn("Gateway.chatRefundLookup")(function* (
   return [quote] as readonly ChatRefundQuoteLookup[];
 });
 
+interface JourneyWireLeg {
+  readonly toc: string | null;
+  readonly mode?: string;
+  readonly from: { readonly crs: string };
+  readonly to: { readonly crs: string };
+  readonly departure?: { readonly time: string; readonly dayOffset: number };
+  readonly arrival?: { readonly time: string; readonly dayOffset: number };
+}
+
+type ChangeCandidateTrain = Omit<PricedTrain, "legs"> & {
+  readonly legs: ReadonlyArray<JourneyWireLeg>;
+};
+
+interface JourneyWire {
+  readonly journeys?: ReadonlyArray<ChangeCandidateTrain>;
+}
+
+function changeLegsOf(train: ChangeCandidateTrain): readonly ChatChangeLeg[] {
+  const rideLegs: ChatChangeLeg[] = [];
+  for (const leg of train.legs) {
+    if (leg.toc === null) continue;
+    const departs = leg.departure?.time ?? train.departure.time;
+    const arrives = leg.arrival?.time ?? train.arrival.time;
+    if (!CRS_RE.test(leg.from.crs) || !CRS_RE.test(leg.to.crs) || !CLOCK_EXACT_RE.test(departs) || !CLOCK_EXACT_RE.test(arrives)) {
+      continue;
+    }
+    rideLegs.push({
+      from: leg.from.crs,
+      to: leg.to.crs,
+      operator: normalizeTocCode(leg.toc),
+      departs,
+      arrives,
+      ...(leg.mode === "BUS" ? { replacementBus: true } : {}),
+    });
+    if (rideLegs.length >= 8) break;
+  }
+  return rideLegs;
+}
+
 function pickChangeOption(
-  train: PricedTrain,
+  train: ChangeCandidateTrain,
   record: TicketRecord,
   travelClass: "standard" | "first",
 ): TicketOption | undefined {
@@ -277,10 +362,6 @@ function pickChangeOption(
     valid.find((option) => record.band !== null && option.band === record.band) ??
     valid[0]
   );
-}
-
-interface JourneyWire {
-  readonly journeys?: ReadonlyArray<PricedTrain>;
 }
 
 const searchCandidateTrains = Hera.fn("Gateway.chatChangeTrains")(function* (
@@ -317,8 +398,7 @@ const searchCandidateTrains = Hera.fn("Gateway.chatChangeTrains")(function* (
 const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
   door: ChatAftercareDoor,
   ticket: NonNullable<ReturnType<typeof pickTicket>>,
-  body: ChatRequest,
-  question: string,
+  changeContext: readonly string[],
 ) {
   const { tis, journey, darwin } = door.clients;
   if (tis === undefined || journey === undefined) return [] as readonly ChatChangeQuoteLookup[];
@@ -340,20 +420,21 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
   }
 
   const now = londonAt(yield* Clock.currentTimeMillis);
-  const userTexts = body.messages
-    .filter(({ role }) => role === "user")
-    .map(({ content }) => content)
-    .toReversed();
-  const askedDate = userTexts.map((msg) => ISO_DATE_RE.exec(msg)?.[1]).find((val): val is string => val !== undefined);
-  const askedTimeMatch = userTexts.map((msg) => CLOCK_RE.exec(msg)).find((m): m is RegExpExecArray => m !== null);
+  const askedDate = changeContext
+    .map((msg) => dateMentionIn(msg, now.date))
+    .find((val): val is string => val !== undefined);
+  const askedTimeMatch = changeContext
+    .map((msg) => CLOCK_RE.exec(msg))
+    .find((m): m is RegExpExecArray => m !== null);
   const askedTime = askedTimeMatch === undefined ? undefined : `${askedTimeMatch[1]!.padStart(2, "0")}:${askedTimeMatch[2]!}`;
 
-  const defaultDate = TOMORROW_RE.test(question)
-    ? addIsoDays(now.date, 1)
-    : record.travelDate >= now.date
-      ? record.travelDate
-      : addIsoDays(now.date, 1);
-  let targetDate = askedDate !== undefined && askedDate >= now.date ? askedDate : defaultDate;
+  const defaultDate = record.travelDate >= now.date ? record.travelDate : addIsoDays(now.date, 1);
+  let targetDate = askedDate ?? defaultDate;
+  if (targetDate < now.date || (targetDate === now.date && askedTime !== undefined && askedTime <= now.time)) {
+    return [
+      { ok: false, utn: ticket.utn, code: "new_train_departed", message: "The new train has already left" },
+    ] as readonly ChatChangeQuoteLookup[];
+  }
   const sameDayAsOld = targetDate === record.travelDate;
   const defaultDepart =
     askedTime ??
@@ -362,11 +443,12 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
       : targetDate === now.date
         ? bumpClock(now.time)
         : "09:00");
-  const travelClass: "standard" | "first" = FIRST_CLASS_RE.test(question)
-    ? "first"
-    : STANDARD_CLASS_RE.test(question)
-      ? "standard"
-      : record.travelClass;
+  const classMention = changeContext
+    .map((msg) =>
+      FIRST_CLASS_RE.test(msg) ? ("first" as const) : STANDARD_CLASS_RE.test(msg) ? ("standard" as const) : undefined,
+    )
+    .find((val): val is "first" | "standard" => val !== undefined);
+  const travelClass: "standard" | "first" = classMention ?? record.travelClass;
 
   let trains = yield* searchCandidateTrains(journey, record, targetDate, defaultDepart);
   if (trains.length === 0 && askedDate === undefined && askedTime === undefined) {
@@ -374,7 +456,7 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
     trains = yield* searchCandidateTrains(journey, record, targetDate, "09:00");
   }
 
-  const wantsDisruption = TRAIN_DISRUPTED_RE.test(question);
+  const wantsDisruption = changeContext.some((msg) => TRAIN_DISRUPTED_RE.test(msg));
   const serviceId = wantsDisruption
     ? yield* findDisruptedService(
         darwin,
@@ -394,6 +476,11 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
     }
     const option = pickChangeOption(train, record, travelClass);
     if (option === undefined) continue;
+    const legs = changeLegsOf(train);
+    const restrictionCode =
+      option.restrictionCode !== null && RESTRICTION_CODE_RE.test(option.restrictionCode)
+        ? option.restrictionCode
+        : undefined;
     const priced = yield* quoteTicketChange(
       { clients: { darwin, journey, tis, ticketChange: undefined, ticketRefund: undefined } },
       {
@@ -418,6 +505,8 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
           ticketCode: option.ticketCode,
           ticketName: quote.ticketName,
           travelClass: option.travelClass,
+          ...(restrictionCode === undefined ? {} : { restrictionCode }),
+          ...(legs.length === 0 ? {} : { legs }),
           circumstance: quote.circumstance,
           serviceId: serviceId ?? null,
           oldFarePence: quote.oldFarePence,
@@ -452,8 +541,13 @@ export const aftercareForChat = Hera.fn("Gateway.aftercareForChat")(function* (
   body: ChatRequest,
   passenger: KnownPassenger | null,
 ) {
-  const question = body.messages.at(-1)?.content ?? "";
-  const ticket = pickTicket(body, passenger);
+  const userTexts = body.messages
+    .filter(({ role }) => role === "user")
+    .map(({ content }) => content)
+    .toReversed();
+  const question = userTexts[0] ?? "";
+  const changeContext = changeThreadOf(userTexts, (msg) => WANTS_CHANGE_RE.test(msg));
+  const ticket = pickTicket(body, passenger, question, changeContext.slice(1));
   const pastedBarcode = BARCODE_RE.exec(question)?.[0];
   const orderKeys = orderKeysIn(body, question);
 
@@ -464,7 +558,7 @@ export const aftercareForChat = Hera.fn("Gateway.aftercareForChat")(function* (
   const wantsOrders = orderKeys.length > 0 && door.clients.tis !== undefined;
   const wantsRefund = door.clients.tis !== undefined && ticket !== undefined && WANTS_REFUND_RE.test(question);
   const wantsChange =
-    door.clients.tis !== undefined && door.clients.journey !== undefined && ticket !== undefined && WANTS_CHANGE_RE.test(question);
+    door.clients.tis !== undefined && door.clients.journey !== undefined && ticket !== undefined && changeContext.length > 0;
 
   if (!wantsAssist && !wantsOrders && !wantsRefund && !wantsChange) return undefined;
 
@@ -473,7 +567,7 @@ export const aftercareForChat = Hera.fn("Gateway.aftercareForChat")(function* (
       wantsAssist ? resolveAssist(door.clients.tis!, ticket, pastedBarcode) : Effect.succeed([] as readonly ChatAssistLookup[]),
       wantsOrders ? resolveOrders(door, request, orderKeys) : Effect.succeed([] as readonly ChatOrderLookup[]),
       wantsRefund ? resolveRefund(door, ticket!, question) : Effect.succeed([] as readonly ChatRefundQuoteLookup[]),
-      wantsChange ? resolveChange(door, ticket!, body, question) : Effect.succeed([] as readonly ChatChangeQuoteLookup[]),
+      wantsChange ? resolveChange(door, ticket!, changeContext) : Effect.succeed([] as readonly ChatChangeQuoteLookup[]),
     ],
     { concurrency: "unbounded" },
   );

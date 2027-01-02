@@ -4,6 +4,7 @@
  *  - Slide 11 indeterminate order status (with out-of-band ticket collection using browser-only pickupSecret)
  *  - Exact integer-pence refund and booking-change quote breakdowns
  */
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
@@ -14,10 +15,11 @@ import type {
   RefundQuoteResult,
 } from "../../../../chat/src/aftercare-tools.ts";
 import { UNKNOWN_OPERATOR } from "../../../../tis/src/contract.ts";
+import { accountQuery } from "../../lib/account.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import { operatorName } from "../../lib/operators.ts";
-import { fetchOrder, forgetOrder, toWalletTicket, usePendingOrders } from "../../lib/orders.ts";
-import { hasOfflineTicket } from "../../lib/pwa-wallet.ts";
+import { reportRefundedIntent, settleIssuedOrder } from "../../lib/order-recovery.ts";
+import { fetchOrder, usePendingOrders } from "../../lib/orders.ts";
 import { QuoteLines } from "../AftercareParts.tsx";
 import { useApp } from "../AppState.tsx";
 import { longDate } from "../JourneySummary.tsx";
@@ -46,7 +48,7 @@ const answerTime = (at: string, locale: Locale): string => {
 };
 
 export function AssistStatusCard({ locale, result }: { readonly locale: Locale; readonly result: AssistStatusResult }) {
-  const turnUpHeadingId = useId();
+  const baseTurnUpId = useId();
   const requests = result.requests.slice(0, 3);
   return (
     <ChatCard title={t(locale, "chat.tool.rail_get_assist_status")}>
@@ -54,40 +56,43 @@ export function AssistStatusCard({ locale, result }: { readonly locale: Locale; 
         <p className="text-ink">{t(locale, "chat.assist.none")}</p>
       ) : (
         <ul className="grid list-none gap-4 p-0">
-          {requests.map((request) => (
-            <li key={request.requestId} data-assist-status={request.status} className="grid gap-2.5 border-t border-hairline pt-3 first:border-t-0 first:pt-0">
-              <p className="text-ui text-ink-2">
-                {t(locale, request.leg === "outward" ? "results.outward" : "results.inward")} &middot; {longDate(request.date, locale)}
-              </p>
-              <Status tone={ASSIST_TONES[request.status]}>
-                {t(locale, `assist.${request.status}`, { time: answerTime(request.answerBy, locale) })}
-              </Status>
-              {request.trains.length > 1 && request.status !== "confirmed" && request.status !== "cancelled" && (
-                <ul className="grid list-none gap-1 p-0 text-ui text-ink-2">
-                  {request.trains.map(({ from, operator, departs, acknowledged }) => (
-                    <li key={`${from}${departs}`}>
-                      <span className="font-mono tabular-nums">{departs}</span>{" "}
-                      {t(locale, acknowledged ? "assist.trainAnswered" : "assist.trainWaiting", {
-                        operator: operator === UNKNOWN_OPERATOR ? t(locale, "assist.unknownOperator") : operatorName(operator),
-                      })}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {request.status === "pending_timeout" && (
-                <section
-                  aria-labelledby={turnUpHeadingId}
-                  className="grid gap-1.5 rounded-sm border border-warn bg-sunken p-3 text-ui text-ink"
-                >
-                  <p id={turnUpHeadingId} className="font-semibold">
-                    {t(locale, "assist.turnUpHeading")}
-                  </p>
-                  <p>{t(locale, "assist.turnUp")}</p>
-                  <p className="text-ink-2">{t(locale, "assist.turnUpOpen")}</p>
-                </section>
-              )}
-            </li>
-          ))}
+          {requests.map((request) => {
+            const turnUpHeadingId = `${baseTurnUpId}-${request.requestId}`;
+            return (
+              <li key={request.requestId} data-assist-status={request.status} className="grid gap-2.5 border-t border-hairline pt-3 first:border-t-0 first:pt-0">
+                <p className="text-ui text-ink-2">
+                  {t(locale, request.leg === "outward" ? "results.outward" : "results.inward")} &middot; {longDate(request.date, locale)}
+                </p>
+                <Status tone={ASSIST_TONES[request.status]}>
+                  {t(locale, `assist.${request.status}`, { time: answerTime(request.answerBy, locale) })}
+                </Status>
+                {request.trains.length > 1 && request.status !== "confirmed" && request.status !== "cancelled" && (
+                  <ul className="grid list-none gap-1 p-0 text-ui text-ink-2">
+                    {request.trains.map(({ from, operator, departs, acknowledged }) => (
+                      <li key={`${from}${departs}`}>
+                        <span className="font-mono tabular-nums">{departs}</span>{" "}
+                        {t(locale, acknowledged ? "assist.trainAnswered" : "assist.trainWaiting", {
+                          operator: operator === UNKNOWN_OPERATOR ? t(locale, "assist.unknownOperator") : operatorName(operator),
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {request.status === "pending_timeout" && (
+                  <section
+                    aria-labelledby={turnUpHeadingId}
+                    className="grid gap-1.5 rounded-sm border border-warn bg-sunken p-3 text-ui text-ink"
+                  >
+                    <p id={turnUpHeadingId} className="font-semibold">
+                      {t(locale, "assist.turnUpHeading")}
+                    </p>
+                    <p>{t(locale, "assist.turnUp")}</p>
+                    <p className="text-ink-2">{t(locale, "assist.turnUpOpen")}</p>
+                  </section>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       <Link to="/tickets" className={buttonVariants({ className: "justify-self-start" })}>
@@ -127,15 +132,23 @@ function standingFor(status: OrderStatusResult["status"]): OrderStanding {
   }
 }
 
+type OrderNoticeKey = "chat.order.storageFull" | "chat.order.pendingRecovery" | "chat.order.unavailable";
+
 export function OrderStatusCard({ locale, result }: { readonly locale: Locale; readonly result: OrderStatusResult }) {
-  const { saveTicket, tickets, isOffline } = useApp();
+  const { passengerFor, saveTicket, tickets, ticketsComplete, isOffline } = useApp();
   const pendingOrders = usePendingOrders();
   const localOrder = pendingOrders.find((order) => order.reconcileKey === result.reconcileKey);
+  const { data: account, isError: accountFailed } = useQuery({
+    ...accountQuery,
+    enabled: localOrder?.intentId !== undefined,
+  });
+  const [liveStatus, setLiveStatus] = useState<OrderStatusResult["status"]>(result.status);
   const [collecting, setCollecting] = useState(false);
   const [collectedUtn, setCollectedUtn] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ readonly key: OrderNoticeKey; readonly tone: StatusTone } | null>(null);
   const [error, setError] = useState<unknown>(null);
 
-  const standing = standingFor(result.status);
+  const standing = standingFor(liveStatus);
   const statusLabel =
     standing === "issued"
       ? t(locale, "chat.order.ready")
@@ -153,18 +166,36 @@ export function OrderStatusCard({ locale, result }: { readonly locale: Locale; r
     if (localOrder === undefined || collecting) return;
     setCollecting(true);
     setError(null);
+    setNotice(null);
     try {
       const news = await fetchOrder(localOrder);
-      if (news.ticket !== null) {
-        await saveTicket(toWalletTicket(localOrder, news.ticket), { deviceOnly: true });
-        if (hasOfflineTicket(news.ticket.utn)) {
-          const old = localOrder.replaces === undefined ? undefined : tickets?.find((held) => held.utn === localOrder.replaces);
-          if (old !== undefined) {
-            await saveTicket({ ...old, ended: { how: "changed", replacedBy: news.ticket.utn } }, { deviceOnly: true });
-          }
-          forgetOrder(localOrder.reconcileKey);
-        }
-        setCollectedUtn(news.ticket.utn);
+      setLiveStatus(news.status);
+      if (news.status === "resolved_refund") {
+        await reportRefundedIntent(localOrder, { account, passengerFor });
+        return;
+      }
+      if (news.status !== "issued" && news.status !== "resolved_retry") {
+        return;
+      }
+      const res = await settleIssuedOrder(localOrder, news.ticket, {
+        saveTicket,
+        tickets,
+        ticketsComplete,
+        passengerFor,
+        account,
+        accountFailed,
+      });
+      if (res.outcome === "storage_full") {
+        setNotice({ key: "chat.order.storageFull", tone: "bad" });
+        return;
+      }
+      if (res.utn === null) {
+        setNotice({ key: "chat.order.unavailable", tone: "ask" });
+        return;
+      }
+      setCollectedUtn(res.utn);
+      if (res.outcome !== "settled") {
+        setNotice({ key: "chat.order.pendingRecovery", tone: "ask" });
       }
     } catch (reason) {
       setError(reason);
@@ -174,11 +205,12 @@ export function OrderStatusCard({ locale, result }: { readonly locale: Locale; r
   };
 
   return (
-    <div data-order-status={result.status}>
+    <div data-order-status={liveStatus}>
       <ChatCard title={t(locale, "chat.tool.rail_check_order_status")}>
         <Status tone={ORDER_TONES[standing]}>{statusLabel}</Status>
         <p className="text-ink">{noteText}</p>
         {collectedUtn !== null && <Status tone="good">{t(locale, "chat.order.collected", { utn: collectedUtn })}</Status>}
+        {notice !== null && <Status tone={notice.tone}>{t(locale, notice.key)}</Status>}
         {error !== null && <Problem locale={locale} error={error} />}
         <div className="flex flex-wrap gap-2">
           {standing === "issued" && collectedUtn === null && localOrder !== undefined && (

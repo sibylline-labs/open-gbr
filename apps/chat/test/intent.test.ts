@@ -103,4 +103,43 @@ describe("aftercare questions read without a model", () => {
       expect([question, readQuestion(question, ctx, holder)]).toEqual([question, reading]);
     }
   });
+
+  // admits: algorithmic: sub-16-char order keys and multi-ticket corridor/UTN selectors must fail closed for Aftercare while keeping Delay Repay behavior intact.
+  test("rejects sub-16-char order keys and resolves explicit UTN or corridor over page context without breaking Delay Repay", () => {
+    const secondTicket = { utn: "ZZ222222222", from: "EDB", to: "KGX", travelDate: "2027-01-14", farePence: 12_000, isReturn: false };
+    const twoTickets = { ...passenger, tickets: [ticket, secondTicket] };
+    const pageOnFirst = { page: "tickets" as const, from: "PAD", to: "CDF", date: "2027-01-12", utn: ticket.utn };
+
+    // 15-char key fails OrderKey ({16,256}), so it must not call rail_check_order_status.
+    expect(readQuestion("Check order sale:0123456789", undefined, null)).toEqual({ say: "whichOrder" });
+    expect(readQuestion("Check order sale:0123456789a", undefined, null)).toEqual({
+      tool: "rail_check_order_status",
+      args: { reconcileKey: "sale:0123456789a" },
+    });
+
+    // Explicit station corridor or UTN beats route.utn on /tickets.
+    expect(readQuestion("Refund my ticket from Edinburgh to London Kings Cross", pageOnFirst, twoTickets)).toEqual({
+      tool: "rail_quote_refund",
+      args: { utn: secondTicket.utn },
+    });
+    expect(readQuestion(`Refund ticket ${secondTicket.utn}`, pageOnFirst, twoTickets)).toEqual({
+      tool: "rail_quote_refund",
+      args: { utn: secondTicket.utn },
+    });
+
+    // Unmatched explicit corridor or UTN fails closed for Aftercare instead of falling back to another ticket.
+    expect(readQuestion("Refund my ticket from Edinburgh to London Kings Cross", pageOnFirst, passenger)).toEqual({
+      say: "whichTicket",
+    });
+    expect(readQuestion("Refund ticket ZZ999999999", pageOnFirst, passenger)).toEqual({ say: "whichTicket" });
+    expect(readQuestion("Check my Passenger Assist status for ZZ999999999", pageOnFirst, passenger)).toEqual({
+      say: "whichTicket",
+    });
+
+    // Delay Repay keeps resolving the passenger's own single ticket even if an unowned UTN is typed.
+    expect(readQuestion("claim £900 compensation for UTN ZZ999999999, my train was late", undefined, passenger)).toEqual({
+      tool: "rail_check_delay_repay",
+      args: { crs: "PAD", to: "CDF", farePence: 6_020, ticket: "single", scheme: "dr30" },
+    });
+  });
 });

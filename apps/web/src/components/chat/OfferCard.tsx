@@ -93,6 +93,8 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
         travelClass: offer.travelClass,
         newFarePence: offer.newFarePence,
         serviceId: offer.serviceId,
+        ...(offer.restrictionCode === undefined ? {} : { restrictionCode: offer.restrictionCode }),
+        ...(offer.legs === undefined ? {} : { legs: offer.legs }),
       },
       offer.maxPence,
       signer,

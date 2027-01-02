@@ -604,6 +604,15 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await changeCard.getByRole("link", { name: EN["chat.sign.wallet"] }).waitFor();
       expect(await changeCard.innerText()).toContain("changed to");
 
+      // Verify the replacement ticket stored in the offline wallet carries real ride legs (non-empty, real TOC).
+      const storedAfterChange = await page.evaluate(() => {
+        const raw = localStorage.getItem("open-gbr:offline-tickets:v1");
+        return raw ? (JSON.parse(raw) as { utn: string; ended?: unknown; trip?: { legs?: { tocName: string }[] } }[]) : [];
+      });
+      const replacement = storedAfterChange.find((entry) => entry.ended === undefined);
+      expect(replacement?.trip?.legs?.length).toBeGreaterThan(0);
+      expect(replacement?.trip?.legs?.[0]?.tocName).toBe("Great Western Railway");
+
       // 2. Open /support: refund the replacement ticket out of band via rail:ticket_refund OfferCard.
       await sheet.getByRole("link", { name: EN["chat.fullPage"] }).click();
       await page.waitForURL("**/support**");
@@ -619,9 +628,10 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await refundCard.getByRole("link", { name: EN["chat.sign.wallet"] }).waitFor();
       expect(await refundCard.innerText()).toContain("refunded");
 
-      // 3. Inline Slide 11 recovery card & pending_timeout Assist Turn-Up-and-Go card on /support.
+      // 3. Inline Slide 11 recovery card (issued + out-of-band Collect ticket pickup) & dual pending_timeout Assist card on /support.
       const orderKey = "sale:0123456789abcdef0123456789abcdef";
       const pickupSecret = "SECRET_PICKUP_VALUE_MUST_NEVER_REACH_CHAT_1";
+      const pickedUtn = "ZZPICKUP001";
       await page.evaluate(
         ([key, secret, date]) => {
           localStorage.setItem(
@@ -656,6 +666,29 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         [orderKey, pickupSecret, futureDate] as const,
       );
       await page.reload({ waitUntil: "networkidle" });
+      await page.route(`**/api/orders/${encodeURIComponent(orderKey)}/status`, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ data: { reconcileKey: orderKey, status: "issued", updatedAt: "2027-01-12T08:15:00Z" } }),
+        }),
+      );
+      const pickupRequests: string[] = [];
+      await page.route("**/api/orders/pickup", async (route) => {
+        pickupRequests.push(route.request().postData() ?? "");
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            data: {
+              reconcileKey: orderKey,
+              status: "issued",
+              updatedAt: "2027-01-12T08:15:00Z",
+              ticket: { utn: pickedUtn, barcode233: "9".repeat(233), totalPence: 6020 },
+            },
+          }),
+        });
+      });
       await page.route("**/api/chat/stream", (route) =>
         route.fulfill(
           stream(
@@ -667,7 +700,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
               tool: "rail_check_order_status",
               ok: true,
               provenance: "live",
-              data: { reconcileKey: orderKey, status: "needs_review", updatedAt: "2027-01-12T08:15:00Z" },
+              data: { reconcileKey: orderKey, status: "issued", updatedAt: "2027-01-12T08:15:00Z" },
             },
             { type: "tool_call", id: "ast1", tool: "rail_get_assist_status" },
             {
@@ -692,17 +725,44 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
                     answerBy: "2027-01-12T08:00:00Z",
                     turnUpAndGo: "Turn up and go",
                   },
+                  {
+                    requestId: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+                    utn: "ZZ123456789",
+                    leg: "return",
+                    date: futureDate,
+                    status: "pending_timeout",
+                    trains: [{ from: "CDF", to: "PAD", operator: "GW", departs: "16:00", acknowledged: false }],
+                    answerBy: "2027-01-12T14:00:00Z",
+                    turnUpAndGo: "Turn up and go",
+                  },
                 ],
               },
             },
-            { type: "text", delta: "Your order is with a person for review. Do not pay again." },
+            { type: "text", delta: "Your ticket has been issued. Collect it from the card below." },
             { type: "done", finish: "complete", turnsLeft: 19 },
           ),
         ),
       );
       await main.getByRole("button", { name: EN["chat.askOrder"] }).click();
-      await main.locator('[data-order-status="needs_review"]').getByText(EN["order.review"]).waitFor();
-      await main.locator('[data-assist-status="pending_timeout"]').getByText(EN["assist.turnUpHeading"]).waitFor();
+      const orderCard = main.locator('[data-order-status="issued"]');
+      await orderCard.getByRole("button", { name: EN["chat.order.collect"] }).waitFor();
+      // Dual pending_timeout requests must carry unique aria-labelledby / id attributes.
+      const timeoutIds = await main.locator('[data-assist-status="pending_timeout"] section[aria-labelledby]').evaluateAll((els) =>
+        els.map((el) => el.getAttribute("aria-labelledby")),
+      );
+      expect(timeoutIds).toHaveLength(2);
+      expect(new Set(timeoutIds).size).toBe(2);
+      // Clicking Collect ticket fetches /api/orders/pickup out of band, saves ticket to wallet, and forgets PendingOrder.
+      await orderCard.getByRole("button", { name: EN["chat.order.collect"] }).click();
+      await orderCard.getByText(EN["chat.order.collected"].replace("{utn}", pickedUtn)).waitFor();
+      expect(pickupRequests).toHaveLength(1);
+      expect(JSON.parse(pickupRequests[0]!)).toEqual({ reconcileKey: orderKey, pickupSecret });
+      const walletAndPending = await page.evaluate((utn) => {
+        const wallet = JSON.parse(localStorage.getItem("open-gbr:offline-tickets:v1") ?? "[]") as { utn: string }[];
+        const pending = JSON.parse(localStorage.getItem("open-gbr:pending-orders:v1") ?? "[]") as unknown[];
+        return { hasPicked: wallet.some((w) => w.utn === utn), pendingCount: pending.length };
+      }, pickedUtn);
+      expect(walletAndPending).toEqual({ hasPicked: true, pendingCount: 0 });
       expect(await sweep(page)).toEqual(ALL_CLEAN);
 
       // Verify zero Mandate bytes, barcodes or pickupSecrets ever crossed /api/chat/stream.

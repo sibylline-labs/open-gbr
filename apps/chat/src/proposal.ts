@@ -9,8 +9,8 @@ import { printScope } from "@sibylline-labs/mandate";
 import { assessDelayRepay } from "@open-gbr/darwin-ingest/contract";
 import { formatGbp, isPence } from "@open-gbr/rail-core";
 import { Option, Schema } from "effect";
-import type { MandateActionProposal, PassengerContext } from "./contract.ts";
-import { asksToBuy, asksToChange, asksToClaim, asksToRefund, legFare } from "./intent.ts";
+import type { ChatMessage, MandateActionProposal, PassengerContext } from "./contract.ts";
+import { asksToBuy, asksToChange, asksToClaim, asksToRefund, changeThreadOf, legFare } from "./intent.ts";
 import type { ToolAnswer } from "./tools.ts";
 
 const MOST_CLAIMS = 3;
@@ -103,7 +103,7 @@ function toRefund(answer: ToolAnswer<"rail_quote_refund">, passenger: PassengerC
   if (!answer.ok) return [];
   const quote = answer.data;
   const ticket = passenger.tickets.find(({ utn }) => utn === quote.utn);
-  if (ticket === undefined || !isPence(ticket.farePence)) return [];
+  if (ticket === undefined || !isPence(ticket.farePence) || ticket.from !== quote.from || ticket.to !== quote.to) return [];
   if (quote.maxPence !== quote.netPence || quote.maxPence > ticket.farePence) return [];
   return [
     {
@@ -167,6 +167,8 @@ function toChange(answer: ToolAnswer<"rail_quote_change">, passenger: PassengerC
       ticketCode: quote.ticketCode,
       ticketName: quote.ticketName,
       travelClass: quote.travelClass,
+      ...(quote.restrictionCode === undefined ? {} : { restrictionCode: quote.restrictionCode }),
+      ...(quote.legs === undefined ? {} : { legs: quote.legs }),
       circumstance: quote.circumstance,
       serviceId: quote.serviceId,
       oldFarePence: quote.oldFarePence,
@@ -179,12 +181,23 @@ function toChange(answer: ToolAnswer<"rail_quote_change">, passenger: PassengerC
   ];
 }
 
+const isChangeConversation = (question: string, messages?: readonly ChatMessage[]): boolean => {
+  if (asksToChange(question)) return true;
+  if (messages === undefined || messages.length < 2) return false;
+  const userTexts = messages
+    .filter(({ role }) => role === "user")
+    .map(({ content }) => content)
+    .toReversed();
+  return changeThreadOf(userTexts).length > 0;
+};
+
 /** What the passenger may sign after one tool has answered. `question` is their own last message. */
 export function proposalsFrom(
   question: string,
   args: unknown,
   answer: ToolAnswer,
   passenger: PassengerContext | null,
+  messages?: readonly ChatMessage[],
 ): readonly MandateActionProposal[] {
   if (answer.tool === "rail_search_split_tickets" && asksToBuy(question)) {
     return toBuy(answer as ToolAnswer<"rail_search_split_tickets">, args);
@@ -195,7 +208,7 @@ export function proposalsFrom(
   if (answer.tool === "rail_quote_refund" && passenger !== null && asksToRefund(question)) {
     return toRefund(answer as ToolAnswer<"rail_quote_refund">, passenger);
   }
-  if (answer.tool === "rail_quote_change" && passenger !== null && asksToChange(question)) {
+  if (answer.tool === "rail_quote_change" && passenger !== null && isChangeConversation(question, messages)) {
     return toChange(answer as ToolAnswer<"rail_quote_change">, passenger);
   }
   return [];

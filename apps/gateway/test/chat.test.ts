@@ -252,4 +252,268 @@ describe("the concierge's route", () => {
     expect(received[1]).not.toHaveProperty("aftercare");
     expect(received[1].route).toEqual({ page: "tickets" });
   });
+
+  // admits: integration: spans makeChatRoutes, passengerOf, aftercareForChat, orderStatus, and quoteTicketChange across gateway modules.
+  test("validates OrderKey before ORDER_LIMIT, prioritizes pasted barcodes & message UTN/corridor, enforces past-date/tomorrow/multi-turn change context, propagates legs/restrictionCode, and excludes ended tickets", async () => {
+    const BARCODE_A = "A".repeat(233);
+    const BARCODE_B = "B".repeat(233);
+    const BARCODE_C = "C".repeat(233);
+    const twoTickets = [
+      { utn: "ZZ111111111", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 6_020, barcode233: BARCODE_A, meta: NOTES },
+      { utn: "ZZ222222222", originCrs: "EDB", destCrs: "KGX", travelDate: "2027-01-14", farePence: 12_000, barcode233: BARCODE_B, meta: NOTES },
+      {
+        utn: "ZZ333333333",
+        originCrs: "PAD",
+        destCrs: "CDF",
+        travelDate: "2027-01-20",
+        farePence: 6_020,
+        barcode233: BARCODE_C,
+        meta: NOTES,
+        ended: { how: "refunded" as const },
+      },
+    ];
+    let orderLimitCalls = 0;
+    const assistBarcodes: string[] = [];
+    const journeyUrls: string[] = [];
+    const sent: any[] = [];
+    const vault = new Proxy({} as AccountsBinding, {
+      get: (_target, method) => async () => ({
+        ok: true,
+        value: String(method) === "tickets" ? twoTickets : VAULT[String(method)],
+      }),
+    });
+    const tisStub = {
+      readAssist: async (_org: string, barcode: string) => {
+        assistBarcodes.push(barcode);
+        if (barcode === BARCODE_C) {
+          return {
+            ok: true,
+            value: [
+              {
+                requestId: "22222222-3333-4444-8555-666666666666",
+                utn: "ZZ999999999",
+                leg: "outward",
+                date: "2027-01-15",
+                status: "confirmed",
+                trains: [{ from: "PAD", to: "CDF", operator: "GW", departs: "10:00", acknowledged: true }],
+                needs: { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false },
+                notes: "private",
+                answerBy: "2027-01-15T08:00:00Z",
+              },
+            ],
+          };
+        }
+        return { ok: true, value: [] };
+      },
+      orderStatus: async (_org: string, reconcileKey: string) => ({
+        ok: true,
+        value: { reconcileKey, status: "issued", updatedAt: "2027-01-12T08:00:00Z" },
+      }),
+      ticketRecord: async (_org: string, barcode: string) => {
+        const isSecond = barcode === BARCODE_B;
+        return {
+          ok: true,
+          value: {
+            utn: isSecond ? "ZZ222222222" : "ZZ111111111",
+            status: "issued",
+            originCrs: isSecond ? "EDB" : "PAD",
+            destinationCrs: isSecond ? "KGX" : "CDF",
+            totalPence: isSecond ? 12_000 : 6_020,
+            isReturn: false,
+            band: "offPeak",
+            delayRepayScheme: "dr15",
+            ticketCode: "SOS",
+            travelClass: "standard",
+            travelDate: isSecond ? "2027-01-14" : "2027-01-12",
+            departureTime: "10:00",
+            party: { adults: 1, children: 0, railcard: null },
+            paidBackPence: 0,
+          },
+        };
+      },
+      quoteRefund: async (_org: string, req: { utn: string }) => ({
+        ok: true,
+        value: {
+          refundable: true,
+          utn: req.utn,
+          farePence: req.utn === "ZZ222222222" ? 12_000 : 6_020,
+          alreadyPaidPence: 0,
+          grossPence: req.utn === "ZZ222222222" ? 12_000 : 6_020,
+          adminFeePence: 500,
+          netPence: req.utn === "ZZ222222222" ? 11_500 : 5_520,
+        },
+      }),
+      quoteChange: async (_org: string, req: { utn: string; newFarePence: number }) => ({
+        ok: true,
+        value: {
+          changeable: true,
+          utn: req.utn,
+          oldFarePence: 6_020,
+          newFarePence: req.newFarePence,
+          fareDifferencePence: Math.max(0, req.newFarePence - 6_020),
+          adminFeePence: 500,
+          totalDuePence: Math.max(0, req.newFarePence - 6_020) + 500,
+        },
+      }),
+    };
+    const journeyStub = {
+      handle: async (req: { url: string }) => {
+        journeyUrls.push(req.url);
+        const url = new URL(req.url);
+        const departAfter = url.searchParams.get("departAfter") ?? "10:00";
+        const departs = departAfter === "15:00" ? "15:18" : departAfter;
+        const arrives = departAfter === "15:00" ? "17:06" : "14:06";
+        return {
+          status: 200,
+          headers: [["content-type", "application/json"]],
+          body: new TextEncoder().encode(
+            JSON.stringify({
+              from: { crs: "PAD", name: "London Paddington" },
+              to: { crs: "CDF", name: "Cardiff Central" },
+              date: url.searchParams.get("date") ?? "2027-01-12",
+              journeys: [
+                {
+                  departure: { time: departs, dayOffset: 0 },
+                  arrival: { time: arrives, dayOffset: 0 },
+                  legs: [
+                    {
+                      toc: "GW",
+                      from: { crs: "PAD", name: "London Paddington" },
+                      to: { crs: "CDF", name: "Cardiff Central" },
+                      departure: { time: departs, dayOffset: 0 },
+                      arrival: { time: arrives, dayOffset: 0 },
+                    },
+                  ],
+                  splitTicket: {
+                    throughPence: 6_520,
+                    splitPence: 6_520,
+                    savingsPence: 0,
+                    bookingFeePence: 0,
+                    isSplit: false,
+                    splitStations: [],
+                    routeing: { permitted: true, reason: "direct", matchedMaps: [] },
+                    legs: [
+                      {
+                        from: { crs: "PAD", name: "London Paddington" },
+                        to: { crs: "CDF", name: "Cardiff Central" },
+                        amountPence: 6_520,
+                        ticket: { code: "SOS", description: "Off-Peak Single" },
+                        toc: "GW",
+                      },
+                    ],
+                  },
+                  ticketOptions: [
+                    {
+                      id: "sos-std",
+                      ticketCode: "SOS",
+                      description: "Off-Peak Single",
+                      band: "offPeak",
+                      kind: "single",
+                      travelClass: "standard",
+                      amountPence: 6_520,
+                      partyTotalPence: 6_520,
+                      undiscountedPartyTotalPence: 6_520,
+                      railcardExclusion: null,
+                      restrictionCode: "B1",
+                      validForDeparture: true,
+                    },
+                  ],
+                },
+              ],
+            }),
+          ).buffer,
+        };
+      },
+    };
+    const route = makeChatRoutes({
+      env: {
+        CHAT_LIMIT: { limit: async () => ({ success: true }) },
+        ORDER_LIMIT: { limit: async () => ({ success: (orderLimitCalls += 1) <= 10 }) },
+      },
+      clients: {
+        accounts: clients.accounts({ ACCOUNTS: vault }),
+        tis: clients.tis({ TIS: tisStub as never }),
+        journey: clients.journey({ JOURNEY: journeyStub as never }),
+        chat: {
+          fetch: async (request) => {
+            sent.push(await request.json());
+            return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+          },
+        },
+      },
+    });
+    const send = (messages: readonly { role: "user" | "assistant"; content: string }[], more: object = {}, bearer?: string) =>
+      route(
+        new Request("https://gateway/v1/chat/stream", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+          body: JSON.stringify({ sessionId: TURN.sessionId, messages, ...more }),
+        }),
+      );
+
+    // Sub-16-char key fails OrderKey ({16,256}), consumes zero ORDER_LIMIT calls, and never triggers a 400 retry.
+    expect((await send([{ role: "user", content: "Check order sale:0123456789" }])).status).toBe(200);
+    expect(orderLimitCalls).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("aftercare");
+
+    // Ended ticket ZZ333333333 is excluded from PassengerContext.tickets even though its travelDate is newest.
+    expect((await send([{ role: "user", content: "Refund my ticket from Edinburgh to London Kings Cross" }], { route: { page: "tickets", utn: "ZZ111111111" } }, BEARER)).status).toBe(200);
+    expect(sent[1].passenger.tickets.map(({ utn }: { utn: string }) => utn)).toEqual(["ZZ222222222", "ZZ111111111"]);
+    // Explicit corridor in the message selects ZZ222222222 over route.utn (ZZ111111111).
+    expect(sent[1].aftercare.refundQuotes).toMatchObject([{ ok: true, utn: "ZZ222222222", netPence: 11_500 }]);
+
+    // Explicitly pasted 233-char barcode wins over vault ticket when signed in, without stamping vault UTN.
+    expect((await send([{ role: "user", content: `Check Passenger Assist status for ${BARCODE_C}` }], { route: { page: "tickets", utn: "ZZ111111111" } }, BEARER)).status).toBe(200);
+    expect(assistBarcodes).toEqual([BARCODE_C]);
+    expect(sent[2].aftercare.assist).toMatchObject([{ ok: true, utn: "ZZ999999999", requests: [{ status: "confirmed" }] }]);
+
+    // Explicit past date returns new_train_departed instead of substituting record.travelDate.
+    expect((await send([{ role: "user", content: "Change my ticket to 2026-01-01 at 12:00" }], { route: { page: "tickets", utn: "ZZ111111111" } }, BEARER)).status).toBe(200);
+    expect(sent[3].aftercare.changeQuotes).toMatchObject([{ ok: false, utn: "ZZ111111111", code: "new_train_departed" }]);
+
+    // An earlier unrelated search date must not override current-turn "tomorrow".
+    journeyUrls.length = 0;
+    expect(
+      (
+        await send(
+          [
+            { role: "user", content: "Find trains on 2027-01-25" },
+            { role: "assistant", content: "Here are trains on 2027-01-25." },
+            { role: "user", content: "Change my ticket to tomorrow" },
+          ],
+          { route: { page: "tickets", utn: "ZZ111111111" } },
+          BEARER,
+        )
+      ).status,
+    ).toBe(200);
+    expect(journeyUrls.length).toBeGreaterThan(0);
+    expect(journeyUrls.every((u) => !u.includes("date=2027-01-25"))).toBe(true);
+    expect(sent[4].aftercare.changeQuotes[0]).toMatchObject({ ok: true, utn: "ZZ111111111" });
+    expect(sent[4].aftercare.changeQuotes[0].date).not.toBe("2027-01-25");
+
+    // Multi-turn change follow-ups resolve candidate trains and propagate replacement legs and restrictionCode.
+    journeyUrls.length = 0;
+    expect(
+      (
+        await send(
+          [
+            { role: "user", content: "Change my ticket" },
+            { role: "assistant", content: "What time would you like?" },
+            { role: "user", content: "What about 15:00 instead?" },
+          ],
+          { route: { page: "tickets", utn: "ZZ111111111" } },
+          BEARER,
+        )
+      ).status,
+    ).toBe(200);
+    expect(journeyUrls.some((u) => u.includes("departAfter=15%3A00"))).toBe(true);
+    expect(sent[5].aftercare.changeQuotes[0]).toMatchObject({
+      ok: true,
+      utn: "ZZ111111111",
+      departs: "15:18",
+      restrictionCode: "B1",
+      legs: [{ from: "PAD", to: "CDF", operator: "GW", departs: "15:18", arrives: "17:06" }],
+    });
+  });
 });
