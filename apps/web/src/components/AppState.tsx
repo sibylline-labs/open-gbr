@@ -82,6 +82,8 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const forgetReplaced = useCallback(() => setReplaced(false), []);
   const onReplaced = useCallback(() => {
     setReplaced(true);
+    // The button may have been at the foot of a long page, and what happened is said at the top.
+    window.scrollTo(0, 0);
     return sessionChanged(queryClient);
   }, [queryClient]);
   const userId = account?.userId;

@@ -446,11 +446,14 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
       await arrive(page, "leaver-stale@example.com");
       await handOver(page, "arrival-stale@example.com", "in another tab that cannot say so");
       await main(page).getByText("leaver-stale@example.com").waitFor();
+      // On a phone the form is screens below the top of the page, where what happened is said.
+      await page.setViewportSize({ width: 375, height: 812 });
       await sendRailcard(page, "DIS");
 
       await main(page).getByText(EN["refusal.passenger_changed"]).waitFor();
       await main(page).getByText("arrival-stale@example.com").waitFor();
       await region(page, EN["saved.railcards.heading"]).getByText(EN["saved.railcards.none"]).waitFor();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
 
       // The next save is the new passenger's own, and the notice goes once they move on.
