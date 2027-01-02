@@ -283,16 +283,54 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: the late reply, the new session and the page's own read of its passkeys meet only in a browser.
+  test(
+    "a new passkey confirmed after its passenger signed out and in again does not read the page's passkeys again",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await signInUnseen(page, "returning-ceremony@example.com");
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const confirmed = await holdReply(page, "**/api/account/passkeys/finish", "POST");
+      await button(page, en["account.add"]).click();
+      await confirmed.asked;
+
+      await signOutElsewhere(page);
+      await button(page, en["account.signInPasskey"]).click();
+      await button(page, en["ceremony.approve"]).waitFor();
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await confirmed.release();
+      expect(acts).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+// Own topology so each describe block stays below the gateway's 30 requests / 60s SIGN_IN_LIMIT even inside one minute.
+describe.skipIf(browser === null)("the ceremony page waiting, recovery and switching in Chrome", () => {
+  let waitingTopology: TopologyHandle;
+  let waitingSite: string;
+  beforeAll(async () => {
+    waitingTopology = await startWebTopology({ pinned: true, clientSecrets: { OAUTH_JWT_SIGNING_KEY: `v1:${(await makeKey("v1")).pkcs8}` } });
+    waitingSite = `http://localhost:${new URL(waitingTopology.url).port}`;
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await waitingTopology?.dispose();
+  }, TIMEOUT_MS);
+
   // admits: integration: the reads, the device's prompt, the order kept in storage and the next passenger's form meet only in a browser.
   test.each(["who is signed in", "who is signed in, asked late", "their passkeys", "their device"] as const)(
     "an approval still waiting to hear %s when its passenger signs out asks nothing more and leaves nothing behind",
     async (waitingFor) => {
       const en = DICTIONARIES["en-GB"];
       const { context, page } = await open("en-GB");
-      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(page, en["account.create"]).click();
       await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
-      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      await page.goto(await (await appOf(page, "Cheap Trains", waitingSite, waitingTopology))(), { waitUntil: "networkidle" });
       const held = await {
         "who is signed in": () => holdReply(page, "**/api/account", "GET"),
         "who is signed in, asked late": () => holdRequest(page, "**/api/account", "GET"),
@@ -318,44 +356,19 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     TIMEOUT_MS,
   );
 
-  // admits: integration: the late reply, the new session and the page's own read of its passkeys meet only in a browser.
-  test(
-    "a new passkey confirmed after its passenger signed out and in again does not read the page's passkeys again",
-    async () => {
-      const en = DICTIONARIES["en-GB"];
-      const { context, page } = await open("en-GB");
-      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
-      await signInUnseen(page, "returning-ceremony@example.com");
-      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
-      const confirmed = await holdReply(page, "**/api/account/passkeys/finish", "POST");
-      await button(page, en["account.add"]).click();
-      await confirmed.asked;
-
-      await signOutElsewhere(page);
-      await button(page, en["account.signInPasskey"]).click();
-      await button(page, en["ceremony.approve"]).waitFor();
-      await page.waitForLoadState("networkidle");
-      const acts = await listenForActs(page);
-      await confirmed.release();
-      expect(acts).toEqual([]);
-      await leave(context);
-    },
-    TIMEOUT_MS,
-  );
-
   // admits: integration: an account without a passkey has to get one half way, and Welsh and a long name run wide.
   test(
     "a passenger with no passkey adds one first, a claim says what it paid, and a dead link says why",
     async () => {
       const cy = DICTIONARIES["cy-GB"];
       const { context, page } = await open("cy-GB");
-      const ask = asPage(page);
+      const ask = asPage(page, newcomer(), waitingSite);
       const { devCode } = (await ask("/api/auth/email/start", { email: "bob@example.com" })).body.data;
       await ask("/api/auth/email/verify", { email: "bob@example.com", code: devCode });
       const long = "W".repeat(64);
-      const buy = await appOf(page, long);
+      const buy = await appOf(page, long, waitingSite, waitingTopology);
 
-      await page.goto(`${site}/ceremony`);
+      await page.goto(`${waitingSite}/ceremony`);
       await said(page, cy["ceremony.closed.unknown"]);
       await page.goto(await buy(), { waitUntil: "networkidle" });
       await said(page, t("cy-GB", "ceremony.asksTicket", { name: long }));
@@ -395,10 +408,10 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     async () => {
       const en = DICTIONARIES["en-GB"];
       const { context, page } = await open("en-GB");
-      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(page, en["account.create"]).click();
       await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
-      const link = await (await appOf(page, "Cheap Trains"))();
+      const link = await (await appOf(page, "Cheap Trains", waitingSite, waitingTopology))();
       const intentId = new URL(link).searchParams.get("intent")!;
 
       await page.evaluate(
@@ -464,12 +477,12 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       const en = DICTIONARIES["en-GB"];
       const cy = DICTIONARIES["cy-GB"];
       const first = await open("en-GB");
-      await first.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await first.page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(first.page, en["account.create"]).click();
       await main(first.page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
-      const alice = (await asPage(first.page)("/api/account")).body.account;
+      const alice = (await asPage(first.page, newcomer(), waitingSite)("/api/account")).body.account;
       const aliceText = t("en-GB", "ceremony.signedInPasskey", { label: alice.passkeys[0].label, id: alice.userId.slice(-6) });
-      const linkA = await (await appOf(first.page, "Cheap Trains"))();
+      const linkA = await (await appOf(first.page, "Cheap Trains", waitingSite, waitingTopology))();
 
       await first.page.goto(linkA, { waitUntil: "networkidle" });
       await said(first.page, aliceText);
@@ -493,18 +506,18 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
 
       // Welsh passkey account: distinct from the first even while both carry the default label, and updates after rename.
       const second = await open("cy-GB");
-      await second.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await second.page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(second.page, cy["account.create"]).click();
       await main(second.page).getByRole("heading", { name: cy["account.signedIn"], exact: true }).waitFor();
-      const bob = (await asPage(second.page)("/api/account")).body.account;
+      const bob = (await asPage(second.page, newcomer(), waitingSite)("/api/account")).body.account;
       expect(bob.passkeys[0].label).toBe(alice.passkeys[0].label);
       expect(bob.userId.slice(-6)).not.toBe(alice.userId.slice(-6));
       const bobDefaultText = t("cy-GB", "ceremony.signedInPasskey", { label: bob.passkeys[0].label, id: bob.userId.slice(-6) });
-      const linkB = await (await appOf(second.page, "Trenau Rhad"))();
+      const linkB = await (await appOf(second.page, "Trenau Rhad", waitingSite, waitingTopology))();
       await second.page.goto(linkB, { waitUntil: "networkidle" });
       await said(second.page, bobDefaultText);
 
-      await asPage(second.page)(`/api/account/passkeys/${bob.passkeys[0].id}`, { label: "Ff\u00f4n gwaith" }, "PATCH");
+      await asPage(second.page, newcomer(), waitingSite)(`/api/account/passkeys/${bob.passkeys[0].id}`, { label: "Ff\u00f4n gwaith" }, "PATCH");
       await second.page.reload({ waitUntil: "networkidle" });
       const bobNamedText = t("cy-GB", "ceremony.signedInPasskey", { label: "Ff\u00f4n gwaith", id: bob.userId.slice(-6) });
       await said(second.page, bobNamedText);
