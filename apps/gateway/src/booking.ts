@@ -884,7 +884,7 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
  * Resolves the Darwin board origin and destination for a claim, refusing any boarding or alighting
  * station that is neither the sold station nor joined to it by a fixed cross-terminal transfer link.
  */
-function boardRouteOf(
+export function boardRouteOf(
   claim: Pick<DelayRepayClaim, "from" | "to" | "boardAt" | "alightAt">,
 ): Effect.Effect<{ readonly from: CrsCode; readonly to: CrsCode }, HeraError> {
   const from = claim.boardAt ?? claim.from;

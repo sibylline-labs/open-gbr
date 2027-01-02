@@ -580,3 +580,336 @@ test("changes a child ticket at child fare and preserves returnBarcode233 when c
   expect(retChangedDec.ok && retChangedDec.value.payload.couponType).toBe("return");
   expect(retChangedDec.ok && retChangedDec.value.utn).toBe(retChanged.ticket.utn);
 });
+
+function openDiverted(
+  boards: Readonly<Record<string, readonly DepartureService[]>>,
+  onRecord: Partial<TicketRecord> = {},
+) {
+  const { tis: real } = makeRealTisHarness();
+  let darwinCalls = 0;
+  let ticketRecordCalls = 0;
+  let quoteCalls = 0;
+  let moneyCalls = 0;
+  const tis: TisBinding = {
+    ...real,
+    ticketRecord: async (...args) => {
+      ticketRecordCalls += 1;
+      const reply = await real.ticketRecord(...args);
+      return reply.ok ? { ...reply, value: { ...reply.value, ...onRecord } } : reply;
+    },
+    quoteRefund: (...args) => {
+      quoteCalls += 1;
+      return real.quoteRefund(...args);
+    },
+    quoteChange: (...args) => {
+      quoteCalls += 1;
+      return real.quoteChange(...args);
+    },
+    refund: (...args) => {
+      moneyCalls += 1;
+      return real.refund(...args);
+    },
+    change: (...args) => {
+      moneyCalls += 1;
+      return real.change(...args);
+    },
+  };
+  const DARWIN: DarwinBoardBinding = {
+    board: async ({ crs, to }) => {
+      darwinCalls += 1;
+      const services = boards[`${crs}->${to ?? ""}`] ?? [];
+      return {
+        ok: true,
+        value: { source: "live", attribution: "", generatedAt: new Date().toISOString(), crs, stationName: crs, services: [...services] },
+      };
+    },
+  };
+  const env = {
+    SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
+    TIS_ATTESTATION_KEY: "test-tis-attestation-key",
+    DARWIN,
+    JOURNEY: Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding,
+    TIS: tis,
+    ORDER_LIMIT: { limit: async () => ({ success: true }) },
+  };
+  const post = async (path: string, body: unknown) => {
+    const reply = await createGatewayFetch({ now: seconds(), expectedRpId: RP_ID, expectedOrigin: ORIGIN })(
+      new Request(`https://gateway.test${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env as never,
+    );
+    return { status: reply.status, body: (await reply.json()) as any };
+  };
+  const buyPadBgn = async (over: { readonly band?: string; readonly couponType?: "return" | "single" } = {}) => {
+    const ask = { from: "PAD", to: "BGN", date: DAY, departAfter: "07:54" };
+    // Search first to get a valid sold fare for PAD -> BGN.
+    const searchRes = await createGatewayFetch({ now: seconds(), expectedRpId: RP_ID, expectedOrigin: ORIGIN })(
+      new Request(`https://gateway.test/v1/journeys/search?from=${ask.from}&to=${ask.to}&date=${ask.date}&departAfter=${ask.departAfter}&adults=1&children=0`),
+      env as never,
+    );
+    const searchJson = (await searchRes.json()) as any;
+    const journey = searchJson.journeys[0];
+    const kind = over.couponType === "return" ? "return" : "single";
+    const picked =
+      (over.band
+        ? journey.ticketOptions.find((o: any) => o.kind === kind && o.band === over.band && o.travelClass === "standard" && o.validForDeparture)
+        : undefined) ??
+      journey.ticketOptions.find((o: any) => o.kind === kind && o.travelClass === "standard" && o.validForDeparture);
+    const mandate = await sign(buildRailTicketScope({ crsRoute: `${ask.from}-${ask.to}`, maxPence: pence(picked.partyTotalPence) }));
+    const issued = await post("/v1/tickets/issue", {
+      from: ask.from,
+      to: ask.to,
+      date: ask.date,
+      departAfter: journey.departure.time,
+      ticketCode: picked.ticketCode,
+      farePence: picked.partyTotalPence,
+      ...(over.couponType === undefined ? {} : { couponType: over.couponType }),
+      mandate,
+    });
+    expect(issued.status).toBe(200);
+    return {
+      barcode233: issued.body.data.eticket.barcode233 as string,
+      utn: issued.body.data.eticket.utn as string,
+      farePence: issued.body.data.eticket.totalPence as number,
+      nextTrain: searchJson.journeys[1] ?? journey,
+      option: picked,
+    };
+  };
+  const counts = () => ({ darwinCalls, ticketRecordCalls, quoteCalls, moneyCalls });
+  const resetCounts = () => {
+    darwinCalls = 0;
+    ticketRecordCalls = 0;
+    quoteCalls = 0;
+    moneyCalls = 0;
+  };
+  return { post, buyPadBgn, counts, resetCounts };
+}
+
+describe("diverted-terminal refunds and changes", () => {
+
+  // admits: integration: crosses JourneyEntrypoint, booking.ts, real TisLedger, Darwin board, and Mandate verifier to verify diverted Advance departure matching, fee waivers, hasDeparted board lookup, part-used return alightAt, and zero Darwin/TIS quote/money calls on unlinked stations.
+  test("waives refund and change fees for diverted linked terminals, matches planned-diversion Advance departures, and refuses unlinked stations before Darwin or TIS", async () => {
+    const eusDelayed = train({
+      serviceId: "DIVERTED_EUS_BGN_1036",
+      origin: "London Euston",
+      destination: "Bridgend",
+      alightingCrs: "BGN",
+      scheduledDeparture: "10:36",
+      delay: { minutes: 35, basis: "arrival" },
+    });
+    const eusOther = train({
+      serviceId: "DIVERTED_EUS_BGN_1236",
+      origin: "London Euston",
+      destination: "Bridgend",
+      alightingCrs: "BGN",
+      scheduledDeparture: "12:36",
+      cancelled: true,
+    });
+    const bgnToEus = train({
+      serviceId: "DIVERTED_BGN_EUS_1640",
+      origin: "Bridgend",
+      destination: "London Euston",
+      alightingCrs: "EUS",
+      scheduledDeparture: "16:40",
+      cancelled: true,
+    });
+
+    // 1. Planned-diversion Advance ticket (record.departureTime "10:03" = 10:36 - 18m Tube - 15m EUS MCT).
+    const advStack = openDiverted(
+      { "EUS->BGN": [eusDelayed, eusOther] },
+      { band: "advance", departureTime: "10:03" },
+    );
+    const adv = await advStack.buyPadBgn();
+    at(`${DAY}T09:00:00Z`);
+
+    // Without boardAt, PAD->BGN board has no train -> 404.
+    expect(told(await advStack.post(`${REFUND}/quote`, { barcode233: adv.barcode233, serviceId: eusDelayed.serviceId }))).toEqual([404, "not_found"]);
+    // Wrong train on EUS board still fails closed with 409 other_train.
+    expect(told(await advStack.post(`${REFUND}/quote`, { barcode233: adv.barcode233, boardAt: "EUS", serviceId: eusOther.serviceId }))).toEqual([409, "other_train"]);
+    // Linked boardAt "EUS" matches planned-diversion 10:36 train, waiving Advance rule and £5 fee.
+    const advQuote = await advStack.post(`${REFUND}/quote`, { barcode233: adv.barcode233, boardAt: "EUS", serviceId: eusDelayed.serviceId });
+    expect(advQuote.status).toBe(200);
+    expect(advQuote.body.data).toMatchObject({ circumstance: "disruption", adminFeePence: 0, netPence: adv.farePence });
+    const advMandate = await refundMandate(adv.utn, advQuote.body.data.maxPence);
+    const advRefunded = await advStack.post(REFUND, { barcode233: adv.barcode233, boardAt: "EUS", serviceId: eusDelayed.serviceId, mandate: advMandate });
+    expect(advRefunded.status).toBe(200);
+    expect(advRefunded.body.data).toMatchObject({ status: "refunded", adminFeePence: 0, netRefundPence: adv.farePence, duplicate: false });
+    // Replaying the same Mandate on the void ticket with linked boardAt still returns the same receipt idempotently.
+    const advReplay = await advStack.post(REFUND, { barcode233: adv.barcode233, boardAt: "EUS", serviceId: eusDelayed.serviceId, mandate: advMandate });
+    expect(advReplay.status).toBe(200);
+    expect(advReplay.body.data).toMatchObject({ status: "refunded", netRefundPence: adv.farePence, duplicate: true });
+
+    // 2. Diverted-origin change quote, execute, and hasDeparted live-board lookup.
+    const changeStack = openDiverted(
+      { "EUS->BGN": [eusDelayed] },
+      { departureTime: "10:03" },
+    );
+    const flex = await changeStack.buyPadBgn({ band: "offPeak" });
+    const nextDate = "2027-01-21";
+    const changeAsk = {
+      barcode233: flex.barcode233,
+      date: nextDate,
+      departs: flex.nextTrain.departure.time,
+      ticketCode: flex.option.ticketCode,
+    };
+
+    // Fail-closed 400 station_not_linked before Darwin, Journey, Mandate, or TIS quote/money calls across all 4 routes (with and without serviceId).
+    at(`${DAY}T09:00:00Z`);
+    const dummyRefundMandate = await refundMandate(flex.utn, flex.farePence);
+    const dummyChangeMandate = await changeMandate(flex.utn, flex.farePence, "PAD-BGN");
+    changeStack.resetCounts();
+    const unlinkedCases: ReadonlyArray<readonly [string, string, unknown, boolean]> = [
+      ["refund/quote unlinked boardAt with serviceId", `${REFUND}/quote`, { barcode233: flex.barcode233, boardAt: "MAN", serviceId: eusDelayed.serviceId }, false],
+      ["refund/quote unlinked boardAt without serviceId", `${REFUND}/quote`, { barcode233: flex.barcode233, boardAt: "MAN" }, false],
+      ["refund/quote unlinked alightAt", `${REFUND}/quote`, { barcode233: flex.barcode233, alightAt: "PLY" }, false],
+      ["refund/quote self-collapsed boardAt===alightAt", `${REFUND}/quote`, { barcode233: flex.barcode233, boardAt: "EUS", alightAt: "EUS" }, true],
+      ["refund execute unlinked boardAt", REFUND, { barcode233: flex.barcode233, boardAt: "MAN", mandate: dummyRefundMandate }, false],
+      ["change/quote unlinked boardAt without serviceId", `${CHANGE}/quote`, { ...changeAsk, boardAt: "MAN" }, false],
+      ["change/quote unlinked alightAt with serviceId", `${CHANGE}/quote`, { ...changeAsk, alightAt: "PLY", serviceId: eusDelayed.serviceId }, false],
+      ["change execute unlinked boardAt", CHANGE, { ...changeAsk, boardAt: "MAN", mandate: dummyChangeMandate }, false],
+    ];
+    for (const [label, path, body, beforeRecord] of unlinkedCases) {
+      changeStack.resetCounts();
+      const res = await changeStack.post(path, body);
+      expect({ label, status: res.status, code: res.body.code, type: res.body.type }).toEqual({
+        label,
+        status: 400,
+        code: "station_not_linked",
+        type: "urn:hera:error:station_not_linked",
+      });
+      const c = changeStack.counts();
+      expect({ label, darwinCalls: c.darwinCalls, quoteCalls: c.quoteCalls, moneyCalls: c.moneyCalls }).toEqual({
+        label,
+        darwinCalls: 0,
+        quoteCalls: 0,
+        moneyCalls: 0,
+      });
+      if (beforeRecord) expect(c.ticketRecordCalls).toBe(0);
+    }
+
+    // hasDeparted at 10:15 (after 10:03 Tube start, while 10:36 EUS->BGN train is still on live EUS board):
+    // without boardAt -> PAD board empty -> 409 already_departed; with boardAt: "EUS" -> 200 passenger_choice.
+    at(`${DAY}T10:15:00Z`);
+    expect(told(await changeStack.post(`${CHANGE}/quote`, changeAsk))).toEqual([409, "already_departed"]);
+    const liveChoice = await changeStack.post(`${CHANGE}/quote`, { ...changeAsk, boardAt: "EUS" });
+    expect(liveChoice.status).toBe(200);
+    expect(liveChoice.body.data).toMatchObject({ circumstance: "passenger_choice", adminFeePence: 500 });
+
+    // Disrupted change with boardAt: "EUS" waives £5 fee and swaps ticket once on sold route PAD-BGN.
+    const disruptedChangeQuote = await changeStack.post(`${CHANGE}/quote`, {
+      ...changeAsk,
+      boardAt: "EUS",
+      serviceId: eusDelayed.serviceId,
+    });
+    expect(disruptedChangeQuote.status).toBe(200);
+    expect(disruptedChangeQuote.body.data).toMatchObject({ circumstance: "disruption", adminFeePence: 0, totalDuePence: 0, maxPence: 0 });
+    const swapped = await changeStack.post(CHANGE, {
+      ...changeAsk,
+      boardAt: "EUS",
+      serviceId: eusDelayed.serviceId,
+      mandate: await changeMandate(flex.utn, 0, "PAD-BGN"),
+    });
+    expect(swapped.status).toBe(200);
+    expect(swapped.body.data).toMatchObject({ ok: true, oldUtn: flex.utn, totalDuePence: 0, ticket: { from: "PAD", to: "BGN" } });
+
+    // 3. Part-used return with diverted return destination (outwardUsed: true, alightAt: "EUS" on BGN->EUS).
+    const retStack = openDiverted({ "BGN->EUS": [bgnToEus] });
+    const retTicket = await retStack.buyPadBgn({ couponType: "return", band: "offPeak" });
+    at("2027-01-22T09:00:00Z");
+    // On return leg (BGN->PAD), boardAt: "EUS" is not linked to BGN -> 400 station_not_linked.
+    expect(told(await retStack.post(`${REFUND}/quote`, { barcode233: retTicket.barcode233, outwardUsed: true, boardAt: "EUS" }))).toEqual([
+      400,
+      "station_not_linked",
+    ]);
+    // alightAt: "EUS" is linked to PAD -> matches disrupted BGN->EUS train and waives admin fee.
+    const retQuote = await retStack.post(`${REFUND}/quote`, {
+      barcode233: retTicket.barcode233,
+      outwardUsed: true,
+      alightAt: "EUS",
+      serviceId: bgnToEus.serviceId,
+    });
+    expect(retQuote.status).toBe(200);
+    expect(retQuote.body.data).toMatchObject({ circumstance: "disruption", adminFeePence: 0 });
+  });
+
+  // admits: boundary-io: proves Streamable HTTP JSON-RPC MCP tools accept linked boardAt/alightAt, fail closed with 400 station_not_linked before Darwin/TIS on unlinked stations, and reject stray keys with -32602.
+  test("MCP refund and change tools accept linked boardAt/alightAt, refuse unlinked terminals, and reject stray keys", async () => {
+    const eusDelayed = train({
+      serviceId: "MCP_DIVERTED_EUS_BGN_1036",
+      origin: "London Euston",
+      destination: "Bridgend",
+      alightingCrs: "BGN",
+      scheduledDeparture: "10:36",
+      delay: { minutes: 35, basis: "arrival" },
+    });
+    const stack = openDiverted({ "EUS->BGN": [eusDelayed] }, { departureTime: "10:03" });
+    const ticket = await stack.buyPadBgn({ band: "offPeak" });
+    const call = (name: string, args: unknown) =>
+      stack.post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+
+    at(`${DAY}T09:00:00Z`);
+    const changeArgs = {
+      barcode233: ticket.barcode233,
+      date: "2027-01-21",
+      departs: ticket.nextTrain.departure.time,
+      ticketCode: ticket.option.ticketCode,
+    };
+
+    // Unlinked boardAt fails closed with 400 station_not_linked and zero Darwin/TIS quote/money calls on all 4 MCP tools.
+    for (const [tool, args] of [
+      ["rail_quote_refund", { barcode233: ticket.barcode233, boardAt: "MAN", serviceId: eusDelayed.serviceId }],
+      ["rail_refund_ticket", { barcode233: ticket.barcode233, boardAt: "MAN", mandate: await refundMandate(ticket.utn, ticket.farePence) }],
+      ["rail_quote_change", { ...changeArgs, boardAt: "MAN", serviceId: eusDelayed.serviceId }],
+      ["rail_change_ticket", { ...changeArgs, boardAt: "MAN", mandate: await changeMandate(ticket.utn, 0, "PAD-BGN") }],
+    ] as const) {
+      stack.resetCounts();
+      const res = await call(tool, args);
+      expect(res.status).toBe(200);
+      expect(res.body.result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { status: 400, code: "station_not_linked" } },
+      });
+      const c = stack.counts();
+      expect({ tool, darwinCalls: c.darwinCalls, quoteCalls: c.quoteCalls, moneyCalls: c.moneyCalls }).toEqual({
+        tool,
+        darwinCalls: 0,
+        quoteCalls: 0,
+        moneyCalls: 0,
+      });
+    }
+
+    // Stray keys alongside boardAt still fail with JSON-RPC -32602.
+    expect(
+      (await call("rail_quote_refund", { barcode233: ticket.barcode233, boardAt: "EUS", circumstance: "disruption" })).body.error.code,
+    ).toBe(-32602);
+    expect(
+      (await call("rail_quote_change", { ...changeArgs, boardAt: "EUS", newFarePence: 0 })).body.error.code,
+    ).toBe(-32602);
+
+    // Linked boardAt quotes fee-waived refund and fee-waived change, and executes change via MCP.
+    const quotedRefund = await call("rail_quote_refund", {
+      barcode233: ticket.barcode233,
+      boardAt: "EUS",
+      serviceId: eusDelayed.serviceId,
+    });
+    expect(quotedRefund.body.result.structuredContent).toMatchObject({ circumstance: "disruption", adminFeePence: 0, netPence: ticket.farePence });
+
+    const quotedChange = await call("rail_quote_change", {
+      ...changeArgs,
+      boardAt: "EUS",
+      serviceId: eusDelayed.serviceId,
+    });
+    expect(quotedChange.body.result.structuredContent).toMatchObject({ circumstance: "disruption", adminFeePence: 0, totalDuePence: 0 });
+
+    const changed = await call("rail_change_ticket", {
+      ...changeArgs,
+      boardAt: "EUS",
+      serviceId: eusDelayed.serviceId,
+      mandate: await changeMandate(ticket.utn, 0, "PAD-BGN"),
+    });
+    expect(changed.body.result.structuredContent).toMatchObject({ ok: true, oldUtn: ticket.utn, totalDuePence: 0 });
+  });
+});

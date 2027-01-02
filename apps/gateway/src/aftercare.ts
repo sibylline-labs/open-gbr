@@ -18,6 +18,7 @@ import {
   type AftercareCircumstance,
   CrsCode,
   formatGbp,
+  linkedOriginLeadMinutes,
   mintPence,
   orderPickupHash,
   orderPickupSecret,
@@ -30,8 +31,10 @@ import { attestTicketRequest } from "../../tis/src/attestation.ts";
 import { OPEN_GBR_DEFAULT_ORG_ID, type QuotedTicketInput, type TicketParty, type TicketRecord } from "../../tis/src/contract.ts";
 import {
   AFTERCARE_PATHS,
+  boardRouteOf,
   type BookTicketOptions,
   type BookingDoor,
+  ClaimCodes,
   ClockTime,
   DelayRepayClaim,
   deriveSequence9,
@@ -90,6 +93,10 @@ const onTicket = {
   barcode233: DelayRepayClaim.fields.barcode233,
   /** The passenger's train on today's board, when it is cancelled or late. The board decides whether it is. */
   serviceId: Schema.optionalKey(DelayRepayClaim.fields.serviceId),
+  /** Where the train actually departed, when diverted to a terminal linked to the ticket's origin. */
+  boardAt: DelayRepayClaim.fields.boardAt,
+  /** Where the train actually arrived, when diverted to a terminal linked to the ticket's destination. */
+  alightAt: DelayRepayClaim.fields.alightAt,
 };
 const refund = {
   ...onTicket,
@@ -125,6 +132,58 @@ const routeOf = Hera.fn("Gateway.routeOf")(function* ({ originCrs, destinationCr
   };
 });
 
+const CLOCK_HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/u;
+
+interface ResolvedBoardRoute {
+  readonly sold: { readonly from: CrsCode; readonly to: CrsCode };
+  readonly board: { readonly from: CrsCode; readonly to: CrsCode };
+  readonly boardAt?: CrsCode;
+  readonly alightAt?: CrsCode;
+}
+
+const rejectSelfCollapsed = (ask: Pick<RefundAsk, "boardAt" | "alightAt">) =>
+  ask.boardAt !== undefined && ask.boardAt === ask.alightAt ? ClaimCodes.make("station_not_linked") : Effect.void;
+
+const resolveAftercareBoard = Hera.fn("Gateway.resolveAftercareBoard")(function* (
+  record: TicketRecord,
+  leg: "outward" | "return",
+  ask: Pick<RefundAsk, "boardAt" | "alightAt">,
+) {
+  const { from, to } = yield* routeOf(record);
+  const sold = leg === "outward" ? { from, to } : { from: to, to: from };
+  const diverted = {
+    ...(ask.boardAt === undefined ? {} : { boardAt: ask.boardAt }),
+    ...(ask.alightAt === undefined ? {} : { alightAt: ask.alightAt }),
+  };
+  const board = yield* boardRouteOf({ ...sold, ...diverted });
+  return { sold, board, ...diverted } satisfies ResolvedBoardRoute;
+});
+
+function addClockMinutes(clock: string, deltaMinutes: number): string | null {
+  const match = CLOCK_HHMM_RE.exec(clock);
+  if (match === null) return null;
+  const total = (((Number(match[1]) * 60 + Number(match[2]) + deltaMinutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/**
+ * True when a Darwin train's `scheduledDeparture` matches the ticket's booked departure time.
+ * Ordinary tickets (`boardFrom === soldFrom`) require an exact match. On a diverted origin linked
+ * to `soldFrom`, a planned `startWithLink` ticket records the link-start time (`train - lead`)
+ * while an unplanned diversion records the train's own departure time.
+ */
+function matchesBookedDeparture(
+  soldFrom: CrsCode,
+  boardFrom: CrsCode,
+  booked: string,
+  scheduledDeparture: string,
+): boolean {
+  if (scheduledDeparture === booked) return true;
+  if (boardFrom === soldFrom) return false;
+  const lead = linkedOriginLeadMinutes(soldFrom, boardFrom);
+  return lead !== null && addClockMinutes(booked, lead) === scheduledDeparture;
+}
+
 /** Advance rules hold a ticket to one train. A sale with no band on record follows them. */
 const isAdvance = ({ band }: TicketRecord): boolean => band === null || band === "advance";
 
@@ -133,34 +192,54 @@ const circumstanceOf = Hera.fn("Gateway.circumstanceOf")(function* (
   { darwin }: AftercareDoor["clients"],
   record: TicketRecord,
   leg: "outward" | "return",
+  route: ResolvedBoardRoute,
   serviceId: string | undefined,
 ) {
   if (serviceId === undefined) return BY_CHOICE;
   if (darwin === undefined) return yield* HeraError.serviceUnavailable("Live train times are not configured");
-  const { from, to } = yield* routeOf(record);
-  const trip = leg === "outward" ? { from, to } : { from: to, to: from };
-  const { service } = yield* trainOnBoard(darwin, { ...trip, leg, serviceId }, { startDateIso: record.travelDate });
+  const { service } = yield* trainOnBoard(
+    darwin,
+    {
+      from: route.sold.from,
+      to: route.sold.to,
+      ...(route.boardAt === undefined ? {} : { boardAt: route.boardAt }),
+      ...(route.alightAt === undefined ? {} : { alightAt: route.alightAt }),
+      leg,
+      serviceId,
+    },
+    { startDateIso: record.travelDate },
+  );
   const booked = leg === "outward" ? record.departureTime : null;
   if (isAdvance(record) && booked === null) return yield* AftercareCodes.make("sale_record_incomplete");
-  if (isAdvance(record) && service.scheduledDeparture !== booked) return yield* AftercareCodes.make("other_train");
+  if (isAdvance(record) && booked !== null && !matchesBookedDeparture(route.sold.from, route.board.from, booked, service.scheduledDeparture)) {
+    return yield* AftercareCodes.make("other_train");
+  }
   const late = service.delay !== null && service.delay.minutes >= DISRUPTED_MINUTES;
   if (!service.cancelled && !late) return yield* AftercareCodes.make("train_not_disrupted");
   return DISRUPTION;
 });
 
 /** Whether the booked train has gone. A late one has not, while the live board still lists it. */
-const hasDeparted = Hera.fn("Gateway.hasDeparted")(function* ({ darwin }: AftercareDoor["clients"], record: TicketRecord) {
+const hasDeparted = Hera.fn("Gateway.hasDeparted")(function* (
+  { darwin }: AftercareDoor["clients"],
+  record: TicketRecord,
+  route: ResolvedBoardRoute,
+) {
   const { travelDate, departureTime } = record;
   const now = yield* londonNow;
   if (travelDate !== now.date) return travelDate < now.date;
   if (departureTime === null) return true;
   if (departureTime > now.time) return false;
   if (darwin === undefined) return true;
-  const { from, to } = yield* routeOf(record);
-  return yield* darwin.board({ crs: from, to, rows: 20 }).pipe(
+  return yield* darwin.board({ crs: route.board.from, to: route.board.to, rows: 20 }).pipe(
     Effect.map(
       ({ source, services }) =>
-        source !== "live" || !services.some((train) => train.scheduledDeparture === departureTime && !train.cancelled),
+        source !== "live" ||
+        !services.some(
+          (train) =>
+            matchesBookedDeparture(route.sold.from, route.board.from, departureTime, train.scheduledDeparture) &&
+            !train.cancelled,
+        ),
     ),
     Effect.catch(() => Effect.succeed(true)),
   );
@@ -258,9 +337,10 @@ const priceRefund = Hera.fn("Gateway.priceRefund")(function* (
   tis: NonNullable<GatewayClients["tis"]>,
   record: TicketRecord,
   { outwardUsed = false, serviceId }: RefundAsk,
+  route: ResolvedBoardRoute,
 ) {
   if (outwardUsed && !record.isReturn) return yield* AftercareCodes.make("not_a_return");
-  const circumstance = yield* circumstanceOf(clients, record, outwardUsed ? "return" : "outward", serviceId);
+  const circumstance = yield* circumstanceOf(clients, record, outwardUsed ? "return" : "outward", route, serviceId);
   const usedPence = outwardUsed ? yield* priceUsedOutward(clients, record) : undefined;
   const request = {
     utn: record.utn,
@@ -274,9 +354,11 @@ const priceRefund = Hera.fn("Gateway.priceRefund")(function* (
 
 /** What a refund would pay. Nothing moves. */
 export const quoteTicketRefund = Hera.fn("Gateway.quoteTicketRefund")(function* ({ clients }: Pick<AftercareDoor, "clients">, ask: RefundAsk) {
+  yield* rejectSelfCollapsed(ask);
   const { tis, record } = yield* readRecord(clients, ask.barcode233);
+  const route = yield* resolveAftercareBoard(record, ask.outwardUsed ? "return" : "outward", ask);
   if (isVoid(record)) return yield* AftercareCodes.make("ticket_void");
-  const { request, quote, usedPence } = yield* priceRefund(clients, tis, record, ask);
+  const { request, quote, usedPence } = yield* priceRefund(clients, tis, record, ask, route);
   return {
     utn: record.utn,
     circumstance: request.circumstance,
@@ -298,9 +380,11 @@ export const refundTicket = Hera.fn("Gateway.refundTicket")(function* (
   { mandate, ...ask }: typeof RefundTicketRequest.Type,
   options: BookTicketOptions = {},
 ) {
+  yield* rejectSelfCollapsed(ask);
   const { tis, record } = yield* readRecord(clients, ask.barcode233);
+  const route = yield* resolveAftercareBoard(record, ask.outwardUsed ? "return" : "outward", ask);
   const { utn } = record;
-  const priced = isVoid(record) ? null : yield* priceRefund(clients, tis, record, ask);
+  const priced = isVoid(record) ? null : yield* priceRefund(clients, tis, record, ask, route);
   const verified = yield* verifyMandate({
     ...options,
     proof: mandate,
@@ -327,12 +411,13 @@ const priceChange = Hera.fn("Gateway.priceChange")(function* (
   tis: NonNullable<GatewayClients["tis"]>,
   record: TicketRecord,
   ask: ChangeAsk,
+  route: ResolvedBoardRoute,
 ) {
   if (record.paidBackPence > ZERO_PENCE) return yield* AftercareCodes.make("ticket_has_payouts");
   if (record.party === null) return yield* AftercareCodes.make("sale_record_incomplete");
-  const circumstance = yield* circumstanceOf(clients, record, "outward", ask.serviceId);
+  const circumstance = yield* circumstanceOf(clients, record, "outward", route, ask.serviceId);
   // A train on the board as cancelled or late is one the passenger has not been carried on.
-  const departed = circumstance === BY_CHOICE && (yield* hasDeparted(clients, record));
+  const departed = circumstance === BY_CHOICE && (yield* hasDeparted(clients, record, route));
   if (departed) return yield* AftercareCodes.make("already_departed");
   const replacement = yield* priceReplacement(clients, record, record.party, ask);
   const quote = yield* tis.quoteChange(OPEN_GBR_DEFAULT_ORG_ID, {
@@ -347,13 +432,14 @@ const priceChange = Hera.fn("Gateway.priceChange")(function* (
 
 /** What a change would cost. Nothing moves, and no seat is held. */
 export const quoteTicketChange = Hera.fn("Gateway.quoteTicketChange")(function* ({ clients }: Pick<AftercareDoor, "clients">, ask: ChangeAsk) {
+  yield* rejectSelfCollapsed(ask);
   const { tis, record } = yield* readRecord(clients, ask.barcode233);
+  const route = yield* resolveAftercareBoard(record, "outward", ask);
   if (isVoid(record)) return yield* AftercareCodes.make("ticket_void");
-  const { circumstance, replacement, quote } = yield* priceChange(clients, tis, record, ask);
-  const { from, to } = yield* routeOf(record);
+  const { circumstance, replacement, quote } = yield* priceChange(clients, tis, record, ask, route);
   return {
     utn: record.utn,
-    crsRoute: formatCrsRoute(from, to),
+    crsRoute: formatCrsRoute(route.sold.from, route.sold.to),
     circumstance,
     ticketName: replacement.fare.description,
     band: replacement.fare.band,
@@ -374,11 +460,13 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
   { mandate, ...ask }: typeof ChangeTicketRequest.Type,
   options: BookTicketOptions = {},
 ) {
+  yield* rejectSelfCollapsed(ask);
   const { tis, record } = yield* readRecord(clients, ask.barcode233);
+  const route = yield* resolveAftercareBoard(record, "outward", ask);
   const { utn, originCrs, destinationCrs, party } = record;
   const { date, departs, ticketCode, travelClass = "standard" } = ask;
   const crsRoute = `${originCrs}-${destinationCrs}`;
-  const priced = isVoid(record) ? null : yield* priceChange(clients, tis, record, ask);
+  const priced = isVoid(record) ? null : yield* priceChange(clients, tis, record, ask, route);
   const verified = yield* verifyMandate({
     ...options,
     proof: mandate,
