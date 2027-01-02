@@ -135,3 +135,54 @@ test("every fare the checkout page offers sells at the price it shows", async ()
   }
   expect([...bands].toSorted()).toEqual(["advance", "anytime", "offPeak", "split"]);
 });
+
+// admits: integration: drives the real gateway, journey entrypoint, Mandate verifier, and ledger harness with railcard NEW on PAD->CDF and PAD->SWI to prove splitTicket, groupPricing, and POST /v1/tickets/issue agree and reject undercharged fares with 404 no_such_fare.
+test("refuses Network Railcard discounted prices outside London & South East over HTTP and MCP", async () => {
+  const { call, post, issueCalls } = open();
+  const cases = [
+    { from: "PAD", to: "CDF", time: "10:00", departAfter: "10:16", fullPence: 6_020, badPence: 4_005 },
+    { from: "PAD", to: "SWI", time: "10:00", departAfter: "10:00", fullPence: 3_670, badPence: 2_440 },
+  ] as const;
+
+  for (const c of cases) {
+    const search = await call(
+      `/v1/journeys/search?from=${c.from}&to=${c.to}&date=2027-01-12&time=${c.time}&limit=1&railcard=NEW`,
+    );
+    expect(search.status).toBe(200);
+    const journey = search.body.data.journeys[0];
+    expect(journey.splitTicket).toMatchObject({
+      throughPence: c.fullPence,
+      splitPence: c.fullPence,
+    });
+    expect(journey.groupPricing).toMatchObject({
+      totalPence: c.fullPence,
+      railcardApplied: false,
+      railcardExclusion: "outside_railcard_area",
+    });
+
+    const mandate = await sign(`${c.from}-${c.to}`);
+    const body = {
+      from: c.from,
+      to: c.to,
+      date: "2027-01-12",
+      departAfter: c.departAfter,
+      railcard: "NEW",
+      farePence: c.badPence,
+      mandate,
+    };
+    const http = await post(ISSUE, body);
+    const mcp = await post("/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "rail_book_with_mandate", arguments: body },
+    });
+    expect([`${c.from}->${c.to}`, http.status, http.body.code, mcp.body.result?.structuredContent.error.code]).toEqual([
+      `${c.from}->${c.to}`,
+      404,
+      "no_such_fare",
+      "no_such_fare",
+    ]);
+  }
+  expect(issueCalls).toEqual([]);
+});
