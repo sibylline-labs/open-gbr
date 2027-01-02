@@ -197,19 +197,33 @@ export const TICKETS_PER_IMPORT = 12;
 /** A passenger's most saved tickets. */
 export const TICKETS_PER_USER = 200;
 
+const UTN = text(/^[A-Z0-9]{11}$/u, 11);
+const PENCE = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }));
+
 const ticket = {
-  utn: text(/^[A-Z0-9]{11}$/u, 11),
+  utn: UTN,
   barcode233: text(/^[\x21-\x7e]+$/u, 1024),
   originCrs: text(/^[A-Z]{3}$/u, 3),
   destCrs: text(/^[A-Z]{3}$/u, 3),
   travelDate: text(/^\d{4}-\d{2}-\d{2}$/u, 10),
-  farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+  farePence: PENCE,
 };
+/** Set once a saved ticket is void. Stored beside the row so a vault moves it from live to ended once, never back. */
+export const TicketEnded = HeraSchema.closedStruct({
+  how: Schema.Literals(["refunded", "changed", "ended"]),
+  paidBackPence: Schema.optionalKey(PENCE),
+  /** The UTN of the ticket that took its place. */
+  replacedBy: Schema.optionalKey(UTN),
+});
+export type TicketEnded = typeof TicketEnded.Type;
+
 /** An issued eTicket as a browser holds it. Money is whole pence. */
 export const SavedTicket = HeraSchema.closedStruct({
   ...ticket,
   /** A JSON object, as text. */
   meta: Schema.String.check(Schema.isMaxLength(META_MAX_BYTES)),
+  /** Absent while live. Once stored on a vault row it is never cleared or rewritten. */
+  ended: Schema.optionalKey(TicketEnded),
 });
 export type SavedTicket = typeof SavedTicket.Type;
 
@@ -350,7 +364,7 @@ export interface AccountsBinding {
   recordConsent: Rpc<typeof ConsentRecord.Encoded, ConsentEvent>;
   consents: Rpc<typeof Presented.Encoded, readonly ConsentEvent[]>;
   tickets: Rpc<typeof Presented.Encoded, readonly SavedTicket[]>;
-  /** Idempotent by UTN: a ticket already held is left as it was. */
+  /** Idempotent by UTN: a live ticket may move to ended once, and an ended row is never rewritten. */
   importTickets: Rpc<typeof TicketImportRequest.Encoded, TicketsImported>;
   /** The passkeys that belong to this deployment's site. */
   passkeySigners: Rpc<typeof Presented.Encoded, readonly PasskeySigner[]>;

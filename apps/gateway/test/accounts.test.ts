@@ -165,12 +165,21 @@ describe("passenger sign-in routes", () => {
       meta: "{}",
     };
     expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [ticket] } })).status).toBe(200);
-    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets"]);
+    const endedTicket = { ...ticket, ended: { how: "changed", replacedBy: "ZZZZZZZZZ99" } };
+    expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [endedTicket] } })).status).toBe(200);
+    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets", "importTickets"]);
     expect(calls[2]![1]).toMatchObject({ import: { tickets: [ticket] }, presented: { userId: "01JGBR00000000000000000000" } });
-    for (const bad of [{ tickets: [{ ...ticket, farePence: 45.5 }] }, { tickets: [{ ...ticket, utn: "x" }] }, { tickets: [ticket], extra: 1 }]) {
+    expect(calls[3]![1]).toMatchObject({ import: { tickets: [endedTicket] }, presented: { userId: "01JGBR00000000000000000000" } });
+    for (const bad of [
+      { tickets: [{ ...ticket, farePence: 45.5 }] },
+      { tickets: [{ ...ticket, utn: "x" }] },
+      { tickets: [{ ...ticket, ended: { how: "refunded", paidBackPence: -5 } }] },
+      { tickets: [{ ...ticket, ended: { how: "changed", replacedBy: "short" } }] },
+      { tickets: [ticket], extra: 1 },
+    ]) {
       expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: bad })).status).toBe(400);
     }
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   // admits: boundary-io: every profile route acts for a bearer, so each must refuse without one and forward only a decoded body and the claim.

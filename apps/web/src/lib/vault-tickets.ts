@@ -1,4 +1,5 @@
 /** Turns the wallet's tickets into the vault's rows and back. A ticket that crosses either way keeps every field. */
+import { pence } from "@open-gbr/rail-core";
 import type { SavedTicket } from "../../../accounts/src/contract.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 
@@ -19,7 +20,8 @@ export function toSaved(ticket: WalletTicket): SavedTicket | null {
     destCrs: trip.to,
     travelDate: trip.date,
     farePence: trip.farePence,
-    meta: JSON.stringify({ corridorLabel, fareDisplay, watermark, savedAtIso, trip, ended }),
+    meta: JSON.stringify({ corridorLabel, fareDisplay, watermark, savedAtIso, trip }),
+    ...(ended === undefined ? {} : { ended }),
   };
 }
 
@@ -42,7 +44,6 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
   const trip = notes["trip"] as StoredTrip | undefined;
   if (corridorLabel === null || fareDisplay === null || watermark === null || savedAtIso === null) return null;
   if (typeof trip !== "object" || trip === null || Number(trip.farePence) !== row.farePence) return null;
-  const ended = notes["ended"] as WalletTicket["ended"];
   return {
     utn: row.utn,
     corridorLabel,
@@ -51,14 +52,28 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
     payloadHex: row.barcode233,
     savedAtIso,
     trip,
-    ...(typeof ended === "object" && ended !== null ? { ended } : {}),
+    ...(row.ended === undefined
+      ? {}
+      : {
+          ended: {
+            how: row.ended.how,
+            ...(row.ended.paidBackPence === undefined ? {} : { paidBackPence: pence(row.ended.paidBackPence) }),
+            ...(row.ended.replacedBy === undefined ? {} : { replacedBy: row.ended.replacedBy }),
+          },
+        }),
   };
 }
 
-/** Both lists as one, newest first. A ticket on both is the device's own copy. */
+/** Both lists as one, newest first. A ticket on both keeps the device's copy, except a vault ended state wins over live. */
 export function mergeTickets(device: readonly WalletTicket[], vault: readonly WalletTicket[]): readonly WalletTicket[] {
+  const vaultByUtn = new Map(vault.map((ticket) => [ticket.utn, ticket]));
   const held = new Set(device.map(({ utn }) => utn));
-  return [...device, ...vault.filter(({ utn }) => !held.has(utn))].toSorted((a, b) =>
+  const merged = device.map((ticket) => {
+    if (ticket.ended !== undefined) return ticket;
+    const fromVault = vaultByUtn.get(ticket.utn);
+    return fromVault?.ended === undefined ? ticket : { ...ticket, ended: fromVault.ended };
+  });
+  return [...merged, ...vault.filter(({ utn }) => !held.has(utn))].toSorted((a, b) =>
     b.savedAtIso.localeCompare(a.savedAtIso),
   );
 }
