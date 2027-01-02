@@ -188,6 +188,10 @@ export const ChatRefundQuoteLookup = Schema.Union([
     utn: Utn,
     from: Crs,
     to: Crs,
+    /** Where the train actually departed, when diverted to a terminal linked to `from` (or `to` when `outwardUsed`). */
+    boardAt: Schema.optionalKey(Crs),
+    /** Where the train actually arrived, when diverted to a terminal linked to `to` (or `from` when `outwardUsed`). */
+    alightAt: Schema.optionalKey(Crs),
     circumstance: Circumstance,
     outwardUsed: Schema.Boolean,
     serviceId: Schema.NullOr(ServiceId),
@@ -198,7 +202,16 @@ export const ChatRefundQuoteLookup = Schema.Union([
     adminFeePence: PenceInt,
     netPence: PenceInt,
     maxPence: PenceInt,
-  }),
+  }).check(
+    Schema.makeFilter(({ from, to, outwardUsed, boardAt, alightAt }) =>
+      isValidDivertedRoute({
+        from: outwardUsed ? to : from,
+        to: outwardUsed ? from : to,
+        ...(boardAt === undefined ? {} : { boardAt }),
+        ...(alightAt === undefined ? {} : { alightAt }),
+      }),
+    ),
+  ),
   HeraSchema.closedStruct({
     ok: Schema.Literal(false),
     utn: Utn,
@@ -224,6 +237,10 @@ export const ChatChangeQuoteLookup = Schema.Union([
     utn: Utn,
     from: Crs,
     to: Crs,
+    /** Where the original outward train actually departed, when diverted to a terminal linked to `from`. */
+    boardAt: Schema.optionalKey(Crs),
+    /** Where the original outward train actually arrived, when diverted to a terminal linked to `to`. */
+    alightAt: Schema.optionalKey(Crs),
     crsRoute: text(/^[A-Z]{3}-[A-Z]{3}$/, 7),
     date: IsoDate,
     departs: ClockTime,
@@ -241,7 +258,7 @@ export const ChatChangeQuoteLookup = Schema.Union([
     adminFeePence: PenceInt,
     totalDuePence: PenceInt,
     maxPence: PenceInt,
-  }),
+  }).check(Schema.makeFilter(isValidDivertedRoute)),
   HeraSchema.closedStruct({
     ok: Schema.Literal(false),
     utn: Utn,
@@ -315,6 +332,8 @@ export type MandateActionProposal =
   | (Offer & {
       readonly kind: "rail:ticket_refund";
       readonly submitTo: "/api/tickets/refund";
+      readonly boardAt?: string;
+      readonly alightAt?: string;
       readonly ticketUtn: string;
       readonly circumstance: "passenger_choice" | "disruption" | "abandoned_journey";
       readonly outwardUsed: boolean;
@@ -329,6 +348,8 @@ export type MandateActionProposal =
   | (Offer & {
       readonly kind: "rail:ticket_change";
       readonly submitTo: "/api/tickets/change";
+      readonly boardAt?: string;
+      readonly alightAt?: string;
       readonly ticketUtn: string;
       readonly crsRoute: string;
       readonly date: string;

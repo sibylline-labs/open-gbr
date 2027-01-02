@@ -15,22 +15,23 @@ import { CrsCode, type TicketOption } from "@open-gbr/rail-core";
 import { normalizeTocCode, type PricedTrain } from "@open-gbr/rail-tools";
 import { Schema } from "effect";
 import type { SavedTicket } from "../../accounts/src/contract.ts";
-import type {
-  AftercareSnapshot,
-  ChatAssistItem,
-  ChatAssistLookup,
-  ChatChangeLeg,
-  ChatChangeQuoteLookup,
-  ChatOrderLookup,
-  ChatRefundQuoteLookup,
-  ChatRequest,
+import {
+  isValidDivertedRoute,
+  type AftercareSnapshot,
+  type ChatAssistItem,
+  type ChatAssistLookup,
+  type ChatChangeLeg,
+  type ChatChangeQuoteLookup,
+  type ChatOrderLookup,
+  type ChatRefundQuoteLookup,
+  type ChatRequest,
 } from "../../chat/src/contract.ts";
 import { changeThreadOf, orderKeysInText, selectTicket } from "../../chat/src/intent.ts";
 import { type AssistRequest, OPEN_GBR_DEFAULT_ORG_ID, type TicketRecord } from "../../tis/src/contract.ts";
-import { quoteTicketChange, quoteTicketRefund } from "./aftercare.ts";
+import { matchesBookedDeparture, quoteTicketChange, quoteTicketRefund } from "./aftercare.ts";
 import { TURN_UP_AND_GO } from "./assist.ts";
 import { londonAt } from "./booking.ts";
-import type { KnownPassenger } from "./chat-turn.ts";
+import { divertedRouteOf, type DivertedRoute, type KnownPassenger } from "./chat-turn.ts";
 import type { GatewayClients } from "./clients.ts";
 import { OrderKey, type OrderLimitEnv, orderStatus } from "./orders.ts";
 
@@ -132,24 +133,34 @@ function orderKeysIn(body: ChatRequest, question: string): readonly string[] {
   return found.slice(0, MAX_KEYS);
 }
 
+const divertedForRecord = (
+  { originCrs, destinationCrs }: Pick<TicketRecord, "originCrs" | "destinationCrs">,
+  diverted: DivertedRoute,
+): DivertedRoute =>
+  isValidDivertedRoute({ from: originCrs, to: destinationCrs, ...diverted }) ? diverted : {};
+
 const findDisruptedService = Hera.fn("Gateway.chatDisruptedService")(function* (
   darwin: GatewayClients["darwin"],
-  originCrs: string,
-  destCrs: string,
+  soldOriginCrs: string,
+  boardFromCrs: string,
+  boardToCrs: string,
   bookedDeparture: string | null,
   isAdvance: boolean,
 ) {
   if (darwin === undefined) return undefined;
-  const from = Schema.decodeUnknownOption(CrsCode)(originCrs);
-  const to = Schema.decodeUnknownOption(CrsCode)(destCrs);
-  if (Option.isNone(from) || Option.isNone(to)) return undefined;
+  const soldFrom = Schema.decodeUnknownOption(CrsCode)(soldOriginCrs);
+  const from = Schema.decodeUnknownOption(CrsCode)(boardFromCrs);
+  const to = Schema.decodeUnknownOption(CrsCode)(boardToCrs);
+  if (Option.isNone(soldFrom) || Option.isNone(from) || Option.isNone(to)) return undefined;
   return yield* darwin.board({ crs: from.value, to: to.value, rows: 20 }).pipe(
     Effect.map(({ services }) => {
       const disrupted = services.filter((svc) => svc.cancelled || (svc.delay !== null && svc.delay.minutes >= DISRUPTED_MINUTES));
+      const matches = (svc: { readonly scheduledDeparture: string }) =>
+        bookedDeparture !== null && matchesBookedDeparture(soldFrom.value, from.value, bookedDeparture, svc.scheduledDeparture);
       if (isAdvance && bookedDeparture !== null) {
-        return disrupted.find((svc) => svc.scheduledDeparture === bookedDeparture)?.serviceId;
+        return disrupted.find(matches)?.serviceId;
       }
-      return (bookedDeparture === null ? undefined : disrupted.find((svc) => svc.scheduledDeparture === bookedDeparture))?.serviceId ?? disrupted[0]?.serviceId;
+      return (bookedDeparture === null ? undefined : disrupted.find(matches))?.serviceId ?? disrupted[0]?.serviceId;
     }),
     Effect.catch(() => Effect.succeed(undefined)),
   );
@@ -214,21 +225,25 @@ const resolveOrders = Hera.fn("Gateway.chatOrdersLookup")(function* (
 const resolveRefund = Hera.fn("Gateway.chatRefundLookup")(function* (
   door: ChatAftercareDoor,
   ticket: SavedTicket,
+  diverted: DivertedRoute,
   question: string,
 ) {
   const { tis, journey, darwin } = door.clients;
   if (tis === undefined) return [] as readonly ChatRefundQuoteLookup[];
   const outwardUsed = OUTWARD_USED_RE.test(question);
   const wantsDisruption = TRAIN_DISRUPTED_RE.test(question);
+  let board: DivertedRoute = outwardUsed ? {} : diverted;
   let serviceId: string | undefined;
   if (wantsDisruption && darwin !== undefined) {
     const record = yield* tis.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, ticket.barcode233).pipe(Effect.catch(() => Effect.succeed(null)));
     if (record !== null) {
-      const [from, to] = outwardUsed ? [record.destinationCrs, record.originCrs] : [record.originCrs, record.destinationCrs];
+      if (!outwardUsed) board = divertedForRecord(record, board);
+      const [soldFrom, soldTo] = outwardUsed ? [record.destinationCrs, record.originCrs] : [record.originCrs, record.destinationCrs];
       serviceId = yield* findDisruptedService(
         darwin,
-        from,
-        to,
+        soldFrom,
+        board.boardAt ?? soldFrom,
+        board.alightAt ?? soldTo,
         outwardUsed ? null : record.departureTime,
         record.band === null || record.band === "advance",
       );
@@ -240,6 +255,7 @@ const resolveRefund = Hera.fn("Gateway.chatRefundLookup")(function* (
       barcode233: ticket.barcode233,
       ...(outwardUsed ? { outwardUsed: true } : {}),
       ...(serviceId === undefined ? {} : { serviceId }),
+      ...board,
     },
   ).pipe(
     Effect.map(
@@ -248,6 +264,7 @@ const resolveRefund = Hera.fn("Gateway.chatRefundLookup")(function* (
         utn: priced.utn,
         from: ticket.originCrs,
         to: ticket.destCrs,
+        ...board,
         circumstance: priced.circumstance,
         outwardUsed,
         serviceId: serviceId ?? null,
@@ -356,6 +373,7 @@ const searchCandidateTrains = Hera.fn("Gateway.chatChangeTrains")(function* (
 const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
   door: ChatAftercareDoor,
   ticket: SavedTicket,
+  diverted: DivertedRoute,
   changeContext: readonly string[],
 ) {
   const { tis, journey, darwin } = door.clients;
@@ -416,12 +434,14 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
     trains = yield* searchCandidateTrains(journey, record, targetDate, "09:00");
   }
 
+  const board = divertedForRecord(record, diverted);
   const wantsDisruption = changeContext.some((msg) => TRAIN_DISRUPTED_RE.test(msg));
   const serviceId = wantsDisruption
     ? yield* findDisruptedService(
         darwin,
         record.originCrs,
-        record.destinationCrs,
+        board.boardAt ?? record.originCrs,
+        board.alightAt ?? record.destinationCrs,
         record.departureTime,
         record.band === null || record.band === "advance",
       )
@@ -450,6 +470,7 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
         ticketCode: option.ticketCode,
         travelClass: option.travelClass,
         ...(serviceId === undefined ? {} : { serviceId }),
+        ...board,
       },
     ).pipe(
       Effect.map(
@@ -458,6 +479,7 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
           utn: quote.utn,
           from: record.originCrs,
           to: record.destinationCrs,
+          ...board,
           crsRoute: quote.crsRoute,
           date: targetDate,
           departs: train.departure.time,
@@ -507,12 +529,17 @@ export const aftercareForChat = Hera.fn("Gateway.aftercareForChat")(function* (
     .toReversed();
   const question = userTexts[0] ?? "";
   const changeContext = changeThreadOf(userTexts, (msg) => WANTS_CHANGE_RE.test(msg));
-  const ticket = selectTicket(
-    (passenger?.savedTickets ?? []).map((saved) => ({ saved, utn: saved.utn, from: saved.originCrs, to: saved.destCrs })),
+  const picked = selectTicket(
+    (passenger?.savedTickets ?? []).map((saved) => {
+      const diverted = divertedRouteOf(saved.meta, saved.originCrs, saved.destCrs);
+      return { saved, diverted, utn: saved.utn, from: saved.originCrs, to: saved.destCrs, ...diverted };
+    }),
     question,
     body.route,
     { priorTurns: changeContext.slice(1), strict: true },
-  )?.saved;
+  );
+  const ticket = picked?.saved;
+  const diverted = picked?.diverted ?? {};
   const pastedBarcode = BARCODE_RE.exec(question)?.[0];
   const orderKeys = orderKeysIn(body, question);
 
@@ -531,8 +558,8 @@ export const aftercareForChat = Hera.fn("Gateway.aftercareForChat")(function* (
     [
       wantsAssist ? resolveAssist(door.clients.tis!, ticket, pastedBarcode) : Effect.succeed([] as readonly ChatAssistLookup[]),
       wantsOrders ? resolveOrders(door, request, orderKeys) : Effect.succeed([] as readonly ChatOrderLookup[]),
-      wantsRefund ? resolveRefund(door, ticket!, question) : Effect.succeed([] as readonly ChatRefundQuoteLookup[]),
-      wantsChange ? resolveChange(door, ticket!, changeContext) : Effect.succeed([] as readonly ChatChangeQuoteLookup[]),
+      wantsRefund ? resolveRefund(door, ticket!, diverted, question) : Effect.succeed([] as readonly ChatRefundQuoteLookup[]),
+      wantsChange ? resolveChange(door, ticket!, diverted, changeContext) : Effect.succeed([] as readonly ChatChangeQuoteLookup[]),
     ],
     { concurrency: "unbounded" },
   );
