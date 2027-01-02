@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Check } from "lucide-react";
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
 import { sameSession } from "../lib/account.ts";
@@ -10,6 +11,7 @@ import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
 import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
 import { type TicketLeg, useTicketBoard } from "./use-ticket-board.ts";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Status } from "@/components/ui/status";
@@ -42,6 +44,9 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     to: route.alightAt ?? route.to,
   });
   const [outcome, setOutcome] = useState<string | null>(null);
+  const [claimed, setClaimed] = useState<
+    Readonly<Record<string, { readonly delayMinutes: number; readonly receipt: ClaimReceipt }>>
+  >({});
   const [refusal, setRefusal] = useState<unknown>(null);
 
   const late = (data?.rows ?? []).filter((row) => row.delayRepay?.eligible).slice(0, MOST_TRAINS);
@@ -49,12 +54,18 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     setRefusal(null);
     setOutcome(null);
     try {
-      setOutcome(
-        claimOutcome(
-          await claimDelayRepay(ticket, leg, row.serviceId, ticketSigner(hasVaultPasskey, trip.signer), sameSession(queryClient)),
-          locale,
-        ),
+      const receipt = await claimDelayRepay(
+        ticket,
+        leg,
+        row.serviceId,
+        ticketSigner(hasVaultPasskey, trip.signer),
+        sameSession(queryClient),
       );
+      setClaimed((prev) => ({
+        ...prev,
+        [row.serviceId]: { delayMinutes: row.delayMinutes ?? 0, receipt },
+      }));
+      setOutcome(claimOutcome(receipt, locale));
     } catch (reason) {
       setRefusal(reason);
     }
@@ -70,17 +81,36 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
       {data && late.length === 0 && <p>{t(locale, "claim.noDelays")}</p>}
       {late.length > 0 && (
         <ul className="grid list-none divide-y divide-hairline border-t border-hairline p-0">
-          {late.map((row) => (
-            <li key={row.serviceId} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-              <span className="text-ink">
-                <span className="font-mono tabular-nums">{row.scheduledTime}</span>{" "}
-                {t(locale, "darwin.late", { minutes: row.delayMinutes ?? 0 })}
-              </span>
-              <Button size="sm" onClick={() => claim(row)}>
-                {t(locale, "claim.button", { amount: formatGbp(row.delayRepay!.refundPence), time: row.scheduledTime })}
-              </Button>
-            </li>
-          ))}
+          {late.map((row) => {
+            const settled = claimed[row.serviceId];
+            const isClaimed = settled !== undefined && settled.delayMinutes >= (row.delayMinutes ?? 0);
+            return (
+              <li
+                key={row.serviceId}
+                data-claimed={isClaimed ? "true" : undefined}
+                className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+              >
+                <span className="text-ink">
+                  <span className="font-mono tabular-nums">{row.scheduledTime}</span>{" "}
+                  {t(locale, "darwin.late", { minutes: row.delayMinutes ?? 0 })}
+                </span>
+                {isClaimed ? (
+                  settled.receipt.eligible ? (
+                    <Badge tone="ok">
+                      <Check aria-hidden="true" />
+                      {t(locale, "claim.paidBadge", { amount: settled.receipt.refundDisplay })}
+                    </Badge>
+                  ) : (
+                    <Badge tone="neutral">{t(locale, "claim.nothingMoreBadge")}</Badge>
+                  )
+                ) : (
+                  <Button size="sm" onClick={() => claim(row)}>
+                    {t(locale, "claim.button", { amount: formatGbp(row.delayRepay!.refundPence), time: row.scheduledTime })}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {outcome && (

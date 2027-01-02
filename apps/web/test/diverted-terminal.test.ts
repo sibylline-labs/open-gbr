@@ -160,7 +160,8 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       await claimBtn.waitFor();
       const claimReq = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/tickets/delay-repay");
       await claimBtn.click();
-      expect((await claimReq).postDataJSON()).toMatchObject({
+      const claimPayload = (await claimReq).postDataJSON();
+      expect(claimPayload).toMatchObject({
         from: "PAD",
         to: "BGN",
         boardAt: "EUS",
@@ -169,8 +170,16 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       });
       await ticket.getByText(/^Paid £[\d.]+\. This ticket has now paid back £[\d.]+\.$/).waitFor();
       expect(await defectsBySkin(page)).toEqual(CLEAN);
-      await claimBtn.click();
-      await ticket.getByText(/^Already paid: £[\d.]+ for this train\.$/).waitFor();
+      expect(await claimBtn.count()).toBe(0);
+      const claimedRow = ticket.locator('[data-claimed="true"]');
+      expect(await claimedRow.count()).toBe(1);
+      await claimedRow.getByText(/^Paid £[\d.]+$/).waitFor();
+      const replay = await page.request.post(`${new URL(page.url()).origin}/api/tickets/delay-repay`, {
+        headers: { origin: new URL(page.url()).origin },
+        data: claimPayload,
+      });
+      expect(replay.status()).toBe(200);
+      expect(await replay.json()).toMatchObject({ data: { duplicate: true } });
       await leave(context);
     },
     TIMEOUT_MS,
