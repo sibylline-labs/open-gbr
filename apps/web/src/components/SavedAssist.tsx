@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { ASSIST_NOTES_MAX, type AssistProfile } from "../../../accounts/src/contract.ts";
 import { assistProfileQuery, ASSIST_CONSENT_VERSION, type Passenger, recordConsent, saveAssistProfile, sessionCheck, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -22,21 +22,22 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
   const queryClient = useQueryClient();
   const { data: kept, error } = useQuery(assistProfileQuery);
   const action = useAction();
-  const [draft, setDraft] = useState<AssistProfile>(EMPTY);
-  const [agreed, setAgreed] = useState(false);
+  // Only what the passenger has changed is held here. Everything else shows what is kept, so the first read, or another
+  // tab's change, never replaces what they have typed or ticked.
+  const [edits, setEdits] = useState<Partial<AssistProfile>>({});
+  const [agreedEdit, setAgreedEdit] = useState<boolean | null>(null);
   const [checked, setChecked] = useState(false);
   const [outcome, setOutcome] = useState<"saved" | "withdrawn" | null>(null);
-
-  // What is kept fills the form once it arrives, and again when another tab changes it.
-  useEffect(() => {
-    if (kept === undefined) return;
-    setDraft(kept ?? EMPTY);
-    setAgreed(kept !== null);
-  }, [kept]);
+  const draft: AssistProfile = { ...(kept ?? EMPTY), ...edits };
+  const agreed = agreedEdit ?? (kept !== null && kept !== undefined);
 
   const set = <K extends keyof AssistProfile>(key: K, value: AssistProfile[K]) => {
     setOutcome(null);
-    setDraft((now) => ({ ...now, [key]: value }));
+    setEdits((now) => ({ ...now, [key]: value }));
+  };
+  const settle = () => {
+    setEdits({});
+    setAgreedEdit(null);
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -53,6 +54,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
         if (!(await stillSignedIn())) return;
       }
       if (!write(await saveAssistProfile(passenger, draft))) return;
+      settle();
       setOutcome("saved");
     });
   };
@@ -62,8 +64,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
     void action.run(async () => {
       await recordConsent(passenger, { purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
       if (!write(null)) return;
-      setDraft(EMPTY);
-      setAgreed(false);
+      settle();
       setChecked(false);
       setOutcome("withdrawn");
     });
@@ -96,7 +97,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
         <Checkbox
           label={t(locale, "saved.assist.consent")}
           checked={agreed}
-          onCheckedChange={(next) => setAgreed(next === true)}
+          onCheckedChange={(next) => setAgreedEdit(next === true)}
           {...(checked && !agreed ? { "aria-invalid": true } : {})}
         />
         {checked && !agreed && <Status tone="bad">{t(locale, "saved.assist.consentNeeded")}</Status>}

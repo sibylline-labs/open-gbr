@@ -139,6 +139,73 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: the order of a held read against typing and ticking is only seen in a browser over the real Workers, and the notes are health data.
+  test(
+    "keeps what is typed and ticked while the saved needs are still being read",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await signIn(page, locale, "typing-assist@example.com");
+      const saved = main(page).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      await saved.getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true }).click();
+      await saved.getByLabel(text["saved.assist.notes"]).fill("Kept note");
+      await saved.getByRole("checkbox", { name: text["saved.assist.consent"], exact: true }).click();
+      await saved.getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await saved.getByText(text["saved.assist.saved"]).waitFor();
+
+      const reads: Array<() => Promise<void>> = [];
+      await page.route("**/api/account/assist-profile", (route) => {
+        if (route.request().method() === "GET") reads.push(() => route.fallback());
+        else void route.fallback();
+      });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await until(() => reads.length > 0);
+      const form = main(page).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      await form.getByLabel(text["saved.assist.notes"]).fill("Typed while waiting");
+      await form.getByRole("checkbox", { name: text["saved.assist.hearing"], exact: true }).click();
+      await Promise.all(reads.map((release) => release()));
+      // The kept ramp tick shows that the read has landed.
+      await form.getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true, checked: true }).waitFor();
+      expect(await form.getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Typed while waiting");
+      await form.getByRole("checkbox", { name: text["saved.assist.hearing"], exact: true, checked: true }).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the order of a held read against ticking is only seen in a browser over the real Workers.
+  test(
+    "keeps a ticked auto-claim while the saved Delay Repay choice is still being read",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await signIn(page, locale, "typing-delay@example.com");
+      const delay = () => main(page).getByRole("region", { name: text["saved.delay.heading"], exact: true });
+      await delay().getByRole("radio", { name: text["live.from30"], exact: true }).click();
+      await delay().getByRole("button", { name: text["saved.delay.save"], exact: true }).click();
+      await delay().getByText(text["saved.delay.saved"]).waitFor();
+
+      const reads: Array<() => Promise<void>> = [];
+      await page.route("**/api/account/delay-repay", (route) => {
+        if (route.request().method() === "GET") reads.push(() => route.fallback());
+        else void route.fallback();
+      });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await until(() => reads.length > 0);
+      await delay().getByRole("checkbox", { name: text["saved.delay.auto"], exact: true }).click();
+      await Promise.all(reads.map((release) => release()));
+      // The kept 30-minute choice shows that the read has landed.
+      await delay().locator('[role="radio"][aria-checked="true"]').getByText(text["live.from30"], { exact: true }).waitFor();
+      await delay().getByRole("checkbox", { name: text["saved.delay.auto"], exact: true, checked: true }).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a reply held across sign-out reaches the page's query cache only in a browser, and it carries health notes.
   test(
     "a request that answers after sign-out in another tab is not shown to the next passenger",
