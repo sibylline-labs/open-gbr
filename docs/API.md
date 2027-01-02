@@ -44,8 +44,8 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `POST /v1/auth/passkey/register/finish` | the new passkey | a session |
 | `POST /v1/auth/passkey/start` | | `{ challenge, rpId }`, to sign in with a passkey the device finds by itself |
 | `POST /v1/auth/passkey/verify` | the signed challenge | a session |
-| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }`, whether or not the address has an account. `attempt` names the code that was sent |
-| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | a session, in a new account if the address had none. Without `attempt`, only the network that asked for the code can use it |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }`, whether or not the address has an account. `attempt` names the code that was sent. A `known` from an earlier sign-in, sent as `X-Open-GBR-Known`, still gets one when the hour's codes are gone, 5 an hour at most |
+| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | a session, in a new account if the address had none. Without `attempt`, only the network that asked for the code can use it. The session comes with `known`, good for 90 days |
 | `POST /v1/auth/sign-out` | bearer | `{ signedOut: true }` |
 | `GET /v1/account` | bearer | `{ userId, email, passkeys }` |
 | `POST /v1/account/passkeys/start` & `/finish` | bearer, signed in within 15 minutes | as `register`, then `{ enrolled: true }` |

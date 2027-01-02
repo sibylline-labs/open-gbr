@@ -48,11 +48,17 @@ export const EmailVerify = HeraSchema.closedStruct(verification);
 
 /**
  * The network a caller is on, which the gateway works out and no caller can choose: the public bodies above have no such
- * field. Callers with none count as one network, `UNKNOWN_NETWORK`.
+ * field. Callers sent on with none count as one network.
  */
-export const UNKNOWN_NETWORK = "unknown";
 const network = Schema.optionalKey(text(/^\S+$/, 64));
-export const EmailStartFrom = HeraSchema.closedStruct({ email: EmailAddress, network });
+/** When it ends, in milliseconds, and a signature. An address hands it to a browser that signed in with an emailed code. */
+export const KnownBrowser = text(/^\d{13}\.[0-9a-f]{64}$/, 78).pipe(Schema.brand("KnownBrowser"));
+export type KnownBrowser = typeof KnownBrowser.Type;
+export const EmailStartFrom = HeraSchema.closedStruct({
+  email: EmailAddress,
+  network,
+  known: Schema.optionalKey(KnownBrowser),
+});
 export const EmailVerifyFrom = HeraSchema.closedStruct({ ...verification, network });
 
 /** A single-use WebAuthn challenge: 256 random bits. */
@@ -256,6 +262,11 @@ export interface SignedIn {
   readonly expiresAt: string;
 }
 
+export interface SignedInByEmail extends SignedIn {
+  /** Sent back when a code is next asked for, it gets one even while strangers hold the address at its hourly cap. */
+  readonly known: KnownBrowser;
+}
+
 export interface PasskeyRequest {
   readonly challenge: string;
   readonly rpId: string;
@@ -330,7 +341,7 @@ type BareRpc<Output> = (meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Outpu
 export interface AccountsBinding {
   signInMethods: BareRpc<SignInMethods>;
   startEmail: Rpc<typeof EmailStartFrom.Encoded, EmailStarted>;
-  verifyEmail: Rpc<typeof EmailVerifyFrom.Encoded, SignedIn>;
+  verifyEmail: Rpc<typeof EmailVerifyFrom.Encoded, SignedInByEmail>;
   startPasskeyRegister: BareRpc<PasskeyCreation>;
   finishPasskeyRegister: Rpc<typeof PasskeyRegistration.Encoded, SignedIn>;
   startPasskeySignIn: BareRpc<PasskeyRequest>;

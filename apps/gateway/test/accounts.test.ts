@@ -44,7 +44,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
   const [accountsRoutes, developersRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door)];
   const route = (request: Request) =>
     (isDevelopersPath(new URL(request.url).pathname) ? developersRoutes : accountsRoutes)(request);
-  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; body?: unknown } = {}) =>
+  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; known?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {
         method: init.method ?? "POST",
@@ -52,6 +52,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
           "content-type": "application/json",
           ...(init.ip ? { "cf-connecting-ip": init.ip } : {}),
           ...(init.bearer ? { authorization: `Bearer ${init.bearer}` } : {}),
+          ...(init.known ? { "x-open-gbr-known": init.known } : {}),
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       }),
@@ -117,6 +118,16 @@ describe("passenger sign-in routes", () => {
       expect((await ask(`/v1/auth/email/${path}`, { ip: "2001:db8:1::1", body: { ...body, network } })).status).toBe(400);
     }
     expect(calls).toHaveLength(2);
+  });
+
+  // admits: boundary-io: the header is the caller's text, and a stale or broken one must not cost a passenger their sign-in.
+  test("passes on what makes a browser known if it is well formed, and refuses nobody for it", async () => {
+    const { ask, calls } = gateway({ allow: 9 });
+    const known = `1799999999999.${"a".repeat(64)}`;
+    for (const sent of [known, "nonsense", `${known}0`]) {
+      expect((await ask("/v1/auth/email/start", { body: { email: "ada@example.com" }, known: sent })).status).toBe(200);
+    }
+    expect(calls.map(([, input]) => (input as { known?: string }).known)).toEqual([known, undefined, undefined]);
   });
 
   // admits: boundary-io: the header is the caller's text, and only a well-formed bearer's hash may go further.

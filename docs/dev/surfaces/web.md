@@ -8,7 +8,8 @@ What to check on a change to the `web` surface in `.claude/surfaces.yml`. Each c
 
 **Shape:** `__Host-open-gbr-session` drops `HttpOnly`, `Secure`, `SameSite=Lax`, or `Path=/`, adds a
 `Domain` attribute, leaks the `gbr_` bearer in JSON responses, or sets/drops the cookie on a read
-route.
+route. Or `__Host-open-gbr-known` loses the same protection, is set by anything but a sign-in, or is sent
+on by any route but `/api/auth/email/start`.
 
 **Why it kills:** XSS or sibling subdomains can steal the passenger's bearer, or a racy read can
 overwrite a concurrent sign-in or sign-out.

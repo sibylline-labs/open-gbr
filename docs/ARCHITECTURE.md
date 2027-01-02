@@ -227,7 +227,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 | Object | Named by | Holds |
 |---|---|---|
 | `CeremonyDO` | the WebAuthn challenge | one challenge, its purpose and its user, for 5 minutes |
-| `IdentityDO` | SHA-256 of an email address or passkey id | the user it belongs to, the codes sent in the last hour, and the last 5 networks that signed in with one |
+| `IdentityDO` | SHA-256 of an email address or passkey id | the user it belongs to, and the codes sent in the last hour |
 | `PassengerVaultDO` | the user id | sessions, passkeys, consents, and the tables for saved tickets, Railcards, commutes, assistance needs and preferences |
 
 * **Two ways in.** A passkey can create an account and sign in to it with no email address. A 6-digit emailed code does both too.
@@ -235,7 +235,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
 * **Same answer for every address.** Asking for a code never says whether the address has an account.
 * **One network cannot use up another's codes.** An address gets 5 codes an hour for each network that asks, and 20 in all, so its mailbox cannot be flooded. A code is found by the `attempt` its start answered, or else by the network that asked for it. A stranger's requests and wrong guesses on another network never touch it. A network is stored as a keyed hash, for the hour its codes are.
-* **Strangers cannot use up a returning passenger's hour.** A network that signs in with an emailed code is known to that address for 90 days: its keyed hash is kept, 5 to an address, until then or until the account is deleted. Once the 20 are gone, known networks share 5 more, so a mailbox gets 25 an hour at most. Those 5 never change what any other network is told: its refusal and its wait count the 20 alone, which anyone may have asked for. Someone on a passenger's own network can tell: if they use up the 20 from elsewhere, a code that is still sent shows that somebody there has signed in to that address.
+* **Strangers cannot use up a returning passenger's hour.** A sign-in by emailed code also answers `known`: an end date 90 days off, and an HMAC of it over the address's object and the account. The browser sends it back when it next asks for a code. Once its network's 5 or the address's 20 are gone, known browsers share 5 more, so a mailbox gets 25 an hour at most. Those 5 are left out of both caps and are found by their `attempt` alone, so nobody without `known` is answered differently because of them, not even on the passenger's own network. Nothing is stored for it, and it is worth nothing once the account is deleted. A new browser has no such place while strangers hold the 20. A passkey always works.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
 * **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN with `INSERT OR IGNORE`, so sending the same tickets again adds nothing. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet shows both lists.
 * **Passkey signers.** `passkeySigners` returns the public key (a P-256 JWK), id and label of each passkey made for the configured site, and never a counter. The page asks the device to sign a Mandate with one of them. The gateway holds every Mandate to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` (set once, in `apps/accounts/passkey-site.ts`) in place of trusting the proof's own domain. A blank value, as on a local Worker, pins nothing.
@@ -252,15 +252,15 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 
 | Hop | Holds | Sends on |
 |---|---|---|
-| Browser | the cookie `__Host-open-gbr-session`, which no script can read | the cookie, to this host alone |
-| `open-gbr-web` | nothing | the bearer, as `Authorization`, to account routes and no others |
+| Browser | the cookies `__Host-open-gbr-session` and, for 90 days after a sign-in by email, `__Host-open-gbr-known`, which no script can read | the cookies, to this host alone |
+| `open-gbr-web` | nothing | the bearer, as `Authorization`, to account routes and no others, and `known`, as `X-Open-GBR-Known`, when an emailed code is asked for |
 | `open-gbr-gateway` | nothing | the user the bearer claims, and its SHA-256 |
 | `open-gbr-accounts` | the SHA-256 | |
 
 * **The page never sees the bearer.** The web Worker answers a sign-in with a body of its own, `{ "signedIn": true }`, never with the gateway's.
 * **Same site only.** A `POST`, `PUT` or `DELETE` whose `Origin` is not the site's own is refused, so no other site can sign a visitor in to an account it controls.
-* **The vault decides.** Only a sign-in sets the cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
-* **Erasure and export at the edge.** `DELETE /api/account` drops the cookie only when the gateway agreed, so a refused deletion (`reauth_required`) leaves the passenger signed in. `GET /api/account/export` is served as a download, `open-gbr-account-export.json`, holding the vault's data with no envelope.
+* **The vault decides.** Only a sign-in sets the session cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
+* **Erasure and export at the edge.** `DELETE /api/account` drops both cookies only when the gateway agreed, so a refused deletion (`reauth_required`) leaves the passenger signed in. `GET /api/account/export` is served as a download, `open-gbr-account-export.json`, holding the vault's data with no envelope.
 * **Counted at the edge.** Sign-in routes allow 30 tries a minute for each route from one network, and 10 emailed codes. A network is an IPv4 address or an IPv6 /64. Without the limiter the routes refuse. The numbers are in `apps/gateway/cloudflare.config.ts`.
 * **Only what works is offered.** `/account` asks which ways in are set up, so email appears once a sender and a pepper are.
 

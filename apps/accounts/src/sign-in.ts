@@ -20,7 +20,6 @@ import {
   type PasskeyRegistration,
   type Presented,
   type SignInMethods,
-  UNKNOWN_NETWORK,
   UserId,
   formatBearer,
 } from "./contract.ts";
@@ -57,12 +56,12 @@ export const signInMethods = (env: AccountsEnv, mailer: SendEmail | undefined) =
 export const startEmail = Hera.fn("accounts.startEmail")(function* (
   env: AccountsEnv,
   mailer: SendEmail | undefined,
-  { email, network = UNKNOWN_NETWORK }: typeof EmailStartFrom.Type,
+  { email, network = "", known }: typeof EmailStartFrom.Type,
 ) {
   const route = codeRoute(env, mailer);
   if (route === null) return yield* misconfigured("EMAIL_FROM");
   const address = yield* identityOf(env, "email", email);
-  const { id, code } = yield* address.issueCode({ network });
+  const { id, code } = yield* address.issueCode({ network, ...(known === undefined ? {} : { known }) });
   if (route.via === "caller") return { sent: true, attempt: id, devCode: code } satisfies EmailStarted;
   yield* sendCode(route.mailer, route.from, email, code).pipe(
     Effect.catch((name: string) =>
@@ -83,18 +82,19 @@ export const startEmail = Hera.fn("accounts.startEmail")(function* (
  */
 export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
   env: AccountsEnv,
-  { email, code, attempt, network = UNKNOWN_NETWORK }: typeof EmailVerifyFrom.Type,
+  { email, code, attempt, network = "" }: typeof EmailVerifyFrom.Type,
 ) {
   const address = yield* identityOf(env, "email", email);
   yield* address.redeemCode({ code, network, ...(attempt === undefined ? {} : { attempt }) });
   const userId = yield* address.claim({ userId: yield* newUserId });
   const { credential, hash } = yield* mintBearer(userId);
   const { expiresAt } = yield* vault(env, userId).openWithEmail({ hash, email });
-  if ((yield* address.owner()) !== userId) {
+  const known = yield* address.knownBrowser({ userId });
+  if (known === null) {
     yield* vault(env, userId).erase({ hash });
     return yield* AccountsCodes.make("sign_in_refused");
   }
-  return signedIn(userId, credential, expiresAt);
+  return { ...signedIn(userId, credential, expiresAt), known };
 });
 
 /** The id of an account that exists only once a passkey made for this challenge comes back. */

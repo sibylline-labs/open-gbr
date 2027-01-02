@@ -239,35 +239,49 @@ test("nobody on another network can stop a passenger signing in by email", async
   }
 });
 
-// admits: integration: the place kept for a passenger turns on the network three Workers pass on and on what an earlier sign-in left in real storage.
-test("a passenger who has signed in from a network still can while others hold the address at its cap", async () => {
+// admits: integration: the place kept for a passenger turns on a cookie, a header and a signature that three Workers hand on, and on counts in real storage.
+test("a browser that has signed in still can while strangers hold the address at its cap, and its neighbour learns nothing", async () => {
   const topology = await startTopology({ workers: siteWorkers() });
   try {
     const { origin } = new URL(topology.url);
     const email = "ada@example.com";
-    const from = (network: string) => async (path: string, body: object) => {
-      const headers = { origin, "content-type": "application/json", "cf-connecting-ip": network };
-      const response = await fetch(`${origin}/api/auth/email/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-      return { status: response.status, body: (await response.json()) as any };
+    /** One browser, which keeps its cookies. */
+    const browser = () => {
+      const jar = new Map<string, string>();
+      return async (network: string, path: string, body: object) => {
+        const cookie = [...jar].map((pair) => pair.join("=")).join("; ");
+        const headers = { origin, "content-type": "application/json", "cf-connecting-ip": network, cookie };
+        const response = await fetch(`${origin}/api/auth/email/${path}`, { method: "POST", headers, body: JSON.stringify({ email, ...body }) });
+        for (const set of response.headers.getSetCookie()) {
+          const [name = "", kept = ""] = set.split(";")[0]!.split("=");
+          jar.set(name, kept);
+        }
+        return { status: response.status, body: (await response.json()) as any };
+      };
     };
-    const [home, work] = [from("203.0.113.7"), from("2001:db8:1:2::7")];
-    const signIn = async (network: typeof home) => {
-      const { devCode: code } = (await network("start", { email })).body.data;
-      return network("verify", { email, code });
+    const [passenger, neighbour] = [browser(), browser()];
+    const [home, train] = ["203.0.113.7", "2001:db8:1:2::7"];
+    const signIn = async (network: string) => {
+      const started = await passenger(network, "start", {});
+      if (started.status !== 200) return started;
+      const { attempt, devCode: code } = started.body.data;
+      return passenger(network, "verify", { attempt, code });
     };
     const signedIn = { status: 200, body: { signedIn: true } };
-    for (const network of [home, work]) expect(await signIn(network)).toMatchObject(signedIn);
-
-    const asked: number[] = [];
-    for (let ask = 0; ask < 20; ask += 1) asked.push((await from(`198.51.100.${ask % 4}`)("start", { email })).status);
-    expect(asked).toEqual([...Array(18).fill(200), 429, 429]);
-    expect((await from("192.0.2.44")("start", { email })).status).toBe(429);
     expect(await signIn(home)).toMatchObject(signedIn);
 
-    // Every network that is known shares the five places kept, so the mailbox gets 25 an hour at most.
+    const asked: number[] = [];
+    for (let ask = 0; ask < 20; ask += 1) asked.push((await browser()(`198.51.100.${ask % 4}`, "start", {})).status);
+    expect(asked).toEqual([...Array(19).fill(200), 429]);
+    expect((await neighbour(home, "start", {})).status).toBe(429);
+    expect(await signIn(home)).toMatchObject(signedIn);
+    expect(await signIn(train)).toMatchObject(signedIn);
+    expect((await neighbour(home, "start", {})).status).toBe(429);
+
+    // Five places are kept, so the mailbox gets 25 an hour at most.
     const kept: number[] = [];
-    for (let ask = 0; ask < 3; ask += 1) for (const network of [home, work]) kept.push((await network("start", { email })).status);
-    expect(kept).toEqual([200, 200, 200, 200, 429, 429]);
+    for (let ask = 0; ask < 4; ask += 1) kept.push((await passenger(train, "start", {})).status);
+    expect(kept).toEqual([200, 200, 200, 429]);
   } finally {
     await topology.dispose();
   }

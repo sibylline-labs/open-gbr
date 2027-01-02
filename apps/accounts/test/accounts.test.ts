@@ -90,74 +90,71 @@ describe("an emailed code", () => {
     expect(await ask("203.0.113.7")).toMatchObject({ ok: true });
   });
 
-  // admits: algorithmic: two counts share one table, and a stranger's wait read from the wrong one says that somebody else has signed in.
-  test("keeps five more for networks that have signed in, and tells no other network", async () => {
+  // admits: algorithmic: three counts share one table, and a stranger's or a neighbour's read from the wrong one says that somebody has signed in.
+  test("keeps five more for a browser that has signed in, and tells nobody else", async () => {
     const world = makeWorld();
-    const ask = (network: string | undefined, email: string) =>
-      world.accounts.startEmail({ email, ...(network === undefined ? {} : { network }) });
-    const visit = async (network: string | undefined, email: string) => {
-      expect(await ask(network, email)).toMatchObject({ ok: true });
-      return world.accounts.verifyEmail({ email, code: world.mail.at(-1)!.subject.slice(0, 6), ...(network === undefined ? {} : { network }) });
-    };
-    const [home, work, nobody] = ["203.0.113.7", "203.0.113.8", "ben@example.com"];
-    for (const network of [home, work, undefined]) expect(await visit(network, EMAIL)).toMatchObject({ ok: true });
+    const [home, nobody] = ["203.0.113.7", "ben@example.com"];
+    const known = (await signIn(world)).known;
     world.pass(HOUR);
-
+    const ask = async (network: string, email = EMAIL, token?: typeof known) => {
+      const answer = await world.accounts.startEmail({ email, network, ...(token === undefined ? {} : { known: token }) });
+      return { ...answer, requestId: null, value: null, sent: answer.ok ? answer.value : null };
+    };
+    /** What somebody without the token is told, which is what they are told of an address nobody has signed in to. */
+    const without = async (network: string) => {
+      const [used, unused] = [await ask(network), await ask(network, nobody)];
+      expect({ ...used, sent: null }).toEqual({ ...unused, sent: null });
+      return used;
+    };
     for (let sent = 0; sent < 20; sent += 1) {
-      for (const email of [EMAIL, nobody]) expect(await ask(`198.51.100.${sent % 4}`, email)).toMatchObject({ ok: true });
+      expect(await without(`198.51.100.${sent % 4}`)).toMatchObject({ ok: true });
       world.pass(MINUTE);
     }
-    const stranger = async () => {
-      const [known, unknown] = [await ask("192.0.2.44", EMAIL), await ask("192.0.2.44", nobody)];
-      expect({ ...known, requestId: null }).toEqual({ ...unknown, requestId: null });
-      return known;
-    };
-    expect(await stranger()).toMatchObject({ status: 429, retryAfter: 40 * 60 });
-    expect(await ask(undefined, EMAIL)).toMatchObject({ status: 429 });
-    expect(await visit(home, EMAIL)).toMatchObject({ ok: true });
-    for (const network of [home, home, work, work]) expect(await ask(network, EMAIL)).toMatchObject({ ok: true });
-    expect(await ask(home, EMAIL)).toMatchObject({ status: 429, retryAfter: 40 * 60 });
-    expect(world.mail.filter(({ to }) => to === EMAIL)).toHaveLength(3 + 25);
-    expect(await stranger()).toMatchObject({ status: 429, retryAfter: 40 * 60 });
+    const full = { status: 429, retryAfter: 40 * 60 };
+    for (const network of [home, "192.0.2.44"]) expect(await without(network)).toMatchObject(full);
 
-    // The first of the 20 goes, and the codes kept for others do not hold its place.
-    world.pass(40 * MINUTE);
-    expect(await ask("192.0.2.44", EMAIL)).toMatchObject({ ok: true });
-    expect(await ask("192.0.2.44", nobody)).toMatchObject({ ok: true });
-    expect(await stranger()).toMatchObject({ status: 429, retryAfter: 60 });
+    const { sent } = await ask(home, EMAIL, known);
+    const code = world.mail.at(-1)!.subject.slice(0, 6);
+    for (const network of [home, "192.0.2.44"]) expect(await without(network)).toMatchObject(full);
+    // Without its id the code is out of reach, also of a neighbour who guesses.
+    expect(await world.accounts.verifyEmail({ email: EMAIL, network: home, code })).toMatchObject(REFUSED);
+    expect(await world.accounts.verifyEmail({ email: EMAIL, network: home, code, attempt: sent!.attempt })).toMatchObject({ ok: true });
+    for (let more = 2; more <= 5; more += 1) expect(await ask(home, EMAIL, known)).toMatchObject({ ok: true });
+    expect(await ask(home, EMAIL, known)).toMatchObject(full);
+    expect(world.mail.filter(({ to }) => to === EMAIL)).toHaveLength(1 + 25);
+
+    // As places free up, the kept codes hold none of them, in the address's count or in the network's.
+    world.pass(44 * MINUTE);
+    for (let freed = 1; freed <= 5; freed += 1) expect(await without(home)).toMatchObject({ ok: true });
+    expect(await without(home)).toMatchObject({ status: 429, retryAfter: 60 * 60 });
+    expect(await without("192.0.2.44")).toMatchObject({ status: 429, retryAfter: 60 });
   });
 
-  // admits: algorithmic: the 90 days share one alarm with the hourly codes, so an error in either date shows only months later.
-  test("remembers the last five networks for 90 days, and none of a deleted account", async () => {
+  // admits: algorithmic: the signature binds an address, an account and an end, and a token works elsewhere if one is left out.
+  test("knows a browser for 90 days, at one address and one account", async () => {
     const world = makeWorld();
-    const visit = async (network: string) => {
-      expect(await world.accounts.startEmail({ email: EMAIL, network })).toMatchObject({ ok: true });
-      return value(await world.accounts.verifyEmail({ email: EMAIL, network, code: world.mail.at(-1)!.subject.slice(0, 6) }));
+    const { known } = await signIn(world);
+    const other = await signIn(world, "ben@example.com");
+    const later = `${Number(known.slice(0, 13)) + 1}${known.slice(13)}` as typeof known;
+    /** Whether `token` gets a code after this network's five. */
+    const works = async (token: typeof known) => {
+      world.pass(HOUR);
+      for (let sent = 1; sent <= 5; sent += 1) await mailedCode(world);
+      return (await world.accounts.startEmail({ email: EMAIL, known: token })).ok;
     };
-    for (let visited = 1; visited <= 7; visited += 1) {
-      await visit(`203.0.113.${visited}`);
-      await world.settle(MINUTE);
-    }
-    const address = world.stored().find((name) => name.startsWith("email:"))!;
-    const held = () => ["known_networks", "email_codes"].map((table) => world.rows(address, `SELECT * FROM ${table}`).length);
-    expect(held()).toEqual([5, 7]);
-    await world.settle(HOUR);
-    expect(held()).toEqual([5, 0]);
+    expect(await works(known)).toBe(true);
+    expect(await works(other.known)).toBe(false);
+    expect(await works(later)).toBe(false);
+    world.pass(90 * DAY - 4 * HOUR - 1);
+    expect(await works(known)).toBe(true);
+    expect(await works(known)).toBe(false);
 
-    // A code sent while the alarm is months away still goes after its hour.
-    world.pass(DAY);
-    const user = await visit("203.0.113.7");
+    world.pass(HOUR);
+    const user = await signIn(world);
+    expect(value(await world.accounts.deleteAccount(await presented(user)))).toEqual({ erasing: true });
     await world.settle(HOUR);
-    expect(held()).toEqual([5, 0]);
-    await world.settle(89 * DAY);
-    expect(held()).toEqual([1, 0]);
-    await world.settle(DAY);
-    expect(held()).toEqual([0, 0]);
-
-    const last = await visit("203.0.113.9");
-    expect(last.userId).toBe(user.userId);
-    expect(value(await world.accounts.deleteAccount(await presented(last)))).toEqual({ erasing: true });
-    expect(held()).toEqual([0, 1]);
+    await signIn(world);
+    expect(await works(user.known)).toBe(false);
   });
 
   // admits: boundary-io: a code that was never sent must not count against the hour.
@@ -552,7 +549,7 @@ describe("erasure", () => {
     world.onCall(async (_object, method) => {
       if (method !== "openWithEmail") return;
       world.onCall((_name, next) => {
-        if (next === "owner") throw new Error("no answer");
+        if (next === "knownBrowser") throw new Error("no answer");
       });
       await world.accounts.deleteAccount(claim);
       await world.settle(SECOND);
