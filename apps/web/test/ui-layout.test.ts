@@ -1402,4 +1402,106 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: CSS cascade order (max-lg:pb-0 over py-10), position:sticky viewport docking, and non-overlapping footer/summary geometry exist only in real Chrome against the built Workers.
+  test(
+    "docked mobile checkout bar sits flush against the footer with no overlap on /results",
+    async () => {
+      const routes = [
+        ["single", `/results?${SEARCH}&type=single`],
+        ["return", `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`],
+      ] as const;
+
+      for (const [kind, path] of routes) {
+        for (const locale of ["en-GB", "cy-GB"] as const) {
+          for (const viewport of VIEWPORTS) {
+            const { page, context } = await openPage(path, viewport, locale);
+            for (const skin of SKIN_NAMES) {
+              await page.evaluate((id) => {
+                document.documentElement.dataset.skin = id;
+              }, skin);
+              await settled(page);
+
+              const mid = await page.evaluate(() => {
+                const pageEl = document.querySelector<HTMLElement>("main > div")!;
+                const aside = document.querySelector<HTMLElement>("main aside")!;
+                const grid = aside.parentElement!;
+                const bar = document.querySelector<HTMLElement>("main .sticky.bottom-0");
+                const gridRect = grid.getBoundingClientRect();
+                const gridBottomDoc = gridRect.bottom + window.scrollY;
+                const barHeight = bar ? bar.getBoundingClientRect().height : 0;
+                const midScroll = Math.max(0, Math.round((gridBottomDoc - barHeight - window.innerHeight) / 2));
+                window.scrollTo(0, midScroll);
+                const footer = document.querySelector<HTMLElement>("footer")!;
+                const bRect = bar?.getBoundingClientRect() ?? null;
+                const fRect = footer.getBoundingClientRect();
+                const barStyle = bar ? getComputedStyle(bar) : null;
+                const visibleCheckoutLinks = [...document.querySelectorAll<HTMLElement>("main a[href^='/checkout']")].filter((el) => {
+                  const r = el.getBoundingClientRect();
+                  return getComputedStyle(el).display !== "none" && r.width > 0 && r.height > 0;
+                }).length;
+                return {
+                  pageBottomPadding: getComputedStyle(pageEl).paddingBottom,
+                  barDisplay: barStyle?.display ?? "none",
+                  barBottom: bRect?.bottom ?? 0,
+                  innerHeight: window.innerHeight,
+                  footerTop: fRect.top,
+                  visibleCheckoutLinks,
+                  docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+                };
+              });
+
+              await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+              const bottom = await page.evaluate(() => {
+                const pageEl = document.querySelector<HTMLElement>("main > div")!;
+                const aside = document.querySelector<HTMLElement>("main aside")!;
+                const bar = document.querySelector<HTMLElement>("main .sticky.bottom-0");
+                const footer = document.querySelector<HTMLElement>("footer")!;
+                const aRect = aside.getBoundingClientRect();
+                const bRect = bar?.getBoundingClientRect() ?? null;
+                const fRect = footer.getBoundingClientRect();
+                return {
+                  pageBottomPadding: getComputedStyle(pageEl).paddingBottom,
+                  barTop: bRect?.top ?? 0,
+                  barBottom: bRect?.bottom ?? 0,
+                  asideBottom: aRect.bottom,
+                  footerTop: fRect.top,
+                  gapBarToFooter: bRect ? fRect.top - bRect.bottom : null,
+                  gapAsideToFooter: fRect.top - aRect.bottom,
+                };
+              });
+
+              const where = `${kind} ${locale} ${skin} ${viewport.width}px`;
+              expect(mid.visibleCheckoutLinks, `${where} visible checkout links`).toBe(1);
+              expect(mid.docOverflow, `${where} horizontal overflow`).toBeLessThanOrEqual(0);
+
+              if (viewport.width < 1024) {
+                expect(mid.barDisplay, `${where} bar visible`).not.toBe("none");
+                expect(Math.abs(mid.barBottom - mid.innerHeight), `${where} mid-scroll bar docked to viewport`).toBeLessThanOrEqual(1);
+                expect(mid.footerTop, `${where} mid-scroll bar clear of footer`).toBeGreaterThanOrEqual(mid.barBottom - 1);
+                expect(bottom.pageBottomPadding, `${where} page bottom padding`).toBe("0px");
+                expect(Math.abs(bottom.gapBarToFooter ?? Infinity), `${where} bar flush against footer`).toBeLessThanOrEqual(1);
+                expect(bottom.barTop, `${where} bar clear of summary card`).toBeGreaterThanOrEqual(bottom.asideBottom - 1);
+              } else {
+                expect(mid.barDisplay, `${where} bar hidden on desktop`).toBe("none");
+                expect(bottom.pageBottomPadding, `${where} desktop page bottom padding`).toBe("40px");
+                expect(bottom.gapAsideToFooter, `${where} desktop summary card bottom breathing room`).toBeGreaterThanOrEqual(39);
+              }
+            }
+            await leave(context);
+          }
+        }
+      }
+
+      // Incomplete search shows no docked bar and keeps the standard Page bottom padding.
+      const { page: emptyPage, context: emptyCtx } = await openPage("/results", VIEWPORTS[0], "en-GB");
+      const emptyState = await emptyPage.evaluate(() => ({
+        pageBottomPadding: getComputedStyle(document.querySelector<HTMLElement>("main > div")!).paddingBottom,
+        hasStickyBar: document.querySelector("main .sticky.bottom-0") !== null,
+      }));
+      expect(emptyState).toEqual({ pageBottomPadding: "40px", hasStickyBar: false });
+      await leave(emptyCtx);
+    },
+    TIMEOUT_MS * 2,
+  );
 });

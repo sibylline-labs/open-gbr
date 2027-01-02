@@ -186,7 +186,7 @@ export function Results({ search: asked, now }: ResultsProps) {
     <Page
       title={t(locale, "home.route", { from: nameOf(plan.from), to: nameOf(plan.to) })}
       lead={`${longDate(plan.date, locale)}${plan.type === "return" && plan.returnDate && plan.returnDate !== plan.date ? ` \u2013 ${longDate(plan.returnDate, locale)}` : ""}. ${partyText(plan, locale)}`}
-      className="lg:py-10"
+      className={outward && complete ? "max-lg:pb-0 lg:py-10" : "lg:py-10"}
     >
       {usingSaved && search.railcard && search.railcard !== "none" && (
         <Status tone="good" className="mb-4">
