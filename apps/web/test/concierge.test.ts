@@ -339,15 +339,24 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await page.getByRole("button", { name: EN["a11y.menu"], exact: true }).click();
       await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.proofs"], exact: true }).click();
       await page.waitForURL("**/proofs");
+      await page.getByRole("heading", { level: 1, name: EN["aztec.heading"] }).waitFor();
       const refused = page.waitForResponse("**/api/account/tickets/import");
       issue.resolve();
       expect((await refused).status()).toBe(409);
 
+      // The notice may show for a moment before something else removes it, so the page is watched from here on.
+      await page.evaluate((words) => {
+        const seen: string[] = [];
+        Object.assign(window, { refusalsSeen: seen });
+        new MutationObserver(() => {
+          for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.textContent?.includes(words)) seen.push(words);
+        }).observe(document.body, { childList: true, subtree: true });
+      }, EN["refusal.passenger_changed"]);
       await page.getByRole("button", { name: EN["a11y.menu"], exact: true }).click();
       await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.tickets"], exact: true }).click();
       await page.waitForURL("**/tickets");
       await page.getByRole("main").getByRole("article").first().waitFor();
-      expect(await page.getByRole("main").getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      expect(await page.evaluate(() => (window as unknown as { refusalsSeen: string[] }).refusalsSeen)).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,
