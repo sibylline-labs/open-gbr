@@ -384,10 +384,10 @@ describe("a passkey", () => {
     expect(value(await signInWith(world, again)).userId).toBe(ada.userId);
   });
 
-  // admits: integration: a vault and a Worker from different releases refuse each other's input, and a refused rollback must still leave no stranded row.
   describe("across releases", () => {
     const refused = { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" };
 
+    // admits: integration: a vault from before the fence refuses the whole input, and the refused rollback must be asked again with the id alone or its row strands.
     test("is taken back by a vault that refuses the fence, and asked again with the id alone", async () => {
       const world = makeWorld();
       const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
@@ -402,6 +402,7 @@ describe("a passkey", () => {
       expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
     });
 
+    // admits: integration: a vault from before the fence gives none to send, and the rollback must then carry the id alone.
     test("is taken back by a vault that does not give a fence, asked with the id alone", async () => {
       const world = makeWorld();
       const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
@@ -423,6 +424,7 @@ describe("a passkey", () => {
       expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
     });
 
+    // admits: integration: a Worker from before the fence sends the id alone, and a vault with the fence must still take the row back.
     test("is taken back by a vault from the fence's release when a Worker from before it asks with the id alone", async () => {
       const world = makeWorld();
       const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
