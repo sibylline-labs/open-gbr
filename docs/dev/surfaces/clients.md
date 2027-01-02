@@ -30,7 +30,7 @@ trusts the `origin:<sha256>` index without confirming the app's own `client:<uli
 **Why it kills:** a new builder can hijack a retired app's ID/grants, or a suspended/deleted app
 continues receiving CORS headers after suspension.
 
-**Fingerprint:** `client-registry-do.ts` or `lifecycle.ts` allowing transitions out of
+**Fingerprint:** `client-registry-do.ts` allowing transitions out of
 `deleted_retired`, deleting the tombstone row, or skipping the live `client:<ulid>` standing check.
 
 **Typical severity:** high.
