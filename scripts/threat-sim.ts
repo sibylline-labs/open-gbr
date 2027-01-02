@@ -6,6 +6,7 @@ import type { VirtualRepo } from "@sibylline-labs/pragma/browser";
 import {
   runAftercareDst,
   runRecoveryDst,
+  runReviewAlertDst,
   runDelayRepayDst,
   runLennonValueConservationDst,
   runRars2QuotaDst,
@@ -149,6 +150,7 @@ function writeDstAttestation(root: string, seeds: number): void {
   const lennon = runLennonValueConservationDst({ startSeed: 1, count: seeds });
   const aftercare = runAftercareDst({ startSeed: 1, count: seeds });
   const recovery = runRecoveryDst({ startSeed: 1, count: seeds });
+  const reviewAlert = runReviewAlertDst({ startSeed: 1, count: seeds });
 
   const railTicketPassed = rars2.status === "pass" && delayRepay.status === "pass";
   const railTicketCounterexample = rars2.shrunkCounterexample ?? delayRepay.shrunkCounterexample;
@@ -189,6 +191,7 @@ function writeDstAttestation(root: string, seeds: number): void {
         { subject: "TisRefund", run: aftercare },
         { subject: "TisExchange", run: aftercare },
         { subject: "TisRecovery", run: recovery },
+        { subject: "TisReviewAlert", run: reviewAlert },
       ].map(({ subject, run }) => ({
         obligationId: tisObligationId(subject),
         kind: "value-conservation",
