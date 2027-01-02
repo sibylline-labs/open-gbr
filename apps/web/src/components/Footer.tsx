@@ -6,7 +6,7 @@ export interface FooterProps {
   readonly locale: Locale;
 }
 
-function FooterLinks({ title, links }: { readonly title: string; readonly links: readonly ProjectLink[] }) {
+function FooterLinks({ locale, title, links }: { readonly locale: Locale; readonly title: string; readonly links: readonly ProjectLink[] }) {
   return (
     <div>
       <h2 className="type-eyebrow text-ink-3">{title}</h2>
@@ -14,7 +14,7 @@ function FooterLinks({ title, links }: { readonly title: string; readonly links:
         {links.map((link) => (
           <li key={link.href}>
             <a href={link.href} className="inline-block py-1" rel="noreferrer">
-              {link.label}
+              {t(locale, link.labelKey)}
             </a>
           </li>
         ))}
@@ -22,6 +22,14 @@ function FooterLinks({ title, links }: { readonly title: string; readonly links:
     </div>
   );
 }
+
+const FOOTER_SPEC_KEYS = [
+  "footer.specFares",
+  "footer.specTimetables",
+  "footer.specBarcode",
+  "footer.specDarwin",
+  "footer.specNrcot",
+] as const;
 
 export function Footer({ locale }: FooterProps) {
   return (
@@ -40,16 +48,14 @@ export function Footer({ locale }: FooterProps) {
           </div>
 
           <div className="grid grid-cols-1 gap-8 sm:grid-cols-3 lg:col-span-7">
-            <FooterLinks title={t(locale, "footer.colDocs")} links={STACK_LINKS} />
-            <FooterLinks title={t(locale, "footer.colRepo")} links={REPO_LINKS} />
+            <FooterLinks locale={locale} title={t(locale, "footer.colDocs")} links={STACK_LINKS} />
+            <FooterLinks locale={locale} title={t(locale, "footer.colRepo")} links={REPO_LINKS} />
             <div>
               <h2 className="type-eyebrow text-ink-3">{t(locale, "footer.colStandards")}</h2>
               <ul className="mt-3 space-y-2 font-mono text-micro text-ink-2">
-                <li>RSPS5045 · UK Fares &amp; Routeing</li>
-                <li>RSPS5046 · GB Timetables</li>
-                <li>RSPS3001 v03-00 · Type 06 Aztec</li>
-                <li>Darwin LDBWS · Live Departures</li>
-                <li>NRCoT Cond. 14 · Split-Ticketing</li>
+                {FOOTER_SPEC_KEYS.map((key) => (
+                  <li key={key}>{t(locale, key)}</li>
+                ))}
               </ul>
             </div>
           </div>
