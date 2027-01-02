@@ -54,7 +54,7 @@ Optionally export any live rail credentials (`RDM_DARWIN_API_KEY`, `RDM_KAFKA_*`
 CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy
 ```
 
-The deploy finishes with 7 live HTTPS smoke checks against your domain: `/healthz`, SSR `/`, `WEB -> GATEWAY -> JOURNEY` Paddington–Cardiff split (`£149.50 -> £129.10`, £0 fee), `WEB -> GATEWAY -> DARWIN` Delay Repay board, `403` fail-closed Mandate refusal on `POST /api/tickets/issue`, live `ACCOUNTS` passkey challenge, and `POST/DELETE /mcp` Streamable HTTP.
+The deploy finishes with 8 live HTTPS smoke checks against your domain: `/healthz`, SSR `/`, the static files `/og-image.png` and one `/assets/*` file the page names (retried for a few minutes while a new deploy's files appear), `WEB -> GATEWAY -> JOURNEY` Paddington–Cardiff split (`£149.50 -> £129.10`, £0 fee), `WEB -> GATEWAY -> DARWIN` Delay Repay board, `403` fail-closed Mandate refusal on `POST /api/tickets/issue`, live `ACCOUNTS` passkey challenge, and `POST/DELETE /mcp` Streamable HTTP.
 
 #### Step 4: Run smoke verification or rotate OAuth signing keys later [agent]
 
