@@ -144,8 +144,7 @@ function DeleteApp({ locale, app: { clientId, details }, guard, onDeleted, onKee
   const erase = async (passenger: Passenger) => {
     const show = appShower(queryClient);
     await deleteApp(passenger, clientId);
-    onDeleted();
-    show(clientId, null);
+    if (show(clientId, null)) onDeleted();
   };
   return (
     <div role="group" aria-labelledby={heading} className="grid justify-items-start gap-4">
@@ -209,7 +208,7 @@ export function DeveloperApp({ locale, app, guard, fresh, mayChange, onDeleted }
           onSend={(next) =>
             guard(async (passenger) => {
               const showIt = appShower(queryClient);
-              showIt(clientId, await updateApp(passenger, clientId, next));
+              if (!showIt(clientId, await updateApp(passenger, clientId, next))) return;
               show(null);
               setSaved(true);
               document.getElementById(heading)?.focus();

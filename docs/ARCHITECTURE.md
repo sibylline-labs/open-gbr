@@ -533,7 +533,7 @@ curl -X POST https://api.opengbr.sibylline.group/v1/operator/recovery/<reconcile
 | `safe_retry` | tries once more. If the railway still gives no ticket, the answer is `503 order_retry_failed` and the order stays in the queue. It is refused with `409 order_too_late` once the day of travel has passed, or for a change from the day the old ticket is for, because the passenger may have used it |
 | `agreed_refund` | refunds the order and closes it for good |
 
-The same decision again answers `duplicate: true` and changes nothing. `note` is 1 to 500 characters and is kept for good, so it must not name the passenger. The gateway signs each decision under `TIS_ATTESTATION_KEY`, and `tis` refuses one it did not sign. As with [suspending an app](#suspending-an-app), no other token opens these routes and no reply carries a CORS header. `tis.order.needs_review@1` and `tis.order.refunded@1` go to the outbox.
+The same decision again answers `duplicate: true` and changes nothing. `note` is 1 to 500 characters and is kept for good, so it must not name the passenger. The gateway signs each decision under `TIS_ATTESTATION_KEY`, and `tis` refuses one it did not sign. As with [suspending an app](#suspending-an-app), no other token opens these routes and no reply carries a CORS header. `tis.order.needs_review@1` and `tis.order.refunded@1` go to the outbox. `open-gbr-tis` consumes `tis-events` (with `tis-events-dlq`) via `reviewAlerts`, deduplicates `tis.order.needs_review@1` once per `event_id` in `tis_review_alerts`, emails `OPERATOR_ALERT_EMAIL` when `EMAIL` and `EMAIL_FROM` are configured, and always emits one `tis.order_needs_review` error log with `reconcileKey` omitted.
 
 ## Passenger Assist (`apps/tis`)
 

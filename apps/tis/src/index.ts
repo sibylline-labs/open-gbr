@@ -12,6 +12,7 @@ import {
   type OrgId,
 } from "@sibylline-labs/hera";
 import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
+import { queueDoor } from "@sibylline-labs/hera/v1";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
 import { requireAttestation } from "./attestation.ts";
@@ -53,6 +54,14 @@ import {
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
 import { LennonExportPort, PassengerAssistPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
 import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket, ResolveOrder } from "./requests.ts";
+import {
+  alertEmailRoute,
+  handleReviewAlert,
+  makeTisLogger,
+  REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+  reviewAlertsDoorSpec,
+  TisEventEnvelope,
+} from "./review-alerts.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
 export * from "./attestation.ts";
@@ -123,6 +132,7 @@ function unwrapDoRpcResult<T>(
         httpStatus: result.status,
         publicMessage: result.message,
         ...(result.fields === undefined ? {} : { fields: result.fields }),
+        ...(result.retryAfter === undefined ? {} : { retryAfter: result.retryAfter }),
       });
     }
     return result.value;
@@ -226,6 +236,34 @@ const recoveryOperations = (env: TisEnv) => ({
     ),
 });
 
+const tisLogger = makeTisLogger();
+
+const asRetryableQueueError = (error: HeraError): HeraError =>
+  error.httpStatus >= 500
+    ? new HeraError({
+        code: error.code,
+        httpStatus: error.httpStatus,
+        publicMessage: error.publicMessage,
+        fields: { ...error.fields, retryable: true },
+        retryAfter: error.retryAfter ?? REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+      })
+    : error;
+
+const reviewAlertLedger = (env: TisEnv) => ({
+  claim: (eventId: string) =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.claimReviewAlertRpc(eventId))).pipe(
+      Effect.mapError(asRetryableQueueError),
+    ),
+  markSent: (eventId: string, leaseToken: number) =>
+    Effect.flatMap(ledgerOf(env), (ledger) =>
+      unwrapDoRpcResult(() => ledger.markReviewAlertSentRpc(eventId, leaseToken)),
+    ).pipe(Effect.mapError(asRetryableQueueError)),
+  markFailed: (eventId: string, leaseToken: number) =>
+    Effect.flatMap(ledgerOf(env), (ledger) =>
+      unwrapDoRpcResult(() => ledger.failReviewAlertRpc(eventId, leaseToken)),
+    ).pipe(Effect.mapError(asRetryableQueueError)),
+});
+
 const tis = Hera.createWorker<TisEnv>()(
   service,
   {
@@ -243,10 +281,18 @@ const tis = Hera.createWorker<TisEnv>()(
         Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
       ),
     recovery: ({ env }) => Effect.succeed(recoveryOperations(env)),
+  reviewAlerts: ({ env, clients }, envelope: TisEventEnvelope) =>
+    handleReviewAlert({
+      env: { ...env, EMAIL: clients.mail },
+      envelope,
+      ledger: reviewAlertLedger(env),
+      log: tisLogger,
+    }),
   },
   {
     // `TisLedger` makes every rail call, in step with its own writes. Each factory names the port it calls.
     clients: {
+      mail: (env: TisEnv) => env.EMAIL,
       rars2: () => Rars2Port,
       rcs: () => RcsPort,
       tod: () => TodPort,
@@ -257,6 +303,20 @@ const tis = Hera.createWorker<TisEnv>()(
     singleTenant: { because: "Each deployment is one retailer with one ledger." },
   },
 );
+
+const reviewAlertsDoor = queueDoor<typeof reviewAlertsDoorSpec, typeof TisEventEnvelope, TisEnv>({
+  door: reviewAlertsDoorSpec,
+  service: service.name,
+  decode: TisEventEnvelope,
+  retryDelaySeconds: REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+  onInvalid: (invalid) =>
+    tisLogger.warn("tis.review_alert_invalid", {
+      messageId: invalid.id,
+      reason: invalid.reason,
+    }),
+  handle: ({ body }, env) =>
+    tis.dispatch("reviewAlerts", { env, org: null }, body).pipe(Effect.catchTag("TenantIdentityError", Effect.die)),
+});
 
 /** Callers name the tenant they mean. This deployment has one, and opens no ledger for another. */
 const servesTenant = (orgId: OrgId): Effect.Effect<void, HeraError> =>
@@ -496,9 +556,9 @@ export class TisDelayRepayEntrypoint
   }
 }
 
-export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Response }>(
+export default Hera.worker(
   {
-    fetch(request, env) {
+    fetch(request: Request, env: TisEnv): Response {
       const url = new URL(request.url);
       if (url.pathname === "/healthz") {
         return Response.json({
@@ -508,6 +568,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           ledgerBound: Boolean(env.TisLedger),
           outboxQueueBound: Boolean(env.EVENTS),
           attestationConfigured: Boolean(env.TIS_ATTESTATION_KEY),
+          reviewAlertEmailConfigured: alertEmailRoute(env) !== null,
         });
       }
       return Response.json(
@@ -515,11 +576,12 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           ok: true,
           service: service.name,
           mode: "test-unaccredited",
-          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door, recoveryDoor.door],
+          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door, recoveryDoor.door, reviewAlertsDoorSpec.door],
         },
         { status: 200 },
       );
     },
+    queue: (batch: MessageBatch, env: TisEnv, ctx: ExecutionContext) => reviewAlertsDoor(batch, env, ctx),
   },
   { service: service.name },
 );

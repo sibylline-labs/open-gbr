@@ -71,7 +71,7 @@ $ bunx pragma graph . --format mermaid
 
 ## 2. Development Setup & 2-Minute Rail Data Marketplace Guide
 
-Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), [`ast-grep`](https://ast-grep.github.io) (enforced in CI), and a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon for the live train engine's image. Without Docker, run `bun scripts/ci.ts --skip live-container`; CI runs that gate for you.
+Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), [`ast-grep`](https://ast-grep.github.io) (enforced in CI), and a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon for the live train engine's image. Without Docker, run `bun scripts/ci.ts --skip live-container`; CI runs that gate for you. CI runs the Chrome page tests (`test-browser`) as four parallel shards (`bun scripts/ci.ts --only test-browser --shard 2/4`); `test` runs every other test file.
 
 ```bash
 bun install --frozen-lockfile
