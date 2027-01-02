@@ -59,8 +59,8 @@ export function NavHeader({
   return (
     <>
       <header className={cn("reg-masthead", className)}>
-        <div className="mx-auto flex min-h-16 max-w-site items-center gap-4 px-4 sm:px-6">
-          <div className="mr-auto min-w-0 lg:mr-4">{brand}</div>
+        <div className="mx-auto flex min-h-16 max-w-site items-center gap-2 px-4 sm:px-6 lg:gap-3">
+          <div className="mr-auto shrink-0 lg:mr-3">{brand}</div>
           <nav aria-label={navLabel} className="mr-auto hidden self-stretch lg:flex">
             {items.map(({ href, label, quiet }) => (
               <Fragment key={href}>
@@ -69,7 +69,7 @@ export function NavHeader({
                   "aria-current": mark(href),
                   className: cn(
                     LINK,
-                    "border-y-3 border-transparent px-3 type-ui aria-[current=page]:border-b-accent",
+                    "border-y-3 border-transparent px-2 type-ui whitespace-nowrap aria-[current=page]:border-b-accent 2xl:px-3",
                     quiet && "font-normal text-ink-3",
                   ),
                   children: label,

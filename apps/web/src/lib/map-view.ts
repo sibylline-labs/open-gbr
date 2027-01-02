@@ -325,6 +325,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
   let travelsUntil = 0;
   let lastFrame = -REPORT_MS;
   let lastReport = -REPORT_MS;
+  let isDirty = false;
 
   const move = (time: number): void => {
     const blend = isStill.matches || lastFrame < 0 ? 1 : 1 - Math.exp((lastFrame - time) / EASE_MS);
@@ -503,10 +504,14 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
 
   const tick = (time: number): void => {
     frame = requestAnimationFrame(tick);
-    // With motion turned down, trains step on once a second, as each report comes in.
-    if (isStill.matches && time - lastFrame < REPORT_MS && !isArriving) return;
-    move(time);
-    follow(time);
+    // With motion turned down, trains step on once a second, while filter or selection changes repaint and report immediately.
+    const shouldStep = !isStill.matches || time - lastFrame >= REPORT_MS || isArriving;
+    if (!shouldStep && !isDirty) return;
+    isDirty = false;
+    if (shouldStep) {
+      move(time);
+      follow(time);
+    }
     paint();
     report(time);
   };
@@ -561,10 +566,12 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
         }),
       );
       lastReport = -REPORT_MS;
+      isDirty = true;
     },
     setChosen: (id, followed) => {
       isArriving = followed && (id !== chosen || !isFollowed);
       lastReport = -REPORT_MS;
+      isDirty = true;
       chosen = id;
       isFollowed = followed;
       // The map ignores new settings for a gesture that is already on.

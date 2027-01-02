@@ -84,6 +84,7 @@
  */
 [data-slot="drawer-viewport"]:has([data-train-panel]) {
   pointer-events: none !important;
+  z-index: 30;
 }
 [data-train-panel] {
   pointer-events: auto;

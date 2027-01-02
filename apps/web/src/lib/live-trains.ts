@@ -1,7 +1,7 @@
 /** Sorting, finding and describing the trains on the live map. */
 import type { LiveTrain, LiveTrainDetail } from "@open-gbr/live-rail";
 import { calculateDelayRepay, getGbStation, type DelayRepayResult, type DelayRepayScheme, type Pence } from "@open-gbr/rail-core";
-import { t, type Locale } from "./i18n.ts";
+import { t, type Locale, type TranslationKey } from "./i18n.ts";
 import { londonNow } from "./journey-search.ts";
 import { operatorName } from "./operators.ts";
 import { localiseStationName, stationName } from "./stations.ts";
@@ -106,6 +106,21 @@ export function delayText(
   if (isDelayUnknown) return t(locale, "darwin.delayed");
   if (minutesLate === null) return t(locale, "map.bandUnknown");
   return minutesLate > 0 ? t(locale, "darwin.late", { minutes: minutesLate }) : t(locale, "darwin.onTime");
+}
+
+const DELAY_REASON_KEYS: Readonly<Record<string, TranslationKey>> = {
+  "this train has been delayed by a fault with the signalling system": "reason.signallingFault",
+  "this train has been delayed by a late running train being in front of this one": "reason.lateTrainAhead",
+  "this train has been delayed by a shortage of train crew": "reason.crewShortage",
+  "this train has been delayed by a speed restriction because of high track temperatures": "reason.speedRestrictionHeat",
+  "this train has been cancelled because of a fault on this train": "reason.trainFaultCancelled",
+};
+
+/** Translates known live-feed delay reasons into the chosen language, leaving unknown external wording verbatim. */
+export function localiseDelayReason(reason: string, locale: Locale): string {
+  if (locale === "en-GB") return reason;
+  const key = DELAY_REASON_KEYS[reason.trim().replace(/\.+$/, "").toLowerCase()];
+  return key === undefined ? reason : t(locale, key);
 }
 
 export type LookupDirection = "departure" | "arrival";
