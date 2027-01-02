@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import {
   Miniflare,
@@ -140,12 +140,245 @@ function collectBundleModules(bundleDir: string): Record<string, BuiltModuleEntr
   return modules;
 }
 
-function ensureBuiltWorker(appDir: string, repoRoot: string): BuiltWorkerInfo {
-  try {
-    return readBuiltWorkerInfo(appDir, repoRoot);
-  } catch {
-    return buildWorkerApp(appDir, repoRoot);
+const BUILD_INPUT_SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".cloudflare",
+  ".tanstack",
+  "dist",
+  "build",
+  ".output",
+  "coverage",
+  "test",
+  "scripts",
+]);
+const BUILD_INPUT_SKIP_FILES = new Set([".DS_Store"]);
+const ROOT_BUILD_INPUTS = ["package.json", "bun.lock", "tsconfig.json"] as const;
+const CODE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
+const IMPORT_LOADERS: Readonly<Record<string, "ts" | "tsx" | "js" | "jsx">> = {
+  ".ts": "ts",
+  ".tsx": "tsx",
+  ".js": "js",
+  ".jsx": "jsx",
+  ".mjs": "js",
+  ".cjs": "js",
+};
+const RESOLVE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] as const;
+const INDEX_EXTS = [".ts", ".tsx", ".js", ".jsx"] as const;
+const transpilerCache = new Map<"ts" | "tsx" | "js" | "jsx", Bun.Transpiler>();
+
+interface WorkspacePackageEntry {
+  readonly dir: string;
+  readonly exports?: unknown;
+  readonly main?: unknown;
+}
+
+function scanValueImports(file: string, code: string): readonly string[] {
+  const loader = IMPORT_LOADERS[extname(file).toLowerCase()];
+  if (loader === undefined) return [];
+  let transpiler = transpilerCache.get(loader);
+  if (transpiler === undefined) {
+    transpiler = new Bun.Transpiler({ loader });
+    transpilerCache.set(loader, transpiler);
   }
+  return transpiler.scanImports(code).map((entry) => entry.path);
+}
+
+function loadWorkspacePackages(repoRoot: string): ReadonlyMap<string, WorkspacePackageEntry> {
+  const map = new Map<string, WorkspacePackageEntry>();
+  for (const parent of ["packages", "apps"]) {
+    const base = join(repoRoot, parent);
+    if (!existsSync(base)) continue;
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = join(base, entry.name);
+      const pkgPath = join(dir, "package.json");
+      if (!existsSync(pkgPath)) continue;
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        readonly name?: unknown;
+        readonly exports?: unknown;
+        readonly main?: unknown;
+      };
+      if (typeof pkg.name === "string" && pkg.name.length > 0) {
+        map.set(pkg.name, { dir, exports: pkg.exports, main: pkg.main });
+      }
+    }
+  }
+  return map;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveFileCandidate(base: string): string | undefined {
+  if (isFile(base)) return base;
+  for (const ext of RESOLVE_EXTS) {
+    const candidate = `${base}${ext}`;
+    if (isFile(candidate)) return candidate;
+  }
+  for (const ext of INDEX_EXTS) {
+    const candidate = join(base, `index${ext}`);
+    if (isFile(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function resolveWorkspaceImport(
+  spec: string,
+  workspacePackages: ReadonlyMap<string, WorkspacePackageEntry>,
+): string | undefined {
+  const parts = spec.split("/");
+  const pkgName = spec.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
+  const subpath = spec.startsWith("@") ? parts.slice(2).join("/") : parts.slice(1).join("/");
+  const entry = workspacePackages.get(pkgName);
+  if (entry === undefined) return undefined;
+
+  const exportKey = subpath ? `./${subpath}` : ".";
+  let target: string | undefined;
+  if (typeof entry.exports === "string" && !subpath) {
+    target = entry.exports;
+  } else if (entry.exports !== null && typeof entry.exports === "object") {
+    const val = (entry.exports as Record<string, unknown>)[exportKey];
+    if (typeof val === "string") {
+      target = val;
+    } else if (val !== null && typeof val === "object") {
+      const cond = val as Record<string, unknown>;
+      const picked = cond.import ?? cond.default ?? cond.types;
+      if (typeof picked === "string") target = picked;
+    }
+  }
+  if (target === undefined && !subpath && typeof entry.main === "string") {
+    target = entry.main;
+  }
+  return target === undefined ? undefined : resolveFileCandidate(resolve(entry.dir, target));
+}
+
+function resolveLocalImport(
+  spec: string,
+  fromFile: string,
+  absAppDir: string,
+  workspacePackages: ReadonlyMap<string, WorkspacePackageEntry>,
+): string | undefined {
+  let resolved: string | undefined;
+  if (spec.startsWith(".")) {
+    resolved = resolveFileCandidate(resolve(dirname(fromFile), spec));
+  } else if (spec.startsWith("@/")) {
+    resolved = resolveFileCandidate(resolve(absAppDir, "src", spec.slice(2)));
+  } else if (spec.startsWith("@open-gbr/")) {
+    resolved = resolveWorkspaceImport(spec, workspacePackages);
+  }
+  if (resolved === undefined || resolved.includes(`${sep}node_modules${sep}`)) return undefined;
+  return resolved;
+}
+
+function walkAppInputs(dir: string, acc: string[]): void {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (BUILD_INPUT_SKIP_DIRS.has(entry.name) || BUILD_INPUT_SKIP_FILES.has(entry.name)) {
+      continue;
+    }
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkAppInputs(full, acc);
+    } else if (entry.isFile()) {
+      acc.push(full);
+    }
+  }
+}
+
+/**
+ * Returns the repo-relative path of the first Worker input newer than its built
+ * `.cloudflare/output` artifacts (`worker.config.json` and `bundle/<mainModule>`),
+ * or `undefined` when the build output is up to date.
+ */
+export function findStaleWorkerSource(
+  appDir: string,
+  built: BuiltWorkerInfo,
+  repoRoot: string = REPO_ROOT,
+): string | undefined {
+  const mainPath = join(built.bundleDir, built.mainModule);
+  const outputMtimeMs = Math.min(statSync(built.configPath).mtimeMs, statSync(mainPath).mtimeMs);
+  const absAppDir = resolve(repoRoot, appDir);
+  const queue: string[] = [];
+  walkAppInputs(absAppDir, queue);
+  for (const rootFile of ROOT_BUILD_INPUTS) {
+    const full = join(repoRoot, rootFile);
+    if (isFile(full)) queue.push(full);
+  }
+
+  const workspacePackages = loadWorkspacePackages(repoRoot);
+  const visited = new Set<string>();
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (file === undefined || visited.has(file)) continue;
+    visited.add(file);
+
+    let mtimeMs: number;
+    try {
+      mtimeMs = statSync(file).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (mtimeMs > outputMtimeMs) {
+      return toPosix(relative(repoRoot, file));
+    }
+    if (!CODE_EXT_RE.test(file)) continue;
+
+    let imports: readonly string[];
+    try {
+      imports = scanValueImports(file, readFileSync(file, "utf8"));
+    } catch {
+      return toPosix(relative(repoRoot, file));
+    }
+    for (const spec of imports) {
+      const target = resolveLocalImport(spec, file, absAppDir, workspacePackages);
+      if (target !== undefined && !visited.has(target)) {
+        queue.push(target);
+      }
+    }
+  }
+  return undefined;
+}
+
+function runWorkerBuild(
+  appDir: string,
+  repoRoot: string,
+  rebuild: (appDir: string, repoRoot: string) => BuiltWorkerInfo,
+  reason: string,
+): BuiltWorkerInfo {
+  try {
+    return rebuild(appDir, repoRoot);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Failed to rebuild ${appDir} (${reason}). Run: bun scripts/build-workers.ts ${appDir}\n${detail}`,
+      { cause: error },
+    );
+  }
+}
+
+export function ensureBuiltWorker(
+  appDir: string,
+  repoRoot: string,
+  rebuild: (appDir: string, repoRoot: string) => BuiltWorkerInfo = buildWorkerApp,
+): BuiltWorkerInfo {
+  let built: BuiltWorkerInfo;
+  try {
+    built = readBuiltWorkerInfo(appDir, repoRoot);
+  } catch {
+    return runWorkerBuild(appDir, repoRoot, rebuild, "missing .cloudflare/output");
+  }
+  const stale = findStaleWorkerSource(appDir, built, repoRoot);
+  if (stale === undefined) return built;
+  process.stderr.write(
+    `[e2e] rebuilding ${appDir} (stale: ${stale} is newer than .cloudflare/output)\n`,
+  );
+  return runWorkerBuild(appDir, repoRoot, rebuild, `stale: ${stale}`);
 }
 
 function makeMiniflareOutbound(

@@ -69,6 +69,33 @@ describe("the session cookie", () => {
     expect(seen).toEqual([]);
   });
 
+  // admits: boundary-io: this token is a second secret in the same replies, and it tells whoever reads it that the address was signed in to here.
+  test("what makes the browser known stays from scripts, goes only where a code is asked for, and goes with the account", async () => {
+    const known = `1799999999999.${"a".repeat(64)}`;
+    const held = `__Host-open-gbr-known=${known}`;
+    const signIn = site(() => Response.json({ data: { credential: BEARER, known } }));
+    const reply = await signIn.ask("/api/auth/email/verify");
+    expect(reply.headers.getSetCookie()[1]).toBe(`${held}; Path=/; Max-Age=7776000; HttpOnly; Secure; SameSite=Lax`);
+    expect(await reply.json()).toEqual({ signedIn: true });
+    for (const broken of [`${known}; Domain=evil.example`, `${known}0`, "", 7]) {
+      const other = await site(() => Response.json({ data: { credential: BEARER, known: broken } })).ask("/api/auth/email/verify");
+      expect(other.headers.getSetCookie().map((set) => set.split("=")[0])).toEqual(["__Host-open-gbr-session"]);
+    }
+
+    const { ask, seen } = site(() => Response.json({ data: {} }));
+    const cookie = `${COOKIE}; ${held}`;
+    for (const path of ["/api/auth/email/start", "/api/auth/email/verify", "/api/auth/sign-out"]) {
+      await ask(path, { cookie, "x-open-gbr-known": "from the page" });
+    }
+    await ask("/api/auth/email/start", { cookie: "__Host-open-gbr-known=nonsense", "x-open-gbr-known": "from the page" });
+    expect(seen.map(({ headers }) => headers.get("x-open-gbr-known"))).toEqual([known, null, null, null]);
+
+    const dropped = async (path: string, method: string) =>
+      (await site(() => Response.json({ data: {} })).ask(path, { method, cookie })).headers.getSetCookie().map((set) => set.split("=")[0]);
+    expect(await dropped("/api/auth/sign-out", "POST")).toEqual(["__Host-open-gbr-session"]);
+    expect(await dropped("/api/account", "DELETE")).toEqual(["__Host-open-gbr-session", "__Host-open-gbr-known"]);
+  });
+
   // admits: algorithmic: a 401 means three different things here, and a read that touched the cookie could undo a sign-in or a sign-out it raced.
   test("changes hands only when a passenger signs in or out", async () => {
     expect(await outcome("/api/account", () => Response.json({ data: { email: null } }), "GET")).toEqual([200, "kept"]);

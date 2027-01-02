@@ -5,7 +5,7 @@
  * It is removed when there is a ticket, or a clear answer that there is none.
  */
 import { computeProofChainDigest, type MandateOfflineProof, rootRequestDigest } from "@sibylline-labs/mandate";
-import { type CouponType, formatGbp, orderPickupSecret, pence, saleReconcileKey, TEST_UNACCREDITED_WATERMARK_BANNER } from "@open-gbr/rail-core";
+import { type CouponType, formatGbp, orderPickupSecret, pence, type RailcardCode, saleReconcileKey, TEST_UNACCREDITED_WATERMARK_BANNER } from "@open-gbr/rail-core";
 import { useSyncExternalStore } from "react";
 import type { CollectedOrder, CollectOrderRequest, OrderStatus } from "../../../tis/src/contract.ts";
 import { ApiError, callApi, postApi } from "./api.ts";
@@ -79,6 +79,29 @@ export const usePendingOrders = (): readonly PendingOrder[] => useSyncExternalSt
 
 export const isForTrain = ({ trip }: PendingOrder, other: Pick<StoredTrip, "from" | "to" | "date" | "departure">): boolean =>
   trip.from === other.from && trip.to === other.to && trip.date === other.date && trip.departure === other.departure;
+
+/** A single-adult, standard-class, no-seat-preference trip as the wallet keeps it before signing. */
+export const singleAdultTrip = ({
+  ticketType,
+  isSplit,
+  railcard,
+  ...trip
+}: Pick<StoredTrip, "from" | "to" | "date" | "departure" | "arrival" | "farePence"> & {
+  readonly ticketType: string;
+  readonly isSplit: boolean;
+  readonly railcard: RailcardCode | null;
+}): Omit<StoredTrip, "signer"> => ({
+  ...trip,
+  ticketCode: ticketType,
+  ticketName: isSplit ? "Split tickets" : ticketType,
+  travelClass: "standard",
+  couponType: "single",
+  adults: 1,
+  children: 0,
+  ...(railcard === null ? {} : { railcard }),
+  passengerName: "",
+  seats: { quiet: false, table: false, window: false, power: false },
+});
 
 /** What asks about an order and collects its ticket. The gateway works out the same from the same proof. */
 export async function orderTokens(

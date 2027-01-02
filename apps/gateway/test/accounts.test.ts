@@ -14,12 +14,13 @@ const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
 const USER = "01JGBR00000000000000000000";
 const DOWN = { ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" };
+const UNREAD = { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" };
 
 /**
  * The routes over a limiter that admits `allow` calls to each key, and Workers that note what they are sent. `down` says
- * which calls get no answer.
+ * which calls get no answer, and `before` is an accounts Worker from before `known`, which refuses a field it does not know.
  */
-function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false } = {}) {
+function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false, before = false } = {}) {
   const calls: unknown[][] = [];
   const keys: string[] = [];
   const limiter = {
@@ -33,6 +34,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
       get: (_target, method) => async (...args: unknown[]) => {
         calls.push([method, ...args]);
         if (down(String(method), calls.filter(([seen]) => seen === method).length)) return DOWN;
+        if (before && Object.hasOwn(args[0] as object, "known")) return UNREAD;
         return { ok: true, value: method === "account" ? { userId: USER } : { sent: true } };
       },
     });
@@ -48,7 +50,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
     const { pathname } = new URL(request.url);
     return (isDevelopersPath(pathname) ? developersRoutes : isConsentPath(pathname) ? consentRoutes : accountsRoutes)(request);
   };
-  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; named?: string; body?: unknown } = {}) =>
+  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; known?: string; named?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {
         method: init.method ?? "POST",
@@ -56,6 +58,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
           "content-type": "application/json",
           ...(init.ip ? { "cf-connecting-ip": init.ip } : {}),
           ...(init.bearer ? { authorization: `Bearer ${init.bearer}` } : {}),
+          ...(init.known ? { "x-open-gbr-known": init.known } : {}),
           ...(init.named ? { [PASSENGER_HEADER]: init.named } : {}),
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
@@ -124,6 +127,30 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(2);
   });
 
+  // admits: boundary-io: the header is the caller's text, and a stale or broken one must not cost a passenger their sign-in.
+  test("passes on what makes a browser known if it is well formed, and refuses nobody for it", async () => {
+    const { ask, calls } = gateway({ allow: 9 });
+    const known = `1799999999999.${"a".repeat(64)}`;
+    for (const sent of [known, "nonsense", `${known}0`]) {
+      expect((await ask("/v1/auth/email/start", { body: { email: "ada@example.com" }, known: sent })).status).toBe(200);
+    }
+    expect(calls.map(([, input]) => (input as { known?: string }).known)).toEqual([known, undefined, undefined]);
+  });
+
+  // admits: integration: Workers are deployed and rolled back one by one, and the cookie outlives both by 90 days.
+  test("still gets a known browser its code from an accounts Worker that does not know the field", async () => {
+    const known = `1799999999999.${"a".repeat(64)}`;
+    const body = { email: "ada@example.com" };
+    const { ask, calls, keys } = gateway({ before: true });
+    expect((await ask("/v1/auth/email/start", { ip: "203.0.113.9", body, known })).status).toBe(200);
+    expect(calls.map(([, input]) => input)).toEqual([{ ...body, network: "203.0.113.9", known }, { ...body, network: "203.0.113.9" }]);
+    expect(keys).toHaveLength(1);
+
+    const down = gateway({ down: () => true });
+    expect((await down.ask("/v1/auth/email/start", { body, known })).status).toBe(503);
+    expect(down.calls).toHaveLength(1);
+  });
+
   // admits: boundary-io: the header is the caller's text, and only a well-formed bearer's hash may go further.
   test("sends on the hash of a bearer and never the bearer, and refuses anything else", async () => {
     const { ask, calls } = gateway();
@@ -165,12 +192,21 @@ describe("passenger sign-in routes", () => {
       meta: "{}",
     };
     expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [ticket] } })).status).toBe(200);
-    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets"]);
+    const endedTicket = { ...ticket, ended: { how: "changed", replacedBy: "ZZZZZZZZZ99" } };
+    expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [endedTicket] } })).status).toBe(200);
+    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets", "importTickets"]);
     expect(calls[2]![1]).toMatchObject({ import: { tickets: [ticket] }, presented: { userId: "01JGBR00000000000000000000" } });
-    for (const bad of [{ tickets: [{ ...ticket, farePence: 45.5 }] }, { tickets: [{ ...ticket, utn: "x" }] }, { tickets: [ticket], extra: 1 }]) {
+    expect(calls[3]![1]).toMatchObject({ import: { tickets: [endedTicket] }, presented: { userId: "01JGBR00000000000000000000" } });
+    for (const bad of [
+      { tickets: [{ ...ticket, farePence: 45.5 }] },
+      { tickets: [{ ...ticket, utn: "x" }] },
+      { tickets: [{ ...ticket, ended: { how: "refunded", paidBackPence: -5 } }] },
+      { tickets: [{ ...ticket, ended: { how: "changed", replacedBy: "short" } }] },
+      { tickets: [ticket], extra: 1 },
+    ]) {
       expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: bad })).status).toBe(400);
     }
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   // admits: boundary-io: every profile route acts for a bearer, so each must refuse without one and forward only a decoded body and the claim.
