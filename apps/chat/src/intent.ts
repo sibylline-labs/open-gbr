@@ -220,7 +220,12 @@ export interface SelectableTicket {
   readonly utn: string;
   readonly from: string;
   readonly to: string;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
 }
+
+const matchesCorridor = (saved: SelectableTicket, from: string, to: string): boolean =>
+  (saved.boardAt ?? saved.from) === from && (saved.alightAt ?? saved.to) === to;
 
 /**
  * Picks the ticket a passenger is asking about: explicit UTN, explicit two-station corridor,
@@ -248,19 +253,24 @@ export function selectTicket<T extends SelectableTicket>(
     }
     const trip = i === 0 && askedTrip !== undefined ? askedTrip : tripIn(msg, undefined);
     if (trip.from !== null && trip.to !== null && trip.from !== trip.to) {
-      const byCorridor = held.find((saved) => saved.from === trip.from && saved.to === trip.to);
+      const byCorridor =
+        held.find((saved) => saved.from === trip.from && saved.to === trip.to) ??
+        held.find((saved) => matchesCorridor(saved, trip.from!, trip.to!));
       if (byCorridor !== undefined || strict) return byCorridor;
     }
     if (trip.from !== null || trip.to !== null) {
       const single = trip.from ?? trip.to;
-      const matches = held.filter((saved) => saved.from === single || saved.to === single);
+      const matches = held.filter(
+        (saved) => saved.from === single || saved.to === single || saved.boardAt === single || saved.alightAt === single,
+      );
       if (matches.length === 1) return matches[0];
     }
   }
   return (
     (route?.utn === undefined ? undefined : held.find(({ utn }) => utn === route.utn)) ??
     (route?.from !== undefined && route?.to !== undefined
-      ? held.find((saved) => saved.from === route.from && saved.to === route.to)
+      ? held.find((saved) => saved.from === route.from && saved.to === route.to) ??
+        held.find((saved) => matchesCorridor(saved, route.from!, route.to!))
       : undefined) ??
     (held.length === 1 ? held[0] : undefined)
   );
@@ -314,8 +324,8 @@ export function readQuestion(
     const ticket = selectTicket(passenger?.tickets ?? [], question, route, { askedTrip, strict: false });
     if (ticket === undefined) return { say: "whichTicket" };
     return use("rail_check_delay_repay", {
-      crs: ticket.from,
-      to: ticket.to,
+      crs: ticket.boardAt ?? ticket.from,
+      to: ticket.alightAt ?? ticket.to,
       farePence: legFare(ticket),
       ticket: ticket.isReturn ? "return" : "single",
       scheme: passenger?.delayRepayScheme ?? "dr15",

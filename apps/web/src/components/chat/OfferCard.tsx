@@ -57,8 +57,8 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
   if (ticket === undefined || trip === undefined) return null;
 
   if (offer.kind === "rail:delay_repay") {
-    // The cap shown has to be the cap signed.
-    if (trip.farePence !== offer.maxPence) return null;
+    // The sold route and cap shown have to be what is signed.
+    if (trip.from !== offer.from || trip.to !== offer.to || trip.farePence !== offer.maxPence) return null;
     return async (signer, stillHere) => {
       const send = await signForClaim(
         { ...ticket, trip },
@@ -66,7 +66,7 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
         offer.serviceId,
         signer,
         stillHere,
-        { from: offer.from, to: offer.to },
+        { from: offer.boardAt ?? offer.from, to: offer.alightAt ?? offer.to },
       );
       return async () => ({ kind: "claimed", claim: await send() });
     };

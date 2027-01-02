@@ -34,6 +34,19 @@ const claimWith = async (terms: object) => {
   return ofType(frames, "action_proposal").map(({ proposal }) => proposal);
 };
 
+const delayedBoard = (crs: string, alightingCrs: string) => ({
+  ok: true as const,
+  tool: "rail_check_delay_repay" as const,
+  provenance: "live" as const,
+  data: {
+    crs,
+    source: "live",
+    generatedAt: "2027-01-12T12:00:00Z",
+    services: [{ serviceId: `SVC_${crs}_${alightingCrs}`, alightingCrs, scheduledDeparture: "10:36", delay: { minutes: 35, basis: "arrival" } }],
+    ticket: { singleLegPence: 6_020, isReturnTicket: false, scheme: "dr15" },
+  },
+});
+
 /** Each offer's estimate and cap, for one train `minutes` late. The tool was asked about the other kind of ticket, at a penny. */
 const estimate = (minutes: number, held: Partial<typeof ticket>, delayRepayScheme: "dr15" | "dr30" = "dr15") => {
   const service = { serviceId: "S1", alightingCrs: "CDF", scheduledDeparture: "09:00", delay: { minutes } };
@@ -416,6 +429,94 @@ describe("what a claim is worth", () => {
     expect(estimate(125, { isReturn: true, farePence: 6_021 })).toEqual([[6_021, 6_021]] as never);
     expect(estimate(20, {})).toEqual([[1_505, 6_020]] as never);
     expect(estimate(20, {}, "dr30")).toEqual([]);
+  });
+
+  // admits: integration: spans ChatTurnInput decode, promptFor, answerTurn, and proposalsFrom to prove diverted Delay Repay proposals carry boardAt/alightAt while unlinked stations fail closed.
+  test("matches diverted-terminal tickets in Delay Repay proposals, includes diverted stations in promptFor, and fails closed on unlinked terminals", async () => {
+    const divertedOrigin = { utn: "ZZDIVERT001", from: "PAD", to: "BGN", boardAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
+    const divertedDest = { utn: "ZZDIVERT002", from: "BGN", to: "PAD", alightAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
+    const divertedBoth = { utn: "ZZDIVERT003", from: "PAD", to: "MAN", boardAt: "EUS", alightAt: "MCV", travelDate: "2027-01-12", farePence: 8_000, isReturn: false };
+    const divertedHolder = { railcards: [], tickets: [divertedOrigin, divertedDest, divertedBoth], delayRepayScheme: "dr15", assist: null } as const;
+
+    // Diverted origin: sold PAD->BGN matches EUS->BGN board and emits boardAt: "EUS" without alightAt.
+    const [originOffer] = proposalsFrom("claim delay repay", {}, delayedBoard("EUS", "BGN") as never, divertedHolder);
+    expect(originOffer).toMatchObject({
+      kind: "rail:delay_repay",
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      ticketUtn: "ZZDIVERT001",
+      serviceId: "SVC_EUS_BGN",
+      maxPence: 6_020,
+      estimatedRefundPence: 3_010,
+    });
+    expect(originOffer).not.toHaveProperty("alightAt");
+    expect(originOffer!.scope).toBe(buildDelayRepayScope({ utn: "ZZDIVERT001", maxPence: originOffer!.maxPence }));
+
+    // Diverted destination: sold BGN->PAD matches BGN->EUS board and emits alightAt: "EUS" without boardAt.
+    const [destOffer] = proposalsFrom("claim delay repay", {}, delayedBoard("BGN", "EUS") as never, divertedHolder);
+    expect(destOffer).toMatchObject({ kind: "rail:delay_repay", from: "BGN", to: "PAD", alightAt: "EUS", ticketUtn: "ZZDIVERT002" });
+    expect(destOffer).not.toHaveProperty("boardAt");
+
+    // Diverted at both ends: sold PAD->MAN matches EUS->MCV and emits both boardAt and alightAt.
+    const [bothOffer] = proposalsFrom("claim delay repay", {}, delayedBoard("EUS", "MCV") as never, divertedHolder);
+    expect(bothOffer).toMatchObject({ kind: "rail:delay_repay", from: "PAD", to: "MAN", boardAt: "EUS", alightAt: "MCV", ticketUtn: "ZZDIVERT003" });
+
+    // Shut sold board (PAD->BGN) does not match a ticket diverted to EUS, and ordinary tickets emit neither boardAt nor alightAt.
+    expect(proposalsFrom("claim delay repay", {}, delayedBoard("PAD", "BGN") as never, divertedHolder)).toEqual([]);
+    const [ordinaryOffer] = proposalsFrom("claim delay repay", {}, delayedBoard("PAD", "CDF") as never, passenger);
+    expect(ordinaryOffer).toMatchObject({ kind: "rail:delay_repay", from: "PAD", to: "CDF", ticketUtn: ticket.utn });
+    expect(ordinaryOffer).not.toHaveProperty("boardAt");
+    expect(ordinaryOffer).not.toHaveProperty("alightAt");
+
+    // Unlinked boardAt fails closed both in direct proposalsFrom and at ChatTurnInput HTTP decode.
+    const unlinkedHolder = {
+      ...passenger,
+      tickets: [{ utn: "ZZUNLINK001", from: "PAD", to: "BGN", boardAt: "MAN", travelDate: "2027-01-12", farePence: 6_020, isReturn: false }],
+    };
+    expect(proposalsFrom("claim delay repay", {}, delayedBoard("MAN", "BGN") as never, unlinkedHolder)).toEqual([]);
+    const badRes = await makeWorld(RULES).send({ ask: "claim delay repay", accountKey: ACCOUNT, passenger: unlinkedHolder });
+    expect(badRes.status).toBe(400);
+
+    // Real DarwinEntrypoint fixture board (PAD->CDF) + diverted ticket sold EUS->CDF (boardAt: PAD): works in both model and deterministic modes.
+    const divertedFixtureTicket = { utn: "ZZDIVERT004", from: "EUS", to: "CDF", boardAt: "PAD", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
+    const divertedFixtureHolder = { railcards: [], tickets: [divertedFixtureTicket], delayRepayScheme: "dr15", assist: null } as const;
+    const ruleFrames = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "My Paddington to Cardiff train was delayed, can I claim?",
+        accountKey: ACCOUNT,
+        passenger: divertedFixtureHolder,
+      }),
+    );
+    expect(ofType(ruleFrames, "action_proposal").map(({ proposal }) => proposal)[0]).toMatchObject({
+      kind: "rail:delay_repay",
+      from: "EUS",
+      to: "CDF",
+      boardAt: "PAD",
+      ticketUtn: "ZZDIVERT004",
+    });
+
+    model = scriptModel(
+      () => modelStream(asks("rail_check_delay_repay", { crs: "PAD", to: "CDF", farePence: 6_020, ticket: "single", scheme: "dr15" })),
+      () => modelStream(words("You can claim on that Paddington service.")),
+    );
+    const frames = await framesOf(
+      await makeWorld(MODEL_SETTINGS).send({
+        ask: "My Paddington to Cardiff train was delayed, can I claim?",
+        accountKey: ACCOUNT,
+        passenger: divertedFixtureHolder,
+      }),
+    );
+    const sysPrompt = String(model.sent[0]!.body.messages[0]!.content);
+    expect(sysPrompt).toContain("EUS to CDF (trains PAD to CDF)");
+    expect(sysPrompt).not.toContain("ZZDIVERT004");
+    expect(ofType(frames, "action_proposal").map(({ proposal }) => proposal)[0]).toMatchObject({
+      kind: "rail:delay_repay",
+      from: "EUS",
+      to: "CDF",
+      boardAt: "PAD",
+      ticketUtn: "ZZDIVERT004",
+    });
   });
   // admits: integration: tool dispatch, proposal integer-pence caps, PRIVATE redaction, and budget counting interact across Aftercare turn lifecycle.
   test("runs all four read-only Aftercare tools from gateway snapshot, emits verified refund/change proposals, and hides private fields from the model", async () => {

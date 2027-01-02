@@ -13,8 +13,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { fn as heraFn, sha256Hex } from "@sibylline-labs/hera/core";
 import { HeraError } from "@sibylline-labs/hera/errors";
+import { CrsCode } from "@open-gbr/rail-core";
 import { AccountsCodes, type Presented, type SavedTicket } from "../../accounts/src/contract.ts";
-import type { AftercareSnapshot, ChatRequest, ChatTurnInput, PassengerContext } from "../../chat/src/contract.ts";
+import { isValidDivertedRoute, type AftercareSnapshot, type ChatRequest, type ChatTurnInput, type PassengerContext } from "../../chat/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { presentedSession } from "./session.ts";
 
@@ -28,11 +29,64 @@ export interface KnownPassenger {
   readonly savedTickets: readonly SavedTicket[];
 }
 
-/** The one thing wanted of the notes a browser keeps with a ticket. */
-const TicketNotes = Schema.fromJsonString(Schema.Struct({ trip: Schema.Struct({ couponType: Schema.String }) }));
+/** What the gateway reads from the notes a browser keeps with a ticket. */
+const TicketNotes = Schema.fromJsonString(
+  Schema.Struct({
+    trip: Schema.Struct({
+      couponType: Schema.String,
+      legs: Schema.optionalKey(Schema.Unknown),
+    }),
+  }),
+);
+const TicketLegs = Schema.Array(
+  Schema.Struct({
+    fromCrs: Schema.optionalKey(Schema.Unknown),
+    toCrs: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
+/**
+ * Extracts validated diverted outward boarding/alighting stations from `trip.legs`.
+ * Malformed, identical-to-sold, self-loop, or unlinked stations fail closed to `{}`.
+ */
+function readDivertedRoute(
+  rawLegs: unknown,
+  originCrs: string,
+  destCrs: string,
+): { readonly boardAt?: string; readonly alightAt?: string } {
+  const parsed = Schema.decodeUnknownOption(TicketLegs)(rawLegs);
+  if (Option.isNone(parsed) || parsed.value.length === 0) return {};
+  const firstRaw = parsed.value[0]?.fromCrs;
+  const lastRaw = parsed.value.at(-1)?.toCrs;
+  const first = firstRaw === undefined ? undefined : Option.getOrNull(Schema.decodeUnknownOption(CrsCode)(firstRaw));
+  const last = lastRaw === undefined ? undefined : Option.getOrNull(Schema.decodeUnknownOption(CrsCode)(lastRaw));
+  if (first === null || last === null) return {};
+  const boardAt = first !== undefined && first !== originCrs ? first : undefined;
+  const alightAt = last !== undefined && last !== destCrs ? last : undefined;
+  if (boardAt === undefined && alightAt === undefined) return {};
+  const candidate = {
+    from: originCrs,
+    to: destCrs,
+    ...(boardAt === undefined ? {} : { boardAt }),
+    ...(alightAt === undefined ? {} : { alightAt }),
+  };
+  if (!isValidDivertedRoute(candidate)) return {};
+  return {
+    ...(boardAt === undefined ? {} : { boardAt }),
+    ...(alightAt === undefined ? {} : { alightAt }),
+  };
+}
+
 /** Notes that cannot be read count as a return, since half a fare never promises too much. */
-const isReturn = (meta: string): boolean =>
-  Option.match(Schema.decodeUnknownOption(TicketNotes)(meta), { onNone: () => true, onSome: ({ trip }) => trip.couponType === "return" });
+function ticketMeta(meta: string, originCrs: string, destCrs: string) {
+  return Option.match(Schema.decodeUnknownOption(TicketNotes)(meta), {
+    onNone: () => ({ isReturn: true }),
+    onSome: ({ trip }) => ({
+      isReturn: trip.couponType === "return",
+      ...readDivertedRoute(trip.legs, originCrs, destCrs),
+    }),
+  });
+}
 
 const readPassenger = heraFn("Gateway.readPassenger")(function* (
   { accounts }: Pick<GatewayClients, "accounts">,
@@ -59,7 +113,7 @@ const readPassenger = heraFn("Gateway.readPassenger")(function* (
       to: destCrs,
       travelDate,
       farePence,
-      isReturn: isReturn(meta),
+      ...ticketMeta(meta, originCrs, destCrs),
     })),
     delayRepayScheme: delayRepay?.scheme ?? "dr15",
     assist:

@@ -181,4 +181,25 @@ describe("aftercare questions read without a model", () => {
     expect(selectTicket([ticket, thirdTicket], "my ticket to Bristol", route)).toBe(thirdTicket);
     expect(selectTicket([ticket, thirdTicket], "my ticket from Paddington", route)).toBe(ticket);
   });
+
+  // admits: algorithmic: pins sold-vs-diverted corridor precedence in selectTicket and diverted board station selection in readQuestion.
+  test("matches diverted tickets by boarding or alighting terminal and queries Delay Repay on the diverted board", () => {
+    const divertedOrigin = { utn: "ZZDIVERT001", from: "PAD", to: "BGN", boardAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
+    const divertedDest = { utn: "ZZDIVERT002", from: "BGN", to: "PAD", alightAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
+    const ordinaryEus = { utn: "ZZORD000001", from: "EUS", to: "BGN", travelDate: "2027-01-12", farePence: 5_000, isReturn: false };
+    const holder = { railcards: [], tickets: [divertedOrigin, divertedDest], delayRepayScheme: "dr15", assist: null } as const;
+
+    // Asking about EUS to BGN selects the diverted PAD->BGN ticket and checks the EUS->BGN board.
+    expect(readQuestion("My train from London Euston to Bridgend was late, claim delay repay", undefined, holder)).toEqual({
+      tool: "rail_check_delay_repay",
+      args: { crs: "EUS", to: "BGN", farePence: 6_020, ticket: "single", scheme: "dr15" },
+    });
+    // Asking about BGN to EUS selects the diverted BGN->PAD ticket and checks the BGN->EUS board.
+    expect(readQuestion("Claim delay repay from Bridgend to London Euston", undefined, holder)).toEqual({
+      tool: "rail_check_delay_repay",
+      args: { crs: "BGN", to: "EUS", farePence: 6_020, ticket: "single", scheme: "dr15" },
+    });
+    // An exact sold corridor wins over a diverted corridor when the passenger holds both.
+    expect(selectTicket([divertedOrigin, ordinaryEus], "delay repay from London Euston to Bridgend", undefined)).toBe(ordinaryEus);
+  });
 });

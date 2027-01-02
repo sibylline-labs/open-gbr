@@ -2,8 +2,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContextOptions, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
+import { addDevice, CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, settled, startWebTopology, watched } from "./browser.ts";
 import { dayAfter, publishTimetable, service } from "./timetable.ts";
 
 const TIMEOUT_MS = 60_000;
@@ -37,6 +38,7 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
 
   beforeAll(async () => {
     topology = await startWebTopology({
+      concierge: true,
       darwinSecrets: { RDM_DARWIN_API_KEY: "test-diverted-darwin-key" },
       outboundService: (request) => {
         const url = new URL(request.url);
@@ -254,6 +256,66 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       await articles.nth(1).getByText(copy["wallet.changed"]).waitFor();
       await articles.first().getByText(copy["wallet.replaces"]).waitFor();
       expect(await defectsBySkin(page)).toEqual(CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: crosses Chromium OfferCard, open-gbr-web, open-gbr-gateway, open-gbr-accounts, open-gbr-chat, open-gbr-darwin-ingest, and open-gbr-tis to settle a diverted concierge Delay Repay claim.
+  test(
+    "concierge offers and settles Delay Repay for a diverted PAD to BGN ticket whose train ran from EUS",
+    async () => {
+      const copy = DICTIONARIES["en-GB"];
+      const origin = `http://localhost:${new URL(topology.url).port}`;
+      const context = await browser!.newContext({
+        ...SCREENS.desktop,
+        reducedMotion: "reduce",
+        extraHTTPHeaders: newcomer(),
+      });
+      await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), "en-GB");
+      const page = await watched(context);
+      await addDevice(context, page);
+
+      // Sign in with a virtual passkey so tickets save to the passenger vault read by open-gbr-gateway.
+      await page.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: copy["account.create"], exact: true }).click();
+      await main(page).getByRole("heading", { name: copy["account.signedIn"], exact: true }).waitFor();
+
+      // Buy the diverted PAD -> BGN ticket whose train leaves from Euston at 10:36.
+      await page.goto(`${origin}/results?${SEARCH}&time=08:00&type=single`, { waitUntil: "networkidle" });
+      await main(page).getByRole("link", { name: copy["results.continue"] }).first().click();
+      await main(page).getByRole("heading", { level: 1, name: copy["checkout.heading"] }).waitFor();
+      const imported = page.waitForResponse((res) => res.url().endsWith("/api/account/tickets/import") && res.status() === 200);
+      await main(page).getByRole("button", { name: copy["checkout.test"] }).click();
+      const dialog = page.getByRole("dialog", { name: copy["demo.modalTitle"] });
+      await dialog.getByRole("button", { name: copy["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await imported;
+
+      // Open the concierge drawer and ask for Delay Repay on the diverted EUS -> BGN train.
+      await page.getByRole("button", { name: copy["chat.help"], exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: copy["chat.title"] });
+      await sheet.waitFor();
+      await settled(page);
+      const composer = sheet.getByRole("textbox", { name: copy["chat.message"] });
+      await composer.fill("My train from London Euston to Bridgend was delayed, can I claim Delay Repay?");
+      await sheet.getByRole("button", { name: copy["chat.send"] }).click();
+
+      const offer = sheet.locator('[data-offer="rail:delay_repay"]').first();
+      await offer.getByText(/10:36, 35 min late/).waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+
+      const claimReq = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/tickets/delay-repay");
+      await offer.getByRole("button", { name: copy["chat.sign.claimButton"] }).click();
+      expect((await claimReq).postDataJSON()).toMatchObject({
+        from: "PAD",
+        to: "BGN",
+        boardAt: "EUS",
+        leg: "outward",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await offer.getByText(/^Paid £[\d.]+/).waitFor();
       await leave(context);
     },
     TIMEOUT_MS,
