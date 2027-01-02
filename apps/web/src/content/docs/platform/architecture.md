@@ -22,7 +22,7 @@ Explore the live interactive topology and mutate boundaries in your browser on [
 | `open-gbr-accounts` | `DomainWorker` | EU-jurisdiction `CeremonyDO`, `IdentityDO`, and per-passenger `PassengerVaultDO` for passwordless passkey/email sign-in, saved tickets, Railcards, commutes, assist profile, and UK GDPR export/erasure. |
 | `open-gbr-clients` | `DomainWorker` | EU-jurisdiction `ClientRegistryDO`, `OAuthGrantsDO`, and `CheckoutIntentDO` governing third-party app registration, exact origins, OAuth 2.1 token issuance, and JWKS publication. |
 | `open-gbr-campaign` | `DomainWorker` | EU-jurisdiction ledger of open-letter signatures and MP letters, confirmed by email code. |
-| `open-gbr-chat` | `DomainWorker` | The AI concierge: nine read-only rail tools, hard spend limits in an EU-jurisdiction `ChatBudgetDO`, and purchase offers only a passenger can sign. No binding to `open-gbr-tis`. |
+| `open-gbr-chat` | `DomainWorker` | The AI concierge: read-only rail, policy and gateway-resolved Aftercare lookups, hard spend limits in an EU-jurisdiction `ChatBudgetDO`, and purchase, claim, refund and change offers only a passenger can sign. No binding to `open-gbr-tis`. |
 
 ## End-to-End Request Flow
 

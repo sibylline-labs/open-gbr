@@ -157,3 +157,21 @@ instead of the verified session (`apps/gateway/src/chat-turn.ts`).
 
 **Check mode:** deterministic. `bun run threat-sim` (the suite now has 8 vectors; all 8 attacks are blocked and all
 8 negative mutants caught) and `apps/gateway/test/chat.test.ts`.
+
+## G10: Concierge Aftercare lookup bypasses session, ORDER_LIMIT, or leaks barcode/notes
+
+**Shape:** `apps/gateway/src/chat-aftercare.ts` calls `tis.orderStatus` directly without `ORDER_LIMIT`
+counting (`orderStatus`), calls `tis.collectOrder` or places a UTN/barcode/pickupSecret in
+`ChatOrderLookup`, sends `barcode233`, `needs`, or `notes` inside `AftercareSnapshot`, or reads a
+ticket or quote price from `ChatRequest` rather than the verified session and `open-gbr-tis`.
+
+**Why it kills:** an unauthenticated caller could flood the single `TisLedger` DO, harvest tickets or
+health notes through the concierge stream, or forge an Aftercare quote.
+
+**Fingerprint:** `apps/gateway/src/chat-aftercare.ts` bypassing `orderStatus` / `quoteTicketRefund` /
+`quoteTicketChange`, serializing `savedTickets` into `ChatTurnInput`, or omitting `sanitizeAssist`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `apps/gateway/test/chat.test.ts`, `bun run threat-sim` (`S8`), and
+`tests/e2e/chat.e2e.test.ts`.
