@@ -2,12 +2,14 @@ import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { pence } from "@open-gbr/rail-core";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
+import { Effect } from "effect";
 import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
-import type { CheckoutOrder } from "../../clients/src/contract.ts";
+import type { CheckoutOrder, ClientId, NewCheckout } from "../../clients/src/contract.ts";
 import { fromSaved } from "../../web/src/lib/vault-tickets.ts";
+import { openCheckout } from "../src/checkout.ts";
 import { makeRealTisHarness } from "./support/tis.ts";
 
-const { buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
+const { buildDelayRepayScope, buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
 
 const SITE = { rpId: "rail.example", origin: "https://rail.example" };
 const PINS = { PASSKEY_RP_ID: SITE.rpId, PASSKEY_ORIGIN: SITE.origin };
@@ -351,5 +353,155 @@ describe("approving a purchase", () => {
     // Repeat view skips orderStatus once refunded.
     expect((await refundedAllowed.view()).body.data.reason).toBe("refunded");
     expect(statusCalls).toBe(1);
+  });
+
+  // admits: integration: proves third-party delay_repay checkout intents refuse unlinked boardAt before Darwin and settle linked boardAt end-to-end through ceremony approval and TisLedger.
+  test("opens and settles a diverted-terminal delay_repay checkout intent and refuses unlinked stations before Darwin", async () => {
+    const { tis } = makeRealTisHarness();
+    const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
+    const auth = await createSoftAuthenticator(SITE);
+    const serve = createGatewayFetch({ now: NOW, expectedRpId: SITE.rpId, expectedOrigin: SITE.origin });
+    let darwinCalls = 0;
+    const darwin = {
+      async board(query: { readonly crs: string; readonly to?: string }) {
+        darwinCalls += 1;
+        return {
+          ok: true as const,
+          value: {
+            source: "fixture" as const,
+            generatedAt: "2027-01-08T12:00:00Z",
+            crs: query.crs,
+            stationName: query.crs,
+            services:
+              query.crs === "EUS" && query.to === "BGN"
+                ? [
+                    {
+                      serviceId: "CO_DIVERTED_EUS_BGN",
+                      operatorCode: "GW",
+                      scheduledDeparture: "10:36",
+                      delay: { minutes: 40, basis: "arrival" as const },
+                      alightingCrs: "BGN",
+                      cancelled: false,
+                    },
+                  ]
+                : [],
+          },
+        };
+      },
+    };
+    const issueRes = await serve(
+      new Request("https://gateway.test/v1/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          from: "PAD",
+          to: "BGN",
+          date: "2027-01-12",
+          mandate: await auth.signRootProof(terms(scope("PAD-BGN", 50_000))),
+        }),
+      }),
+      {
+        SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
+        TIS_ATTESTATION_KEY: "test-tis-attestation-key",
+        DARWIN: darwin,
+        JOURNEY: Reflect.construct(JourneyEntrypoint, [{}, {}]),
+        TIS: tis,
+      } as never,
+    );
+    expect(issueRes.status).toBe(200);
+    const { barcode233, utn, totalPence } = ((await issueRes.json()) as any).data.eticket;
+
+    const openedOrders: Array<typeof NewCheckout.Type> = [];
+    const door = {
+      env: { OAUTH_ISSUER: SITE.origin, API_ORIGIN: "https://api.rail.example" },
+      clients: {
+        darwin: { board: (query: { readonly crs: string; readonly to?: string }) => Effect.promise(() => darwin.board(query).then((r) => r.value)) } as never,
+        journey: undefined,
+        tis: {
+          verifyEticket: (b: string) =>
+            Effect.promise(() => tis.verifyEticket(b)).pipe(Effect.map((r) => (r.ok ? r.value : null))),
+        } as never,
+        registry: {
+          openCheckout: (input: typeof NewCheckout.Type) => {
+            openedOrders.push(input);
+            return Effect.succeed({ intentId: INTENT, expiresAt: new Date((NOW + 600) * 1000).toISOString() });
+          },
+        } as never,
+      },
+    };
+
+    // Unlinked boardAt refuses before Darwin or registry.openCheckout.
+    darwinCalls = 0;
+    const refused = await Effect.runPromise(
+      Effect.flip(
+        openCheckout(
+          door as never,
+          new Request("https://api.rail.example/v1/checkout/intents", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              kind: "delay_repay",
+              redirectUri: "https://app.example/claimed",
+              barcode233,
+              from: "PAD",
+              to: "BGN",
+              boardAt: "MAN",
+              leg: "outward",
+              serviceId: "CO_DIVERTED_EUS_BGN",
+            }),
+          }),
+          { clientId: APP as ClientId, passenger: PASSENGER as never },
+          Effect.void,
+        ),
+      ),
+    );
+    expect(refused).toMatchObject({ httpStatus: 400, code: "station_not_linked" });
+    expect(darwinCalls).toBe(0);
+    expect(openedOrders).toHaveLength(0);
+
+    // Linked boardAt opens the intent storing boardAt: "EUS", then ceremony approves and settles once.
+    const opened = await Effect.runPromise(
+      openCheckout(
+        door as never,
+        new Request("https://api.rail.example/v1/checkout/intents", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            kind: "delay_repay",
+            redirectUri: "https://app.example/claimed",
+            barcode233,
+            from: "PAD",
+            to: "BGN",
+            boardAt: "EUS",
+            leg: "outward",
+            serviceId: "CO_DIVERTED_EUS_BGN",
+          }),
+        }),
+        { clientId: APP as ClientId, passenger: PASSENGER as never },
+        Effect.void,
+      ),
+    );
+    expect(opened.maxPence).toBe(totalPence);
+    expect(openedOrders).toHaveLength(1);
+    const savedOrder = openedOrders[0]!.order;
+    expect(savedOrder).toMatchObject({ kind: "delay_repay", from: "PAD", to: "BGN", boardAt: "EUS" });
+
+    const ceremony = await site({
+      settings: {
+        TIS: tis,
+        DARWIN: darwin,
+        CLIENTS: {
+          spendCheckout: async () => ({ ok: true, value: { clientId: APP, maxPence: totalPence, order: savedOrder } }),
+          recordCheckoutOrder: ok({ recorded: true }),
+          settleCheckout: ok({ settled: true }),
+        },
+      },
+    });
+    const claimProof = await ceremony.passkey.signRootProof(
+      terms({ scopes: [buildDelayRepayScope({ utn, maxPence: pence(totalPence) })] }),
+    );
+    const settled = await ceremony.approve(claimProof, PASSENGER);
+    expect(settled.status).toBe(200);
+    expect(settled.body.data).toMatchObject({ kind: "delay_repay", utn, eligible: true, duplicate: false });
   });
 });

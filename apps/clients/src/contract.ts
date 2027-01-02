@@ -289,6 +289,8 @@ const claim = {
   utn: Utn,
   from: crs,
   to: crs,
+  boardAt: Schema.optionalKey(crs),
+  alightAt: Schema.optionalKey(crs),
   leg: Schema.Literals(["outward", "return"]),
   serviceId: text("[A-Za-z0-9_+/=-]+", 64),
   /** When the train was due out, and how late it was when the app asked. */

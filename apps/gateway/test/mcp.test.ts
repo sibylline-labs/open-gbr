@@ -778,4 +778,123 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     const replay = await call(84, "rail_claim_delay_repay", { ...claim, mandate });
     expect(replay.body.result.structuredContent).toMatchObject({ duplicate: true, cumulativePaidPence: 15_190 });
   });
+
+  // admits: boundary-io: proves MCP rail_claim_delay_repay accepts linked boardAt/alightAt, fails closed with 400 station_not_linked on unlinked terminals before touching TisLedger, and still rejects stray keys with -32602.
+  test("rail_claim_delay_repay supports linked diverted terminals and refuses unlinked stations or stray keys", async () => {
+    const spy = makeRealTis();
+    const darwin = {
+      async board(query: { readonly crs: string; readonly to?: string }) {
+        return {
+          ok: true as const,
+          value: {
+            source: "fixture" as const,
+            generatedAt: "2027-01-08T12:00:00Z",
+            crs: query.crs,
+            stationName: query.crs,
+            services:
+              query.crs === "EUS" && query.to === "BGN"
+                ? [
+                    {
+                      serviceId: "MCP_DIVERTED_EUS_BGN",
+                      operatorCode: "GW",
+                      scheduledDeparture: "10:36",
+                      delay: { minutes: 40, basis: "arrival" as const },
+                      alightingCrs: "BGN",
+                      cancelled: false,
+                    },
+                  ]
+                : [],
+          },
+        };
+      },
+    };
+    const env = { ...makeEnv(spy.tis), DARWIN: darwin as never };
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW, expectedRpId: RP_ID, expectedOrigin: ORIGIN });
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    let n = 0;
+    const sign = (scope: string) =>
+      auth.signRootProof({
+        request_id: `req_mcp_div_${n++}`,
+        iat: FIXED_NOW - 10,
+        exp: FIXED_NOW + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [scope],
+        principal: { _tag: "member", member_id: "passenger_mcp_div" },
+      });
+    const call = (id: number, name: string, args: unknown) =>
+      rpc(fetchGateway, env, { id, method: "tools/call", params: { name, arguments: args } });
+
+    const booked = await call(90, "rail_book_with_mandate", {
+      from: "PAD",
+      to: "BGN",
+      date: "2027-01-12",
+      mandate: await sign(buildRailTicketScope({ crsRoute: "PAD-BGN", maxPence: pence(50_000) })),
+    });
+    expect(booked.body.result.isError).toBe(false);
+    const { barcode233, utn, totalPence } = booked.body.result.structuredContent.eticket;
+    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(totalPence) });
+
+    // Unlinked station fails closed with 400 station_not_linked and zero Delay Repay ledger movement.
+    const unlinked = await call(91, "rail_claim_delay_repay", {
+      barcode233,
+      from: "PAD",
+      to: "BGN",
+      boardAt: "MAN",
+      leg: "outward",
+      serviceId: "MCP_DIVERTED_EUS_BGN",
+      mandate: await sign(claimScope),
+    });
+    expect(unlinked.status).toBe(200);
+    expect(unlinked.body.result.isError).toBe(true);
+    expect(unlinked.body.result.structuredContent.error).toMatchObject({ status: 400, code: "station_not_linked" });
+    expect((await spy.ledger.getLedgerSummary()).totalDebitPence).toBe(totalPence);
+
+    // Stray delayMinutes alongside boardAt is still refused with -32602.
+    const stray = await call(92, "rail_claim_delay_repay", {
+      barcode233,
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      leg: "outward",
+      serviceId: "MCP_DIVERTED_EUS_BGN",
+      delayMinutes: 90,
+      mandate: await sign(claimScope),
+    });
+    expect(stray.body.error.code).toBe(-32602);
+
+    // Linked boardAt EUS settles once and replays idempotently.
+    const mandate = await sign(claimScope);
+    const paid = await call(93, "rail_claim_delay_repay", {
+      barcode233,
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      leg: "outward",
+      serviceId: "MCP_DIVERTED_EUS_BGN",
+      mandate,
+    });
+    expect(paid.body.result.isError).toBe(false);
+    expect(paid.body.result.structuredContent).toMatchObject({
+      utn,
+      eligible: true,
+      bandMinutes: 30,
+      duplicate: false,
+      service: { serviceId: "MCP_DIVERTED_EUS_BGN", delayMinutes: 40 },
+    });
+
+    const replay = await call(94, "rail_claim_delay_repay", {
+      barcode233,
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      leg: "outward",
+      serviceId: "MCP_DIVERTED_EUS_BGN",
+      mandate,
+    });
+    expect(replay.body.result.structuredContent).toMatchObject({
+      duplicate: true,
+      cumulativePaidPence: paid.body.result.structuredContent.deltaPence,
+    });
+  });
 });

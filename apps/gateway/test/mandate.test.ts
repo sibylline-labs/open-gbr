@@ -880,4 +880,169 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     expect(outRepeatViaRetBarcode.status).toBe(200);
     expect(outRepeatViaRetBarcode.body.data).toMatchObject({ duplicate: true, cumulativePaidPence: 1_714 });
   });
+
+  // admits: integration: proves diverted-terminal claims settle once on the board of the linked terminal while TisLedger still enforces the sold route and unlinked stations fail closed before Darwin or the ledger is called.
+  test("settles Delay Repay on diverted-terminal trains and refuses unlinked stations before Darwin or TisLedger", async () => {
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    let seq = 0;
+    const sign = (scope: string) =>
+      auth.signRootProof({
+        request_id: `req_diverted_${seq++}`,
+        iat: FIXED_NOW - 10,
+        exp: FIXED_NOW + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [scope],
+        principal: { _tag: "member", member_id: "passenger_diverted" },
+      });
+
+    const { tis } = makeRealTisHarness();
+    let delayRepayCalls = 0;
+    let darwinCalls = 0;
+    const spiedTis: TisBinding = {
+      ...tis,
+      delayRepay(orgId, request, meta) {
+        delayRepayCalls += 1;
+        return tis.delayRepay(orgId, request, meta);
+      },
+    };
+    const divertedBoards: Readonly<Record<string, { readonly serviceId: string; readonly alightingCrs: string; readonly delayMinutes: number }>> = {
+      "EUS->BGN": { serviceId: "DIVERTED_EUS_BGN_1", alightingCrs: "BGN", delayMinutes: 35 },
+      "BGN->EUS": { serviceId: "DIVERTED_BGN_EUS_1", alightingCrs: "EUS", delayMinutes: 65 },
+      "MCV->EDB": { serviceId: "DIVERTED_MCV_EDB_1", alightingCrs: "EDB", delayMinutes: 45 },
+    };
+    const darwin = {
+      async board(query: { readonly crs: string; readonly to?: string }) {
+        darwinCalls += 1;
+        const match = divertedBoards[`${query.crs}->${query.to ?? ""}`];
+        return {
+          ok: true as const,
+          value: {
+            source: "fixture" as const,
+            generatedAt: "2027-01-08T12:00:00Z",
+            crs: query.crs,
+            stationName: query.crs,
+            services: match
+              ? [
+                  {
+                    serviceId: match.serviceId,
+                    operatorCode: "GW",
+                    scheduledDeparture: "10:36",
+                    delay: { minutes: match.delayMinutes, basis: "arrival" as const },
+                    alightingCrs: match.alightingCrs,
+                    cancelled: false,
+                  },
+                ]
+              : [],
+          },
+        };
+      },
+    };
+
+    const env = { ...makeEnv(spiedTis), DARWIN: darwin as never };
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW, expectedRpId: RP_ID, expectedOrigin: ORIGIN });
+    const post = async (path: string, body: unknown) => {
+      const res = await fetchGateway(
+        new Request(`https://gateway.test${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        env,
+      );
+      return { status: res.status, body: (await res.json()) as any };
+    };
+
+    // 1. Issue ticket sold PAD -> BGN (train ran from linked terminal EUS -> BGN).
+    const padToBgn = await post("/v1/tickets/issue", {
+      from: "PAD",
+      to: "BGN",
+      date: "2027-01-12",
+      mandate: await sign(buildRailTicketScope({ crsRoute: "PAD-BGN", maxPence: pence(50_000) })),
+    });
+    expect(padToBgn.status).toBe(200);
+    const outTicket = padToBgn.body.data.eticket;
+    const outScope = buildDelayRepayScope({ utn: outTicket.utn, maxPence: pence(outTicket.totalPence) });
+
+    // Unlinked boardAt, unlinked alightAt, and self-collapsed route all refuse BEFORE Darwin or TisLedger.
+    darwinCalls = 0;
+    delayRepayCalls = 0;
+    for (const [label, body] of [
+      ["unlinked boardAt", { barcode233: outTicket.barcode233, from: "PAD", to: "BGN", boardAt: "MAN", leg: "outward", serviceId: "DIVERTED_EUS_BGN_1", mandate: await sign(outScope) }],
+      ["unlinked alightAt", { barcode233: outTicket.barcode233, from: "PAD", to: "BGN", alightAt: "PLY", leg: "outward", serviceId: "DIVERTED_EUS_BGN_1", mandate: await sign(outScope) }],
+      ["self-collapsed board route", { barcode233: outTicket.barcode233, from: "PAD", to: "EUS", boardAt: "EUS", leg: "outward", serviceId: "DIVERTED_EUS_BGN_1", mandate: await sign(outScope) }],
+    ] as const) {
+      const res = await post("/v1/tickets/delay-repay", body);
+      expect({ label, status: res.status, code: res.body.code }).toEqual({ label, status: 400, code: "station_not_linked" });
+    }
+    expect(darwinCalls).toBe(0);
+    expect(delayRepayCalls).toBe(0);
+
+    // Valid linked pair (MAN -> MCV) for a different sold route still fails at TisLedger (403).
+    const forgedSoldRoute = await post("/v1/tickets/delay-repay", {
+      barcode233: outTicket.barcode233,
+      from: "MAN",
+      to: "EDB",
+      boardAt: "MCV",
+      leg: "outward",
+      serviceId: "DIVERTED_MCV_EDB_1",
+      mandate: await sign(outScope),
+    });
+    expect(forgedSoldRoute.status).toBe(403);
+    expect(delayRepayCalls).toBe(1);
+
+    // Diverted origin PAD -> BGN with boardAt EUS settles once and replays idempotently.
+    const outClaimBody = {
+      barcode233: outTicket.barcode233,
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      leg: "outward",
+      serviceId: "DIVERTED_EUS_BGN_1",
+      mandate: await sign(outScope),
+    };
+    const paidOut = await post("/v1/tickets/delay-repay", outClaimBody);
+    expect(paidOut.status).toBe(200);
+    expect(paidOut.body.data).toMatchObject({
+      utn: outTicket.utn,
+      eligible: true,
+      bandMinutes: 30,
+      duplicate: false,
+      service: { serviceId: "DIVERTED_EUS_BGN_1", delayMinutes: 35 },
+    });
+    const replayOut = await post("/v1/tickets/delay-repay", outClaimBody);
+    expect(replayOut.status).toBe(200);
+    expect(replayOut.body.data).toMatchObject({
+      duplicate: true,
+      cumulativePaidPence: paidOut.body.data.deltaPence,
+    });
+
+    // 2. Diverted destination ticket sold BGN -> PAD (train arrived at linked terminal EUS).
+    const bgnToPad = await post("/v1/tickets/issue", {
+      from: "BGN",
+      to: "PAD",
+      date: "2027-01-12",
+      mandate: await sign(buildRailTicketScope({ crsRoute: "BGN-PAD", maxPence: pence(50_000) })),
+    });
+    expect(bgnToPad.status).toBe(200);
+    const inTicket = bgnToPad.body.data.eticket;
+    const inScope = buildDelayRepayScope({ utn: inTicket.utn, maxPence: pence(inTicket.totalPence) });
+    const paidIn = await post("/v1/tickets/delay-repay", {
+      barcode233: inTicket.barcode233,
+      from: "BGN",
+      to: "PAD",
+      alightAt: "EUS",
+      leg: "outward",
+      serviceId: "DIVERTED_BGN_EUS_1",
+      mandate: await sign(inScope),
+    });
+    expect(paidIn.status).toBe(200);
+    expect(paidIn.body.data).toMatchObject({
+      utn: inTicket.utn,
+      eligible: true,
+      bandMinutes: 60,
+      duplicate: false,
+      service: { serviceId: "DIVERTED_BGN_EUS_1", delayMinutes: 65 },
+    });
+  });
 });
