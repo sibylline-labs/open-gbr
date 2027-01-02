@@ -70,6 +70,10 @@ export async function stillShown({ userId, onReplaced }: Passenger, stillHere: (
 const sessions = new WeakMap<QueryClient, number>();
 const sessionOf = (client: QueryClient): number => sessions.get(client) ?? 0;
 
+/** Counts explicit session handovers separately from focus refetches, so a late 409 is silent after a handover. */
+const handovers = new WeakMap<QueryClient, number>();
+const handoverOf = (client: QueryClient): number => handovers.get(client) ?? 0;
+
 /** What the vault held belongs to the session that is over: the next one must not be shown it, or a reply still to come. */
 const dropVault = (client: QueryClient): void => {
   sessions.set(client, sessionOf(client) + 1);
@@ -93,6 +97,12 @@ export const accountQuery = queryOptions({
 export const sameSession = (client: QueryClient) => {
   const asked = sessionOf(client);
   return () => sessionOf(client) === asked;
+};
+
+/** Taken when a request is sent: whether no explicit session handover has run since. */
+export const sameHandover = (client: QueryClient) => {
+  const asked = handoverOf(client);
+  return () => handoverOf(client) === asked;
 };
 
 /**
@@ -149,6 +159,7 @@ export const sessionCheck = (client: QueryClient) => {
  * change. It never fails, since the change itself worked: the query keeps the failure.
  */
 export const sessionChanged = (client: QueryClient): Promise<void> => {
+  handovers.set(client, handoverOf(client) + 1);
   dropVault(client);
   return client.resetQueries({ queryKey: accountQuery.queryKey });
 };

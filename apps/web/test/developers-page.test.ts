@@ -263,6 +263,30 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: a late 409 passenger_changed arrives after the next builder signed in on the same tab; only a real browser shows whether onReplaced empties their draft and displays the wrong passenger's refusal.
+  test(
+    "a late passenger_changed refusal released after the next builder signed in leaves their draft untouched",
+    async () => {
+      const { context, page } = await open("late-409-builder@example.com");
+      await addDevice(context, page);
+      const refusal = { status: 409, json: { code: "passenger_changed", status: 409 } };
+      const registration = await holdReply(page, "**/api/developers/apps", "POST", refusal);
+      await fillApp(page, "Old App");
+      await press(page, EN["developers.register"]);
+      await registration.asked;
+
+      await handOver(page);
+      await said(page, EN["developers.none"]);
+      const name = field(page, EN["developers.name"]);
+      await name.fill("New App");
+      await registration.release();
+      expect(await name.inputValue()).toBe("New App");
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: only a browser has a tab to take away, and it would go to GitHub to link the wrong builder's account.
   test(
     "a trip to GitHub that is answered after its builder signed out does not take the next builder there",
