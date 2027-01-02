@@ -128,14 +128,14 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `DELETE /v1/account` | bearer, signed in within 15 minutes (`403 reauth_required` otherwise) | `{ erasing: true }`. Every session ends, the email address and passkeys are freed and the vault is deleted, consent ledger included. Anonymised ledger entries in `open-gbr-tis` are untouched |
 
 * **Sessions.** The gateway answers one as `{ userId, credential, expiresAt }` and takes the credential back as `Authorization: Bearer`. A browser never sees it: the site serves the same paths under `/api/` in place of `/v1/`, and keeps the credential in an `HttpOnly` cookie. There, a sign-in answers `{ "signedIn": true }`, and `GET /api/account` answers `{ "account": null }` to a visitor who is not signed in.
-* **Writes name their passenger.** Another tab can change the session cookie after a page was drawn, so the site's pages send the `userId` they are showing as `x-open-gbr-passenger` with every `POST`, `PUT`, `PATCH` and `DELETE` under `/api/account`. The site refuses a write without it (`passenger_required`), and the gateway refuses one that names anyone but the session's own passenger (`passenger_changed`) before it asks any other Worker.
+* **Writes name their passenger.** Another tab can change the session cookie after a page was drawn, so the site's pages send the `userId` they are showing as `x-open-gbr-passenger` with every `POST`, `PUT`, `PATCH` and `DELETE` under `/api/account` and `/api/developers`, with the answer to an app (`POST /api/oauth/decision`) and with the approval of a purchase (`POST /api/checkout/intents/{id}/ceremony`). The site refuses a write without it (`passenger_required`), and the gateway refuses one that names anyone but the session's own passenger (`passenger_changed`) before it asks any other Worker.
 * **Refusals** are RFC 7807 problems with a `code`: `passenger_required` (400, on the site), `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `passkey_not_found` (404), `passenger_changed`, `already_linked`, `last_way_in`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
 
 ---
 
 ## Developer Apps (`/v1/developers`)
 
-What the [`/developers`](https://opengbr.sibylline.group/developers) page calls. The shapes are the Effect schemas in [`apps/clients/src/contract.ts`](../apps/clients/src/contract.ts). Every route takes a passenger's session as `Authorization: Bearer`, and the site serves the same paths under `/api/`. These routes are on the internal door only.
+What the [`/developers`](https://opengbr.sibylline.group/developers) page calls. The shapes are the Effect schemas in [`apps/clients/src/contract.ts`](../apps/clients/src/contract.ts). Every route takes a passenger's session as `Authorization: Bearer`, and the site serves the same paths under `/api/`, where each write names its passenger in `x-open-gbr-passenger` as an account write does. These routes are on the internal door only.
 
 | Route | Body | Answers |
 |---|---|---|

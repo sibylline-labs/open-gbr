@@ -2,6 +2,7 @@ import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import { pence } from "@open-gbr/rail-core";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
+import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import type { CheckoutOrder } from "../../clients/src/contract.ts";
 import { fromSaved } from "../../web/src/lib/vault-tickets.ts";
 import { makeRealTisHarness } from "./support/tis.ts";
@@ -60,11 +61,15 @@ async function site(over: { readonly settings?: object; readonly tis?: Parameter
     ...over.settings,
   };
   const serve = createGatewayFetch();
-  const approve = async (mandate: unknown) => {
+  const approve = async (mandate: unknown, named?: string) => {
     const reply = await serve(
       new Request(`https://gateway.test/v1/checkout/intents/${INTENT}/ceremony`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${SESSION}` },
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${SESSION}`,
+          ...(named === undefined ? {} : { [PASSENGER_HEADER]: named }),
+        },
         body: JSON.stringify({ mandate }),
       }),
       env as never,
@@ -87,6 +92,15 @@ const terms = (over: object = {}) => ({
 });
 
 describe("approving a purchase", () => {
+  // admits: integration: a purchase is spent before its proof is read, so a page that shows somebody else has to be refused before both.
+  test("spends nothing for a page that shows another passenger", async () => {
+    const { passkey, approve, issueCalls, spent } = await site();
+    const proof = await passkey.signRootProof(terms());
+    expect(await approve(proof, "01JGBR0000000000000000000Z")).toMatchObject({ status: 409, body: { code: "passenger_changed" } });
+    expect([spent, issueCalls]).toEqual([[], []]);
+    expect((await approve(proof, PASSENGER)).status).toBe(200);
+  });
+
   // admits: algorithmic: whose passkey, which purchase and how much are four members of a proof that its verifier does not judge, and the origin is one that it does.
   test("takes only the passenger's own passkey, on this site, for this purchase and amount", async () => {
     const { passkey, approve, issueCalls } = await site();

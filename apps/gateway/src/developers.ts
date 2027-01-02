@@ -3,6 +3,7 @@
  *
  * Invariants:
  *  - The accounts Worker answers whose session this is, and only that user id goes on to the clients Worker.
+ *  - A request that names a passenger other than its bearer's is refused before any Worker hears of it.
  *  - Every write is counted against its caller's network first. With no limiter, it is refused.
  *  - These routes are on the internal door. The public one has none of them.
  */
@@ -10,8 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Hera } from "@sibylline-labs/hera";
 import { AppDetails, ClientId, ContactCode, GithubReturn } from "../../clients/src/contract.ts";
-import { type AccountsEnv, count } from "./accounts.ts";
-import { presentedSession } from "./session.ts";
+import { type AccountsEnv, count, namedSession } from "./accounts.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -30,7 +30,7 @@ export function makeDevelopersRoutes({
   readonly clients: Pick<GatewayClients, "accounts" | "registry">;
 }) {
   const builder = Hera.fn("Gateway.builder")(function* (request: Request) {
-    const { userId } = yield* accounts.account(yield* presentedSession(request));
+    const { userId } = yield* accounts.account(yield* namedSession(request));
     return userId;
   });
   /** Counted by route and not by app, or each app's id would have an allowance of its own. */

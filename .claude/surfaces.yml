@@ -196,6 +196,9 @@ surfaces:
       W6. Every non-GET route on `/api/account*` requires `x-open-gbr-passenger` (`400
       passenger_required`) and forwards it; the gateway answers `409 passenger_changed` when the
       bearer claims another user, before any other Worker is called.
+      W7. The same holds for every other write in a session: non-GET `/api/developers*`,
+      `/api/oauth/decision` and `/api/checkout/intents/*/ceremony`. A route added to
+      `handleAccount` needs a name unless it is marked `reads`.
 
   live-and-feeds:
     paths:

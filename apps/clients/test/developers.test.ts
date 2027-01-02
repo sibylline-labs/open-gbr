@@ -180,6 +180,27 @@ describe("the contact code", () => {
   });
 });
 
+describe("what Hera refuses in other words", () => {
+  // admits: integration: Hera's object raises its own code, and only a call through the door shows what a caller is told.
+  test("says in this Worker's codes that a mode is fixed, and that a setting is missing", async () => {
+    const world = makeWorld();
+    const server = bff([(await publicKey()).shared]);
+    const fixed = { ok: false, status: 409, code: "mode_fixed" };
+    const browser = await register(world);
+    expect(await world.clients.updateApp({ builder: ADA, clientId: browser.clientId, app: server })).toMatchObject(fixed);
+    const hosted = await register(world, server);
+    expect(await world.clients.updateApp({ builder: ADA, clientId: hosted.clientId, app: spa() })).toMatchObject(fixed);
+
+    const code = await mailedCode(world, browser);
+    const unavailable = { ok: false, status: 503, code: "unavailable" };
+    for (const pepper of ["short", undefined]) {
+      Object.assign(world.env, { OTP_PEPPER: pepper });
+      expect(await world.clients.startContact({ builder: ADA, clientId: browser.clientId })).toMatchObject(unavailable);
+      expect(await world.clients.verifyContact({ builder: ADA, clientId: browser.clientId, code })).toMatchObject(unavailable);
+    }
+  });
+});
+
 describe("the end of an app", () => {
   // admits: integration: the tombstone, the origin's list and the builder's list are three objects.
   test("erases it at once, and never gives its id out again", async () => {

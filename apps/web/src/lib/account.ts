@@ -29,10 +29,13 @@ export interface Passenger {
   readonly userId: Account["userId"];
   /** The browser is signed in as someone else by now, so the page has to show them and say what was refused. */
   readonly onReplaced: (refusal: unknown) => Promise<void>;
+  /** They are trying again, so what was refused before is no longer news. */
+  readonly onSend: () => void;
 }
 
 /** Sends a write in a passenger's name. The service refuses it when the session is no longer theirs. */
-async function writeAs<T>({ userId, onReplaced }: Passenger, method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+export async function writeAs<T>({ userId, onReplaced, onSend }: Passenger, method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+  onSend();
   try {
     const { data } = await callApi<T>(path, {
       method,
@@ -48,6 +51,18 @@ async function writeAs<T>({ userId, onReplaced }: Passenger, method: "POST" | "P
 
 const ACCOUNT_KEY = ["account"] as const;
 const readAccount = async (init?: RequestInit) => (await callApi<{ readonly account: Account | null }>("/api/account", init)).data.account;
+
+/**
+ * Asked before a device prompt, which would be for the passkeys of whoever is signed in by now. Nobody signed in is for
+ * the next request to refuse. The write still names its passenger, since the session can change during the prompt too.
+ */
+export async function stillShown({ userId, onReplaced }: Passenger): Promise<void> {
+  const account = await readAccount();
+  if (account === null || account.userId === userId) return;
+  const refusal = new ApiError(409, "passenger_changed", "Someone else is signed in now. Nothing was changed");
+  await onReplaced(refusal);
+  throw refusal;
+}
 
 /** Counts the sessions a client has seen end, so a reply can tell whether the one it was asked in is still the one. */
 const sessions = new WeakMap<QueryClient, number>();

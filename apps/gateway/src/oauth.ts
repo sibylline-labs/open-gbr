@@ -21,8 +21,7 @@ import {
   type TokenError,
   TokenForm,
 } from "../../clients/src/contract.ts";
-import { type AccountsEnv, count } from "./accounts.ts";
-import { presentedSession } from "./session.ts";
+import { type AccountsEnv, count, namedSession } from "./accounts.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -212,7 +211,7 @@ export function makeConsentRoutes({
   /** Counted like any other try at the account. */
   const passenger = Hera.fn("Gateway.consentingPassenger")(function* (request: Request) {
     yield* count(request, env.SIGN_IN_LIMIT, "consent");
-    const { userId } = yield* accounts.account(yield* presentedSession(request));
+    const { userId } = yield* accounts.account(yield* namedSession(request));
     return userId;
   });
   const post = { method: "POST", service: SERVICE, maxBodyBytes: MAX_FORM_BYTES } as const;

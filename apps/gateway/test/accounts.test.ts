@@ -8,6 +8,7 @@ import type { ClientsBinding } from "../../clients/src/contract.ts";
 const { clientNetwork, makeAccountsRoutes } = await import("../src/accounts.ts");
 const { clients } = await import("../src/clients.ts");
 const { isDevelopersPath, makeDevelopersRoutes } = await import("../src/developers.ts");
+const { isConsentPath, makeConsentRoutes } = await import("../src/oauth.ts");
 
 const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
@@ -42,9 +43,11 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
       registry: clients.registry({ CLIENTS: worker<ClientsBinding>() }),
     },
   };
-  const [accountsRoutes, developersRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door)];
-  const route = (request: Request) =>
-    (isDevelopersPath(new URL(request.url).pathname) ? developersRoutes : accountsRoutes)(request);
+  const [accountsRoutes, developersRoutes, consentRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door), makeConsentRoutes(door)];
+  const route = (request: Request) => {
+    const { pathname } = new URL(request.url);
+    return (isDevelopersPath(pathname) ? developersRoutes : isConsentPath(pathname) ? consentRoutes : accountsRoutes)(request);
+  };
   const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; named?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {
@@ -269,8 +272,8 @@ describe("passenger sign-in routes", () => {
     }
   });
 
-  // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
-  test("counts revokes, removals and renames by network, whichever app or passkey they name", async () => {
+  // admits: boundary-io: a path that names an app, passkey, Railcard or commute would give each its own allowance.
+  test("counts revokes, removals and renames by network, whatever they name", async () => {
     const { ask, calls } = gateway();
     const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
     expect((await revoke(USER)).status).toBe(200);
@@ -282,6 +285,14 @@ describe("passenger sign-in routes", () => {
     const renames = gateway();
     const rename = (id: string, from = renames) => from.ask(`/v1/account/passkeys/${id}`, { method: "PATCH", bearer: BEARER, ip: "203.0.113.9", body: { label: "Old phone" } });
     expect([(await rename("AAAA")).status, (await rename("BBBB")).status]).toEqual([200, 429]);
+    for (const [collection, first, second] of [
+      ["railcards", "YNG", "DIS"],
+      ["commutes", "0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", "7c1e8a2b-5d4f-4e19-8b30-9a6c2f0d4e55"],
+    ]) {
+      const removals = gateway();
+      const remove = (name: string) => removals.ask(`/v1/account/${collection}/${name}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+      expect([(await remove(first!)).status, (await remove(second!)).status]).toEqual([200, 429]);
+    }
     const unlimited = gateway({ limited: false });
     expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
     expect((await rename("AAAA", unlimited)).status).toBe(503);
@@ -299,12 +310,25 @@ describe("passenger sign-in routes", () => {
   });
 });
 
+describe("the answer to an app that asks", () => {
+  // admits: integration: a consent given for another passenger lets an app act for somebody who never agreed to it.
+  test("is taken for the session's own passenger, and in no other's name", async () => {
+    const { ask, calls } = gateway({ allow: 9 });
+    const answer = { bearer: BEARER, body: { request: "r", allow: true } };
+    const refused = await ask("/v1/oauth/decision", { ...answer, named: "01JGBR0000000000000000000B" });
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([409, "passenger_changed"]);
+    expect(calls).toEqual([]);
+    expect((await ask("/v1/oauth/decision", { ...answer, named: USER })).status).toBe(200);
+    expect(calls.at(-1)!.slice(0, 2)).toMatchObject(["decideConsent", { passenger: USER, request: "r", allow: true }]);
+  });
+});
+
 describe("developer routes", () => {
   const APP = "01JGBR0000000000000000000A";
   const app = { mode: "spa", name: "A", contactEmail: "ops@app.example", origins: ["https://app.example"], redirectUris: ["https://app.example/cb"] };
 
   // admits: integration: the builder is whoever the accounts Worker says, and a route that took one from its caller would hand over any app.
-  test("act for the session's own user, and for nobody without one", async () => {
+  test("act for the session's own user, for nobody without one and in no other passenger's name", async () => {
     const { ask, calls } = gateway({ allow: 99 });
     const routes = [
       ["/v1/developers", "GET", undefined, "builderPortal", {}],
@@ -317,10 +341,14 @@ describe("developer routes", () => {
       [`/v1/developers/apps/${APP}/contact/start`, "POST", undefined, "startContact", { clientId: APP }],
       [`/v1/developers/apps/${APP}/contact/verify`, "POST", { code: "123456" }, "verifyContact", { clientId: APP, code: "123456" }],
     ] as const;
-    for (const [path, method, body] of routes) expect((await ask(path, { method, body })).status).toBe(401);
+    for (const [path, method, body] of routes) {
+      expect((await ask(path, { method, body })).status).toBe(401);
+      const refused = await ask(path, { method, bearer: BEARER, named: "01JGBR0000000000000000000B", body });
+      expect([path, refused.status, ((await refused.json()) as { code: string }).code]).toEqual([path, 409, "passenger_changed"]);
+    }
     expect(calls).toEqual([]);
     for (const [path, method, body, called, sent] of routes) {
-      expect({ path, status: (await ask(path, { method, bearer: BEARER, body })).status }).toEqual({ path, status: 200 });
+      expect({ path, status: (await ask(path, { method, bearer: BEARER, named: USER, body })).status }).toEqual({ path, status: 200 });
       expect(calls.at(-1)!.slice(0, 2)).toMatchObject([called, { builder: USER, ...sent }]);
     }
     const asked = calls.length;

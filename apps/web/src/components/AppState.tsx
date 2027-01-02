@@ -44,8 +44,8 @@ export interface AppState {
   readonly signedIn: boolean;
   /** What was refused because the browser was signed in as someone else than the page showed, or `null`. */
   readonly replaced: unknown;
-  /** Shows who is signed in now, and says why the page changed. */
-  readonly onReplaced: Passenger["onReplaced"];
+  /** The passenger a page is showing, for what it sends in their name. A refusal shows who is signed in now, and says why. */
+  readonly passengerFor: (userId: Passenger["userId"]) => Passenger;
   /** What `replaced` says has been read, or is no longer so. */
   readonly forgetReplaced: () => void;
   /** Whose session the page holds. Null while signed out, and while that is not known. */
@@ -91,8 +91,9 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
     window.scrollTo(0, 0);
     return sessionChanged(queryClient);
   }, [queryClient]);
+  const passengerFor = useCallback((shown: Passenger["userId"]): Passenger => ({ userId: shown, onReplaced, onSend: forgetReplaced }), [onReplaced, forgetReplaced]);
   const userId = account?.userId;
-  const passenger = useMemo<Passenger | null>(() => (userId === undefined ? null : { userId, onReplaced }), [userId, onReplaced]);
+  const passenger = useMemo(() => (userId === undefined ? null : passengerFor(userId)), [userId, passengerFor]);
   const { data: saved, error: vaultError } = useQuery({ ...vaultTicketsQuery, enabled: signedIn });
   const vaultTickets = useMemo(
     () => (saved ?? []).flatMap((row) => fromSaved(row) ?? []),
@@ -160,7 +161,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       ticketsComplete: tickets !== null && (account === null || saved !== undefined),
       signedIn,
       replaced,
-      onReplaced,
+      passengerFor,
       forgetReplaced,
       passengerId: userId ?? null,
       unsaved,
@@ -184,7 +185,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       isOffline,
     }),
-    [locale, tickets, isOffline, account, saved, signedIn, userId, passenger, replaced, onReplaced, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
+    [locale, tickets, isOffline, account, saved, signedIn, userId, passenger, replaced, passengerFor, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }
