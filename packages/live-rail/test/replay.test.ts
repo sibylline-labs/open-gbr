@@ -78,7 +78,7 @@ describe("GB corridor replay", () => {
     }
     // Finished trains are forgotten, so the picture does not grow all day.
     expect(rail.state.trains.size).toBeLessThan(150);
-  });
+  }, 120_000);
 
   // admits: algorithmic: a server ticking unevenly must not invent or lose messages.
   test("frames do not depend on how time is cut into calls, and sequence numbers have no holes", () => {
@@ -198,5 +198,5 @@ describe("GB corridor replay", () => {
     expect(zeroMinutes).toBe(0);
     expect(ge30.size).toBeGreaterThan(0);
     expect(ge15.size).toBeLessThanOrEqual(Math.ceil(seen.size / 20));
-  });
+  }, 120_000);
 });

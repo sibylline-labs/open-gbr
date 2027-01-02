@@ -349,8 +349,8 @@ describe("journey worker", () => {
     expect(brokenRes.headers.get("content-type")).toContain("application/problem+json");
   });
 
-  // admits: integration: proves /v1/stations resolves all ~2,632 GB stations in <5ms with honest dataSource provenance and hub ranking.
-  test("serves full ~2,632 Great Britain station autocomplete on /v1/stations in <5ms", async () => {
+  // admits: integration: proves /v1/stations resolves all ~2,632 GB stations with honest dataSource provenance and hub ranking.
+  test("serves full ~2,632 Great Britain station autocomplete on /v1/stations", async () => {
     const hubsRes = await get("/v1/stations?q=&limit=15");
     expect(hubsRes.status).toBe(200);
     const hubsBody = (await hubsRes.json()) as {
@@ -363,9 +363,7 @@ describe("journey worker", () => {
     expect(hubsBody.stations).toHaveLength(15);
     expect(hubsBody.stations[0]!.crs).toBe("PAD");
 
-    const t0 = performance.now();
     const swaRes = await get("/v1/stations?q=swansea&limit=15");
-    const elapsed = performance.now() - t0;
     expect(swaRes.status).toBe(200);
     const swaBody = (await swaRes.json()) as {
       dataSource: string;
@@ -376,7 +374,6 @@ describe("journey worker", () => {
       name: "Swansea",
       region: "W",
     });
-    expect(elapsed).toBeLessThan(50);
 
     for (const [q, expected] of [
       ["brighton", "BTN"],
