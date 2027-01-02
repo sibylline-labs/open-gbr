@@ -341,6 +341,40 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: BroadcastChannel state across two tabs and a deleted-account banner live only in a real browser.
+  test(
+    "signing in from another tab clears a deleted-account notice before a later sign-out",
+    async () => {
+      const { context, page, noise } = await open();
+      await addDevice(context, page);
+      await press(page, EN["account.create"]);
+      await heading(page, EN["account.signedIn"]).waitFor();
+
+      await press(page, EN["saved.data.delete"]);
+      await press(page, EN["saved.data.confirm"]);
+      await heading(page, EN["account.signIn"]).waitFor();
+      await main(page).getByText(EN["account.deleted"]).waitFor();
+
+      const tab = await context.newPage();
+      await addDevice(context, tab);
+      await tab.goto(url(), { waitUntil: "networkidle" });
+      await press(tab, EN["account.create"]);
+      await heading(tab, EN["account.signedIn"]).waitFor();
+      await heading(page, EN["account.signedIn"]).waitFor();
+
+      await press(tab, EN["account.signOut"]);
+      await heading(tab, EN["account.signIn"]).waitFor();
+      await heading(page, EN["account.signIn"]).waitFor();
+      expect(await main(page).getByText(EN["account.deleted"]).count()).toBe(0);
+      expect(await main(page).getByText(EN["account.signedOut"]).count()).toBe(0);
+      expect(await main(page).getByText(EN["refusal.unauthenticated"]).count()).toBe(0);
+      expect(noise).toEqual([]);
+      await tab.close();
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: computed vertical gaps between card headings and their introductory notes depend on real CSS grid layout, tokens and font metrics in both English and Welsh at desktop and mobile widths.
   test.each(["en-GB", "cy-GB"] as const)(
     "every card on /account keeps the same gap between its heading and first line (%s)",
