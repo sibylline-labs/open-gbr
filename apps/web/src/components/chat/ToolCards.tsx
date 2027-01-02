@@ -50,9 +50,9 @@ const ProvenanceBadge = ({ locale, provenance }: { readonly locale: Locale; read
 );
 
 const Row = ({ name, children }: { readonly name: ReactNode; readonly children: ReactNode }) => (
-  <li className="flex justify-between gap-4 py-2 text-ink">
+  <li className="flex items-baseline justify-between gap-3 py-2 text-ink">
     <span className="min-w-0">{name}</span>
-    <span className="shrink-0 text-right">{children}</span>
+    <span className="max-w-[45%] text-right text-balance">{children}</span>
   </li>
 );
 const Rows = ({ children }: { readonly children: ReactNode }) => (
