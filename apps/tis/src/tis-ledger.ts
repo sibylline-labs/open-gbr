@@ -35,7 +35,7 @@ import {
   type TicketFacts,
   VoidTicket,
 } from "./aftercare.ts";
-import { amendAssist, AssistMessage, cancelAssist, readAssist, requestAssist, tellAssistDesk } from "./assist.ts";
+import { amendAssist, AssistMessage, cancelAssist, clearExpiredAssist, readAssist, requestAssist, tellAssistDesk } from "./assist.ts";
 import type {
   AssistAmend,
   AssistAsk,
@@ -632,6 +632,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   static jobs = {
     /** Finishes orders whose outcome is unknown. One wake, at the earliest time in `tis_recovery_cases`. */
     recover: (nowMs: number, self: TisLedger) => self.recoverOrders(nowMs),
+    /** Clears what passengers needed once their journeys are past the retention window. */
+    clearAssist: (nowMs: number, self: TisLedger) => clearExpiredAssist(self.db, nowMs),
   };
 
   private readonly inFlight = new Set<string>();
@@ -912,15 +914,15 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   requestAssistRpc(utn: string, ask: AssistAsk): Promise<HeraRpcResult<AssistRequest>> {
-    return this.answer(requestAssist(this.db, utn, ask));
+    return this.answer(requestAssist(this.db, utn, ask, this.jobs));
   }
 
   readAssistRpc(utn: string, portsLayer?: Layer.Layer<TisPorts>): Promise<HeraRpcResult<readonly AssistRequest[]>> {
-    return this.answer(readAssist(this.db, utn).pipe(Effect.provide(this.resolvePortsLayer(portsLayer))));
+    return this.answer(readAssist(this.db, utn, this.jobs).pipe(Effect.provide(this.resolvePortsLayer(portsLayer))));
   }
 
   amendAssistRpc(utn: string, requestId: string, ask: AssistAmend): Promise<HeraRpcResult<AssistRequest>> {
-    return this.answer(amendAssist(this.db, utn, requestId, ask));
+    return this.answer(amendAssist(this.db, utn, requestId, ask, this.jobs));
   }
 
   cancelAssistRpc(utn: string, requestId: string): Promise<HeraRpcResult<AssistRequest>> {

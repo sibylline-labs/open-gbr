@@ -61,6 +61,54 @@ describe("an emailed code", () => {
     expect(await world.accounts.verifyEmail({ email: EMAIL, code })).toMatchObject(REFUSED);
   });
 
+  // admits: algorithmic: a lookup that falls back to the network when an attempt is named lets a stranger's guess spend or lock a code that is not theirs.
+  test("is found by the attempt named, and never by the network when that attempt finds nothing", async () => {
+    const world = makeWorld();
+    const network = "203.0.113.7";
+    const ask = async () => {
+      const { attempt } = value(await world.accounts.startEmail({ email: EMAIL, network }));
+      return { attempt: attempt!, code: world.mail.at(-1)!.subject.slice(0, 6) };
+    };
+    const verify = (code: string, attempt: string) => world.accounts.verifyEmail({ email: EMAIL, network, code, attempt });
+    const older = await ask();
+    const newer = await ask();
+
+    // An attempt nobody was given finds nothing: the newest code of the same network is neither used nor guessed at.
+    for (let guess = 1; guess <= 6; guess += 1) {
+      expect(await verify(newer.code, crypto.randomUUID())).toMatchObject(REFUSED);
+    }
+    for (let guess = 1; guess <= 6; guess += 1) {
+      expect(await verify(wrong(newer.code), crypto.randomUUID())).toMatchObject(REFUSED);
+    }
+
+    // The older attempt reaches its own code, though a newer one is pending on the same network.
+    expect(await verify(older.code, older.attempt)).toMatchObject({ ok: true });
+    expect(await verify(newer.code, newer.attempt)).toMatchObject({ ok: true });
+    // A spent attempt finds nothing, and the code that is still pending on the network stays out of reach.
+    const [first, second] = [await ask(), await ask()];
+    expect(await verify(first.code, first.attempt)).toMatchObject({ ok: true });
+    expect(await verify(first.code, first.attempt)).toMatchObject(REFUSED);
+    expect(await verify(second.code, first.attempt)).toMatchObject(REFUSED);
+    for (let guess = 1; guess <= 6; guess += 1) {
+      expect(await verify(wrong(second.code), first.attempt)).toMatchObject(REFUSED);
+    }
+    expect(await verify(second.code, second.attempt)).toMatchObject({ ok: true });
+  });
+
+  // admits: boundary-io: the network is stored to count codes by it, and a plain address at rest is a record of who asked from where.
+  test("keeps a hash of the network beside its code, never the address itself", async () => {
+    const world = makeWorld();
+    const network = "203.0.113.7";
+    expect(await world.accounts.startEmail({ email: EMAIL, network })).toMatchObject({ ok: true });
+    const holder = world
+      .stored()
+      .find((name) => world.rows(name, "SELECT 1 FROM sqlite_master WHERE name = 'email_codes'").length > 0);
+    const rows = world.rows(holder!, "SELECT network FROM email_codes");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.network).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(world.rows(holder!, "SELECT * FROM email_codes"))).not.toContain(network);
+  });
+
   // admits: algorithmic: expiry, replacement and the hourly window are clock arithmetic.
   test("expires, is replaced by the next, and is capped at five an hour", async () => {
     const world = makeWorld();

@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { activated, agreedToken, type Ask, namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, holdRequest, launchBrowser, leave, listen, listenForActs, saysReplaced, SESSION_OVER, signInUnseen, signOutElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -118,7 +118,8 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
       const link = await (await appOf(page, "Cheap Trains"))();
       await page.goto(link, { waitUntil: "networkidle" });
-      await said(page, en["ceremony.signedInPasskey"]);
+      const alice = (await asPage(page)("/api/account")).body.account;
+      await said(page, t("en-GB", "ceremony.signedInPasskey", { label: alice.passkeys[0].label, id: alice.userId.slice(-6) }));
 
       await signInUnseen(page, "arrival-ceremony@example.com");
       await button(page, en["ceremony.approve"]).click();
@@ -156,6 +157,66 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await approval.release();
       expect(asked).not.toContain("/api/account");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the reads, the device's prompt, the order kept in storage and the next passenger's form meet only in a browser.
+  test.each(["who is signed in", "who is signed in, asked late", "their passkeys", "their device"] as const)(
+    "an approval still waiting to hear %s when its passenger signs out asks nothing more and leaves nothing behind",
+    async (waitingFor) => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const held = await {
+        "who is signed in": () => holdReply(page, "**/api/account", "GET"),
+        "who is signed in, asked late": () => holdRequest(page, "**/api/account", "GET"),
+        "their passkeys": () => holdReply(page, "**/api/account/signers", "GET"),
+        "their device": () => holdDevice(page, "get"),
+      }[waitingFor]();
+      await button(page, en["ceremony.approve"]).click();
+      await held.asked;
+
+      await handOver(page);
+      await said(page, en["ceremony.closed.unknown"]);
+      await page.getByRole("button", { name: en["a11y.menu"], exact: true }).click();
+      await page.getByRole("dialog", { name: en["a11y.menu"] }).getByRole("link", { name: en["nav.account"], exact: true }).click();
+      const label = page.getByLabel(en["account.label"]);
+      await label.fill("My phone");
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await held.release();
+      const orders = await page.evaluate(() => localStorage.getItem("open-gbr:pending-orders:v1"));
+      expect({ acts, orders, typed: await label.inputValue() }).toEqual({ acts: [], orders: null, typed: "My phone" });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the late reply, the new session and the page's own read of its passkeys meet only in a browser.
+  test(
+    "a new passkey confirmed after its passenger signed out and in again does not read the page's passkeys again",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await signInUnseen(page, "returning-ceremony@example.com");
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const confirmed = await holdReply(page, "**/api/account/passkeys/finish", "POST");
+      await button(page, en["account.add"]).click();
+      await confirmed.asked;
+
+      await signOutElsewhere(page);
+      await button(page, en["account.signInPasskey"]).click();
+      await button(page, en["ceremony.approve"]).waitFor();
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await confirmed.release();
+      expect(acts).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,
@@ -271,6 +332,74 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       expect(await main(page).getByText(en["ceremony.closed.settled"], { exact: true }).count()).toBe(0);
       expect(await main(page).getByRole("link", { name: en["consent.back"], exact: true }).count()).toBe(0);
       await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: switching from the nothing-to-approve card crosses a real Worker sign-out, dropVault and passkey re-sign-in on the same URL, and two passkey-only accounts differ only in real DOM text.
+  test(
+    "switches account on the nothing-to-approve card and tells two passkey-only accounts apart in English and Welsh",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const cy = DICTIONARIES["cy-GB"];
+      const first = await open("en-GB");
+      await first.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(first.page, en["account.create"]).click();
+      await main(first.page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const alice = (await asPage(first.page)("/api/account")).body.account;
+      const aliceText = t("en-GB", "ceremony.signedInPasskey", { label: alice.passkeys[0].label, id: alice.userId.slice(-6) });
+      const linkA = await (await appOf(first.page, "Cheap Trains"))();
+
+      await first.page.goto(linkA, { waitUntil: "networkidle" });
+      await said(first.page, aliceText);
+
+      // Someone else is signed in now: the link shows nothing to approve, with a way to switch back here.
+      await signInUnseen(first.page, "wrong-ceremony@example.com");
+      await first.page.goto(linkA, { waitUntil: "networkidle" });
+      await said(first.page, en["ceremony.closed"]);
+      await said(first.page, en["ceremony.closed.unknown"]);
+      expect(await defectsByWidth(first.page)).toEqual(ALL_CLEAN);
+
+      await button(first.page, en["account.switchAccount"]).click();
+      await said(first.page, en["ceremony.signInFirst"]);
+      expect(first.page.url()).toBe(linkA);
+      await button(first.page, en["account.signInPasskey"]).click();
+      await said(first.page, t("en-GB", "ceremony.asksTicket", { name: "Cheap Trains" }));
+      await said(first.page, aliceText);
+      expect(first.page.url()).toBe(linkA);
+      expect(first.noise.filter((line) => !line.includes("404"))).toEqual([]);
+      await leave(first.context);
+
+      // Welsh passkey account: distinct from the first even while both carry the default label, and updates after rename.
+      const second = await open("cy-GB");
+      await second.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(second.page, cy["account.create"]).click();
+      await main(second.page).getByRole("heading", { name: cy["account.signedIn"], exact: true }).waitFor();
+      const bob = (await asPage(second.page)("/api/account")).body.account;
+      expect(bob.passkeys[0].label).toBe(alice.passkeys[0].label);
+      expect(bob.userId.slice(-6)).not.toBe(alice.userId.slice(-6));
+      const bobDefaultText = t("cy-GB", "ceremony.signedInPasskey", { label: bob.passkeys[0].label, id: bob.userId.slice(-6) });
+      const linkB = await (await appOf(second.page, "Trenau Rhad"))();
+      await second.page.goto(linkB, { waitUntil: "networkidle" });
+      await said(second.page, bobDefaultText);
+
+      await asPage(second.page)(`/api/account/passkeys/${bob.passkeys[0].id}`, { label: "Ff\u00f4n gwaith" }, "PATCH");
+      await second.page.reload({ waitUntil: "networkidle" });
+      const bobNamedText = t("cy-GB", "ceremony.signedInPasskey", { label: "Ff\u00f4n gwaith", id: bob.userId.slice(-6) });
+      await said(second.page, bobNamedText);
+      expect(await defectsByWidth(second.page)).toEqual(ALL_CLEAN);
+
+      await signInUnseen(second.page, "wrong-ceremony-cy@example.com");
+      await second.page.goto(linkB, { waitUntil: "networkidle" });
+      await said(second.page, cy["ceremony.closed"]);
+      expect(await defectsByWidth(second.page)).toEqual(ALL_CLEAN);
+      await button(second.page, cy["account.switchAccount"]).click();
+      await said(second.page, cy["ceremony.signInFirst"]);
+      expect(second.page.url()).toBe(linkB);
+      await button(second.page, cy["account.signInPasskey"]).click();
+      await said(second.page, bobNamedText);
+      expect(second.noise.filter((line) => !line.includes("404"))).toEqual([]);
+      await leave(second.context);
     },
     TIMEOUT_MS,
   );

@@ -339,6 +339,49 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: another tab withdrawing consent inside the 60s read window is only seen across two real tabs and the vault's refusal, and the notes are health data.
+  test(
+    "shows the unconsented state, keeps the typed notes, and saves again after another tab withdrew consent",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await signIn(page, locale, "withdrawn-elsewhere@example.com");
+      const form = (tab: Page) => main(tab).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      const consent = form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true });
+      await consent.click();
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("First note");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.saved"]).waitFor();
+
+      // The second tab shares the session cookie, and withdraws what the first still believes is kept.
+      const other = await context.newPage();
+      await other.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await form(other).getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).click();
+      await form(other).getByText(text["saved.assist.withdrawn"]).waitFor();
+      await other.close();
+
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("Second note");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.consentNeeded"]).waitFor();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Second note");
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: false }).waitFor();
+      expect(await form(page).getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).count()).toBe(0);
+
+      await consent.click();
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.saved"]).waitFor();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Second note");
+      // What was kept is the second note: a reload reads it back from the vault.
+      await page.reload({ waitUntil: "networkidle" });
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: true }).waitFor();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Second note");
+      expect(noise.filter((line) => !line.includes("409"))).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a reply held across sign-out reaches the page's query cache only in a browser, and it carries health notes.
   test(
     "a request that answers after sign-out in another tab is not shown to the next passenger",

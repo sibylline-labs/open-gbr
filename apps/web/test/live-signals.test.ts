@@ -249,8 +249,9 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
       const size = () => region.evaluate((element) => [element.scrollWidth, element.scrollLeft]);
       const before = await size();
       await setHidden(page, true);
+      const snapshot = page.waitForResponse(/api\/live\/snapshot/);
       await setHidden(page, false);
-      await page.waitForResponse(/api\/live\/snapshot/);
+      await snapshot;
       await badge(page).and(page.locator('[data-feed="fresh"]')).waitFor();
       expect(await size()).toEqual(before);
       await leave(context);

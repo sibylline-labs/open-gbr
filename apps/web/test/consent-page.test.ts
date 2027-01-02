@@ -183,7 +183,9 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
       await decision.asked;
 
       await handOver(page);
-      await said(page, en["ceremony.signedInPasskey"]);
+      await main(page).getByText("You are signed in with passkey", { exact: false }).waitFor();
+      const nextAccount = ((await (await page.request.get(`${site}/api/account`)).json()) as { account: { userId: string; passkeys: { label: string }[] } }).account;
+      await said(page, t("en-GB", "ceremony.signedInPasskey", { label: nextAccount.passkeys[0]!.label, id: nextAccount.userId.slice(-6) }));
       const asked: string[] = [];
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await decision.release();
@@ -225,6 +227,67 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
       await said(page, t("en-GB", "saved.apps.revoked", { name }));
       expect(noise).toEqual([]);
       await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: switching account on /oauth/consent signs out, stays on the same request URL, reloads it for the new passenger, and tells two passkey-only accounts apart across English and Welsh.
+  test(
+    "switches account on the consent card and tells two passkey-only accounts apart in English and Welsh",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const cy = DICTIONARIES["cy-GB"];
+      const accountOf = async (page: Page) =>
+        ((await (await page.request.get(`${site}/api/account`)).json()) as { account: { userId: string; passkeys: { id: string; label: string }[] } }).account;
+
+      const first = await open("en-GB");
+      await addDevice(first.context, first.page);
+      await first.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(first.page, en["account.create"]).click();
+      await main(first.page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const alice = await accountOf(first.page);
+      const aliceText = t("en-GB", "ceremony.signedInPasskey", { label: alice.passkeys[0]!.label, id: alice.userId.slice(-6) });
+      const clientIdA = await register(first.page, "Cheap Trains");
+      await authorize(first.page, clientIdA);
+      const consentUrlA = first.page.url();
+      await said(first.page, aliceText);
+      expect(await defectsByWidth(first.page)).toEqual(ALL_CLEAN);
+
+      await button(first.page, en["account.switchAccount"]).click();
+      await said(first.page, en["consent.signInFirst"]);
+      expect(first.page.url()).toBe(consentUrlA);
+      await signIn(first.page, "switched-consent@example.com", "en-GB");
+      await said(first.page, t("en-GB", "consent.asks", { name: "Cheap Trains" }));
+      await said(first.page, t("en-GB", "consent.signedInAs", { email: "switched-consent@example.com" }));
+      expect(first.page.url()).toBe(consentUrlA);
+      expect(first.noise).toEqual([]);
+      await leave(first.context);
+
+      // Welsh passkey account: distinct from the first even with default label, and switches back to the same request.
+      const second = await open("cy-GB");
+      await addDevice(second.context, second.page);
+      await second.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(second.page, cy["account.create"]).click();
+      await main(second.page).getByRole("heading", { name: cy["account.signedIn"], exact: true }).waitFor();
+      const bob = await accountOf(second.page);
+      expect(bob.passkeys[0]!.label).toBe(alice.passkeys[0]!.label);
+      expect(bob.userId.slice(-6)).not.toBe(alice.userId.slice(-6));
+      const bobText = t("cy-GB", "ceremony.signedInPasskey", { label: bob.passkeys[0]!.label, id: bob.userId.slice(-6) });
+      const clientIdB = await register(second.page, "Trenau Rhad");
+      await authorize(second.page, clientIdB);
+      const consentUrlB = second.page.url();
+      await said(second.page, bobText);
+      expect(await defectsByWidth(second.page)).toEqual(ALL_CLEAN);
+
+      await button(second.page, cy["account.switchAccount"]).click();
+      await said(second.page, cy["consent.signInFirst"]);
+      expect(second.page.url()).toBe(consentUrlB);
+      await button(second.page, cy["account.signInPasskey"]).click();
+      await said(second.page, t("cy-GB", "consent.asks", { name: "Trenau Rhad" }));
+      await said(second.page, bobText);
+      expect(second.page.url()).toBe(consentUrlB);
+      expect(second.noise).toEqual([]);
+      await leave(second.context);
     },
     TIMEOUT_MS,
   );

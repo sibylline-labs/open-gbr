@@ -185,15 +185,19 @@ async function signWithPasskey(challenge: string): Promise<Signed> {
   return assertWith(challenge, [{ id: credentialId, publicKey }], () => new Error("The passkey was not used"));
 }
 
+const vaultUnused = (): ApiError => new ApiError(0, "passkey_unused", "No passkey was used");
+
 /**
  * Signs with a passkey from the passenger's account. Only a passkey made for this site's own domain is asked for, and
- * the assertion must come from one of them: the gateway holds the proof to the same domain and origin.
+ * the assertion must come from one of them: the gateway holds the proof to the same domain and origin. The device is not
+ * asked once `stillHere` says that the session is over, since whoever holds it now is somebody else.
  */
-async function signWithVault(challenge: string): Promise<Signed> {
+async function signWithVault(challenge: string, stillHere: () => boolean): Promise<Signed> {
   const rpId = window.location.hostname;
   const here = (await fetchSigners()).filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
   if (here.length === 0) throw new ApiError(0, "no_vault_passkey", "No passkey on this account works on this site");
-  return assertWith(challenge, here, () => new ApiError(0, "passkey_unused", "No passkey was used"));
+  if (!stillHere()) throw vaultUnused();
+  return assertWith(challenge, here, vaultUnused);
 }
 
 export async function signMandate(
@@ -202,6 +206,8 @@ export async function signMandate(
   maxUses: number,
   /** Names the one purchase this is for. The signature covers it. */
   requestId = `req_${crypto.randomUUID().replaceAll("-", "")}`,
+  /** Whether the session it is signed in is still the page's. Only `vault` asks. */
+  stillHere: () => boolean = () => true,
 ): Promise<MandateOfflineProof> {
   const now = Math.floor(Date.now() / 1000);
   const request = {
@@ -215,7 +221,7 @@ export async function signMandate(
   };
   const challenge = await rootRequestDigest(request);
   const sign = { test: signWithTestKey, passkey: signWithPasskey, vault: signWithVault }[kind];
-  const { publicKey, webauthn } = await sign(challenge);
+  const { publicKey, webauthn } = await sign(challenge, stillHere);
   return {
     version: MANDATE_OFFLINE_PROOF_VERSION,
     root: { request, public_key_jwk: publicKey, webauthn },

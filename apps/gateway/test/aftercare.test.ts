@@ -64,6 +64,7 @@ const train = (over: Partial<DepartureService>): DepartureService => ({
 function open(services: readonly DepartureService[] = [], onRecord: Partial<TicketRecord> = {}) {
   const { tis: real, ledger } = makeRealTisHarness();
   const money: string[] = [];
+  const issueSeats: unknown[] = [];
   const seats: unknown[] = [];
   let toLose = 0;
   const through = async <T>(door: string, call: () => Promise<T>): Promise<T> => {
@@ -74,6 +75,10 @@ function open(services: readonly DepartureService[] = [], onRecord: Partial<Tick
   };
   const tis: TisBinding = {
     ...real,
+    issue: (...args) => {
+      issueSeats.push(args[1].quote.seatReservation?.seats);
+      return real.issue(...args);
+    },
     ticketRecord: async (...args) => {
       const reply = await real.ticketRecord(...args);
       return reply.ok ? { ...reply, value: { ...reply.value, ...onRecord } } : reply;
@@ -122,7 +127,7 @@ function open(services: readonly DepartureService[] = [], onRecord: Partial<Tick
     twins.rars2.setFault({ transientUnavailable: true });
     Reflect.set(ledger, "defaultPortsLayer", makeTestSignerTisPortsLayer(twins));
   };
-  return { post, buy, money, seats, loseNext: () => void (toLose = 1), loseRailway };
+  return { post, buy, money, issueSeats, seats, verify: (barcode233: string) => real.verifyEticket(barcode233), loseNext: () => void (toLose = 1), loseRailway };
 }
 
 /** The seeded fares to Cardiff have no Advance. */
@@ -325,8 +330,15 @@ describe("changes", () => {
 
   // admits: integration: the sale, the ledger and the new fare have to agree on who is travelling, and then on the next change too.
   test("prices a change for the party and Railcard the ticket was sold to", async () => {
-    const { post, buy, seats } = open();
+    const { post, buy, issueSeats, seats, verify } = open();
     const two = await buy({ adults: 2, farePence: 12_040 });
+    expect(issueSeats).toEqual([2]);
+    const twoDecoded = await verify(two.barcode233);
+    expect(twoDecoded.ok && twoDecoded.value.payload).toMatchObject({
+      hasDiscountCardNumber: false,
+      discountStatusCode: 0,
+      purchaseDetails: { discounted: false },
+    });
     const quote = (await post(`${CHANGE}/quote`, { barcode233: two.barcode233, ...to })).body.data;
     expect(quote).toMatchObject({ newFarePence: 29_900, totalDuePence: 18_360 });
     const mandate = await changeMandate(two.utn, quote.maxPence);
@@ -334,7 +346,17 @@ describe("changes", () => {
     expect(seats).toEqual([2]);
     expect((await post(`${CHANGE}/quote`, { barcode233: ticket.barcode233, ...to })).body.data).toMatchObject({ newFarePence: 29_900 });
 
+    const family = await buy({ adults: 2, children: 1, farePence: 15_050 });
+    expect(issueSeats).toEqual([2, 3]);
+    expect(family.utn).toBeTruthy();
+
     const withCard = await buy({ railcard: "DIS", farePence: 4_005 });
+    const cardDecoded = await verify(withCard.barcode233);
+    expect(cardDecoded.ok && cardDecoded.value.payload).toMatchObject({
+      hasDiscountCardNumber: true,
+      discountStatusCode: 40,
+      purchaseDetails: { discounted: true },
+    });
     const discounted = (await post(`${CHANGE}/quote`, { barcode233: withCard.barcode233, ...to })).body.data;
     expect(discounted.newFarePence).toBeLessThan(14_950);
 

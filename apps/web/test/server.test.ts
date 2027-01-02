@@ -472,4 +472,56 @@ describe("open-gbr-web BFF Worker boundary", () => {
     expect((await ask("snapshot", { method: "POST" })).status).toBe(405);
     expect((await ask("admin")).status).toBe(404);
   });
+
+  // admits: boundary-io: Mandate HTTP PoP verification fails closed if the BFF header allow-list strips X-Mandate-Pop on /api/tickets/* or /mcp.
+  test("forwards X-Mandate-Pop alongside other Mandate PoP headers on ticket actions and /mcp while stripping un-allowlisted headers", async () => {
+    const seen: { readonly path: string; readonly headers: Record<string, string> }[] = [];
+    const env = {
+      GATEWAY: {
+        fetch: async (request: Request) => {
+          seen.push({ path: new URL(request.url).pathname, headers: Object.fromEntries(request.headers) });
+          return Response.json({ ok: true });
+        },
+      },
+    } as unknown as WebEnv;
+    const popHeaders = {
+      "content-type": "application/json",
+      "x-mandate-pop": "pop-jws-token",
+      "x-mandate-proof": "proof-bundle",
+      signature: "sig=:AAAA:",
+      "signature-input": 'sig=("@method");created=1',
+      "content-digest": "sha-256=:BBBB:",
+      "x-evil-header": "should-drop",
+    };
+
+    const refundRes = await worker.fetch(
+      new Request("https://open-gbr.example/api/tickets/refund", {
+        method: "POST",
+        headers: popHeaders,
+        body: "{}",
+      }),
+      env,
+      mockCtx,
+    );
+    const mcpRes = await worker.fetch(
+      new Request("https://open-gbr.example/mcp", {
+        method: "POST",
+        headers: popHeaders,
+        body: "{}",
+      }),
+      env,
+      mockCtx,
+    );
+
+    expect([refundRes.status, mcpRes.status]).toEqual([200, 200]);
+    expect(seen.map((entry) => entry.path)).toEqual(["/v1/tickets/refund", "/mcp"]);
+    for (const entry of seen) {
+      expect(entry.headers["x-mandate-pop"]).toBe("pop-jws-token");
+      expect(entry.headers["x-mandate-proof"]).toBe("proof-bundle");
+      expect(entry.headers["signature"]).toBe("sig=:AAAA:");
+      expect(entry.headers["signature-input"]).toBe('sig=("@method");created=1');
+      expect(entry.headers["content-digest"]).toBe("sha-256=:BBBB:");
+      expect(entry.headers["x-evil-header"]).toBeUndefined();
+    }
+  });
 });

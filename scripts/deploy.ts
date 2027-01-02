@@ -621,6 +621,7 @@ async function httpsRequestViaIp(
           }
         },
         headers: reqHeaders,
+        ...(init?.signal ? { signal: init.signal } : {}),
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -707,6 +708,43 @@ async function createSmokeFetch(domain: string): Promise<(path: string, init?: R
   );
 }
 
+type SmokeFetch = (path: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * The social image and one hashed asset the page names must be served as themselves. Files new in
+ * a deploy can answer 404 HTML for a while, so each attempt re-reads the page and asks again.
+ */
+export async function checkStaticFiles(
+  smokeFetch: SmokeFetch,
+  { attempts = 36, delayMs = 5_000 }: { readonly attempts?: number; readonly delayMs?: number } = {},
+): Promise<void> {
+  const get = (path: string) => smokeFetch(path, { signal: AbortSignal.timeout(10_000) });
+  const expectFile = async (path: string, type: string): Promise<void> => {
+    const res = await get(path);
+    const contentType = res.headers.get("content-type") ?? "";
+    await res.arrayBuffer();
+    if (res.status !== 200 || !contentType.includes(type)) {
+      throw new Error(`GET ${path} expected 200 ${type}, got ${res.status} ${contentType}`);
+    }
+  };
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await expectFile("/og-image.png", "image/png");
+      const page = await (await get("/")).text();
+      const asset = /\/assets\/[\w.-]+\.(?:js|css)\b/.exec(page)?.[0];
+      if (!asset) throw new Error("GET / names no /assets/* script or stylesheet");
+      await expectFile(asset, asset.endsWith(".css") ? "text/css" : "javascript");
+      console.log(`  OK: GET /og-image.png -> 200 image/png, GET ${asset} -> 200`);
+      return;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (attempt >= attempts) throw new Error(`Static files not served after ${attempts} attempts: ${reason}`, { cause: err });
+      console.log(`  Waiting for static files (attempt ${attempt}/${attempts}): ${reason}`);
+      await Bun.sleep(delayMs);
+    }
+  }
+}
+
 export async function runLiveSmoke(domain: string): Promise<void> {
   const baseUrl = `https://${domain}`;
   console.log(`==> Live HTTPS smoke verification against ${baseUrl}`);
@@ -738,6 +776,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
     throw new Error("GET / HTML does not contain expected Open GBR SSR shell");
   }
   console.log(`  OK: GET / -> 200 text/html (${html.length} chars)`);
+  await checkStaticFiles(smokeFetch);
 
   // 3. Live WEB -> GATEWAY -> JOURNEY Cardiff <-> Paddington Condition 19 split-finder
   const journeyRes = await smokeFetch(
