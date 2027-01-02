@@ -53,8 +53,8 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
     [inView, chosen],
   );
   const matching = useMemo(
-    () => trains.filter((train) => train.id === chosen?.id || matchesFilter(train, filter)),
-    [trains, filter, chosen],
+    () => trains.filter((train) => train.id === chosen?.id || matchesFilter(train, filter, locale)),
+    [trains, filter, chosen, locale],
   );
 
   return (

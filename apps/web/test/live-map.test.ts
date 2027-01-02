@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { CLEAN, defects, defectsBySkin, dismissBackfill, launchBrowser, leave, startWebTopology, watched } from "./browser.ts";
+import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { badge, connect, DESKTOP, EN, main, map, mapReport, openLivePage, panel, PHONE, T0 } from "./live-page.ts";
 import { createLiveService, type LiveService } from "./live-service.ts";
 
@@ -115,9 +116,15 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
         const heading = panel(page).getByRole("heading", { level: 2, name: `${train.headcode} to Cardiff Central` });
         await heading.waitFor();
         await mapReport(page).getByText("Nearest station").waitFor();
-        // The map keeps the train in the middle of the part the panel leaves clear.
+        // The map keeps the train in the middle of the part the panel and window leave clear.
         const [shown, cover] = [(await map(page).boundingBox())!, (await panel(page).boundingBox())!];
-        const middle = "isMobile" in device ? { x: shown.width / 2, y: (cover.y - shown.y) / 2 } : { x: (Math.min(cover.x, shown.x + shown.width) - shown.x) / 2, y: shown.height / 2 };
+        const mastheadBottom = await page.evaluate(() => document.querySelector<HTMLElement>(".site-masthead")?.getBoundingClientRect().bottom ?? 0);
+        const visibleTop = Math.max(shown.y, mastheadBottom);
+        const visibleBottom = Math.min(shown.y + shown.height, ("isMobile" in device ? PHONE.viewport : DESKTOP).height);
+        const middle =
+          "isMobile" in device
+            ? { x: shown.width / 2, y: (cover.y - shown.y) / 2 }
+            : { x: (Math.min(cover.x, shown.x + shown.width) - shown.x) / 2, y: (visibleTop + visibleBottom) / 2 - shown.y };
         await panel(page).getByRole("button", { name: EN["train.close"] }).click();
         await panel(page).waitFor({ state: "hidden" });
         expect(new URL(page.url()).searchParams.has("train")).toBe(false);
@@ -186,7 +193,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
         ({ id, headcode, berths }) => headcode.startsWith("1E") && areaThen.get(id) !== undefined && berths[0]?.area !== areaThen.get(id),
       )!;
       const { context, page, step } = await openLive(`/live?train=${before.headcode}`, service);
-      const follow = panel(page).getByRole("button", { name: EN["train.follow"] });
+      const follow = panel(page).getByRole("button", { name: EN["train.following"] });
       await follow.waitFor();
       expect(await follow.getAttribute("aria-pressed")).toBe("true");
       const nearest = async () => /station: (.*)\./.exec(await mapReport(page).innerText())?.[1];
@@ -204,12 +211,13 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await page.mouse.down();
       await page.mouse.move(box.x + 320, box.y + 200, { steps: 5 });
       await page.mouse.up();
-      expect(await follow.getAttribute("aria-pressed")).toBe("false");
-      await follow.click();
+      const unfollowed = panel(page).getByRole("button", { name: EN["train.follow"] });
+      expect(await unfollowed.getAttribute("aria-pressed")).toBe("false");
+      await unfollowed.click();
       expect(await follow.getAttribute("aria-pressed")).toBe("true");
       await map(page).focus();
       await page.keyboard.press("ArrowLeft");
-      expect(await follow.getAttribute("aria-pressed")).toBe("false");
+      expect(await unfollowed.getAttribute("aria-pressed")).toBe("false");
       await panel(page).getByRole("button", { name: EN["train.signals"] }).click();
       await main(page).getByRole("heading", { level: 2, name: `Area ${after.berths[0]!.area}` }).waitFor();
       await main(page).getByRole("cell", { name: before.headcode, exact: true }).waitFor();
@@ -228,7 +236,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       const list = main(page).getByRole("region", { name: EN["trains.heading"] });
       await list.getByText(EN["trains.part"]).waitFor();
       const box = asked.findLast((url) => url.includes("/stream"))!;
-      expect(box).toMatch(/\/stream\?bbox=[-\d.,]+&frames=gzip$/);
+      expect(box).toMatch(/\/stream\?bbox=[-\d.,]+&frames=gzip-compact$/);
       expect(await badge(page).innerText()).toBe(EN["feed.fresh"]);
 
       const [west, south, east, north] = new URL(box).searchParams.get("bbox")!.split(",").map(Number);
@@ -315,6 +323,98 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       const band = await row.locator("svg[data-band]").getAttribute("data-band");
       const entry = main(page).getByRole("list", { name: EN["map.key"] }).locator("li").filter({ has: page.locator(`svg[data-band="${band}"]`) });
       expect(await entry.innerText()).toMatch(/up to 4 min late/i);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the list cap, the show-more button, the custom search clear button, and the total count only agree inside a live browser page.
+  test(
+    "the train list reveals rows past 60 and clears search with the design-system button",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const total = service.snapshot().trains.length;
+      expect(total).toBeGreaterThan(60);
+      const { context, page, noise } = await openLive("/live?view=map", service);
+      await mapReport(page).getByText(`Trains in view: ${total}.`).waitFor();
+      const list = main(page).getByRole("region", { name: EN["trains.heading"] });
+      await list.getByText(EN["trains.shown"].replace("{shown}", "60").replace("{total}", String(total))).waitFor();
+      expect(await list.getByRole("listitem").count()).toBe(60);
+      const more = list.getByRole("button", { name: EN["trains.showMore"].replace("{count}", String(Math.min(60, total - 60))) });
+      await more.click();
+      await list.getByText(EN["trains.shown"].replace("{shown}", String(Math.min(120, total))).replace("{total}", String(total))).waitFor();
+      expect(await list.getByRole("listitem").count()).toBe(Math.min(120, total));
+
+      const search = list.getByLabel(EN["trains.search"]);
+      await search.fill("1A");
+      const clear = list.getByRole("button", { name: EN["search.clearStation"] });
+      await clear.click();
+      expect(await search.inputValue()).toBe("");
+      expect(await clear.count()).toBe(0);
+      expect(await list.getByRole("listitem").count()).toBe(60);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: live feeds emit English station text, so Welsh localization must hold end-to-end on the rendered list and panel.
+  test(
+    "in Welsh, Cardiff Central appears as Caerdydd Canolog in the train list and panel",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const cy = DICTIONARIES["cy-GB"];
+      const train = service.snapshot().trains.find(({ origin, destination }) => origin === "London Paddington" && destination === "Cardiff Central")!;
+      const context = await browser!.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => {
+        localStorage.setItem("open-gbr:locale:v1", "cy-GB");
+      });
+      const page = await watched(context);
+      const noise: string[] = [];
+      page.on("pageerror", (error) => noise.push(error.message));
+      await connect(page, service);
+      await page.goto(`${topology.url}/live?view=map&train=${train.rid}`);
+      await page.evaluate(() => document.fonts.ready);
+      await mapReport(page).waitFor();
+      await panel(page).getByRole("heading", { level: 2, name: `${train.headcode} i Caerdydd Canolog` }).waitFor();
+      const row = main(page).getByRole("region", { name: cy["trains.heading"] }).getByRole("button", { name: new RegExp(`^${train.headcode}`) });
+      await row.waitFor();
+      expect(await row.innerText()).toContain("Caerdydd Canolog");
+      expect(await row.innerText()).not.toContain("Cardiff Central");
+      expect(await panel(page).getByRole("button", { name: cy["train.following"] }).getAttribute("aria-pressed")).toBe("true");
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: viewport fit and focus-ring inset depend on real masthead height, drawer padding, and window dimensions.
+  test(
+    "on desktop, the map frame fits the viewport and the close button keeps clear room for its focus ring",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const train = service.snapshot().trains.find(({ origin, destination, segment }) => origin === "London Paddington" && destination === "Cardiff Central" && segment?.from.crs === "RDG")!;
+      const { context, page, noise } = await openLive(`/live?view=map&train=${train.rid}`, service);
+      await mapReport(page).getByText("Nearest station").waitFor();
+      const frame = (await page.locator("[data-live-frame]").boundingBox())!;
+      expect(frame.height).toBeLessThanOrEqual(DESKTOP.height - 140);
+      const close = panel(page).getByRole("button", { name: EN["train.close"] });
+      await close.focus();
+      const closeBox = (await close.boundingBox())!;
+      expect(DESKTOP.width - (closeBox.x + closeBox.width)).toBeGreaterThanOrEqual(12);
+      const offset = await close.evaluate((el) => getComputedStyle(el).outlineOffset);
+      expect(Number.parseFloat(offset)).toBeLessThan(0);
+      await page.locator("footer").scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const p = document.querySelector<HTMLElement>("[data-train-panel]");
+        const f = document.querySelector<HTMLElement>("footer");
+        return p !== null && f !== null && p.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1;
+      }, undefined, { timeout: 5_000 });
+      const drawerBox = (await panel(page).boundingBox())!;
+      const footerBox = (await page.locator("footer").boundingBox())!;
+      expect(drawerBox.y + drawerBox.height).toBeLessThanOrEqual(footerBox.y + 1);
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

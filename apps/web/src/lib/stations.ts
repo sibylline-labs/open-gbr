@@ -17,6 +17,23 @@ export function stationName(crs: string, locale: Locale): string {
   return group ? group.cityCy + name.slice(group.city.length) : name;
 }
 
+let englishNames: ReadonlyMap<string, string> | null = null;
+function crsByEnglishName(): ReadonlyMap<string, string> {
+  if (englishNames !== null) return englishNames;
+  const map = new Map<string, string>();
+  for (const { crs, name } of getGbStations()) map.set(name.toLowerCase(), crs);
+  for (const [crs, { en }] of Object.entries(STATION_NAMES_BILINGUAL)) map.set(en.toLowerCase(), crs);
+  englishNames = map;
+  return map;
+}
+
+/** The name of a station given as plain text (for example from a live feed) in the chosen language, when it matches a known station. */
+export function localiseStationName(name: string, locale: Locale): string {
+  if (locale === "en-GB") return name;
+  const crs = crsByEnglishName().get(name.trim().toLowerCase());
+  return crs === undefined ? name : stationName(crs, locale);
+}
+
 /** The busiest long-distance terminals, in the order an unsearched list shows them. */
 const TERMINALS = [
   "PAD", "EUS", "KGX", "WAT", "VIC", "STP", "LST", "MAN", "BHM", "EDB", "GLC", "CDF",

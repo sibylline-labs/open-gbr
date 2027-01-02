@@ -10,7 +10,7 @@ import { HelpDrawer } from "./chat/HelpDrawer.tsx";
 
 /** The banner, navigation and footer around every page. They stay put while the page between them changes. */
 export function AppShell({ children }: { readonly children: ReactNode }) {
-  const { locale, tickets } = useApp();
+  const { locale, tickets, forgetReplaced } = useApp();
   const main = useRef<HTMLElement>(null);
   const pathname = useRouterState({ select: (state) => state.resolvedLocation?.pathname ?? state.location.pathname });
   const shown = useRef(pathname);
@@ -25,6 +25,11 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
     shown.current = pathname;
     if (!window.location.hash) main.current?.focus({ preventScroll: true });
   }, [pathname]);
+
+  // A refusal raised on one page is not the next page's to show, whether or not the first page had a place for it.
+  // The address asked for, not the one shown: a page that loads slowly is drawn with the refusal before the address settles.
+  const asked = useRouterState({ select: (state) => state.location.pathname });
+  useEffect(() => forgetReplaced, [asked, forgetReplaced]);
 
   return (
     <div className="reg-paper relative flex min-h-screen flex-col">

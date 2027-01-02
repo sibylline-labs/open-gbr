@@ -43,10 +43,11 @@ import {
   RailcardInput,
   SavedTicket,
   TICKETS_PER_USER,
+  type TicketEnded,
   type UserId,
 } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
-import { VAULTS } from "./lifecycle.ts";
+import { SAVED_TICKETS, VAULTS } from "./lifecycle.ts";
 import { errorName, log } from "./log.ts";
 import { CONFIRM_AFTER_MS, type IdentityKind, identity, identityName, vaultKey } from "./namer.ts";
 import { relyingParty, verifyAssertion } from "./passkeys.ts";
@@ -108,7 +109,17 @@ type TicketRow = {
   travel_date: string;
   fare_pence: number;
   meta_json: string;
+  status: "live" | "ended";
+  ended_how: TicketEnded["how"] | null;
+  ended_paid_back_pence: number | null;
+  ended_replaced_by: string | null;
 };
+
+const endedColumns = (ended: TicketEnded | undefined) => ({
+  ended_how: ended?.how ?? null,
+  ended_paid_back_pence: ended?.paidBackPence ?? null,
+  ended_replaced_by: ended?.replacedBy ?? null,
+});
 
 const ticketOf = (row: TicketRow): SavedTicket => ({
   utn: row.utn,
@@ -118,6 +129,15 @@ const ticketOf = (row: TicketRow): SavedTicket => ({
   travelDate: row.travel_date,
   farePence: row.fare_pence,
   meta: row.meta_json,
+  ...(row.status === "ended" && row.ended_how !== null
+    ? {
+        ended: {
+          how: row.ended_how,
+          ...(row.ended_paid_back_pence === null ? {} : { paidBackPence: row.ended_paid_back_pence }),
+          ...(row.ended_replaced_by === null ? {} : { replacedBy: row.ended_replaced_by }),
+        },
+      }
+    : {}),
 });
 
 /** Whether `text` is a JSON object, which is all the vault asks of what the browser wrote. */
@@ -448,8 +468,8 @@ export class PassengerVaultDO extends Base {
   }
 
   /**
-   * Keeps tickets the vault does not hold. A UTN already held is left as it was, so sending the same tickets again adds
-   * nothing. The count and the inserts share one transaction, so two imports cannot both pass the cap.
+   * Keeps tickets the vault does not hold, and moves held live tickets to ended when told they are void. An ended row
+   * is never reverted or rewritten, and the count and writes share one transaction so two imports cannot pass the cap.
    */
   saveTickets(input: typeof WithTickets.Encoded, meta?: HeraRpcInvokeMeta) {
     return answer("vault.saveTickets", WithTickets, input, ({ hash, tickets }) =>
@@ -458,16 +478,42 @@ export class PassengerVaultDO extends Base {
           if (!tickets.every(({ meta: written }) => isJsonObject(written))) {
             return yield* AccountsCodes.make("ticket_refused");
           }
-          const held = new Set((yield* tx.query<{ utn: string }>("SELECT utn FROM saved_tickets")).map(({ utn }) => utn));
-          const fresh = [...new Map(tickets.map((ticket) => [ticket.utn, ticket])).values()].filter(
-            ({ utn }) => !held.has(utn),
+          // When one batch carries both a live and an ended copy of a UTN, the ended one wins regardless of order.
+          const byUtn = new Map<string, SavedTicket>();
+          for (const ticket of tickets) {
+            const prior = byUtn.get(ticket.utn);
+            if (prior === undefined || (prior.ended === undefined && ticket.ended !== undefined)) {
+              byUtn.set(ticket.utn, ticket);
+            }
+          }
+          const held = new Map(
+            (yield* tx.query<{ utn: string; status: string }>("SELECT utn, status FROM saved_tickets")).map(
+              ({ utn, status }) => [utn, status],
+            ),
           );
+          const deduped = [...byUtn.values()];
+          const fresh = deduped.filter(({ utn }) => !held.has(utn));
+          const ending = deduped.filter(({ utn, ended }) => held.get(utn) === "live" && ended !== undefined);
           if (held.size + fresh.length > TICKETS_PER_USER) return yield* AccountsCodes.make("too_many_tickets");
           for (const t of fresh) {
-            yield* tx.exec(
-              "INSERT OR IGNORE INTO saved_tickets (utn, barcode233, origin_crs, dest_crs, travel_date, fare_pence, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-              [t.utn, t.barcode233, t.originCrs, t.destCrs, t.travelDate, t.farePence, t.meta],
-            );
+            yield* SAVED_TICKETS.insert(tx, {
+              utn: t.utn,
+              barcode233: t.barcode233,
+              origin_crs: t.originCrs,
+              dest_crs: t.destCrs,
+              travel_date: t.travelDate,
+              fare_pence: t.farePence,
+              meta_json: t.meta,
+              status: t.ended === undefined ? "live" : "ended",
+              ...endedColumns(t.ended),
+            });
+          }
+          for (const t of ending) {
+            yield* SAVED_TICKETS.transition(tx, t.utn, {
+              from: ["live"],
+              to: "ended",
+              set: endedColumns(t.ended),
+            });
           }
           return { added: fresh.length, total: held.size + fresh.length };
         }),

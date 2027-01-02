@@ -25,6 +25,23 @@ export function coverOf(picture: HTMLElement): Cover {
     : { ...none, bottom: Math.min(height * MOST_COVERED, Math.max(0, bottom - (window.innerHeight - panel.offsetHeight))) };
 }
 
+/**
+ * How much of the map lies under the train's panel or outside the visible window (below the bottom edge or behind the masthead),
+ * so a followed train stays centered in the part the visitor can actually see.
+ */
+export function mapCoverOf(picture: HTMLElement): Cover {
+  const cover = coverOf(picture);
+  if (!matchMedia("(min-width: 64rem)").matches) return cover;
+  const { top: picTop, bottom, height } = picture.getBoundingClientRect();
+  const mastheadBottom = document.querySelector<HTMLElement>(".site-masthead")?.getBoundingClientRect().bottom ?? 0;
+  const rawTop = Math.max(0, mastheadBottom - picTop);
+  const rawBottom = Math.max(0, bottom - window.innerHeight);
+  const maxVertical = height * MOST_COVERED;
+  const totalVertical = rawTop + rawBottom;
+  const scale = totalVertical > maxVertical ? maxVertical / totalVertical : 1;
+  return { ...cover, top: rawTop * scale, bottom: rawBottom * scale };
+}
+
 /** Calls `measure` when the page comes to rest, and again each time it has scrolled. */
 export function whenStill(measure: () => void, signal: AbortSignal): void {
   // On a wide window a panel opens beside the page and never scrolls it. It has its size by the next frame.

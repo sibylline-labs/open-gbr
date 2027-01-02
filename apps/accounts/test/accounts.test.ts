@@ -805,6 +805,107 @@ describe("saved tickets", () => {
     expect(await world.accounts.importTickets({ presented: claim, import: { tickets: over } })).toMatchObject({ ok: false, code: "too_many_tickets" });
     expect(value(await world.accounts.tickets(claim))).toHaveLength(192);
   });
+
+  // admits: integration: exercises SAVED_TICKETS.transition, ticketOf, and SQLite immutability triggers across real DO storage.
+  test("moves a live ticket to ended once, never back, and refuses direct SQL mutations on an ended row", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const claim = await presented(user);
+    const original = ticket("ABCDEFGH123");
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [original] } })).toEqual({
+      ok: true,
+      value: { added: 1, total: 1 },
+    });
+
+    const ended = {
+      ...original,
+      ended: { how: "refunded" as const, paidBackPence: 4020 },
+      meta: JSON.stringify({ corridorLabel: "Rewritten" }),
+    };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [ended] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 1 },
+    });
+    const [stored] = value(await world.accounts.tickets(claim));
+    expect(stored).toEqual({
+      ...original,
+      ended: { how: "refunded", paidBackPence: 4020 },
+    });
+
+    // Sending a live copy or a different ended copy leaves the ended row unchanged.
+    const changed = { ...original, ended: { how: "changed" as const, replacedBy: "ZZZZZZZZZ99" } };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [original] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 1 },
+    });
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [changed] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 1 },
+    });
+    expect(value(await world.accounts.tickets(claim))).toEqual([
+      { ...original, ended: { how: "refunded", paidBackPence: 4020 } },
+    ]);
+
+    // consentedTickets still omits both meta and ended.
+    const { meta: _, ...consented } = original;
+    expect(await world.accounts.consentedTickets({ userId: claim.userId })).toEqual({ ok: true, value: [consented] });
+
+    // SQLite triggers abort direct UPDATE or INSERT OR REPLACE against an ended row.
+    expect(() =>
+      world.rows(`user:${user.userId}`, "UPDATE saved_tickets SET status = 'live', ended_how = NULL WHERE utn = 'ABCDEFGH123'"),
+    ).toThrow(/final/);
+    expect(() =>
+      world.rows(
+        `user:${user.userId}`,
+        "INSERT OR REPLACE INTO saved_tickets (utn, barcode233, origin_crs, dest_crs, travel_date, fare_pence, meta_json, status) VALUES ('ABCDEFGH123', 'x', 'PAD', 'CDF', '2027-01-12', 4520, '{}', 'live')",
+      ),
+    ).toThrow(/final/);
+  });
+
+  // admits: algorithmic: order-independent deduplication when one batch carries both live and ended copies of a UTN.
+  test("prefers an ended copy in the same batch and allows ending an existing ticket at the 200-ticket cap", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    const live = ticket("ABCDEFGH123");
+    const ended = { ...live, ended: { how: "changed" as const, replacedBy: "ABCDEFGH124" } };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [ended, live] } })).toEqual({
+      ok: true,
+      value: { added: 1, total: 1 },
+    });
+    expect(value(await world.accounts.tickets(claim))).toEqual([ended]);
+
+    // Fill to the 200-ticket cap, then mark one existing live ticket as ended.
+    const existingLive = ticket("TKT00000000");
+    for (let from = 0; from < 192; from += 12) {
+      const tickets = Array.from({ length: 12 }, (_, i) => ticket(numbered(from + i)));
+      value(await world.accounts.importTickets({ presented: claim, import: { tickets } }));
+    }
+    const rest = Array.from({ length: 7 }, (_, i) => ticket(numbered(200 + i)));
+    expect(value(await world.accounts.importTickets({ presented: claim, import: { tickets: rest } })).total).toBe(200);
+    const endedExisting = { ...existingLive, ended: { how: "ended" as const } };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [endedExisting] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 200 },
+    });
+    expect(value(await world.accounts.tickets(claim)).find(({ utn }) => utn === existingLive.utn)).toEqual(endedExisting);
+  });
+
+  // admits: boundary-io: closed TicketEnded schema guards stored refund pence and replacement UTN at the RPC boundary.
+  test("refuses malformed ended payloads", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    for (const badEnded of [
+      { how: "cancelled" },
+      { how: "refunded", paidBackPence: 10.5 },
+      { how: "refunded", paidBackPence: -1 },
+      { how: "changed", replacedBy: "short" },
+      { how: "ended", extra: true },
+    ]) {
+      const bad = ticket("ABCDEFGH123", { ended: badEnded as never });
+      expect((await world.accounts.importTickets({ presented: claim, import: { tickets: [bad] } })).ok).toBe(false);
+    }
+    expect(value(await world.accounts.tickets(claim))).toEqual([]);
+  });
 });
 
 describe("passkey signers", () => {

@@ -21,7 +21,7 @@ export function LiveFrame({ chosen, className, children }: LiveFrameProps) {
       ref={frame}
       data-live-frame=""
       className={cn(
-        "reg-night relative h-[60dvh] max-lg:-scroll-mt-14 min-h-72 overflow-hidden rounded-lg border border-hairline-strong bg-sunken lg:h-[44rem]",
+        "reg-night relative h-[60dvh] max-lg:-scroll-mt-14 min-h-72 overflow-hidden rounded-lg border border-hairline-strong bg-sunken lg:h-[min(44rem,calc(100dvh-10rem))]",
         className,
       )}
     >
