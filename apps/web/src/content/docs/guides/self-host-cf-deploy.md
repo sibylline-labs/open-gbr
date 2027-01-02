@@ -40,6 +40,7 @@ CLOUDFLARE_ACCOUNT_ID=<your-32-hex-account-id> bun run deploy -- --dry-run
 ==> Ensuring Cloudflare Queues (US jurisdiction)
   [dry-run] would create queue rail-events-dlq (jurisdiction: us)
   [dry-run] would create queue rail-events (jurisdiction: us)
+  [dry-run] would create queue tis-events-dlq (jurisdiction: us)
   [dry-run] would create queue tis-events (jurisdiction: us)
 ==> Deploying 10 Workers in topological order via GA cf deploy
 DRY RUN COMPLETE
