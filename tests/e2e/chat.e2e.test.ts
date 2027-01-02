@@ -115,15 +115,28 @@ describe("the concierge in workerd", () => {
       framesIn(await (await ask(question)).text()).find(({ type }) => type === "tool_result");
     expect(await policyIn("What are my rights if my train is cancelled?")).toMatchObject({
       tool: "rail_lookup_policy",
-      data: { abstained: false, citations: [{ clause: "28.3" }, { clause: "30.1" }] },
+      data: { abstained: false, warnings: [], citations: [{ clause: "28.3" }, { clause: "30.1" }] },
     });
     expect(await policyIn("Is my off-peak ticket valid on the 17:00?")).toMatchObject({
-      data: { abstained: true, reason: "unverified_restriction", escalation: { conversationSummary: "Policy question: restriction." } },
+      data: {
+        abstained: true,
+        reason: "unverified_restriction",
+        warnings: [],
+        escalation: { conversationSummary: "Time restriction check \u2014 Off-Peak ticket, 17:00 train.", warnings: [] },
+      },
     });
 
-    // The runtime has no Welsh date names of its own.
+    // The runtime has no Welsh date names of its own, and Welsh answers use Welsh station names.
     const welsh = await (await ask("Prynu tocyn PAD i CDF 2027-01-12", { locale: "cy-GB" })).text();
-    expect(framesIn(welsh).flatMap((frame) => (frame.type === "text" ? [frame.delta] : [])).join("")).toContain("Dydd Mawrth, 12 Ionawr");
+    const welshText = framesIn(welsh).flatMap((frame) => (frame.type === "text" ? [frame.delta] : [])).join("");
+    expect(welshText).toContain("Dydd Mawrth, 12 Ionawr");
+    expect(welshText).toContain("Llundain Paddington");
+    expect(welshText).toContain("Caerdydd Canolog");
+
+    // Typing "help" with a page journey returns the help overview rather than a fare lookup.
+    const helpFrames = framesIn(await (await ask("help", { route: { page: "results", from: "PAD", to: "CDF", date: "2027-01-12" } })).text());
+    expect(helpFrames.filter(({ type }) => type === "tool_call")).toEqual([]);
+    expect(helpFrames.flatMap((frame) => (frame.type === "text" ? [frame.delta] : [])).join("")).toContain("I can look up fares");
 
     const offer = offerIn(await (await ask("Buy the cheapest ticket from London Paddington to Cardiff on 2027-01-12 at 11:00")).text());
     const passkey = await createSoftAuthenticator({ rpId: "localhost", origin });

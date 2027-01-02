@@ -24,11 +24,24 @@ describe("a question read without a model", () => {
       ["can I get a refund on my advance ticket?", { tool: "rail_lookup_policy", args: { topic: "refund", reason: "voluntary", ticketType: "advance" } }],
       ["can I get a refund for my delayed train?", { say: "whichTicket" }],
       ["am I entitled to a refund? My train was 45 minutes late", { say: "whichTicket" }],
-      ["is my off-peak ticket valid on the 17:00?", { tool: "rail_lookup_policy", args: { topic: "restriction" } }],
+      ["is my off-peak ticket valid on the 17:00?", { tool: "rail_lookup_policy", args: { topic: "restriction", ticketType: "off_peak", departs: "17:00" } }],
       ["o Llundain Paddington i Caerdydd Canolog", { tool: "rail_search_split_tickets", args: { from: "PAD", to: "CDF" } }],
+      ["tocyn rhataf o Caerdydd Canolog i Llundain Paddington", { tool: "rail_search_split_tickets", args: { from: "CDF", to: "PAD" } }],
       [`is this real? ${"A1B".repeat(78).slice(0, 233)}`, { tool: "rail_inspect_eticket", args: { barcode: "A1B".repeat(78).slice(0, 233) } }],
     ];
     for (const [question, reading] of cases) expect([question, readQuestion(question, undefined, null)]).toEqual([question, reading]);
+  });
+
+  // admits: algorithmic: typing help or unrecognized short text on a page with a route must return help overview instead of running a split fare search.
+  test("returns help overview for help/cymorth and unrecognized short text even when the page carries a journey", () => {
+    const route = { page: "results" as const, from: "PAD", to: "CDF", date: "2027-01-12" };
+    for (const text of ["help", "Help?", "cymorth", "what can you do?", "hello", "tell me a joke"]) {
+      expect([text, readQuestion(text, route, null)]).toEqual([text, { say: "help" }]);
+    }
+    expect(readQuestion("PAD to CDF", route, null)).toEqual({
+      tool: "rail_search_split_tickets",
+      args: { from: "PAD", to: "CDF", date: "2027-01-12" },
+    });
   });
 
   // admits: algorithmic: each join costs a look through every station, so a message of nothing else must stop early.

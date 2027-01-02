@@ -21,6 +21,12 @@ const ORDER_KEY_TOKEN = /(?<![A-Za-z0-9:_-])(?:sale|change):[A-Za-z0-9:_-]+(?![A
 const UTN_RE = /\b(?=[A-Z0-9]*\d)[A-Z0-9]{11}\b/u;
 const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/u;
 const CLOCK_TIME = /\b([01]?\d|2[0-3]):([0-5]\d)\b/u;
+const clockTimeIn = (question: string): string | undefined => {
+  const match = CLOCK_TIME.exec(question);
+  return match === null ? undefined : `${match[1]!.padStart(2, "0")}:${match[2]!}`;
+};
+const HELP_ONLY =
+  /^\s*(?:help(?:\s+(?:me|please))?|what\s+can\s+you\s+(?:do|help(?:\s+with)?)|hi|hello|hey|cymorth|helpu(?:\s+fi)?|helo|shwmae|sut\s+mae|beth\s+(?:alli|elli)\s+(?:di|chi)\s+ei\s+wneud)\s*[?!.]*\s*$/iu;
 const DELAY_CLAIM_HINT = /\b(claim|delay repay|compensation|delay\w*|late|hawlio|iawndal|hwyr|gohirio)\b/iu;
 const OUTWARD_USED = /\b(outward used|used (?:the )?outward|return half|way back|hanner yn [oô]l)\b/iu;
 const CHANGE_FOLLOWUP_CUE =
@@ -166,33 +172,35 @@ export type Reading =
 
 const use = (tool: ChatToolName, args: Readonly<Record<string, unknown>>): Reading => ({ tool, args });
 
-const ASKS_IF = /\b(can i|may i|am i|do i|what if|what happens|rights|entitled|allowed|policy|alla ?i|oes hawl)\b/iu;
+const ASKS_IF = /\b(can i|may i|am i|do i|what if|what happens|rights|entitled|allowed|policy|alla ?i|oes hawl|fy hawliau|hawliau)\b/iu;
 const ticketTypeIn = (question: string): string | undefined =>
-  /\badvance\b/iu.test(question)
+  /\b(?:advance|ymlaen llaw)\b/iu.test(question)
     ? "advance"
-    : /\boff.?peak\b/iu.test(question)
+    : /\b(?:off.?peak|allfrig)\b/iu.test(question)
       ? "off_peak"
-      : /\banytime\b/iu.test(question)
+      : /\b(?:anytime|unrhyw amser)\b/iu.test(question)
         ? "anytime"
-        : /\bseason\b/iu.test(question)
+        : /\b(?:season|tymor)\b/iu.test(question)
           ? "season"
           : undefined;
 
 /** The railway cancelled a train. A passenger cancelling what they bought is a change of mind, and reads as one. */
 const TRAIN_CANCELLED =
-  /\b(?:train|service|it)(?:['’]s| is| was| has been| gets?| got| being)?\s+(?:been )?cancell?ed\b|\b(?:is|gets?|got) cancell?ed\b|\bthey(?:['’]ve| have)? cancell?ed\b|\bcancell?ed (?:train|service)\b|\btrain cancellation\b/iu;
+  /\b(?:train|service|it)(?:['’]s| is| was| has been| gets?| got| being)?\s+(?:been )?cancell?ed\b|\b(?:is|gets?|got) cancell?ed\b|\bthey(?:['’]ve| have)? cancell?ed\b|\bcancell?ed (?:train|service)\b|\btrain cancellation\b|\bos caiff (?:fy )?(?:nh|t)r[eê]n ei ganslo\b|\b(?:nh|t)r[eê]n wedi['’]?i ganslo\b/iu;
 
 /** A question about the rules and not about a train or a price. */
 function policyIn(question: string): Readonly<Record<string, string>> | null {
   const asksIf = ASKS_IF.test(question);
   const said = ticketTypeIn(question);
   const typed = said === undefined ? {} : { ticketType: said };
+  const departs = clockTimeIn(question);
+  const atTime = departs === undefined ? {} : { departs };
   if (/\bpenalty fare\b|\bwithout a ticket\b/iu.test(question)) return { topic: "no_ticket" };
   if (/\bforgot\w* (?:my |the )?railcard\b/iu.test(question)) return { topic: "railcard_not_carried" };
-  if (/\bmissed? (?:my |the )?connection\b/iu.test(question)) return { topic: "disruption", disruption: "missed_connection", ...typed };
-  if (/\b(?:wrong|different|another) train\b/iu.test(question)) return { topic: "wrong_time", ...typed };
+  if (/\bmissed? (?:my |the )?connection\b/iu.test(question)) return { topic: "disruption", disruption: "missed_connection", ...typed, ...atTime };
+  if (/\b(?:wrong|different|another) train\b/iu.test(question)) return { topic: "wrong_time", ...typed, ...atTime };
   // A Season abstains below; every other ticket is treated alike when the railway is at fault.
-  const disrupted = { topic: "disruption", ticketType: said ?? "anytime" };
+  const disrupted = { topic: "disruption", ticketType: said ?? "anytime", ...atTime };
   const late = /\b(?:delay\w*|late)\b/iu.test(question);
   if (asksIf && TRAIN_CANCELLED.test(question)) return { ...disrupted, disruption: "cancelled" };
   if (asksIf && /\bcancel/iu.test(question)) {
@@ -201,8 +209,10 @@ function policyIn(question: string): Readonly<Record<string, string>> | null {
   // A late train is a claim against what the feed measured, not a change of mind.
   if (asksIf && /\brefund\b/iu.test(question) && !late) return { topic: "refund", reason: "voluntary", ...typed };
   // "At 11:00" is when to travel, not where to split.
-  if (asksIf && /\bsplit\b.*\bat\b(?!\s*(?:\d|noon\b|midday\b|midnight\b))/iu.test(question)) return { topic: "split_ticket" };
-  if (/\b(?:valid|dilys)\b/iu.test(question) || (asksIf && /\boff.?peak\b.*\b(?:train|on the)\b/iu.test(question))) return { topic: "restriction" };
+  if (asksIf && /\bsplit\b.*\bat\b(?!\s*(?:\d|noon\b|midday\b|midnight\b))/iu.test(question)) return { topic: "split_ticket", ...typed, ...atTime };
+  if (/\b(?:valid|d?dilys)\b/iu.test(question) || (asksIf && /\b(?:off.?peak|allfrig)\b.*\b(?:train|on the|tr[eê]n)\b/iu.test(question))) {
+    return { topic: "restriction", ...typed, ...atTime };
+  }
   return null;
 }
 
@@ -243,6 +253,7 @@ export function readQuestion(
   route: RouteContext | undefined,
   passenger: PassengerContext | null,
 ): Reading {
+  if (HELP_ONLY.test(question)) return { say: "help" };
   const barcode = BARCODE.exec(question)?.[0];
   if (barcode !== undefined) {
     if (WORDS.assistStatus.test(question) || WORDS.assist.test(question)) return use("rail_get_assist_status", {});
@@ -265,8 +276,7 @@ export function readQuestion(
   if (asksToChange(question)) {
     if (aftercareTicket === undefined) return { say: "whichTicket" };
     const dateMatch = ISO_DATE.exec(question)?.[1];
-    const clockMatch = CLOCK_TIME.exec(question);
-    const departs = clockMatch === null ? undefined : `${clockMatch[1]!.padStart(2, "0")}:${clockMatch[2]!}`;
+    const departs = clockTimeIn(question);
     return use("rail_quote_change", {
       utn: aftercareTicket.utn,
       ...(dateMatch === undefined ? {} : { date: dateMatch }),
@@ -323,6 +333,8 @@ export function readQuestion(
     const q = name.replace(/\b(the|station|crs|code)\b|[^\p{L}\p{N}' -]/giu, " ").replace(/\s+/gu, " ").trim().slice(0, 60);
     return q === "" ? { say: "whichStations" } : use("rail_search_stations", { q, limit: 5 });
   }
-  if (from !== null && to !== null && question.length < 60) return use("rail_search_split_tickets", { from, to, ...date });
+  if (askedTrip.from !== null && askedTrip.to !== null && question.length < 60) {
+    return use("rail_search_split_tickets", { from: askedTrip.from, to: askedTrip.to, ...date });
+  }
   return { say: "help" };
 }
