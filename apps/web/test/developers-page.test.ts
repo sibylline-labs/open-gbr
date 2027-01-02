@@ -4,7 +4,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, saysReplaced, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -21,6 +21,12 @@ const button = (page: Page, name: string) => main(page).getByRole("button", { na
 const press = (page: Page, name: string) => button(page, name).click();
 const said = (page: Page, words: string) => main(page).getByText(words, { exact: true }).first().waitFor();
 const field = (page: Page, name: string) => main(page).getByRole("textbox", { name, exact: true });
+
+const fillApp = async (page: Page, name: string) => {
+  await field(page, EN["developers.name"]).fill(name);
+  await field(page, EN["developers.origins"]).fill("https://cheap-trains.example");
+  await field(page, EN["developers.redirects"]).fill("https://cheap-trains.example/signed-in");
+};
 
 /** The page, signed in by the emailed code it offers itself. */
 async function open(email: string, locale: Locale = "en-GB"): Promise<{ context: BrowserContext; page: Page; noise: string[] }> {
@@ -192,38 +198,88 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       await press(page, en["developers.register"]);
       await said(page, en["developers.registered"]);
 
-      const held: Array<() => Promise<void>> = [];
-      await page.route("**/api/developers/apps/*", async (route) => {
-        if (route.request().method() !== "PUT") return route.fallback();
-        const reply = await route.fetch();
-        expect(reply.ok()).toBe(true);
-        held.push(() => route.fulfill({ response: reply }));
-      });
+      const save = await holdReply(page, "**/api/developers/apps/*", "PUT");
       await press(page, "Change First Builders App");
       await field(page, en["developers.name"]).first().fill("First Builders Renamed");
       await press(page, en["developers.save"]);
-      for (let tries = 0; held.length === 0; tries++) {
-        if (tries > 200) throw new Error("the save never reached the held route");
-        await page.waitForTimeout(50);
-      }
-
-      const other = await context.newPage();
-      await other.goto(`http://localhost:${new URL(topology.url).port}/account`, { waitUntil: "networkidle" });
-      await other.getByRole("main").getByRole("button", { name: en["account.signOut"], exact: true }).click();
-      await other.getByRole("main").getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
-      await other.close();
-      await page.bringToFront();
-      await field(page, en["account.email"]).fill("second-builder@example.com");
-      await press(page, en["account.sendCode"]);
-      await field(page, en["account.code"]).fill(await shownCode(page, "en-GB"));
-      await press(page, en["account.useCode"]);
+      await save.asked;
+      await handOver(page, "second-builder@example.com");
       await said(page, en["developers.none"]);
-
-      await Promise.all(held.map((release) => release()));
-      await page.waitForTimeout(250);
+      await save.release();
       expect(await main(page).getByText("First Builders Renamed").count()).toBe(0);
       expect(await main(page).getByText("First Builders App").count()).toBe(0);
       await said(page, en["developers.none"]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: where the focus is when a held reply lands, after a change of builder, exists only on the page.
+  test(
+    "a deletion that is answered after its builder signed out leaves the next builder's focus alone",
+    async () => {
+      const { context, page } = await open("deleting-builder@example.com");
+      await fillApp(page, "Old App");
+      await press(page, EN["developers.register"]);
+      await said(page, EN["developers.registered"]);
+      const deletion = await holdReply(page, "**/api/developers/apps/*", "DELETE");
+      await press(page, "Delete Old App");
+      await press(page, EN["developers.deleteYes"]);
+      await deletion.asked;
+
+      await handOver(page, "typing-builder@example.com");
+      await said(page, EN["developers.none"]);
+      const name = field(page, EN["developers.name"]);
+      await name.fill("New App");
+      await name.focus();
+      await deletion.release();
+      expect(await name.evaluate((input) => input === document.activeElement)).toBe(true);
+      expect(await main(page).getByText(EN["developers.deleted"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the refusal is about a session the browser no longer holds, and what it would cost is typed on the page.
+  test(
+    "a refusal that arrives after its builder signed out does not empty the next builder's form",
+    async () => {
+      const { context, page } = await open("refused-builder@example.com");
+      const registration = await holdReply(page, "**/api/developers/apps", "POST", SESSION_OVER);
+      await fillApp(page, "Old App");
+      await press(page, EN["developers.register"]);
+      await registration.asked;
+
+      await handOver(page, "drafting-builder@example.com");
+      await said(page, EN["developers.none"]);
+      await field(page, EN["developers.name"]).fill("New App");
+      await registration.release();
+      expect(await field(page, EN["developers.name"]).inputValue()).toBe("New App");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: only a browser has a tab to take away, and it would go to GitHub to link the wrong builder's account.
+  test(
+    "a trip to GitHub that is answered after its builder signed out does not take the next builder there",
+    async () => {
+      const { context, page } = await open("linking-builder@example.com");
+      await context.route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>GitHub</title>" }));
+      await page.route("**/api/developers", (route) => route.fulfill({ json: { data: { github: { required: true, linked: null }, apps: [] } } }));
+      const start = { json: { data: { authorizeUrl: "https://github.com/login/oauth/authorize?state=s1" } } };
+      const trip = await holdReply(page, "**/api/developers/github/start", "POST", start);
+      await page.reload({ waitUntil: "networkidle" });
+      await press(page, EN["developers.githubLink"]);
+      await trip.asked;
+
+      await handOver(page, "staying-builder@example.com");
+      await button(page, EN["developers.githubLink"]).waitFor();
+      await trip.release();
+      expect(page.url()).toBe(url());
+      // The next builder's own trip still goes.
+      await press(page, EN["developers.githubLink"]);
+      await page.waitForURL("https://github.com/**");
       await leave(context);
     },
     TIMEOUT_MS,

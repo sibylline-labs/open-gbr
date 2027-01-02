@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { activated, agreedToken, type Ask, namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, saysReplaced, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -130,6 +130,31 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       await button(page, en["account.signInPasskey"]).click();
       await button(page, en["ceremony.approve"]).click();
       await page.waitForURL(`${APP}/**`);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a refusal that outlives its session would read the next passenger's account again, and only a page has both.
+  test(
+    "a refusal that arrives after its passenger signed out leaves the next one's page alone",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const approval = await holdReply(page, "**/api/checkout/intents/*/ceremony", "POST", SESSION_OVER);
+      await button(page, en["ceremony.approve"]).click();
+      await approval.asked;
+
+      await handOver(page, "next-ceremony@example.com");
+      await said(page, t("en-GB", "consent.signedInAs", { email: "next-ceremony@example.com" }));
+      const asked: string[] = [];
+      page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+      await approval.release();
+      expect(asked).not.toContain("/api/account");
       await leave(context);
     },
     TIMEOUT_MS,

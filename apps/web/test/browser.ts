@@ -279,6 +279,47 @@ export async function signInUnseen(page: Page, email: string): Promise<void> {
   await post("/api/auth/email/verify", { email, code: data!.devCode });
 }
 
+/** Signs the passenger out in another tab, which tells this one, then signs the next one in on the page by emailed code. */
+export async function handOver(page: Page, email: string): Promise<void> {
+  const words = DICTIONARIES["en-GB"];
+  const other = await page.context().newPage();
+  await other.goto(`${new URL(page.url()).origin}/account`, { waitUntil: "networkidle" });
+  await other.getByRole("main").getByRole("button", { name: words["account.signOut"], exact: true }).click();
+  await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
+  await other.close();
+  await page.bringToFront();
+  const main = page.getByRole("main");
+  await main.getByRole("textbox", { name: words["account.email"], exact: true }).fill(email);
+  await main.getByRole("button", { name: words["account.sendCode"], exact: true }).click();
+  await main.getByRole("textbox", { name: words["account.code"], exact: true }).fill(await shownCode(page, "en-GB"));
+  await main.getByRole("button", { name: words["account.useCode"], exact: true }).click();
+}
+
+/** What the service says once a session is over. */
+export const SESSION_OVER = { status: 401, json: { code: "unauthenticated" } } as const;
+
+/** Holds the reply to a page's own write until it is let go. It is the service's own unless another is given. */
+export async function holdReply(page: Page, path: string, method: string, instead?: { readonly status?: number; readonly json: unknown }) {
+  const [asked, letGo] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  await page.route(path, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    const reply = instead ?? { response: await route.fetch() };
+    asked.resolve();
+    await letGo.promise;
+    await route.fulfill(reply);
+  });
+  return {
+    asked: asked.promise,
+    /** Lets the reply go, and gives the page time to act on it. */
+    release: async () => {
+      const arrived = page.waitForResponse((reply) => reply.request().method() === method && reply.status() !== 0);
+      letGo.resolve();
+      await arrived;
+      await page.waitForTimeout(500);
+    },
+  };
+}
+
 /** The page says once, at its top, that it showed somebody else, and then shows who is signed in. */
 export async function saysReplaced(page: Page, email: string): Promise<void> {
   const main = page.getByRole("main");

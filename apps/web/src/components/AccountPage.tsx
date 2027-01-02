@@ -6,6 +6,7 @@ import {
   accountQuery,
   addPasskey,
   type Passenger,
+  sameSession,
   sessionChanged,
   signInMethodsQuery,
   signInWithPasskey,
@@ -250,11 +251,12 @@ function SignedIn({ locale, account, passenger, onOver }: SignedInProps) {
     event.preventDefault();
     setAdded(false);
     void adding.run(async () => {
+      const stillHere = sameSession(queryClient);
       try {
         await addPasskey(passenger, account.email ?? "Open GBR", label.trim());
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
-        await onOver("refusal.unauthenticated");
+        if (stillHere()) await onOver("refusal.unauthenticated");
         return;
       }
       setLabel("");
