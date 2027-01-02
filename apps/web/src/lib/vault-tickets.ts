@@ -12,7 +12,7 @@ const UTN = /^[A-Z0-9]{11}$/;
 export function toSaved(ticket: WalletTicket): SavedTicket | null {
   const { trip, utn, payloadHex } = ticket;
   if (trip === undefined || !UTN.test(utn)) return null;
-  const { corridorLabel, fareDisplay, watermark, savedAtIso, ended } = ticket;
+  const { corridorLabel, fareDisplay, watermark, savedAtIso, basketId, ended } = ticket;
   return {
     utn,
     barcode233: payloadHex,
@@ -20,7 +20,14 @@ export function toSaved(ticket: WalletTicket): SavedTicket | null {
     destCrs: trip.to,
     travelDate: trip.date,
     farePence: trip.farePence,
-    meta: JSON.stringify({ corridorLabel, fareDisplay, watermark, savedAtIso, trip }),
+    meta: JSON.stringify({
+      corridorLabel,
+      fareDisplay,
+      watermark,
+      savedAtIso,
+      ...(basketId === undefined ? {} : { basketId }),
+      trip,
+    }),
     ...(ended === undefined ? {} : { ended }),
   };
 }
@@ -41,6 +48,7 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
     text(notes["watermark"]),
     text(notes["savedAtIso"]),
   ];
+  const basketId = text(notes["basketId"]);
   const trip = notes["trip"] as StoredTrip | undefined;
   if (corridorLabel === null || fareDisplay === null || watermark === null || savedAtIso === null) return null;
   if (typeof trip !== "object" || trip === null || Number(trip.farePence) !== row.farePence) return null;
@@ -51,6 +59,7 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
     watermark,
     payloadHex: row.barcode233,
     savedAtIso,
+    ...(basketId === null ? {} : { basketId }),
     trip,
     ...(row.ended === undefined
       ? {}
@@ -64,7 +73,34 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
   };
 }
 
-/** Both lists as one, newest first. A ticket on both keeps the device's copy, except a vault ended state wins over live. */
+const travelKey = (ticket: WalletTicket): string =>
+  ticket.trip ? `${ticket.trip.date}T${ticket.trip.departure}` : ticket.savedAtIso;
+
+/**
+ * Newest purchase first, while tickets bought together in one basket stay in chronological travel order
+ * (outward before return).
+ */
+export function orderTickets(tickets: readonly WalletTicket[]): readonly WalletTicket[] {
+  const newestByBasket = new Map<string, string>();
+  for (const ticket of tickets) {
+    if (ticket.basketId === undefined) continue;
+    const prev = newestByBasket.get(ticket.basketId);
+    if (prev === undefined || ticket.savedAtIso.localeCompare(prev) > 0) {
+      newestByBasket.set(ticket.basketId, ticket.savedAtIso);
+    }
+  }
+  return tickets.toSorted((a, b) => {
+    if (a.basketId !== undefined && a.basketId === b.basketId) {
+      const byTravel = travelKey(a).localeCompare(travelKey(b));
+      return byTravel !== 0 ? byTravel : a.savedAtIso.localeCompare(b.savedAtIso);
+    }
+    const aGroup = a.basketId === undefined ? a.savedAtIso : (newestByBasket.get(a.basketId) ?? a.savedAtIso);
+    const bGroup = b.basketId === undefined ? b.savedAtIso : (newestByBasket.get(b.basketId) ?? b.savedAtIso);
+    return bGroup.localeCompare(aGroup);
+  });
+}
+
+/** Both lists as one, newest purchase first and each multi-ticket basket in travel order. A ticket on both keeps the device's copy, except a vault ended state wins over live. */
 export function mergeTickets(device: readonly WalletTicket[], vault: readonly WalletTicket[]): readonly WalletTicket[] {
   const vaultByUtn = new Map(vault.map((ticket) => [ticket.utn, ticket]));
   const held = new Set(device.map(({ utn }) => utn));
@@ -73,9 +109,7 @@ export function mergeTickets(device: readonly WalletTicket[], vault: readonly Wa
     const fromVault = vaultByUtn.get(ticket.utn);
     return fromVault?.ended === undefined ? ticket : { ...ticket, ended: fromVault.ended };
   });
-  return [...merged, ...vault.filter(({ utn }) => !held.has(utn))].toSorted((a, b) =>
-    b.savedAtIso.localeCompare(a.savedAtIso),
-  );
+  return orderTickets([...merged, ...vault.filter(({ utn }) => !held.has(utn))]);
 }
 
 /** The device's tickets a vault holding `utns` does not have, in batches it takes. */

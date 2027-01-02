@@ -239,7 +239,17 @@ export function Combobox<Value extends string>({
           </div>
         </ComboboxContent>
       ) : (
-        <ComboboxContent sideOffset={4} className={cn(POPUP, "flex flex-col overflow-hidden")}>
+        <ComboboxContent
+          side="bottom"
+          sideOffset={4}
+          className={cn(
+            POPUP,
+            "flex flex-col overflow-hidden data-[presentation=popover]:max-h-[min(16rem,var(--available-height))]",
+            // Keep a flipped list clear of the field label above the input on short or scrolled desktop screens.
+            fieldTitle !== undefined &&
+              "data-[side=top]:-translate-y-8 data-[side=top]:max-h-[min(16rem,calc(var(--available-height)-2rem))]",
+          )}
+        >
           {results}
         </ComboboxContent>
       )}

@@ -11,6 +11,7 @@ import {
   isRide,
   journeyEnds,
   SPLIT_FARE,
+  splitIsBestDeal,
   type FareChoice,
   type Moment,
   type RideLeg,
@@ -172,44 +173,66 @@ function FarePrice({ locale, fare, children }: { readonly locale: Locale; readon
 function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOptionProps) {
   const choices = fareChoices(train, trip);
   const split = choices.find(({ id }) => id === SPLIT_FARE);
+  const bestDeal = splitIsBestDeal(choices);
+  const cheapestOther = choices.find(({ id }) => id !== SPLIT_FARE);
+  const splitCard = split && (
+    <div
+      data-testid="split-fare-card"
+      data-best-deal={String(bestDeal)}
+      className={cn(
+        "grid gap-3 rounded-sm border bg-ground p-4 sm:grid-cols-[1fr_auto] sm:items-start",
+        bestDeal ? "border-ok" : "border-hairline-strong",
+      )}
+    >
+      <div>
+        {bestDeal ? (
+          <Badge tone="ok">
+            <BadgePercent aria-hidden="true" />
+            {t(locale, "results.splitSave", { amount: formatGbp(split.savingPence) })}
+          </Badge>
+        ) : (
+          <Badge tone="neutral">
+            {t(locale, "results.splitVsWalkUp", { amount: formatGbp(split.savingPence) })}
+          </Badge>
+        )}
+        {!bestDeal && cheapestOther && cheapestOther.totalPence < split.totalPence && (
+          <p className="mt-2 text-row font-semibold text-ink">
+            {t(locale, "results.splitCheaperAbove", { amount: formatGbp(cheapestOther.totalPence) })}
+          </p>
+        )}
+        <p className="mt-2 text-row text-ink-2">{t(locale, "results.splitNote")}</p>
+        <ul className="mt-3 grid list-none gap-1 p-0 text-row">
+          {train.splitTicket.legs.map((leg) => (
+            <li key={leg.from.crs + leg.to.crs} className="flex justify-between gap-4 text-ink">
+              <span>
+                {t(locale, "home.route", {
+                  from: nameOf(leg.from.crs),
+                  to: nameOf(leg.to.crs),
+                })}
+              </span>
+              <span className="font-mono tabular-nums">{leg.display}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-micro text-ink-3">{t(locale, "results.splitPerAdult")}</p>
+      </div>
+      <button
+        type="button"
+        aria-pressed={chosen?.id === split.id}
+        aria-label={fareLabel(t(locale, "results.chooseSplit", { amount: formatGbp(split.totalPence) }), split, locale)}
+        onClick={() => onChoose(train, split)}
+        className={cn(FARE_BUTTON, "sm:w-36")}
+      >
+        <span className="mb-0.5 block font-sans text-micro font-medium">{t(locale, "results.splitButton")}</span>
+        <FarePrice locale={locale} fare={split}>
+          {formatGbp(split.totalPence)}
+        </FarePrice>
+      </button>
+    </div>
+  );
   return (
     <div className="mt-5 grid gap-5 border-t border-hairline pt-5">
-      {split && (
-        <div className="grid gap-3 rounded-sm border border-ok bg-ground p-4 sm:grid-cols-[1fr_auto] sm:items-start">
-          <div>
-            <Badge tone="ok">
-              <BadgePercent aria-hidden="true" />
-              {t(locale, "results.splitSave", { amount: formatGbp(split.savingPence) })}
-            </Badge>
-            <p className="mt-2 text-row text-ink-2">{t(locale, "results.splitNote")}</p>
-            <ul className="mt-3 grid list-none gap-1 p-0 text-row">
-              {train.splitTicket.legs.map((leg) => (
-                <li key={leg.from.crs + leg.to.crs} className="flex justify-between gap-4 text-ink">
-                  <span>
-                    {t(locale, "home.route", {
-                      from: nameOf(leg.from.crs),
-                      to: nameOf(leg.to.crs),
-                    })}
-                  </span>
-                  <span className="font-mono tabular-nums">{leg.display}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-micro text-ink-3">{t(locale, "results.splitPerAdult")}</p>
-          </div>
-          <button
-            type="button"
-            aria-pressed={chosen?.id === split.id}
-            aria-label={fareLabel(t(locale, "results.chooseSplit", { amount: formatGbp(split.totalPence) }), split, locale)}
-            onClick={() => onChoose(train, split)}
-            className={cn(FARE_BUTTON, "sm:w-32")}
-          >
-            <FarePrice locale={locale} fare={split}>
-              {formatGbp(split.totalPence)}
-            </FarePrice>
-          </button>
-        </div>
-      )}
+      {bestDeal && splitCard}
       <table className="w-full table-fixed border-collapse text-left">
         <caption className="sr-only">{t(locale, "results.fares")}</caption>
         <thead>
@@ -270,6 +293,7 @@ function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOpti
           ))}
         </tbody>
       </table>
+      {!bestDeal && splitCard}
     </div>
   );
 }
