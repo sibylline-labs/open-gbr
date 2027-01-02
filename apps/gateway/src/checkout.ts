@@ -54,6 +54,7 @@ import { type OrderLimitEnv, PickupSecret } from "./orders.ts";
 
 const SERVICE = "open-gbr-gateway";
 const MAX_BODY_BYTES = 65_536;
+const TICKET_CODE = /^[A-Z0-9]{3}$/u;
 const AGAIN = Schedule.exponential("100 millis");
 /** For a call that does its work once however often it is made, and whose reply may be all that was lost. */
 const UNLESS_REFUSED = { times: 2, schedule: AGAIN, while: ({ httpStatus }: { readonly httpStatus: number }) => httpStatus >= 500 };
@@ -258,6 +259,12 @@ function ticketRow(order: Order<"ticket">, farePence: Pence, { utn, barcode }: I
   };
 }
 
+/** The 3-character fares ticket code on the first priced leg, or `undefined` when it is not one. */
+const ticketCodeOf = (legs: Order<"ticket">["legs"]): string | undefined => {
+  const code = legs[0]?.ticketType;
+  return code !== undefined && TICKET_CODE.test(code) ? code : undefined;
+};
+
 const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
   { env, clients }: CeremonyDoor,
   { order, maxPence, mandate, session, options }: {
@@ -281,6 +288,7 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
   const legs = yield* Effect.forEach(order.legs, (leg) =>
     Effect.map(mintPence(leg.farePence), (farePence) => ({ ...leg, farePence, fareDisplay: formatGbp(farePence) })),
   );
+  const ticketCode = ticketCodeOf(order.legs);
   const { issued } = yield* sellQuoted(
     booking,
     {
@@ -292,6 +300,8 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
       couponType: "single",
       scheme: "dr15",
       departureTime: order.departs,
+      travelClass: "standard",
+      ...(ticketCode === undefined ? {} : { ticketCode }),
       ...(order.ticketBand === undefined ? {} : { ticketBand: order.ticketBand }),
       names: { originName: order.fromName, destinationName: order.toName },
       party: { adults: 1, children: 0, railcard: order.railcard },
