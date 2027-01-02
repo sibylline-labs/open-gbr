@@ -22,7 +22,9 @@ describe("aftercare fare rules", () => {
   test.each<[string, Partial<RefundabilityInput>, Refundability]>([
     ["anytime pays all but the default fee", {}, paid(6020, 500)],
     ["off-peak follows the same rule", { band: "offPeak" }, paid(6020, 500)],
-    ["a fee over the ceiling is cut to it", { adminFeePence: pence(2500) }, paid(6020, 1000)],
+    ["a fee over the £5 refund ceiling is cut to it", { adminFeePence: pence(2500) }, paid(6020, 500)],
+    ["a £10 fee is cut to the £5 refund ceiling", { adminFeePence: pence(1000) }, paid(6020, 500)],
+    ["a fee below the refund ceiling is kept", { adminFeePence: pence(300) }, paid(6020, 300)],
     ["disruption waives the fee", { circumstance: "disruption", adminFeePence: pence(1000) }, paid(6020, 0)],
     ["an abandoned journey waives it too", { circumstance: "abandoned_journey" }, paid(6020, 0)],
     ["advance pays nothing by choice", { band: "advance" }, { refundable: false, reason: "advance_not_refundable" }],
