@@ -150,14 +150,14 @@ function EticketCoupon({
           <EticketBlocks model={eticket.model} />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="grid gap-2 sm:flex sm:flex-wrap">
         {eticket && (
           <Sheet
             title={showPortionHeading ? `${heading} \u2014 ${portionLabel}` : heading}
             closeLabel={t(locale, "wallet.closeBarcode")}
             className="w-screen"
             trigger={
-              <Button size="sm">
+              <Button size="sm" className="w-full sm:w-auto">
                 <Maximize2 aria-hidden="true" />
                 {t(locale, "wallet.fullScreen")}
               </Button>
@@ -168,15 +168,15 @@ function EticketCoupon({
             </div>
           </Sheet>
         )}
-        <Button size="sm" onClick={save(ticketPdf, "application/pdf", "pdf")}>
+        <Button size="sm" className="w-full sm:w-auto" onClick={save(ticketPdf, "application/pdf", "pdf")}>
           <FileText aria-hidden="true" />
           {t(locale, "wallet.pdf")}
         </Button>
-        <Button size="sm" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
+        <Button size="sm" className="w-full sm:w-auto" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
           <Download aria-hidden="true" />
           {t(locale, "wallet.pkpass")}
         </Button>
-        <Button size="sm" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
+        <Button size="sm" className="w-full sm:w-auto" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
           <WalletCards aria-hidden="true" />
           {t(locale, "wallet.google")}
         </Button>
@@ -218,6 +218,11 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
               <span className="font-mono tabular-nums">
                 {trip.departure} {"\u2013"} {trip.arrival}
               </span>
+              {" \u00b7 "}
+              {[
+                ...(trip.adults > 0 ? [t(locale, "party.adults", { count: trip.adults })] : []),
+                ...(trip.children > 0 ? [t(locale, "party.children", { count: trip.children })] : []),
+              ].join(", ")}
             </p>
           )}
           {trip && <OtherStations locale={locale} trip={trip} />}
