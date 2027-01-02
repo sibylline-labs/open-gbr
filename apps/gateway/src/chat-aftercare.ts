@@ -436,13 +436,15 @@ const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
     ] as readonly ChatChangeQuoteLookup[];
   }
   const sameDayAsOld = targetDate === record.travelDate;
+  const floorDepart = targetDate === now.date ? bumpClock(now.time) : undefined;
+  const bookedDepart = sameDayAsOld && record.departureTime !== null ? bumpClock(record.departureTime) : undefined;
   const defaultDepart =
     askedTime ??
-    (sameDayAsOld && record.departureTime !== null
-      ? bumpClock(record.departureTime)
-      : targetDate === now.date
-        ? bumpClock(now.time)
-        : "09:00");
+    (bookedDepart !== undefined && floorDepart !== undefined
+      ? bookedDepart > floorDepart
+        ? bookedDepart
+        : floorDepart
+      : (bookedDepart ?? floorDepart ?? "09:00"));
   const classMention = changeContext
     .map((msg) =>
       FIRST_CLASS_RE.test(msg) ? ("first" as const) : STANDARD_CLASS_RE.test(msg) ? ("standard" as const) : undefined,
