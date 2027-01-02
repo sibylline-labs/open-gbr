@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
-import { accountQuery, type Passenger, removePasskey, renamePasskey, signersQuery } from "../lib/account.ts";
+import { accountQuery, type Passenger, removePasskey, renamePasskey, sameSession, signersQuery } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
@@ -56,13 +56,14 @@ export function Passkeys({ locale, account, passenger, onOver, onChange, onSignI
   };
   const change = (ask: () => Promise<unknown>, said: string) =>
     action.run(async () => {
+      const stillHere = sameSession(queryClient);
       try {
         await ask();
         // Read again and not taken from the reply: by now the passenger may have signed out.
         await queryClient.invalidateQueries({ queryKey: accountQuery.queryKey });
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
-        await onOver();
+        if (stillHere()) await onOver();
         return;
       }
       if (open?.to === "remove") heading.current?.focus();
