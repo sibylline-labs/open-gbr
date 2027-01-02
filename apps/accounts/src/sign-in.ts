@@ -179,8 +179,8 @@ export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")
   if ((yield* pointer.claim({ userId })) !== userId) return yield* AccountsCodes.make("already_linked");
   const added = yield* own.addPasskey({ hash, passkey });
   if ((yield* pointer.claim({ userId })) !== userId) {
-    yield* own.dropPasskey({ id: passkey.id });
+    yield* own.dropPasskey({ id: passkey.id, createdAt: added.createdAt });
     return yield* AccountsCodes.make("already_linked");
   }
-  return added;
+  return { enrolled: added.enrolled };
 });

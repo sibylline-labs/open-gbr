@@ -240,6 +240,19 @@ test("a session lives 30 days from its last use", async () => {
   }
 });
 
+/** An enrolment whose second claim on the passkey's id goes to `rival`, so its row is taken back. */
+const lostRace = (world: World, rival: string, beforeDrop: () => Promise<void>) => {
+  let added = false;
+  world.onCall(async (object, method) => {
+    if (method === "addPasskey") added = true;
+    if (added && method === "claim" && object.startsWith("passkey:")) return { ok: true, value: rival };
+    if (method === "dropPasskey") {
+      world.onCall(() => undefined);
+      await beforeDrop();
+    }
+  });
+};
+
 describe("a passkey", () => {
   // admits: integration: a challenge opened for one flow or one user must be worthless in any other.
   test("needs a live challenge opened for the same flow, user and site", async () => {
@@ -323,6 +336,35 @@ describe("a passkey", () => {
     await world.settle(MINUTE);
     const { challenge } = value(await world.accounts.startPasskeySignIn());
     expect((await world.accounts.verifyPasskeySignIn(await passkey.assert(challenge, 1))).ok).toBe(true);
+  });
+
+  // admits: integration: an erasure can purge the vault between the add and its rollback, and the rollback must not bring it back.
+  test("that loses its id's claim leaves a purged vault purged", async () => {
+    const world = makeWorld();
+    const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const vault = `user:${ada.userId}`;
+    const claim = await presented(ada);
+    lostRace(world, ben.userId, async () => {
+      await world.accounts.deleteAccount(claim);
+      await world.settle(MINUTE);
+      await world.settle(MINUTE);
+      expect(world.stored()).not.toContain(vault);
+    });
+    expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+    expect(world.stored()).not.toContain(vault);
+  });
+
+  // admits: integration: a rollback that arrives after the same id was enrolled again must take back only its own row.
+  test("that loses its id's claim does not take a newer row of the same id", async () => {
+    const world = makeWorld();
+    const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const vault = `user:${ada.userId}`;
+    lostRace(world, ben.userId, async () => {
+      world.pass(SECOND);
+      world.rows(vault, "UPDATE passkeys SET created_at = created_at + 1000");
+    });
+    expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+    expect(world.rows(vault, "SELECT id FROM passkeys")).toHaveLength(1);
   });
 });
 

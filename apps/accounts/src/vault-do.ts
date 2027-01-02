@@ -81,7 +81,7 @@ const WithEmail = HeraSchema.closedStruct({ hash: CredentialHash, email: Schema.
 const WithNewPasskey = HeraSchema.closedStruct({ hash: CredentialHash, passkey: NewPasskey });
 const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion: PasskeyAssertion });
 const WithPasskeyId = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId });
-const ByPasskey = HeraSchema.closedStruct({ id: CredentialId });
+const ByPasskey = HeraSchema.closedStruct({ id: CredentialId, createdAt: Schema.Number });
 const WithPasskeyName = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId, label: PasskeyLabel });
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
 
@@ -335,17 +335,22 @@ export class PassengerVaultDO extends Base {
           }
           if (releaseOwed(passkey.id)) return yield* AccountsCodes.make("unavailable");
           yield* insertPasskey(tx, passkey, now);
-          return { enrolled: true as const };
+          return { enrolled: true as const, createdAt: now };
         }), FRESH_MS), meta);
   }
 
   /**
    * Takes back a passkey just added, whose id turned out to be another account's. It is not a removal: it asks for no
-   * session, so none that has aged or ended can keep the row, and it ends none and owes no release.
+   * session, so none that has aged or ended can keep the row, and it ends none and owes no release. It deletes only the
+   * row that `addPasskey` stamped with `createdAt`, so a late rollback never takes a later enrolment of the same id, and
+   * it leaves a purged vault uninitialized.
    */
   dropPasskey(input: typeof ByPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
-    return answer("vault.dropPasskey", ByPasskey, input, ({ id }) =>
-      Effect.as(this.db.exec("DELETE FROM passkeys WHERE id = ?", [id]), { dropped: true as const }), meta);
+    return answer("vault.dropPasskey", ByPasskey, input, ({ id, createdAt }) =>
+      Effect.gen({ self: this }, function* () {
+        if (this.isInitialized()) yield* this.db.exec("DELETE FROM passkeys WHERE id = ? AND created_at = ?", [id, createdAt]);
+        return { dropped: true as const };
+      }), meta);
   }
 
   /**
