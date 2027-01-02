@@ -14,7 +14,15 @@ export function siteWorkers({ vars = {}, secrets = {} }: { readonly vars?: Setti
   const local = { HERA_LOCAL_WORKERD: "1", EMAIL_FROM: "", PASSKEY_ORIGIN: "http://localhost:3000", ACCOUNTS_ALLOW_DEV_OTP: "true" };
   return [
     { appDir: "apps/web" },
-    { appDir: "apps/gateway", vars, secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b", OPERATOR_ADMIN_TOKEN: OPERATOR_TOKEN } },
+    {
+      appDir: "apps/gateway",
+      vars,
+      secrets: {
+        SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b",
+        TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b",
+        OPERATOR_ADMIN_TOKEN: OPERATOR_TOKEN,
+      },
+    },
     { appDir: "apps/accounts", vars: { ...local, PASSKEY_RP_ID: "localhost" }, secrets: { OTP_PEPPER: PEPPER } },
     { appDir: "apps/clients", vars: { ...local, ...vars }, secrets: { OTP_PEPPER: PEPPER, ...secrets } },
   ];

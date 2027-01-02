@@ -529,23 +529,26 @@ export const AssistCodes = HeraError.codes("open_gbr_tis", {
 
 /** Least-privilege RPC surface bound by `open-gbr-darwin-ingest` (`TisDelayRepayEntrypoint`). */
 export interface TisDelayRepayBinding {
+  /** Moves money. Needs an attestation signed under `TIS_ATTESTATION_KEY`. */
   delayRepay(
     orgId: OrgId,
-    request: DarwinDelayEventClaimRequest,
+    request: Attested<DarwinDelayEventClaimRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>>;
 }
 
 /** Full TIS RPC surface bound by `open-gbr-gateway` (`TisEntrypoint`). */
 export interface TisBinding {
+  /** Moves money. Needs a verified `rail:ticket_issue` Mandate and the gateway's attestation. */
   issue(
     orgId: OrgId,
-    request: IssueTicketRequest,
+    request: Attested<IssueTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<IssuedTicketPayload>>;
+  /** Moves money. Needs a verified `rail:delay_repay` Mandate and the gateway's attestation. */
   delayRepay(
     orgId: OrgId,
-    request: DelayRepayClaimRequest,
+    request: Attested<DelayRepayClaimRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DelayRepayClaimReceipt>>;
   /** Moves money. Needs a verified `rail:ticket_change` Mandate and the gateway's attestation. */

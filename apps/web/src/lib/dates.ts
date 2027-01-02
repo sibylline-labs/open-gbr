@@ -1,7 +1,5 @@
 import type { Locale } from "./i18n.ts";
 
-const CY_WEEKDAYS_SHORT = ["Sul", "Llun", "Maw", "Mer", "Iau", "Gwe", "Sad"] as const;
-
 const CY_MONTHS_LONG = [
   "Ionawr",
   "Chwefror",
@@ -32,41 +30,41 @@ const CY_MONTHS_SHORT = [
   "Rhag",
 ] as const;
 
-const EN_WEEKDAY_INDEX: Readonly<Record<string, number>> = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
+const CY_WEEKDAYS_SHORT = ["Sul", "Llun", "Maw", "Mer", "Iau", "Gwe", "Sad"] as const;
+
+type DateTimeZone = "UTC" | "Europe/London";
 
 export interface FormatDateOptions {
   readonly month?: "long" | "short";
-  readonly timeZone?: "UTC" | "Europe/London";
+  readonly timeZone?: DateTimeZone;
 }
 
-function cyParts(date: Date, timeZone?: "UTC" | "Europe/London") {
+function calendarParts(date: Date, timeZone: DateTimeZone | undefined) {
   const tz = timeZone === undefined ? {} : { timeZone };
   const parts = new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
     day: "numeric",
     month: "numeric",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
     ...tz,
   }).formatToParts(date);
-  const read = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value;
-  const weekday = EN_WEEKDAY_INDEX[read("weekday") ?? ""];
-  const day = Number(read("day"));
-  const monthIndex = Number(read("month")) - 1;
-  const year = read("year");
-  const hour = read("hour");
-  const minute = read("minute");
-  return { weekday, day, monthIndex, year, hour, minute };
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value;
+  const day = Number(pick("day"));
+  const monthIndex = Number(pick("month")) - 1;
+  const year = Number(pick("year"));
+  const hour = pick("hour");
+  const minute = pick("minute");
+  if (!Number.isInteger(day) || day <= 0 || !Number.isInteger(monthIndex) || !Number.isInteger(year) || hour === undefined || minute === undefined) {
+    return null;
+  }
+  const weekdayIndex = new Date(Date.UTC(year, monthIndex, day)).getUTCDay();
+  return { day, monthIndex, year, weekdayIndex, hour, minute };
+}
+
+function parseDate(value: Date | string): Date {
+  return typeof value === "string" ? new Date(value) : value;
 }
 
 /**
@@ -74,79 +72,59 @@ function cyParts(date: Date, timeZone?: "UTC" | "Europe/London") {
  * may omit `cy-GB` ICU data and fall back to English month names.
  */
 export function formatLocaleDate(value: Date | string, locale: Locale, options: FormatDateOptions = {}): string {
-  const date = typeof value === "string" ? new Date(value) : value;
+  const date = parseDate(value);
   if (Number.isNaN(date.getTime())) return typeof value === "string" ? value.slice(0, 10) : "";
   const month = options.month ?? "long";
   const tz = options.timeZone === undefined ? {} : { timeZone: options.timeZone };
   if (locale === "cy-GB") {
-    const { day, monthIndex, year } = cyParts(date, options.timeZone);
-    const name = (month === "short" ? CY_MONTHS_SHORT : CY_MONTHS_LONG)[monthIndex];
-    if (Number.isInteger(day) && day > 0 && name !== undefined && year !== undefined) {
-      return `${day} ${name} ${year}`;
+    const parts = calendarParts(date, options.timeZone);
+    const name = parts === null ? undefined : (month === "short" ? CY_MONTHS_SHORT : CY_MONTHS_LONG)[parts.monthIndex];
+    if (parts !== null && name !== undefined) {
+      return `${parts.day} ${name} ${parts.year}`;
     }
   }
   return new Intl.DateTimeFormat("en-GB", { day: "numeric", month, year: "numeric", ...tz }).format(date);
 }
 
-const EN_SHORT_JOURNEY = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-
-/** Formats an ISO calendar date (`YYYY-MM-DD`) as a short weekday + day + month (`Tue 12 Jan` / `Maw 12 Ion`). */
-export function formatShortJourneyDate(isoDate: string, locale: Locale): string {
-  const date = new Date(`${isoDate}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return isoDate;
-  if (locale === "cy-GB") {
-    const { weekday, day, monthIndex } = cyParts(date, "UTC");
-    const wk = weekday === undefined ? undefined : CY_WEEKDAYS_SHORT[weekday];
-    const mon = CY_MONTHS_SHORT[monthIndex];
-    if (wk !== undefined && Number.isInteger(day) && day > 0 && mon !== undefined) {
-      return `${wk} ${day} ${mon}`;
-    }
-  }
-  return EN_SHORT_JOURNEY.format(date);
-}
-
-const EN_LONDON_DATETIME = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Europe/London",
-});
-
-/** Formats an ISO timestamp in `Europe/London` (`12 Jan 2027, 09:15` / `12 Ion 2027, 09:15`). */
-export function formatLocaleDateTime(value: Date | string, locale: Locale): string {
-  const date = typeof value === "string" ? new Date(value) : value;
+/** Formats a short weekday and calendar date (e.g. "Sat 2 Jan" / "Sad, 2 Ion") without relying on `cy-GB` ICU data. */
+export function formatLocaleShortDate(value: Date | string, locale: Locale, timeZone: DateTimeZone = "UTC"): string {
+  const date = parseDate(value);
   if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
   if (locale === "cy-GB") {
-    const { day, monthIndex, year, hour, minute } = cyParts(date, "Europe/London");
-    const mon = CY_MONTHS_SHORT[monthIndex];
-    if (Number.isInteger(day) && day > 0 && mon !== undefined && year !== undefined && hour !== undefined && minute !== undefined) {
-      return `${day} ${mon} ${year}, ${hour}:${minute}`;
+    const parts = calendarParts(date, timeZone);
+    const weekday = parts === null ? undefined : CY_WEEKDAYS_SHORT[parts.weekdayIndex];
+    const month = parts === null ? undefined : CY_MONTHS_SHORT[parts.monthIndex];
+    if (parts !== null && weekday !== undefined && month !== undefined) {
+      return `${weekday}, ${parts.day} ${month}`;
     }
   }
-  return EN_LONDON_DATETIME.format(date);
+  return new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone }).format(date);
 }
 
-const EN_LONDON_WEEKDAY_TIME = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/London",
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-/** Formats an ISO timestamp as short weekday + `HH:MM` in `Europe/London` (`Tue 08:00` / `Maw 08:00`). */
-export function formatWeekdayTime(value: Date | string, locale: Locale): string {
-  const date = typeof value === "string" ? new Date(value) : value;
+/** Formats a medium date and 24-hour time (e.g. "2 Jan 2027, 12:00" / "2 Ion 2027, 12:00") without relying on `cy-GB` ICU data. */
+export function formatLocaleDateTime(value: Date | string, locale: Locale, timeZone: DateTimeZone = "Europe/London"): string {
+  const date = parseDate(value);
   if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
   if (locale === "cy-GB") {
-    const { weekday, hour, minute } = cyParts(date, "Europe/London");
-    const wk = weekday === undefined ? undefined : CY_WEEKDAYS_SHORT[weekday];
-    if (wk !== undefined && hour !== undefined && minute !== undefined) {
-      return `${wk} ${hour}:${minute}`;
+    const parts = calendarParts(date, timeZone);
+    const month = parts === null ? undefined : CY_MONTHS_SHORT[parts.monthIndex];
+    if (parts !== null && month !== undefined) {
+      return `${parts.day} ${month} ${parts.year}, ${parts.hour}:${parts.minute}`;
     }
   }
-  return EN_LONDON_WEEKDAY_TIME.format(date);
+  return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone }).format(date);
+}
+
+/** Formats a short weekday and 24-hour time (e.g. "Sat 12:00" / "Sad, 12:00") without relying on `cy-GB` ICU data. */
+export function formatLocaleWeekdayTime(value: Date | string, locale: Locale, timeZone: DateTimeZone = "Europe/London"): string {
+  const date = parseDate(value);
+  if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
+  if (locale === "cy-GB") {
+    const parts = calendarParts(date, timeZone);
+    const weekday = parts === null ? undefined : CY_WEEKDAYS_SHORT[parts.weekdayIndex];
+    if (parts !== null && weekday !== undefined) {
+      return `${weekday}, ${parts.hour}:${parts.minute}`;
+    }
+  }
+  return new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone }).format(date);
 }

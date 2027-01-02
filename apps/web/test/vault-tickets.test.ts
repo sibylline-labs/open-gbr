@@ -34,9 +34,10 @@ describe("moving a ticket between the wallet and the vault", () => {
   // admits: algorithmic: the vault stores columns and a notes string, so every wallet field must come back through them.
   test("keeps every field through a round trip", () => {
     const original = ticket("ABCDEFGH123");
-    const row = toSaved(original)!;
+    const withBasket: WalletTicket = { ...original, basketId: "basket-1" };
+    const row = toSaved(withBasket)!;
     expect(row).toMatchObject({ utn: "ABCDEFGH123", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520 });
-    expect(fromSaved(row)).toEqual(original);
+    expect(fromSaved(row)).toEqual(withBasket);
     const ended: WalletTicket = { ...original, ended: { how: "refunded", paidBackPence: pence(4020) } };
     const endedRow = toSaved(ended)!;
     expect(endedRow.ended).toEqual({ how: "refunded", paidBackPence: 4020 });
@@ -77,5 +78,34 @@ describe("moving a ticket between the wallet and the vault", () => {
     ]);
     expect(merged.map(({ utn }) => utn)).toEqual(["BBBBBBBBBB2", "AAAAAAAAAA1"]);
     expect(merged[1]?.savedAtIso).toBe("2027-01-02T00:00:00.000Z");
+  });
+
+  // admits: algorithmic: tickets bought together share a basketId and must list in chronological travel order while separate purchases remain newest first.
+  test("orders tickets bought in the same basket by travel time, and other purchases newest first", () => {
+    const outward: WalletTicket = {
+      ...ticket("OUTWARD0001", "2027-01-02T10:00:00.000Z"),
+      basketId: "ret-1",
+      trip: { ...trip, from: "PAD", to: "PNZ", date: "2027-01-12", departure: "10:00" },
+    };
+    const inbound: WalletTicket = {
+      ...ticket("INBOUND0001", "2027-01-02T10:00:01.000Z"),
+      basketId: "ret-1",
+      trip: { ...trip, from: "PNZ", to: "PAD", date: "2027-01-12", departure: "16:00" },
+    };
+    const olderSingle = ticket("OLDER000001", "2027-01-01T10:00:00.000Z");
+    const newerSingle = ticket("NEWER000001", "2027-01-03T10:00:00.000Z");
+    // Input arrives newest-first (as saveOfflineTicket stores it).
+    expect(mergeTickets([newerSingle, inbound, outward, olderSingle], []).map(({ utn }) => utn)).toEqual([
+      "NEWER000001",
+      "OUTWARD0001",
+      "INBOUND0001",
+      "OLDER000001",
+    ]);
+    // Split across device and vault, the basket still orders outward before return.
+    expect(mergeTickets([inbound], [outward, olderSingle]).map(({ utn }) => utn)).toEqual([
+      "OUTWARD0001",
+      "INBOUND0001",
+      "OLDER000001",
+    ]);
   });
 });

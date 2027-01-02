@@ -46,10 +46,10 @@ describe("what a deploy refuses", () => {
     expect(() => checkSecretLengths({ OTP_PEPPER: "x".repeat(31) })).toThrow("OTP_PEPPER must be at least 32");
   });
 
-  // admits: algorithmic: either Worker's entry alone would hide the other's lost floor from a length check.
+  // admits: algorithmic: either Worker's entry alone would hide another's lost floor from a length check.
   test("a shared key with no floor on one of its Workers", () => {
     const floors = DEPLOY_ORDER.flatMap(({ secrets }) => secrets).flatMap((secret) => (secret.shared ? [secret.minLength] : []));
-    expect(floors).toEqual([16, 16]);
+    expect(floors).toEqual([16, 16, 16]);
     expect(() => checkSecretLengths({ TIS_ATTESTATION_KEY: "x".repeat(15) })).toThrow("at least 16");
   });
 

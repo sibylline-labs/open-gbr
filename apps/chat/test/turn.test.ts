@@ -761,6 +761,50 @@ describe("what a claim is worth", () => {
       ]),
     ).toEqual([]);
   });
+
+  // admits: boundary-io: Cloudflare AI Gateway BYOK requires cf-aig-authorization (not authorization) and Gemini thinking models reject tool-result follow-ups missing thought_signature.
+  test("uses cf-aig-authorization for Cloudflare AI Gateway and echoes thought_signature on tool follow-ups", async () => {
+    const sig = "EsUICsII_thought_signature_example";
+    model = scriptModel(
+      () =>
+        modelStream(
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      id: "call_pad",
+                      function: { name: "rail_live_departures", arguments: JSON.stringify({ crs: "PAD", rows: 5 }) },
+                      extra_content: { google: { thought_signature: sig } },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          used(100, 20),
+        ),
+      () => modelStream(words("Next train at 11:45."), used(200, 10)),
+    );
+    const frames = await framesOf(
+      await makeWorld({
+        ...MODEL_SETTINGS,
+        CHAT_LLM_BASE_URL: "https://gateway.ai.cloudflare.com/v1/acc/default/compat",
+        CHAT_LLM_MODEL: "google-ai-studio/gemini-helium",
+      }).send({ ask: "Next trains from Paddington" }),
+    );
+    expect(ofType(frames, "done")).toMatchObject([{ finish: "complete" }]);
+    expect(model.sent[0]!.headers.get("cf-aig-authorization")).toBe(`Bearer ${MODEL_SETTINGS.CHAT_LLM_API_KEY}`);
+    expect(model.sent[0]!.headers.get("authorization")).toBeNull();
+    const followUpMessages = (model.sent[1]!.body.messages as Array<Record<string, unknown>>) ?? [];
+    const assistantCall = followUpMessages.find((m) => m.role === "assistant" && Array.isArray(m.tool_calls));
+    expect((assistantCall?.tool_calls as Array<Record<string, unknown>>)?.[0]).toMatchObject({
+      id: "call_pad",
+      extra_content: { google: { thought_signature: sig } },
+    });
+    expect(model.sent[0]!.body.reasoning_effort).toBe("low");
+  });
 });
 
 // The dispatcher's type is a closed set. This line stops compiling if a tool that changes something joins it.

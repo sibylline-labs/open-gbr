@@ -49,7 +49,7 @@ const SOURCES: Readonly<Record<string, Provenance>> = { live: "live", "published
 function trainsSeen({ source, observedAt }: NonNullable<HumanEscalationPacket["darwin"]>, locale: Locale): string {
   return t(locale, "chat.person.trains", {
     source: t(locale, `chat.from.${SOURCES[source] ?? "unstated"}`),
-    time: formatLocaleDateTime(observedAt, locale),
+    time: formatLocaleDateTime(observedAt, locale, "Europe/London"),
   });
 }
 

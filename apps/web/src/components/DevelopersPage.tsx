@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2, Unlink } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { BuilderPortal } from "../../../clients/src/contract.ts";
 import { accountQuery, type Passenger, sameSession, sessionChanged } from "../lib/account.ts";
@@ -158,6 +158,9 @@ export function DevelopersPage({ search: { github: returned } }: { readonly sear
   const signedIn = account !== undefined && account !== null;
   const { data: portal, error: portalError } = useQuery({ ...portalQuery, enabled: signedIn });
   const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (signedIn) setOver(false);
+  }, [signedIn]);
   const change = (ended: boolean) => {
     setOver(ended);
     forgetReplaced();

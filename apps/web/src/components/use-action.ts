@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 /** Runs one action at a time and keeps what the last one failed with. */
 export function useAction() {
@@ -15,5 +15,6 @@ export function useAction() {
       setBusy(false);
     }
   };
-  return { busy, refusal, run, clear: () => setRefusal(null) };
+  const clear = useCallback(() => setRefusal(null), []);
+  return { busy, refusal, run, clear };
 }

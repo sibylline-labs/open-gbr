@@ -114,7 +114,7 @@ function Block({ model, heading, children }: { readonly model: Rsps3030DisplayMo
   const { barcodeBackground, border, text } = model.colours;
   return (
     <div
-      className={cn(BLOCK, "grid gap-2.5 text-ui")}
+      className={cn(BLOCK, "reg-paper grid gap-2.5 text-ui")}
       // CUSTOM_STYLE: RSPS3030 Appendix B fixes these colours in every skin.
       style={{ backgroundColor: barcodeBackground, borderColor: border, color: text }}
     >
@@ -124,11 +124,15 @@ function Block({ model, heading, children }: { readonly model: Rsps3030DisplayMo
   );
 }
 
-const Spans = ({ model, spans }: { readonly model: Rsps3030DisplayModel; readonly spans: readonly Rsps3030TextSpan[] }) => (
+const Spans = ({ spans }: { readonly spans: readonly Rsps3030TextSpan[] }) => (
   <p className="wrap-anywhere">
     {spans.map(({ text, href }) =>
       href ? (
-        <a key={text} href={href} className="underline" style={{ color: model.colours.link }}>
+        <a
+          key={text}
+          href={href}
+          className="font-medium text-accent underline decoration-accent/50 underline-offset-2 hover:text-accent-strong hover:decoration-accent"
+        >
           {text}
         </a>
       ) : (
@@ -159,10 +163,10 @@ export function EticketBlocks({ model }: { readonly model: Rsps3030DisplayModel 
         </Block>
       )}
       <Block model={model} heading={ticketDetails.heading}>
-        {ticketDetails.restriction && <Spans model={model} spans={ticketDetails.restriction} />}
-        <Spans model={model} spans={ticketDetails.compensation} />
-        <Spans model={model} spans={ticketDetails.conditions} />
-        <Spans model={model} spans={ticketDetails.refund} />
+        {ticketDetails.restriction && <Spans spans={ticketDetails.restriction} />}
+        <Spans spans={ticketDetails.compensation} />
+        <Spans spans={ticketDetails.conditions} />
+        <Spans spans={ticketDetails.refund} />
         <div>
           {ticketDetails.facts.map(({ label, value }) => (
             <p key={label}>
@@ -175,7 +179,7 @@ export function EticketBlocks({ model }: { readonly model: Rsps3030DisplayModel 
         <div>
           <p>{contact.name}</p>
           {contact.lines.map((line) => (
-            <Spans key={line[0]?.text} model={model} spans={line} />
+            <Spans key={line[0]?.text} spans={line} />
           ))}
         </div>
       </Block>

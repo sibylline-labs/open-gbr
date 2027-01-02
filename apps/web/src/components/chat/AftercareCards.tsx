@@ -16,7 +16,7 @@ import type {
 } from "../../../../chat/src/aftercare-tools.ts";
 import { UNKNOWN_OPERATOR } from "../../../../tis/src/contract.ts";
 import { accountQuery } from "../../lib/account.ts";
-import { formatWeekdayTime } from "../../lib/dates.ts";
+import { formatLocaleWeekdayTime } from "../../lib/dates.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import { operatorName } from "../../lib/operators.ts";
 import { reportRefundedIntent, settleIssuedOrder } from "../../lib/order-recovery.ts";
@@ -37,7 +37,7 @@ const ASSIST_TONES = {
   cancelled: "quiet",
 } as const satisfies Record<AssistStatusResult["requests"][number]["status"], StatusTone>;
 
-const answerTime = (at: string, locale: Locale): string => formatWeekdayTime(at, locale);
+const answerTime = (at: string, locale: Locale): string => formatLocaleWeekdayTime(at, locale, "Europe/London");
 
 export function AssistStatusCard({ locale, result }: { readonly locale: Locale; readonly result: AssistStatusResult }) {
   const baseTurnUpId = useId();

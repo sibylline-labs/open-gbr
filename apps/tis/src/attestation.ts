@@ -1,15 +1,26 @@
 /**
- * The gateway's word that it verified the Mandate behind one refund or change, or the operator behind one decision.
+ * A caller's word that it verified the Mandate behind one sale, Delay Repay claim, refund or change,
+ * the operator behind one recovery decision, or a Darwin delay event.
  *
  * The token covers the door, the tenant and every field of the request, so it opens nothing else.
- * It has no expiry: the request carries its own reconcile key, and the ledger pays a key once.
+ * It has no expiry: the request carries its own reconcile or event key, and the ledger pays a key once.
  */
 import { Effect } from "effect";
 import { Hera, HeraError, HeraMac, type OrgId } from "@sibylline-labs/hera";
-import type { Attested, ChangeTicketRequest, RefundTicketRequest, ResolveOrderRequest } from "./contract.ts";
+import type {
+  Attested,
+  ChangeTicketRequest,
+  DarwinDelayEventClaimRequest,
+  DelayRepayClaimRequest,
+  IssueTicketRequest,
+  RefundTicketRequest,
+  ResolveOrderRequest,
+} from "./contract.ts";
 import { TisMandateError } from "./ports.ts";
 
 interface AttestedDoors {
+  readonly issue: IssueTicketRequest;
+  readonly delayRepay: DelayRepayClaimRequest | DarwinDelayEventClaimRequest;
   readonly change: ChangeTicketRequest;
   readonly refund: RefundTicketRequest;
   readonly recovery: ResolveOrderRequest;
@@ -41,21 +52,21 @@ const sortKeys = (_key: string, value: unknown): unknown =>
 const messageOf = (door: keyof AttestedDoors, orgId: OrgId, request: object) =>
   JSON.stringify(["open-gbr-tis", door, orgId, request], sortKeys);
 
-/** Signs a request for `door`, for a gateway that has verified the passenger's Mandate or the operator's token. */
-export const attestTicketRequest = <Door extends keyof AttestedDoors>(
-  key: string,
+/** Signs a request for `door`, for a caller that has verified the passenger's Mandate, the operator's token, or a Darwin delay event. */
+export const attestTicketRequest = <Door extends keyof AttestedDoors, Request extends AttestedDoors[Door] = AttestedDoors[Door]>(
+  key: string | undefined,
   door: Door,
   orgId: OrgId,
-  request: AttestedDoors[Door],
-): Effect.Effect<Attested<AttestedDoors[Door]>, HeraError> =>
+  request: Request,
+): Effect.Effect<Attested<Request>, HeraError> =>
   attestationKey(key).pipe(
     Effect.flatMap((usable) => HeraMac.sign(usable, messageOf(door, orgId, request))),
     Effect.map((attestation) => ({ ...request, attestation })),
   );
 
-/** Refuses a request the gateway did not sign for this door and tenant, or one changed since. */
+/** Refuses a request the caller did not sign for this door and tenant, or one changed since. */
 export const requireAttestation = Hera.fn("Tis.requireAttestation")(function* (
-  key: string,
+  key: string | undefined,
   door: keyof AttestedDoors,
   orgId: OrgId,
   // It arrives over RPC, so it may be nothing at all.

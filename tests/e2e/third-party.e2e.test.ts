@@ -46,7 +46,7 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
           worker.appDir === "apps/accounts" ? { ...worker, vars: { ...worker.vars, PASSKEY_ORIGIN: SITE } } : worker,
         ),
         { appDir: "apps/journey" },
-        { appDir: "apps/darwin-ingest" },
+        { appDir: "apps/darwin-ingest", secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
         { appDir: "apps/live-ingest" },
         { appDir: "apps/tis", vars: { HERA_LOCAL_WORKERD: "1" }, secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
       ],

@@ -33,25 +33,29 @@ const open = async (locale: Locale) => {
 };
 
 /** The site's own routes with this page's session, for what the page itself is not about. */
-const asPage = (page: Page, from = newcomer()): Ask => async (path, body, method = body === undefined ? "GET" : "POST") => {
-  const headers = { origin: site, ...from, ...namedIn(await cookiesOf(page)) };
-  const reply = await page.request.fetch(`${site}${path}`, { method, headers, maxRedirects: 0, ...(body === undefined ? {} : { data: body }) });
+const asPage = (page: Page, from = newcomer(), base = site): Ask => async (path, body, method = body === undefined ? "GET" : "POST") => {
+  const headers = { origin: base, ...from, ...namedIn(await cookiesOf(page)) };
+  const reply = await page.request.fetch(`${base}${path}`, { method, headers, maxRedirects: 0, ...(body === undefined ? {} : { data: body }) });
   const text = await reply.text();
   return { status: reply.status(), to: reply.headers()["location"] ?? null, body: text === "" ? null : JSON.parse(text) };
 };
 
 /** Registers an app, agrees to it and lets it ask for something, all as the passenger who is signed in. */
-const appOf = async (page: Page, name: string) => {
-  const ask = asPage(page);
+const appOf = async (page: Page, name: string, base = site, handle = topology) => {
+  const ask = asPage(page, newcomer(), base);
   const clientId = await activated(ask, { mode: "spa", name, contactEmail: "ops@app.example", origins: [APP], redirectUris: [BOUGHT] });
-  const token = await agreedToken(topology, ask, { clientId, redirectUri: BOUGHT, scope: "checkout:intent" });
+  const token = await agreedToken(handle, ask, { clientId, redirectUri: BOUGHT, scope: "checkout:intent" });
   return async (body: object = TRIP): Promise<string> => {
     const headers = { authorization: `Bearer ${token}`, origin: APP, "content-type": "application/json" };
-    const reply = await topology.route("open-gbr-gateway", "/v1/checkout/intents", { method: "POST", headers, body: JSON.stringify(body) });
+    const reply = await handle.route("open-gbr-gateway", "/v1/checkout/intents", { method: "POST", headers, body: JSON.stringify(body) });
     const { data } = (await reply.json()) as { data: { intentId: string; ceremonyUrl: string } };
-    return data.ceremonyUrl.replace(HOSTED, site);
+    return data.ceremonyUrl.replace(HOSTED, base);
   };
 };
+
+afterAll(async () => {
+  await browser?.close();
+}, TIMEOUT_MS);
 
 describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
   beforeAll(async () => {
@@ -59,7 +63,6 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     site = `http://localhost:${new URL(topology.url).port}`;
   }, TIMEOUT_MS);
   afterAll(async () => {
-    await browser?.close();
     await topology?.dispose();
   }, TIMEOUT_MS);
 
@@ -280,16 +283,54 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: the late reply, the new session and the page's own read of its passkeys meet only in a browser.
+  test(
+    "a new passkey confirmed after its passenger signed out and in again does not read the page's passkeys again",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await signInUnseen(page, "returning-ceremony@example.com");
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const confirmed = await holdReply(page, "**/api/account/passkeys/finish", "POST");
+      await button(page, en["account.add"]).click();
+      await confirmed.asked;
+
+      await signOutElsewhere(page);
+      await button(page, en["account.signInPasskey"]).click();
+      await button(page, en["ceremony.approve"]).waitFor();
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await confirmed.release();
+      expect(acts).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+// Own topology so each describe block stays below the gateway's 30 requests / 60s SIGN_IN_LIMIT even inside one minute.
+describe.skipIf(browser === null)("the ceremony page waiting, recovery and switching in Chrome", () => {
+  let waitingTopology: TopologyHandle;
+  let waitingSite: string;
+  beforeAll(async () => {
+    waitingTopology = await startWebTopology({ pinned: true, clientSecrets: { OAUTH_JWT_SIGNING_KEY: `v1:${(await makeKey("v1")).pkcs8}` } });
+    waitingSite = `http://localhost:${new URL(waitingTopology.url).port}`;
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await waitingTopology?.dispose();
+  }, TIMEOUT_MS);
+
   // admits: integration: the reads, the device's prompt, the order kept in storage and the next passenger's form meet only in a browser.
   test.each(["who is signed in", "who is signed in, asked late", "their passkeys", "their device"] as const)(
     "an approval still waiting to hear %s when its passenger signs out asks nothing more and leaves nothing behind",
     async (waitingFor) => {
       const en = DICTIONARIES["en-GB"];
       const { context, page } = await open("en-GB");
-      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(page, en["account.create"]).click();
       await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
-      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      await page.goto(await (await appOf(page, "Cheap Trains", waitingSite, waitingTopology))(), { waitUntil: "networkidle" });
       const held = await {
         "who is signed in": () => holdReply(page, "**/api/account", "GET"),
         "who is signed in, asked late": () => holdRequest(page, "**/api/account", "GET"),
@@ -315,44 +356,19 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     TIMEOUT_MS,
   );
 
-  // admits: integration: the late reply, the new session and the page's own read of its passkeys meet only in a browser.
-  test(
-    "a new passkey confirmed after its passenger signed out and in again does not read the page's passkeys again",
-    async () => {
-      const en = DICTIONARIES["en-GB"];
-      const { context, page } = await open("en-GB");
-      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
-      await signInUnseen(page, "returning-ceremony@example.com");
-      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
-      const confirmed = await holdReply(page, "**/api/account/passkeys/finish", "POST");
-      await button(page, en["account.add"]).click();
-      await confirmed.asked;
-
-      await signOutElsewhere(page);
-      await button(page, en["account.signInPasskey"]).click();
-      await button(page, en["ceremony.approve"]).waitFor();
-      await page.waitForLoadState("networkidle");
-      const acts = await listenForActs(page);
-      await confirmed.release();
-      expect(acts).toEqual([]);
-      await leave(context);
-    },
-    TIMEOUT_MS,
-  );
-
   // admits: integration: an account without a passkey has to get one half way, and Welsh and a long name run wide.
   test(
     "a passenger with no passkey adds one first, a claim says what it paid, and a dead link says why",
     async () => {
       const cy = DICTIONARIES["cy-GB"];
       const { context, page } = await open("cy-GB");
-      const ask = asPage(page);
+      const ask = asPage(page, newcomer(), waitingSite);
       const { devCode } = (await ask("/api/auth/email/start", { email: "bob@example.com" })).body.data;
       await ask("/api/auth/email/verify", { email: "bob@example.com", code: devCode });
       const long = "W".repeat(64);
-      const buy = await appOf(page, long);
+      const buy = await appOf(page, long, waitingSite, waitingTopology);
 
-      await page.goto(`${site}/ceremony`);
+      await page.goto(`${waitingSite}/ceremony`);
       await said(page, cy["ceremony.closed.unknown"]);
       await page.goto(await buy(), { waitUntil: "networkidle" });
       await said(page, t("cy-GB", "ceremony.asksTicket", { name: long }));
@@ -392,10 +408,10 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     async () => {
       const en = DICTIONARIES["en-GB"];
       const { context, page } = await open("en-GB");
-      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(page, en["account.create"]).click();
       await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
-      const link = await (await appOf(page, "Cheap Trains"))();
+      const link = await (await appOf(page, "Cheap Trains", waitingSite, waitingTopology))();
       const intentId = new URL(link).searchParams.get("intent")!;
 
       await page.evaluate(
@@ -461,12 +477,12 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       const en = DICTIONARIES["en-GB"];
       const cy = DICTIONARIES["cy-GB"];
       const first = await open("en-GB");
-      await first.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await first.page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(first.page, en["account.create"]).click();
       await main(first.page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
-      const alice = (await asPage(first.page)("/api/account")).body.account;
+      const alice = (await asPage(first.page, newcomer(), waitingSite)("/api/account")).body.account;
       const aliceText = t("en-GB", "ceremony.signedInPasskey", { label: alice.passkeys[0].label, id: alice.userId.slice(-6) });
-      const linkA = await (await appOf(first.page, "Cheap Trains"))();
+      const linkA = await (await appOf(first.page, "Cheap Trains", waitingSite, waitingTopology))();
 
       await first.page.goto(linkA, { waitUntil: "networkidle" });
       await said(first.page, aliceText);
@@ -490,18 +506,18 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
 
       // Welsh passkey account: distinct from the first even while both carry the default label, and updates after rename.
       const second = await open("cy-GB");
-      await second.page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await second.page.goto(`${waitingSite}/account`, { waitUntil: "networkidle" });
       await button(second.page, cy["account.create"]).click();
       await main(second.page).getByRole("heading", { name: cy["account.signedIn"], exact: true }).waitFor();
-      const bob = (await asPage(second.page)("/api/account")).body.account;
+      const bob = (await asPage(second.page, newcomer(), waitingSite)("/api/account")).body.account;
       expect(bob.passkeys[0].label).toBe(alice.passkeys[0].label);
       expect(bob.userId.slice(-6)).not.toBe(alice.userId.slice(-6));
       const bobDefaultText = t("cy-GB", "ceremony.signedInPasskey", { label: bob.passkeys[0].label, id: bob.userId.slice(-6) });
-      const linkB = await (await appOf(second.page, "Trenau Rhad"))();
+      const linkB = await (await appOf(second.page, "Trenau Rhad", waitingSite, waitingTopology))();
       await second.page.goto(linkB, { waitUntil: "networkidle" });
       await said(second.page, bobDefaultText);
 
-      await asPage(second.page)(`/api/account/passkeys/${bob.passkeys[0].id}`, { label: "Ff\u00f4n gwaith" }, "PATCH");
+      await asPage(second.page, newcomer(), waitingSite)(`/api/account/passkeys/${bob.passkeys[0].id}`, { label: "Ff\u00f4n gwaith" }, "PATCH");
       await second.page.reload({ waitUntil: "networkidle" });
       const bobNamedText = t("cy-GB", "ceremony.signedInPasskey", { label: "Ff\u00f4n gwaith", id: bob.userId.slice(-6) });
       await said(second.page, bobNamedText);
@@ -518,6 +534,202 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       await said(second.page, bobNamedText);
       expect(second.noise.filter((line) => !line.includes("404"))).toEqual([]);
       await leave(second.context);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe.skipIf(browser === null)("the ceremony page cross-session cleanup in Chrome", () => {
+  let isolatedTopology: TopologyHandle;
+  let isolatedSite: string;
+  beforeAll(async () => {
+    isolatedTopology = await startWebTopology({ pinned: true, clientSecrets: { OAUTH_JWT_SIGNING_KEY: `v1:${(await makeKey("v1")).pkcs8}` } });
+    isolatedSite = `http://localhost:${new URL(isolatedTopology.url).port}`;
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await isolatedTopology?.dispose();
+  }, TIMEOUT_MS);
+
+  // admits: integration: cross-tab BroadcastChannel sign-in resets accountQuery without calling change(false), so only a real multi-tab browser proves over clears before a later sign-out.
+  test(
+    "clears the stale signed-out banner after another tab signs in and signs out",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains", isolatedSite, isolatedTopology))();
+      await page.goto(link, { waitUntil: "networkidle" });
+      const heading = t("en-GB", "ceremony.asksTicket", { name: "Cheap Trains" });
+      await said(page, heading);
+
+      await context.clearCookies();
+      await button(page, en["ceremony.approve"]).click();
+      await said(page, en["ceremony.signedOut"]);
+
+      const other = await context.newPage();
+      await addDevice(context, other);
+      await other.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await said(page, en["ceremony.closed.unknown"]);
+
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, en["ceremony.signInFirst"]);
+      expect(await main(page).getByText(en["ceremony.signedOut"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: cross-tab BroadcastChannel sign-out and sign-in resets accountQuery without calling change(), so only a real multi-tab browser proves a non-401 refusal clears before the next signed-in view renders.
+  test(
+    "clears a stale refusal banner on the ceremony page after another tab signs out and back in",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      const signInEmail = async (tab: Page, email: string) => {
+        await main(tab).getByRole("textbox", { name: en["account.email"], exact: true }).fill(email);
+        await button(tab, en["account.sendCode"]).click();
+        const note = main(tab).getByText(en["account.codeNoteDev"].split("{code}")[0]!);
+        const code = /\d{6}/.exec(await note.innerText())![0];
+        await main(tab).getByRole("textbox", { name: en["account.code"], exact: true }).fill(code);
+        await button(tab, en["account.useCode"]).click();
+        await main(tab).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      };
+      await page.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await signInEmail(page, "refusal-clear@example.com");
+      await button(page, en["account.add"]).click();
+      await main(page).getByText(en["account.passkeyAdded"], { exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains", isolatedSite, isolatedTopology))();
+      await page.goto(link, { waitUntil: "networkidle" });
+      await button(page, en["ceremony.approve"]).waitFor();
+      await page.route("**/api/checkout/intents/*/ceremony", (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ status: 409, json: { code: "no_such_fare" } })
+          : route.fallback(),
+      );
+      await button(page, en["ceremony.approve"]).click();
+      await said(page, en["refusal.no_such_fare"]);
+      await page.unroute("**/api/checkout/intents/*/ceremony");
+
+      const other = await context.newPage();
+      await other.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await said(page, en["ceremony.signInFirst"]);
+      await signInEmail(other, "refusal-clear@example.com");
+      await other.close();
+      await page.bringToFront();
+
+      await button(page, en["ceremony.approve"]).waitFor();
+      expect(await main(page).getByText(en["refusal.no_such_fare"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: Alice's Delay Repay receipt sits in component state across BroadcastChannel sign-out/sign-in and account=undefined reset; only a real multi-tab browser proves Bob never sees it during intent load or sign-out.
+  test(
+    "does not leak the previous passenger's receipt while loading or signing out on the ceremony page",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const buy = await appOf(page, "Cheap Trains", isolatedSite, isolatedTopology);
+      await page.goto(await buy(), { waitUntil: "networkidle" });
+      await button(page, en["ceremony.approve"]).click();
+      await page.waitForURL(`${APP}/**`);
+
+      const ask = asPage(page, newcomer(), isolatedSite);
+      const [ticket] = (await ask("/api/account/tickets")).body.data;
+      const { services } = (await ask("/api/stations/PAD/departures?to=CDF&rows=20")).body.data;
+      const { serviceId } = services.find(({ delay }: any) => (delay?.minutes ?? 0) >= 15);
+      const claim = { kind: "delay_repay", redirectUri: BOUGHT, barcode233: ticket.barcode233, from: "PAD", to: "CDF", leg: "outward", serviceId };
+      await page.goto(await buy(claim), { waitUntil: "networkidle" });
+      await button(page, en["ceremony.approve"]).click();
+      await said(page, en["ceremony.done"]);
+
+      // Hold Bob's intent GET so view === undefined stays observable right after cross-tab sign-in.
+      const heldIntent = await holdReply(page, "**/api/checkout/intents/*", "GET");
+      const other = await context.newPage();
+      await addDevice(context, other);
+      await other.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await heldIntent.asked;
+      expect(await main(page).getByText(en["ceremony.done"], { exact: true }).count()).toBe(0);
+      await heldIntent.release();
+      await said(page, en["ceremony.closed.unknown"]);
+
+      // Hold Bob's sign-out /api/account refetch so account === undefined stays observable.
+      const heldAccount = await holdReply(page, "**/api/account", "GET");
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await heldAccount.asked;
+      expect(await main(page).getByText(en["ceremony.done"], { exact: true }).count()).toBe(0);
+      await heldAccount.release();
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, en["ceremony.signInFirst"]);
+      expect(await main(page).getByText(en["ceremony.done"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: switching.refusal sits inside useAction() across BroadcastChannel account switches; only a real multi-tab browser proves Bob's sign-out 503 error clears before Charlie views ceremony.closed.unknown.
+  test(
+    "clears a stale sign-out refusal banner on the ceremony page after another tab switches passenger",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains", isolatedSite, isolatedTopology))();
+
+      const other = await context.newPage();
+      const otherDevice = await addDevice(context, other);
+      await other.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+
+      await page.goto(link, { waitUntil: "networkidle" });
+      await said(page, en["ceremony.closed.unknown"]);
+      await page.route("**/api/auth/sign-out", (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ status: 503, json: { code: "unavailable" } })
+          : route.fallback(),
+      );
+      await button(page, en["account.switchAccount"]).click();
+      await main(page).getByRole("alert").waitFor();
+      await page.unroute("**/api/auth/sign-out");
+
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await otherDevice.swap();
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const charlie = (await asPage(other, newcomer(), isolatedSite)("/api/account")).body.account;
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, t("en-GB", "ceremony.signedInPasskey", { label: charlie.passkeys[0].label, id: charlie.userId.slice(-6) }));
+      expect(await main(page).getByRole("alert").count()).toBe(0);
+      await leave(context);
     },
     TIMEOUT_MS,
   );

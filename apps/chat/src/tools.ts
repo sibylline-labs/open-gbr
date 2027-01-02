@@ -47,11 +47,8 @@ export function sourceOf(data: unknown): string | null {
   return said?.feed?.mode ?? said?.dataSource ?? said?.source ?? null;
 }
 function provenanceOf(data: unknown): Provenance {
-  const said = Option.getOrNull(Schema.decodeUnknownOption(Sourced)(data));
-  if (said === null) return "unstated";
-  // A live feed that has gone quiet is not showing trains as they are now.
-  if (said.feed?.mode === "live") return said.feed.health === "fresh" ? "live" : "unstated";
-  return TRUST[sourceOf(data) ?? ""] ?? "unstated";
+  const source = sourceOf(data);
+  return source === null ? "unstated" : (TRUST[source] ?? "unstated");
 }
 
 const refusal = (error: unknown): { readonly code: string; readonly message: string } =>

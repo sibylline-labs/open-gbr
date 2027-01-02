@@ -63,7 +63,7 @@ describe("orders that were cut off, in workerd", () => {
           secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b", OPERATOR_ADMIN_TOKEN: OPERATOR_TOKEN, TIS_ATTESTATION_KEY: ATTESTATION },
         },
         { appDir: "apps/journey" },
-        { appDir: "apps/darwin-ingest" },
+        { appDir: "apps/darwin-ingest", secrets: { TIS_ATTESTATION_KEY: ATTESTATION } },
         { appDir: "apps/tis", vars: { HERA_LOCAL_WORKERD: "1" }, secrets: { TIS_ATTESTATION_KEY: ATTESTATION } },
       ],
     });

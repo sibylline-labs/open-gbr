@@ -39,6 +39,8 @@ export interface WalletTicket {
   /** The signed 233-character barcode. */
   readonly payloadHex: string;
   readonly savedAtIso: string;
+  /** Shared by tickets bought together in one checkout so the wallet keeps them in travel order. */
+  readonly basketId?: string;
   /** Absent on a specimen saved from the barcode inspector, which no ticketing system issued. */
   readonly trip?: StoredTrip;
   /** What the barcode of a specimen does not say about it. */

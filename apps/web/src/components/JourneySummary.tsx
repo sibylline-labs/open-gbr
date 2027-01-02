@@ -1,12 +1,13 @@
 import { formatGbp, type Pence, ZERO_PENCE, addPence } from "@open-gbr/rail-core";
 import type { ReactNode } from "react";
-import { formatShortJourneyDate } from "../lib/dates.ts";
+import { formatLocaleShortDate } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { PlannableSearch } from "../lib/journey-search.ts";
 import { journeyEnds, type FareChoice, type Selection } from "../lib/journeys.ts";
 import { clockTime, StationLinks } from "./TrainOption.tsx";
 
-export const longDate = (date: string, locale: Locale): string => formatShortJourneyDate(date, locale);
+export const longDate = (date: string, locale: Locale): string =>
+  formatLocaleShortDate(`${date}T00:00:00Z`, locale, "UTC");
 
 export function partyText(search: PlannableSearch, locale: Locale): string {
   return [
@@ -54,14 +55,14 @@ export function JourneySummary({ locale, search, outward, inward, nameOf, childr
             <p className="text-row font-semibold text-ink">
               {t(locale, "home.route", { from: nameOf(from), to: nameOf(to) })}
             </p>
-            <p className="flex flex-wrap justify-between gap-x-4 text-row text-ink-2">
-              <span>
+            <p className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 text-row text-ink-2">
+              <span className="min-w-0">
                 <span className="font-mono tabular-nums">
                   {clockTime(chosen.train.departure)} {"\u2013"} {clockTime(chosen.train.arrival)}
                 </span>
                 , {fareName(chosen.fare, locale)}
               </span>
-              <span className="font-mono font-semibold tabular-nums text-ink">{formatGbp(chosen.fare.totalPence)}</span>
+              <span className="text-right font-mono font-semibold whitespace-nowrap tabular-nums text-ink">{formatGbp(chosen.fare.totalPence)}</span>
             </p>
             <StationLinks locale={locale} train={chosen.train} nameOf={nameOf} />
           </div>

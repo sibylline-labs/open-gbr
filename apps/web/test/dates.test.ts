@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatLocaleDate, formatLocaleDateTime, formatShortJourneyDate, formatWeekdayTime } from "../src/lib/dates.ts";
+import { formatLocaleDate, formatLocaleDateTime, formatLocaleShortDate, formatLocaleWeekdayTime } from "../src/lib/dates.ts";
 
 describe("formatLocaleDate", () => {
   // admits: algorithmic: headless Chromium omits cy-GB ICU data and falls back to English month names; pins all 12 CLDR Welsh full/short month names, en-GB parity, Europe/London vs UTC rollover, and invalid-date fallback.
@@ -39,27 +39,39 @@ describe("formatLocaleDate", () => {
     expect(formatLocaleDate("2027-99-99T00:00:00Z", "cy-GB")).toBe("2027-99-99");
   });
 
-  // admits: algorithmic: headless Chromium omits cy-GB ICU weekday/month data; pins explicit CLDR Welsh short journey dates, date-time and weekday-time formatters across all 7 weekdays, BST rollover and invalid input.
-  test("formats Welsh short journey dates and London timestamps explicitly", () => {
-    const weekdays = ["Sul", "Llun", "Maw", "Mer", "Iau", "Gwe", "Sad"];
-    // 2027-01-10 is Sunday through 2027-01-16 Saturday.
+  // admits: algorithmic: headless Chromium omits cy-GB ICU data and falls back to English weekdays/months; pins all 7 CLDR Welsh weekdays, DST midnight h23 rollover (00:30 not 24:30), en-GB parity, and invalid-date fallback.
+  test("formats Welsh short dates, date-times, and weekday-times without relying on cy-GB ICU data", () => {
+    // 2027-01-03 is a Sunday (index 0).
+    const expectedWeekdays = ["Sul", "Llun", "Maw", "Mer", "Iau", "Gwe", "Sad"];
     for (let offset = 0; offset < 7; offset += 1) {
-      const iso = `2027-01-${String(10 + offset).padStart(2, "0")}`;
-      expect(formatShortJourneyDate(iso, "cy-GB")).toBe(`${weekdays[offset]} ${10 + offset} Ion`);
+      const date = new Date(Date.UTC(2027, 0, 3 + offset, 12, 0, 0));
+      expect(formatLocaleShortDate(date, "cy-GB", "UTC")).toBe(`${expectedWeekdays[offset]}, ${3 + offset} Ion`);
+      expect(formatLocaleWeekdayTime(date, "cy-GB", "UTC")).toBe(`${expectedWeekdays[offset]}, 12:00`);
+      expect(formatLocaleShortDate(date, "en-GB", "UTC")).toBe(
+        new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(date),
+      );
+      expect(formatLocaleWeekdayTime(date, "en-GB", "UTC")).toBe(
+        new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(date),
+      );
     }
-    expect(formatShortJourneyDate("2027-01-12", "en-GB")).toBe("Tue 12 Jan");
-    expect(formatShortJourneyDate("not-a-date", "cy-GB")).toBe("not-a-date");
 
-    expect(formatLocaleDateTime("2027-01-12T09:15:00Z", "cy-GB")).toBe("12 Ion 2027, 09:15");
-    expect(formatLocaleDateTime("2027-07-31T23:30:00Z", "cy-GB")).toBe("1 Awst 2027, 00:30");
-    expect(formatLocaleDateTime("2027-01-12T09:15:00Z", "en-GB")).toBe(
+    // 23:30 UTC on 31 July 2027 is Sunday 1 Aug 2027 00:30 BST in Europe/London (must format as 00:30, never 24:30).
+    const summerMidnight = "2027-07-31T23:30:00Z";
+    expect(formatLocaleDateTime(summerMidnight, "cy-GB", "Europe/London")).toBe("1 Awst 2027, 00:30");
+    expect(formatLocaleWeekdayTime(summerMidnight, "cy-GB", "Europe/London")).toBe("Sul, 00:30");
+    expect(formatLocaleShortDate(summerMidnight, "cy-GB", "Europe/London")).toBe("Sul, 1 Awst");
+    expect(formatLocaleDateTime("2027-01-02T12:00:00Z", "cy-GB", "Europe/London")).toBe("2 Ion 2027, 12:00");
+    expect(formatLocaleDateTime("2027-01-02T12:00:00Z", "en-GB", "Europe/London")).toBe(
       new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }).format(
-        new Date("2027-01-12T09:15:00Z"),
+        new Date("2027-01-02T12:00:00Z"),
       ),
     );
 
-    expect(formatWeekdayTime("2027-01-12T08:00:00Z", "cy-GB")).toBe("Maw 08:00");
-    expect(formatWeekdayTime("2027-07-31T23:30:00Z", "cy-GB")).toBe("Sul 00:30");
-    expect(formatWeekdayTime("2027-01-12T08:00:00Z", "en-GB")).toBe("Tue 08:00");
+    expect(formatLocaleShortDate("bad", "cy-GB")).toBe("bad");
+    expect(formatLocaleDateTime("bad", "cy-GB")).toBe("bad");
+    expect(formatLocaleWeekdayTime("bad", "cy-GB")).toBe("bad");
+    expect(formatLocaleShortDate(new Date("bad"), "cy-GB")).toBe("");
+    expect(formatLocaleDateTime(new Date("bad"), "cy-GB")).toBe("");
+    expect(formatLocaleWeekdayTime(new Date("bad"), "cy-GB")).toBe("");
   });
 });

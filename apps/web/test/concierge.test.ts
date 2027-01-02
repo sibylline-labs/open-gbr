@@ -120,7 +120,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         await answered(page);
         if (locale === "cy-GB") {
           const splitText = await sheet.locator('[data-turn="done"]').first().innerText();
-          expect(splitText).toContain("Maw 12 Ion");
+          expect(splitText).toContain("Maw, 12 Ion");
           expect(splitText).toContain("Llundain Paddington");
           expect(splitText).toContain("Caerdydd Canolog");
           expect(splitText).not.toContain("Tue 12 Jan");

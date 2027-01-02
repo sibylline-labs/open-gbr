@@ -16,6 +16,8 @@ export interface ToolRequest {
   readonly name: string;
   /** JSON, as the model wrote it. */
   readonly arguments: string;
+  /** Opaque thinking-model signature echoed back on tool-result follow-ups (e.g. Gemini `thought_signature`). */
+  readonly thoughtSignature?: string;
 }
 export type ModelMessage =
   | { readonly role: "system" | "user" | "assistant"; readonly content: string }
@@ -54,17 +56,21 @@ export interface ChatModelPort {
   readonly cost: (used: { readonly input: number; readonly output: number }) => number;
 }
 
-/** About 800 words, which is long for a phone. */
-const MAX_OUTPUT_TOKENS = 1_024;
+/** Leaves headroom for brief thinking tokens plus a phone-sized reply without cutting mid-sentence. */
+const MAX_OUTPUT_TOKENS = 2_048;
 /** English runs at four bytes or so to a token, and JSON nearer three. */
 const BYTES_PER_TOKEN = 3;
 const MAX_FRAME_BYTES = 65_536;
 const MAX_REPLY_BYTES = 1_048_576;
 const MAX_TOOL_REQUESTS = 8;
 const MAX_ARGUMENT_CHARS = 4_096;
+const MAX_THOUGHT_SIGNATURE_CHARS = 32_768;
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const maybe = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema));
+const ExtraContent = Schema.Struct({
+  google: maybe(Schema.Struct({ thought_signature: maybe(Schema.String) })),
+});
 const Chunk = Schema.Struct({
   choices: maybe(
     Schema.Array(
@@ -79,6 +85,7 @@ const Chunk = Schema.Struct({
                   index: maybe(Count),
                   id: maybe(Schema.String),
                   function: maybe(Schema.Struct({ name: maybe(Schema.String), arguments: maybe(Schema.String) })),
+                  extra_content: maybe(ExtraContent),
                 }),
               ),
             ),
@@ -96,7 +103,12 @@ const wireMessage = (message: ModelMessage) => {
   return {
     role: "assistant",
     content: message.content,
-    tool_calls: message.toolRequests.map(({ id, name, arguments: args }) => ({ id, type: "function", function: { name, arguments: args } })),
+    tool_calls: message.toolRequests.map(({ id, name, arguments: args, thoughtSignature }) => ({
+      id,
+      type: "function",
+      function: { name, arguments: args },
+      ...(thoughtSignature === undefined ? {} : { extra_content: { google: { thought_signature: thoughtSignature } } }),
+    })),
   };
 };
 
@@ -105,6 +117,7 @@ const wireBody = (model: string, { messages, tools }: ModelCall) => ({
   stream: true,
   stream_options: { include_usage: true },
   max_tokens: MAX_OUTPUT_TOKENS,
+  reasoning_effort: "low",
   messages: messages.map(wireMessage),
   ...(tools.length === 0
     ? {}
@@ -153,13 +166,18 @@ export function modelSettings(env: ChatEnv): Result.Result<ModelSettings, string
 
 export function openAiCompatible(settings: ModelSettings, fetcher?: typeof fetch): ChatModelPort {
   const { url, model, apiKey, inputPencePerMillion, outputPencePerMillion } = settings;
+  // Cloudflare AI Gateway's BYOK flow authenticates the gateway with `cf-aig-authorization` and injects the stored provider key.
+  const authHeader: Record<string, string> =
+    new URL(url).hostname === "gateway.ai.cloudflare.com"
+      ? { "cf-aig-authorization": `Bearer ${apiKey}` }
+      : { authorization: `Bearer ${apiKey}` };
 
   const reply: ChatModelPort["reply"] = (call, onText, signal) =>
     Effect.gen(function* () {
       const response = yield* HeraHttp.stream({
         url,
         method: "POST",
-        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" },
+        headers: { ...authHeader, "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify(wireBody(model, call)),
         redirect: "refuse",
         signal,
@@ -169,7 +187,7 @@ export function openAiCompatible(settings: ModelSettings, fetcher?: typeof fetch
       let text = "";
       let usage: ModelReply["usage"] = null;
       let cut = false;
-      const requests = new Map<number, { id: string; name: string; arguments: string }>();
+      const requests = new Map<number, { id: string; name: string; arguments: string; thoughtSignature?: string }>();
 
       const frames = Stream.fromAsyncIterable(
         HeraHttp.sseRead(response, { maxFrameBytes: MAX_FRAME_BYTES, maxBytes: MAX_REPLY_BYTES, sentinel: "[DONE]", signal }),
@@ -192,6 +210,13 @@ export function openAiCompatible(settings: ModelSettings, fetcher?: typeof fetch
             held.id ||= part.id ?? "";
             held.name += part.function?.name ?? "";
             held.arguments += part.function?.arguments ?? "";
+            const signature = part.extra_content?.google?.thought_signature;
+            if (typeof signature === "string" && signature !== "") {
+              if (signature.length > MAX_THOUGHT_SIGNATURE_CHARS) {
+                return yield* new ModelFailedError({ reason: "signature_too_long", billable: true });
+              }
+              held.thoughtSignature ??= signature;
+            }
             if (held.arguments.length > MAX_ARGUMENT_CHARS) return yield* new ModelFailedError({ reason: "arguments_too_long", billable: true });
             requests.set(index, held);
             if (requests.size > MAX_TOOL_REQUESTS) return yield* new ModelFailedError({ reason: "too_many_tools", billable: true });
