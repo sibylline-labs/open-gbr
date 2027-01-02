@@ -18,7 +18,7 @@ export interface OrderLimitEnv {
 }
 
 export const OrderKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9:_-]{16,256}$/u));
-const PickupSecret = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u));
+export const PickupSecret = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u));
 const Pickup = HeraSchema.closedStruct({ reconcileKey: OrderKey, pickupSecret: PickupSecret });
 export const OrderQuestion = HeraSchema.closedStruct({ reconcileKey: OrderKey, pickupSecret: Schema.optionalKey(PickupSecret) });
 

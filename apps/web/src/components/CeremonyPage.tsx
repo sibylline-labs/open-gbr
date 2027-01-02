@@ -7,8 +7,9 @@ import type { CheckoutView } from "../../../clients/src/contract.ts";
 import type { CheckoutReceipt } from "../../../gateway/src/checkout.ts";
 import { accountQuery, addPasskey, sessionChanged, signersQuery, signOut } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
-import { approve, checkoutQuery, displayPence, type Purchase, returnPath } from "../lib/checkout.ts";
+import { approve, checkoutQuery, displayPence, type Purchase, recoverCheckout, returnPath } from "../lib/checkout.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { readPendingOrders } from "../lib/orders.ts";
 import { stationName } from "../lib/stations.ts";
 import { fromSaved } from "../lib/vault-tickets.ts";
 import { SignedOut } from "./AccountPage.tsx";
@@ -236,7 +237,7 @@ function Done({ locale, intent, receipt }: { readonly locale: Locale; readonly i
 
 /** Where a passenger approves what another app asks them to buy, with a passkey that only this site can ask for. */
 export function CeremonyPage({ intent }: { readonly intent: string | null }) {
-  const { locale, saveTicket, forgetReplaced } = useApp();
+  const { locale, passengerFor, saveTicket, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error: accountError } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
@@ -244,6 +245,21 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   const [over, setOver] = useState(false);
   const [refusal, setRefusal] = useState<unknown>(null);
   const [receipt, setReceipt] = useState<CheckoutReceipt | null>(null);
+  const recovered = useRef<string | null>(null);
+  useEffect(() => {
+    if (!signedIn || intent === null || view?.kind !== "closed" || view.reason !== "used") return;
+    if (recovered.current === intent) return;
+    const pending = readPendingOrders().find((order) => order.intentId === intent);
+    if (pending === undefined) return;
+    recovered.current = intent;
+    void recoverCheckout(passengerFor(account.userId), intent, pending.pickupSecret)
+      .then((next) => {
+        if (next.kind === "closed" && (next.reason === "settled" || next.reason === "refunded")) {
+          queryClient.setQueryData(checkoutQuery(intent).queryKey, next);
+        }
+      })
+      .catch(() => undefined);
+  }, [signedIn, account, intent, view, passengerFor, queryClient]);
   const change = (ended: boolean) => {
     setOver(ended);
     setRefusal(null);

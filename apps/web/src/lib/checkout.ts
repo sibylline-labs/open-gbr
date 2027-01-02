@@ -66,8 +66,12 @@ export async function approve(passenger: Passenger, intent: string, purchase: Pu
   const send = () => writeAs<CheckoutReceipt>(passenger, "POST", `/api/checkout/intents/${intent}/ceremony`, { mandate });
   if (order.kind !== "ticket") return send();
   const trip = tripOf(order, most);
-  return sendOrder({ ...(await orderTokens(mandate, trip)), trip }, send, (receipt) => receipt.kind !== "ticket" || receipt.saved);
+  return sendOrder({ ...(await orderTokens(mandate, trip)), trip, intentId: intent }, send, (receipt) => receipt.kind !== "ticket" || receipt.saved);
 }
+
+/** Reports a recovered or refunded order for a spent checkout intent using the device's pickup secret. */
+export const recoverCheckout = (passenger: Passenger, intent: string, pickupSecret: string): Promise<CheckoutView> =>
+  writeAs<CheckoutView>(passenger, "POST", `/api/checkout/intents/${intent}/recover`, { pickupSecret });
 
 /** Leaves for the app by way of this site's Worker, which knows the address. */
 export const returnPath = (intent: string): string => `/ceremony/return?intent=${intent}`;

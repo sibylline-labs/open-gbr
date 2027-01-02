@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { accountQuery } from "../lib/account.ts";
+import { recoverCheckout } from "../lib/checkout.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { fetchOrder, forgetOrder, type OrderNews, type PendingOrder, toWalletTicket, usePendingOrders } from "../lib/orders.ts";
 import { hasOfflineTicket } from "../lib/pwa-wallet.ts";
@@ -37,8 +39,10 @@ function standingOf(news: OrderNews | undefined, { savedAtIso }: PendingOrder): 
 }
 
 function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; readonly order: PendingOrder; readonly onIssued: () => void }) {
-  const { saveTicket, tickets, ticketsComplete } = useApp();
-  const { reconcileKey, trip, notBought, replaces } = order;
+  const { passengerFor, saveTicket, tickets, ticketsComplete } = useApp();
+  const { reconcileKey, trip, notBought, replaces, intentId, pickupSecret } = order;
+  const { data: account, isError: accountFailed } = useQuery({ ...accountQuery, enabled: intentId !== undefined });
+  const reportedIntent = useRef<string | null>(null);
   const { data: news } = useQuery({
     queryKey: ["order", reconcileKey],
     queryFn: () => fetchOrder(order),
@@ -51,6 +55,12 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
   });
   const standing = standingOf(news, order);
   const ticket = news?.ticket ?? null;
+  useEffect(() => {
+    if (intentId === undefined || account == null || standing !== "refunded") return;
+    if (reportedIntent.current === intentId) return;
+    reportedIntent.current = intentId;
+    void recoverCheckout(passengerFor(account.userId), intentId, pickupSecret).catch(() => undefined);
+  }, [intentId, account, standing, passengerFor, pickupSecret]);
   useEffect(() => {
     if (standing !== "issued") return;
     void (async () => {
@@ -65,10 +75,15 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
         // The old one may be among the account's tickets, which have yet to answer.
         else if (replaces !== undefined && !ticketsComplete) return;
       }
+      if (intentId !== undefined && account === undefined && !accountFailed) return;
+      if (intentId !== undefined && account != null && reportedIntent.current !== intentId) {
+        reportedIntent.current = intentId;
+        await recoverCheckout(passengerFor(account.userId), intentId, pickupSecret).catch(() => undefined);
+      }
       forgetOrder(reconcileKey);
     })();
-    // Once for each order, and again when the account's tickets arrive: saving the ticket changes `saveTicket`.
-  }, [standing, reconcileKey, ticketsComplete]);
+    // Once for each order, and again when the account's tickets or session arrive: saving the ticket changes `saveTicket`.
+  }, [standing, reconcileKey, ticketsComplete, account, accountFailed]);
 
   const route = (from: string, to: string) => t(locale, "home.route", { from: stationName(from, locale), to: stationName(to, locale) });
   if (standing === "issued") return null;
