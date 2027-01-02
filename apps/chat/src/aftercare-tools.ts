@@ -166,52 +166,58 @@ const invalidArgs = <N extends AftercareToolName>(tool: N): AftercareAnswer<N> =
   message: "Those lookup parameters were not valid",
 });
 
+type RowErr = { readonly ok: false; readonly code: string; readonly message: string };
+type Row = { readonly ok: true } | RowErr;
+type UtnRow = { readonly ok: true; readonly utn: string } | (RowErr & { readonly utn: string });
+type OkOf<R> = Extract<R, { readonly ok: true }>;
+type Fail<N extends AftercareToolName> = Extract<AftercareAnswer<N>, { readonly ok: false }>;
+
+function pickEntry<N extends AftercareToolName, R extends Row>(
+  tool: N,
+  rows: readonly R[] | undefined,
+  key: string | undefined,
+  keyOf: (item: R) => string | undefined,
+  code: string,
+  message: string,
+): OkOf<R> | Fail<N> {
+  const list = rows ?? [];
+  const entry = key === undefined ? (list.length === 1 ? list[0] : undefined) : list.find((item) => keyOf(item) === key);
+  if (entry === undefined) return { ok: false, tool, code, message };
+  return entry.ok ? (entry as OkOf<R>) : { ok: false, tool, code: entry.code, message: entry.message };
+}
+
+function pickScopedQuote<N extends AftercareToolName, R extends UtnRow>(
+  tool: N,
+  rows: readonly R[] | undefined,
+  utn: string | undefined,
+  match: (okRows: readonly OkOf<R>[]) => OkOf<R> | undefined,
+  code: string,
+  message: string,
+): OkOf<R> | Fail<N> {
+  const list = rows ?? [];
+  const scoped = utn !== undefined ? list.filter((item) => item.utn === utn) : new Set(list.map((item) => item.utn)).size === 1 ? list : [];
+  const okRows = scoped.filter((item): item is OkOf<R> => item.ok);
+  const matched = match(okRows);
+  if (matched !== undefined) return matched;
+  const failed = okRows.length === 0 ? scoped.find((item) => !item.ok) : undefined;
+  return failed !== undefined && !failed.ok ? { ok: false, tool, code: failed.code, message: failed.message } : { ok: false, tool, code, message };
+}
+
 function assistStatus(args: unknown, aftercare: AftercareSnapshot | undefined): AftercareAnswer<"rail_get_assist_status"> {
   const asked = decode(UtnArg, args);
   if (asked === null) return invalidArgs("rail_get_assist_status");
-  const rows = aftercare?.assist ?? [];
-  const entry =
-    asked.utn === undefined
-      ? rows.length === 1
-        ? rows[0]
-        : undefined
-      : rows.find((item) => item.utn === asked.utn);
-  if (entry === undefined) {
-    return {
-      ok: false,
-      tool: "rail_get_assist_status",
-      code: "assist_unavailable",
-      message: "Sign in and save your ticket to your wallet, or check Passenger Assist on My Tickets",
-    };
-  }
-  if (!entry.ok) return { ok: false, tool: "rail_get_assist_status", code: entry.code, message: entry.message };
-  return {
-    ok: true,
-    tool: "rail_get_assist_status",
-    provenance: "live",
-    data: { utn: entry.utn, requests: entry.requests },
-  };
+  const entry = pickEntry("rail_get_assist_status", aftercare?.assist, asked.utn, (item) => item.utn,
+    "assist_unavailable", "Sign in and save your ticket to your wallet, or check Passenger Assist on My Tickets");
+  if (!entry.ok) return entry;
+  return { ok: true, tool: "rail_get_assist_status", provenance: "live", data: { utn: entry.utn, requests: entry.requests } };
 }
 
 function orderStatusTool(args: unknown, aftercare: AftercareSnapshot | undefined): AftercareAnswer<"rail_check_order_status"> {
   const asked = decode(OrderArg, args);
   if (asked === null) return invalidArgs("rail_check_order_status");
-  const rows = aftercare?.orders ?? [];
-  const entry =
-    asked.reconcileKey === undefined
-      ? rows.length === 1
-        ? rows[0]
-        : undefined
-      : rows.find((item) => item.reconcileKey === asked.reconcileKey);
-  if (entry === undefined) {
-    return {
-      ok: false,
-      tool: "rail_check_order_status",
-      code: "order_not_found",
-      message: "No pending order reference was found. Open My Tickets or send your order reference",
-    };
-  }
-  if (!entry.ok) return { ok: false, tool: "rail_check_order_status", code: entry.code, message: entry.message };
+  const entry = pickEntry("rail_check_order_status", aftercare?.orders, asked.reconcileKey, (item) => item.reconcileKey,
+    "order_not_found", "No pending order reference was found. Open My Tickets or send your order reference");
+  if (!entry.ok) return entry;
   return {
     ok: true,
     tool: "rail_check_order_status",
@@ -227,29 +233,10 @@ function orderStatusTool(args: unknown, aftercare: AftercareSnapshot | undefined
 function refundQuoteTool(args: unknown, aftercare: AftercareSnapshot | undefined): AftercareAnswer<"rail_quote_refund"> {
   const asked = decode(RefundArg, args);
   if (asked === null) return invalidArgs("rail_quote_refund");
-  const rows = aftercare?.refundQuotes ?? [];
-  const scoped =
-    asked.utn !== undefined
-      ? rows.filter((item) => item.utn === asked.utn)
-      : new Set(rows.map((item) => item.utn)).size === 1
-        ? rows
-        : [];
-  const okRows = scoped.filter((item): item is Extract<typeof item, { readonly ok: true }> => item.ok);
-  const matched = okRows.find((item) => asked.outwardUsed === undefined || item.outwardUsed === asked.outwardUsed);
-  if (matched === undefined) {
-    if (okRows.length === 0) {
-      const failed = scoped.find((item) => !item.ok);
-      if (failed !== undefined && !failed.ok) {
-        return { ok: false, tool: "rail_quote_refund", code: failed.code, message: failed.message };
-      }
-    }
-    return {
-      ok: false,
-      tool: "rail_quote_refund",
-      code: "refund_quote_unavailable",
-      message: "Sign in and save your ticket to your wallet, or check Refund on My Tickets",
-    };
-  }
+  const matched = pickScopedQuote("rail_quote_refund", aftercare?.refundQuotes, asked.utn,
+    (okRows) => okRows.find((item) => asked.outwardUsed === undefined || item.outwardUsed === asked.outwardUsed),
+    "refund_quote_unavailable", "Sign in and save your ticket to your wallet, or check Refund on My Tickets");
+  if (!matched.ok) return matched;
   const netPence = pence(matched.netPence);
   return {
     ok: true,
@@ -277,39 +264,16 @@ function refundQuoteTool(args: unknown, aftercare: AftercareSnapshot | undefined
 function changeQuoteTool(args: unknown, aftercare: AftercareSnapshot | undefined): AftercareAnswer<"rail_quote_change"> {
   const asked = decode(ChangeArg, args);
   if (asked === null) return invalidArgs("rail_quote_change");
-  const rows = aftercare?.changeQuotes ?? [];
-  const scoped =
-    asked.utn !== undefined
-      ? rows.filter((item) => item.utn === asked.utn)
-      : new Set(rows.map((item) => item.utn)).size === 1
-        ? rows
-        : [];
-  const okRows = scoped.filter((item): item is Extract<typeof item, { readonly ok: true }> => item.ok);
-  const matching = okRows.filter(
-    (item) =>
-      (asked.date === undefined || item.date === asked.date) &&
-      (asked.ticketCode === undefined || item.ticketCode === asked.ticketCode),
-  );
-  const askedDeparts = asked.departs;
-  const matched =
-    askedDeparts === undefined
+  const matched = pickScopedQuote("rail_quote_change", aftercare?.changeQuotes, asked.utn, (okRows) => {
+    const matching = okRows.filter(
+      (item) => (asked.date === undefined || item.date === asked.date) && (asked.ticketCode === undefined || item.ticketCode === asked.ticketCode),
+    );
+    const askedDeparts = asked.departs;
+    return askedDeparts === undefined
       ? matching[0]
-      : matching.find((item) => item.departs === askedDeparts) ??
-        matching.find((item) => item.departs >= askedDeparts);
-  if (matched === undefined) {
-    if (okRows.length === 0) {
-      const failed = scoped.find((item) => !item.ok);
-      if (failed !== undefined && !failed.ok) {
-        return { ok: false, tool: "rail_quote_change", code: failed.code, message: failed.message };
-      }
-    }
-    return {
-      ok: false,
-      tool: "rail_quote_change",
-      code: "change_quote_unavailable",
-      message: "No verified change quote matched that ticket, date, time or fare. Ask for the train you want, or check Change on My Tickets",
-    };
-  }
+      : matching.find((item) => item.departs === askedDeparts) ?? matching.find((item) => item.departs >= askedDeparts);
+  }, "change_quote_unavailable", "No verified change quote matched that ticket, date, time or fare. Ask for the train you want, or check Change on My Tickets");
+  if (!matched.ok) return matched;
   const totalDuePence = pence(matched.totalDuePence);
   return {
     ok: true,
