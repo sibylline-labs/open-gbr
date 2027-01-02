@@ -140,4 +140,40 @@ describe("GB corridor replay", () => {
     }
     expect(set).toBeGreaterThan(1_000);
   });
+
+  // admits: integration: 24-hour cadence, forecast slippage, knock-on headway delays, and block/signal safety only interact across a full multi-corridor replay.
+  test("a full day always has a train late enough for Delay Repay, including 30+ minute delays, without breaking safety", () => {
+    const replay = createReplay({ startAt: WINTER });
+    const rail = createLiveRail({ mode: "simulated", reference: replay.reference });
+    const rejected = replay.advanceTo(WINTER).flatMap((frame) => rail.ingest(frame));
+    rail.drain(WINTER);
+
+    const seen = new Set<string>();
+    const ge15 = new Set<string>();
+    const ge30 = new Set<string>();
+    let zeroMinutes = 0;
+
+    for (let m = 0; m < 24 * 60; m++) {
+      const now = WINTER + m * MIN;
+      for (const frame of replay.advanceTo(now)) rejected.push(...rail.ingest(frame));
+      rail.drain(now);
+      let activeGe15 = 0;
+      for (const train of rail.snapshot(now).trains) {
+        seen.add(train.id);
+        const late = train.minutesLate ?? 0;
+        if (late >= 15) {
+          ge15.add(train.id);
+          if (train.reason !== null) activeGe15++;
+        }
+        if (late >= 30) ge30.add(train.id);
+      }
+      if (activeGe15 === 0) zeroMinutes++;
+    }
+
+    expect(rejected).toEqual([]);
+    expect(rail.state.unmatched).toBe(0);
+    expect(zeroMinutes).toBe(0);
+    expect(ge30.size).toBeGreaterThan(0);
+    expect(ge15.size).toBeLessThanOrEqual(Math.ceil(seen.size / 20));
+  });
 });
