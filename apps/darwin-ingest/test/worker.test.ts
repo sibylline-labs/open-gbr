@@ -150,38 +150,43 @@ describe("rail-events queue", () => {
       typeof TisDelayRepayEntrypoint
     >;
 
-    // Issue a real PAD -> CDF £60.20 (6020p) ticket into TisLedger DO.
-    const signedIssue = await Effect.runPromise(
-      attestTicketRequest(tisEnv.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, {
-        quote: {
-          reconcileKey: "rk-darwin-e2e-01",
-          sequence9: "DRW000001",
-          couponType: "single",
-          validDate: "2027-01-12",
-          fulfilmentMethod: "eticket",
-          retailerId: "open-gbr-gateway",
-          isReturnTicket: false,
-          delayRepayScheme: "dr15",
-          legs: [
-            {
-              originCrs: "PAD",
-              destinationCrs: "CDF",
-              farePence: 6020,
-              ticketType: "SSS",
-              tocShares: [{ tocCode: "GW", weight: 1 }],
-            },
-          ],
-        },
-        mandate: {
-          mandateId: "mnd_darwin_e2e",
-          maxPence: 6500,
-          allowedOriginCrs: "PAD",
-          allowedDestinationCrs: "CDF",
-        },
-      }),
-    );
-    const issued = await tisIssue.issue(OPEN_GBR_DEFAULT_ORG_ID, signedIssue);
-    expect(issued.ok).toBe(true);
+    // Issue a real PAD -> CDF £60.20 (6020p) ticket matching the fixture board date (2026-12-21)
+    // and a second same-route ticket for another travel day that must not be settled.
+    const issueForDate = async (sequence9: string, validDate: string) => {
+      const signedIssue = await Effect.runPromise(
+        attestTicketRequest(tisEnv.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, {
+          quote: {
+            reconcileKey: `rk-darwin-e2e-${sequence9}`,
+            sequence9,
+            couponType: "single",
+            validDate,
+            fulfilmentMethod: "eticket",
+            retailerId: "open-gbr-gateway",
+            isReturnTicket: false,
+            delayRepayScheme: "dr15",
+            legs: [
+              {
+                originCrs: "PAD",
+                destinationCrs: "CDF",
+                farePence: 6020,
+                ticketType: "SSS",
+                tocShares: [{ tocCode: "GW", weight: 1 }],
+              },
+            ],
+          },
+          mandate: {
+            mandateId: "mnd_darwin_e2e",
+            maxPence: 6500,
+            allowedOriginCrs: "PAD",
+            allowedDestinationCrs: "CDF",
+          },
+        }),
+      );
+      const issued = await tisIssue.issue(OPEN_GBR_DEFAULT_ORG_ID, signedIssue);
+      expect(issued.ok).toBe(true);
+    };
+    await issueForDate("DRW000001", "2026-12-21");
+    await issueForDate("DRW000002", "2027-01-12");
 
     // Poll fixture PAD departures onto rail-events queue.
     const queue = recordingQueue();
@@ -211,12 +216,12 @@ describe("rail-events queue", () => {
     expect(retried).toBe(0);
     expect(settledLogs).toHaveLength(4);
 
-    // The PAD -> CDF fixture train (16 min late = 15m band = 25% of 6020p = 1505p) settled once.
+    // Only the 2026-12-21 PAD -> CDF fixture train (16 min late = 15m band = 25% of 6020p = 1505p) settles; the 2027-01-12 ticket does not.
     const summaryAfterFirst = await doHarness.instance.getLedgerSummary();
-    expect(summaryAfterFirst.ticketCount).toBe(1);
+    expect(summaryAfterFirst.ticketCount).toBe(2);
     expect(summaryAfterFirst.claimCount).toBe(1);
     expect(summaryAfterFirst.balanced).toBe(true);
-    expect(summaryAfterFirst.totalDebitPence).toBe(6020 + 1505);
+    expect(summaryAfterFirst.totalDebitPence).toBe(6020 * 2 + 1505);
 
     // Replay the exact same queue batch (at-least-once delivery, identical eventIds): zero double-payout.
     settledLogs.length = 0;
@@ -230,7 +235,7 @@ describe("rail-events queue", () => {
 
     const summaryAfterReplay = await doHarness.instance.getLedgerSummary();
     expect(summaryAfterReplay.claimCount).toBe(1);
-    expect(summaryAfterReplay.totalDebitPence).toBe(6020 + 1505);
+    expect(summaryAfterReplay.totalDebitPence).toBe(6020 * 2 + 1505);
 
     // Fail-closed: if TisDelayRepayEntrypoint returns 503, queueDoor retries the batch instead of acking.
     let failAck = 0;

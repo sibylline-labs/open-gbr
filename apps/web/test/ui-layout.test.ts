@@ -10,8 +10,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
+import { formatLocaleShortDate } from "../src/lib/dates.ts";
 import { FILM_OFFERED_KEY, FILM_SRC } from "../src/lib/film.ts";
-import { SKIN_LABELS, type SkinName } from "../src/lib/sibylline-skin-names.ts";
+import { SKIN_LABELS, SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { NAV_ROUTES } from "../src/lib/nav.ts";
 import { createWebFetchHandler } from "../src/server/gateway.ts";
 import { addDevice, ALL_CLEAN, CLEAN, defects, defectsBySkin, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, settled, startWebTopology, watched } from "./browser.ts";
@@ -996,5 +997,97 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       }
     },
     TIMEOUT_MS * 2,
+  );
+
+  // admits: integration: pins Welsh date formatting without cy-GB ICU data, ACHREDIAD footer spelling, localized footer links/specs, 375px equal-width modal buttons, and Frame-1 reduced-motion SVG stroke parity across all three skins.
+  test(
+    "Welsh dates, footer copy, modal buttons, and reduced-motion hover icons hold across all three skins",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const expectedShortDate = formatLocaleShortDate(`${TRAVEL_DATE}T00:00:00Z`, "cy-GB", "UTC");
+
+      // 1. Welsh checkout date, footer spelling & translations, and 375px stacked modal buttons.
+      const { page: phonePage, context: phoneCtx } = await openPage(`/checkout?${SEARCH}&type=single`, VIEWPORTS[0], "cy-GB");
+      expect(await phonePage.getByRole("complementary", { name: cy["summary.heading"] }).innerText()).toContain(expectedShortDate);
+
+      const footerText = await phonePage.getByRole("contentinfo").innerText();
+      expect(footerText).toContain("ACHREDIAD");
+      expect(footerText).not.toContain("ACHREDAD");
+      expect(footerText).toContain(cy["footer.linkHera"]);
+      expect(footerText).toContain(cy["footer.specFares"]);
+      expect(footerText).toContain(cy["footer.specNrcot"]);
+
+      await phonePage.getByRole("button", { name: cy["checkout.test"] }).click();
+      const dialog = phonePage.getByRole("dialog", { name: cy["demo.modalTitle"] });
+      await dialog.waitFor();
+      const actionRects = await dialog.locator("div:last-of-type button").evaluateAll((els) =>
+        els.map((b) => b.getBoundingClientRect().toJSON()),
+      );
+      expect(actionRects).toHaveLength(2);
+      expect(Math.abs(actionRects[0]!.width - actionRects[1]!.width)).toBeLessThanOrEqual(1);
+      expect(actionRects[1]!.bottom).toBeLessThanOrEqual(actionRects[0]!.top);
+      await leave(phoneCtx);
+
+      // 2. Desktop Welsh dialog sits side-by-side; reduced-motion button icons match parent text on Frame 1 across all skins.
+      const { page, context } = await openPage(`/checkout?${SEARCH}&type=single`, VIEWPORTS[2], "cy-GB");
+      const assertHoverLockstep = async (button: ReturnType<Page["getByRole"]>, skin: SkinName) => {
+        await page.mouse.move(0, 0);
+        await button.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(40);
+        const box = (await button.boundingBox())!;
+        await button.evaluate((el) => {
+          const svg = el.querySelector("svg")!;
+          const path = svg.querySelector("path")!;
+          const log: Array<{ bg: string; btn: string; svg: string; path: string }> = [];
+          (window as unknown as { hoverLog: typeof log }).hoverLog = log;
+          let frames = 0;
+          const tick = () => {
+            log.push({
+              bg: getComputedStyle(el).backgroundColor,
+              btn: getComputedStyle(el).color,
+              svg: getComputedStyle(svg).stroke,
+              path: getComputedStyle(path).stroke,
+            });
+            if (++frames < 4) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.waitForTimeout(100);
+        const log = await page.evaluate(() => (window as unknown as { hoverLog: Array<{ bg: string; btn: string; svg: string; path: string }> }).hoverLog);
+        for (const frame of log) {
+          expect(frame.svg, `${skin} svg stroke`).toBe(frame.btn);
+          expect(frame.path, `${skin} path stroke`).toBe(frame.btn);
+        }
+        expect(log.at(-1)?.btn, `${skin} hover changed colour`).not.toBe(log[0]?.btn);
+      };
+
+      const passkeyBtn = main(page).getByRole("button", { name: cy["checkout.passkey"] });
+      for (const skin of SKIN_NAMES) {
+        await page.evaluate((s) => document.documentElement.setAttribute("data-skin", s), skin);
+        await assertHoverLockstep(passkeyBtn, skin);
+      }
+
+      await page.evaluate((s) => document.documentElement.setAttribute("data-skin", s), "sibylline");
+      await main(page).getByRole("button", { name: cy["checkout.test"] }).click();
+      const deskDialog = page.getByRole("dialog", { name: cy["demo.modalTitle"] });
+      await deskDialog.waitFor();
+      const deskRects = await deskDialog.locator("div:last-of-type button").evaluateAll((els) =>
+        els.map((b) => b.getBoundingClientRect().toJSON()),
+      );
+      expect(deskRects).toHaveLength(2);
+      expect(Math.abs(deskRects[0]!.top - deskRects[1]!.top)).toBeLessThanOrEqual(1);
+      await deskDialog.getByRole("button", { name: cy["demo.cancel"] }).last().click();
+
+      await page.goto(`${topology.url}/tickets`, { waitUntil: "networkidle" });
+      const clearBtn = main(page).getByRole("button", { name: cy["wallet.clear"] });
+      await clearBtn.waitFor();
+      for (const skin of SKIN_NAMES) {
+        await page.evaluate((s) => document.documentElement.setAttribute("data-skin", s), skin);
+        await assertHoverLockstep(clearBtn, skin);
+      }
+      await leave(context);
+    },
+    TIMEOUT_MS,
   );
 });

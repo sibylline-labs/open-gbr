@@ -2,6 +2,7 @@
 import { buildEscalationPacket, type Citation, type HumanEscalationPacket, NRCOT_URL, type PolicyResult } from "@open-gbr/rail-core";
 import type { Provenance } from "../../../../chat/src/contract.ts";
 import type { Turn } from "../../lib/chat.ts";
+import { formatLocaleDateTime } from "../../lib/dates.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import { summaryOf } from "../../lib/policy-copy.ts";
 import { type Concierge, receiptText, useConcierge } from "./ConciergeState.tsx";
@@ -40,16 +41,11 @@ export function Citations({ locale, citations }: { readonly locale: Locale; read
 }
 
 const SOURCES: Readonly<Record<string, Provenance>> = { live: "live", "published-timetable": "timetable", fixture: "sample" };
-const clocks: Readonly<Record<Locale, Intl.DateTimeFormat>> = {
-  "en-GB": new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }),
-  "cy-GB": new Intl.DateTimeFormat("cy-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }),
-};
 
 function trainsSeen({ source, observedAt }: NonNullable<HumanEscalationPacket["darwin"]>, locale: Locale): string {
-  const at = new Date(observedAt);
   return t(locale, "chat.person.trains", {
     source: t(locale, `chat.from.${SOURCES[source] ?? "unstated"}`),
-    time: Number.isNaN(at.getTime()) ? observedAt : clocks[locale].format(at),
+    time: formatLocaleDateTime(observedAt, locale, "Europe/London"),
   });
 }
 

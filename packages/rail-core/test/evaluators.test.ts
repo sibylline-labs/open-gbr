@@ -1034,4 +1034,119 @@ describe("NRCoT Condition 14 split-ticketing optimizer", () => {
       isSplit: true,
     });
   });
+
+  // admits: integration: combines seed dataset, planJourneys, getGbStation region lookup, optimizeJourneySplit, and evaluateRailcardDiscount across LSE-only and cross-boundary corridors; no type/lint rule checks runtime station region eligibility.
+  test("enforces Network Railcard area and pre-09:30 LSE peak bars in optimizeJourneySplit", async () => {
+    const dataset = await Effect.runPromise(buildRailDataset(seedFeeds()));
+
+    const padCdf1016 = planJourneys(dataset, {
+      from: "PAD",
+      to: "CDF",
+      date: TUE_JAN,
+      departAfter: 600,
+      limit: 1,
+    })[0]!;
+    const padCdfNew = await Effect.runPromise(
+      optimizeJourneySplit({ dataset, journey: padCdf1016, date: TUE_JAN, railcard: "NEW" }),
+    );
+    expect(padCdfNew).toMatchObject({
+      railcard: "NEW",
+      throughPence: 6020,
+      splitPence: 6020,
+      isSplit: false,
+    });
+    expect(padCdfNew.legs[0]?.railcard).toMatchObject({
+      eligible: false,
+      reason: "outside_railcard_area",
+      discountedPence: 6020,
+    });
+
+    const padSwi1000 = planJourneys(dataset, {
+      from: "PAD",
+      to: "SWI",
+      date: TUE_JAN,
+      departAfter: 600,
+      limit: 1,
+    })[0]!;
+    const padSwiNew = await Effect.runPromise(
+      optimizeJourneySplit({ dataset, journey: padSwi1000, date: TUE_JAN, railcard: "NEW" }),
+    );
+    expect(padSwiNew).toMatchObject({
+      railcard: "NEW",
+      throughPence: 3670,
+      splitPence: 3670,
+      isSplit: false,
+    });
+    expect(padSwiNew.legs[0]?.railcard).toMatchObject({
+      eligible: false,
+      reason: "outside_railcard_area",
+      discountedPence: 3670,
+    });
+
+    const padRdg1000 = planJourneys(dataset, {
+      from: "PAD",
+      to: "RDG",
+      date: TUE_JAN,
+      departAfter: 600,
+      limit: 1,
+    })[0]!;
+    const padRdgNew = await Effect.runPromise(
+      optimizeJourneySplit({ dataset, journey: padRdg1000, date: TUE_JAN, railcard: "NEW" }),
+    );
+    expect(padRdgNew).toMatchObject({
+      railcard: "NEW",
+      throughPence: 1800,
+      splitPence: 1800,
+    });
+    expect(padRdgNew.legs[0]?.railcard).toMatchObject({
+      eligible: true,
+      reason: "discounted",
+      discountedPence: 1800,
+    });
+
+    const padRdg0818 = planJourneys(dataset, {
+      from: "PAD",
+      to: "RDG",
+      date: TUE_JAN,
+      departAfter: 480,
+      limit: 1,
+    })[0]!;
+    const padCdf0918 = planJourneys(dataset, {
+      from: "PAD",
+      to: "CDF",
+      date: TUE_JAN,
+      departAfter: 550,
+      limit: 1,
+    })[0]!;
+    for (const card of ["SRN", "FAM"] as const) {
+      const lseSplit = await Effect.runPromise(
+        optimizeJourneySplit({ dataset, journey: padRdg0818, date: TUE_JAN, railcard: card }),
+      );
+      const lseOpts = await Effect.runPromise(
+        priceTicketOptions({
+          fares: findFares(dataset, "PAD", "RDG", TUE_JAN),
+          date: TUE_JAN,
+          departureMinutes: padRdg0818.departure,
+          passengers: { adults: 1, children: 0, railcards: [card] },
+          originCrs: "PAD",
+          inNetworkArea: true,
+          feedData: dataset.railcardData,
+          allows: () => Effect.succeed(true),
+        }),
+      );
+      const matchingOpt = lseOpts.find(
+        (opt) => opt.ticketCode === lseSplit.legs[0]?.ticket.code && opt.travelClass === "standard",
+      );
+      expect(lseSplit.legs[0]?.railcard).toMatchObject({
+        eligible: false,
+        reason: "before_railcard_start_time",
+      });
+      expect(matchingOpt?.railcardExclusion).toBe("before_railcard_start_time");
+
+      const outsideSplit = await Effect.runPromise(
+        optimizeJourneySplit({ dataset, journey: padCdf0918, date: TUE_JAN, railcard: card }),
+      );
+      expect(outsideSplit.legs[0]?.railcard?.eligible).toBe(true);
+    }
+  });
 });
