@@ -84,6 +84,11 @@ export default defineService("open-gbr-gateway", {
       via: "binding",
       entrypoint: "TisEntrypoint",
     }),
+    recovery: defineClient({
+      to: "srn:door:open-gbr-tis/recovery",
+      via: "binding",
+      entrypoint: "TisEntrypoint",
+    }),
     live: defineClient({
       to: "srn:door:open-gbr-live-ingest/live",
       via: "binding",

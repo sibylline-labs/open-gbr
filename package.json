@@ -18,7 +18,7 @@
     "lint:rules": "ast-grep scan && ast-grep test --skip-snapshot-tests",
     "graph": "bunx pragma graph . --format mermaid",
     "test": "bun test",
-    "test:e2e": "bun scripts/e2e/harness.ts tests/e2e/topology.e2e.test.ts tests/e2e/web-meta.e2e.test.ts tests/e2e/accounts.e2e.test.ts tests/e2e/developers.e2e.test.ts tests/e2e/oauth.e2e.test.ts tests/e2e/checkout.e2e.test.ts tests/e2e/quotas.e2e.test.ts tests/e2e/open-letter.e2e.test.ts tests/e2e/chat.e2e.test.ts tests/e2e/third-party.e2e.test.ts",
+    "test:e2e": "bun scripts/e2e/harness.ts tests/e2e/topology.e2e.test.ts tests/e2e/web-meta.e2e.test.ts tests/e2e/accounts.e2e.test.ts tests/e2e/developers.e2e.test.ts tests/e2e/oauth.e2e.test.ts tests/e2e/checkout.e2e.test.ts tests/e2e/recovery.e2e.test.ts tests/e2e/quotas.e2e.test.ts tests/e2e/open-letter.e2e.test.ts tests/e2e/chat.e2e.test.ts tests/e2e/third-party.e2e.test.ts",
     "build:workers": "bun scripts/build-workers.ts",
     "deploy": "bun scripts/deploy.ts",
     "threat-sim": "bun scripts/threat-sim.ts"
@@ -37,6 +37,6 @@
     "miniflare": "5.20261217.1",
     "oxlint": "1.99.0",
     "typescript": "5.9.3",
-    "vite": "8.3.5"
+    "vite": "8.3.7"
   }
 }

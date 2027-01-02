@@ -768,7 +768,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         issuingSystemId: "ZZ",
       });
 
-      // 6. Expanded /mcp over Streamable HTTP: 17 tools, 3 resources, stations, fares, capabilities, and a claim with no Mandate.
+      // 6. Expanded /mcp over Streamable HTTP: 18 tools, 3 resources, stations, fares, capabilities, and a claim with no Mandate.
       const mcpCall = async (id: number, method: string, params?: unknown) => {
         const res = await gateway.fetch("/mcp", {
           method: "POST",
@@ -790,6 +790,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         "rail_live_trains",
         "rail_live_train_detail",
         "rail_live_signals",
+        "rail_check_order_status",
         "rail_claim_delay_repay",
         "rail_quote_refund",
         "rail_refund_ticket",
@@ -820,7 +821,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(faresCall.body.result.structuredContent.fares.length).toBeGreaterThan(0);
 
       const capabilities = await mcpCall(14, "resources/read", { uri: "open-gbr://capabilities" });
-      expect(JSON.parse(capabilities.body.result.contents[0].text).tools).toHaveLength(17);
+      expect(JSON.parse(capabilities.body.result.contents[0].text).tools).toHaveLength(18);
 
       const railcardsRes = await mcpCall(15, "resources/read", { uri: "open-gbr://railcards" });
       expect(JSON.parse(railcardsRes.body.result.contents[0].text).railcards.map((c: { code: string }) => c.code)).toEqual([

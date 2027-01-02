@@ -138,6 +138,19 @@ describe("approving a purchase", () => {
     }
   });
 
+  // admits: integration: the purchase is spent by now, so an order left open here would never reach the app that asked for it.
+  test("waits for an order that the ledger is still trying", async () => {
+    const { tis } = makeRealTisHarness();
+    let asked = 0;
+    const issue: typeof tis.issue = async (...args) =>
+      (asked += 1) === 1
+        ? { ok: false, status: 409, code: "order_reconciling", error: "order_reconciling", message: "checking" } as never
+        : tis.issue(...args);
+    const { passkey, approve } = await site({ settings: { TIS: { ...tis, issue } } });
+    const { status, body } = await approve(await passkey.signRootProof(terms()));
+    expect([status, body.data.kind, asked]).toEqual([200, "ticket", 2]);
+  });
+
   // admits: integration: the ticket exists by the time these fail, and an error here would hide it from whoever bought it.
   test("hands over a ticket that it could not keep", async () => {
     const { passkey, approve, issueCalls } = await site({ importTickets: down, settleCheckout: down, tis: { loseReplies: 1, failFulfil: true } });

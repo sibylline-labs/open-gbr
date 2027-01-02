@@ -28,11 +28,17 @@ export const TisExchange = defineObject({
   states: { requested: "entry", reserved: "minted" },
 });
 
+export const TisRecovery = defineObject({
+  id: "srn:obj:tis/recovery",
+  domain: "tis",
+  states: { requested: "entry", reserved: "minted" },
+});
+
 export default defineService("open-gbr-tis", {
   archetype: FinancialWorker,
   tenant: OrgTenant,
   owns: {
-    objects: [RailTicket, TisSettlement, TisRefund, TisExchange],
+    objects: [RailTicket, TisSettlement, TisRefund, TisExchange, TisRecovery],
     durableObjects: [
       defineDurableObject({ binding: "TisLedger", className: "TisLedger", jurisdiction: "us" }),
     ],
@@ -78,6 +84,14 @@ export default defineService("open-gbr-tis", {
       allowedCallers: ["open-gbr-gateway"],
       money: true,
       mandateScope: { family: "rail:ticket_refund", predicates: ["ticket_utn", "max_pence"] },
+    }),
+    // Not a money door: it finishes a purchase its passenger already approved, or posts one and reverses it to zero.
+    recovery: defineDoor({
+      door: "srn:door:open-gbr-tis/recovery",
+      entrypoint: "TisEntrypoint",
+      methods: ["orderStatus", "collectOrder", "recoveryQueue", "resolveOrder"],
+      accepts: ["srn:obj:tis/recovery#requested", "srn:obj:clients/operator#verified"],
+      allowedCallers: ["open-gbr-gateway"],
     }),
   },
   clients: {

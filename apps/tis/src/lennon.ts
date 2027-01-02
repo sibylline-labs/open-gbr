@@ -319,6 +319,15 @@ export const buildTicketExchangeJournal = heraFn("Lennon.buildTicketExchangeJour
   return lines;
 });
 
+/** The same lines the other way round. A sale is given back as a refund, which is what each TOC's totals count it as. */
+export const reverseJournal = (lines: readonly LennonJournalLine[]): LennonJournalLine[] =>
+  lines.map((line) => ({
+    ...line,
+    postingId: `${line.postingId}:reversed`,
+    side: line.side === "debit" ? "credit" : "debit",
+    entryKind: line.entryKind === "ticket_sale" ? "ticket_refund" : line.entryKind,
+  }));
+
 /** What each TOC is owed, in TOC order. */
 export const summariseTocSettlement = heraFn("Lennon.summariseTocSettlement")(function* (
   lines: readonly LennonJournalLine[],

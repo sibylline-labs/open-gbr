@@ -5,19 +5,23 @@ import {
   DELAY_REPAY_NEGATIVE_MUTANTS,
   LENNON_NEGATIVE_MUTANTS,
   RARS2_NEGATIVE_MUTANTS,
+  RECOVERY_NEGATIVE_MUTANTS,
   allocateMultiTocRevenuePence,
   createRars2Twin,
   makeAftercareDstSuite,
   makeDelayRepayDstSuite,
   makeLennonValueConservationDstSuite,
   makeRars2QuotaDstSuite,
+  makeRecoveryDstSuite,
   runAftercareDst,
   runDelayRepayDst,
   runLennonValueConservationDst,
   runRars2QuotaDst,
+  runRecoveryDst,
   type AftercareNegativeMutant,
   type DelayRepayNegativeMutant,
   type LennonNegativeMutant,
+  type RecoveryNegativeMutant,
 } from "../src/index.ts";
 
 describe("rail-twins 1,000-seed DST proofs", () => {
@@ -111,6 +115,29 @@ describe("rail-twins 1,000-seed DST proofs", () => {
     };
     for (const mutant of AFTERCARE_NEGATIVE_MUTANTS) {
       const report = HeraDst.run(makeAftercareDstSuite({ mutant }), { seeds: { start: 1, count: 250 } });
+      expect(report.shrunkCounterexample?.invariantViolated).toBe(expectedByMutant[mutant]);
+    }
+  }, 30_000);
+
+  // admits: integration: the alarm, a repeat and two operators reach one order between any two rail answers, and the ledger may stop at each.
+  test("order-recovery-value-conservation passes across 1,000 seeds", () => {
+    const report = runRecoveryDst({ startSeed: 1, count: 1_000 });
+    HeraDst.assertPassed(report);
+    expect(report.seedsRun).toBe(1_000);
+  }, 30_000);
+
+  // admits: algorithmic: proves each recovery invariant can fail, and fails for the bug it is there to catch.
+  test("order-recovery-value-conservation catches all negative mutants", () => {
+    const expectedByMutant: Readonly<Record<RecoveryNegativeMutant, string>> = {
+      "repeat-buys-again": "one-order-one-ending",
+      "settles-on-stale-status": "one-order-one-ending",
+      "refund-reverses-only": "postings-come-to-the-fare-or-nothing",
+      "refund-keeps-the-seat": "closed-orders-hold-nothing",
+      "counts-after-the-attempt": "three-tries-at-most",
+      "cut-off-orders-unwatched": "no-order-is-left-open",
+    };
+    for (const mutant of RECOVERY_NEGATIVE_MUTANTS) {
+      const report = HeraDst.run(makeRecoveryDstSuite({ mutant }), { seeds: { start: 1, count: 250 } });
       expect(report.shrunkCounterexample?.invariantViolated).toBe(expectedByMutant[mutant]);
     }
   }, 30_000);

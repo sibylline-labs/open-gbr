@@ -38,6 +38,8 @@ export interface AppState {
   readonly setLocale: (next: Locale) => void;
   /** Newest first: this device's tickets, and a signed-in passenger's saved ones. `null` until the device's storage has been read. */
   readonly tickets: readonly WalletTicket[] | null;
+  /** Whether `tickets` is everything this visitor has: the device's has been read, and a signed-in passenger's saved ones. */
+  readonly ticketsComplete: boolean;
   /** Whether a passenger is signed in. `false` until that is known. */
   readonly signedIn: boolean;
   /** What was refused because the browser was signed in as someone else than the page showed, or `null`. */
@@ -54,7 +56,7 @@ export interface AppState {
   readonly saveToAccount: () => Promise<void>;
   /** The account's tickets could not be read. The device's own still show. */
   readonly vaultError: unknown;
-  /** `deviceOnly` keeps it out of the account, for a ticket whose buyer is no longer the one signed in. */
+  /** `deviceOnly` keeps it out of the account of whoever is signed in, who may not be the one who bought it. */
   readonly saveTicket: (ticket: WalletTicket, options?: { readonly deviceOnly?: boolean }) => Promise<void>;
   readonly clearTickets: () => Promise<void>;
   readonly isOffline: boolean;
@@ -156,6 +158,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
         saveLocale(next);
       },
       tickets: tickets === null ? null : mergeTickets(tickets, signedIn ? vaultTickets : []),
+      ticketsComplete: tickets !== null && (account === null || saved !== undefined),
       signedIn,
       replaced,
       passengerFor,
@@ -182,7 +185,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       isOffline,
     }),
-    [locale, tickets, isOffline, signedIn, userId, passenger, replaced, passengerFor, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
+    [locale, tickets, isOffline, account, saved, signedIn, userId, passenger, replaced, passengerFor, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }

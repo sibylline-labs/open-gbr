@@ -21,6 +21,8 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `GET /v1/stations/:crs/departures[?to=<CRS>&rows=1-20]` | `open-gbr-darwin-ingest` (`DarwinEntrypoint`) | Darwin `LDBWS` board (`source: "live"`) when `RDM_DARWIN_API_KEY` is set. Otherwise the published National Rail timetable from R2, with live Network Rail delays and cancellations laid over it (`source: "live"`), or on its own with no estimates when the live feed is simulated or unreachable (`source: "published-timetable"`). A sample board marked `source: "fixture"` only when neither is bound |
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
+| `GET /v1/orders/{reconcileKey}/status` | `open-gbr-tis` | Where a ticket order stands. See [Order Status](#order-status-v1orders) |
+| `POST /v1/orders/pickup` | `open-gbr-tis` | The ticket of an order, for its buyer. See [Collecting the ticket](#collecting-the-ticket) |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /v1/tickets/{refund,change}` & `/quote` under each | `open-gbr-tis` → `open-gbr-darwin-ingest` / `open-gbr-journey` → `verifyMandate` → `open-gbr-tis` | Gives money back on a ticket, or swaps it for another train on its route. See [Refunds and Changes](#refunds-and-changes-v1ticketsrefund--v1ticketschange) |
 | `/v1/assist*` | `open-gbr-tis`, and `open-gbr-accounts` for a signed-in passenger | Help at the station on a ticket: ask, follow, change and cancel. See [Passenger Assist](#passenger-assist-v1assist) |
@@ -30,7 +32,47 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
 | `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
 | `POST /v1/chat/stream` | `open-gbr-chat` (`ChatEntrypoint`) | The AI concierge, as server-sent events. See [Concierge](#concierge-v1chatstream) |
-| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 17 tools and 3 resources |
+| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 18 tools and 3 resources |
+
+---
+
+## Order Status (`/v1/orders`)
+
+The railway sometimes gives no clear answer to a purchase. The order is then left open and tried again, and a repeat of it gets `409 order_reconciling`, never a second ticket. This route says how it ended.
+
+```bash
+curl https://opengbr.sibylline.group/api/orders/<reconcileKey>/status
+```
+
+The answer is `{ data: { reconcileKey, status, updatedAt } }`. It never holds the ticket.
+
+| `status` | Means | Buy again? |
+|---|---|---|
+| `pending` | the first attempt is running, or was cut off | No |
+| `reconciling` | the railway's answer was unclear, and the ledger is asking again. It stops after three tries, in about three minutes | No |
+| `issued` | bought | No need |
+| `needs_review` | the tries ran out, and an operator has to decide | No |
+| `resolved_retry` | an operator tried again and it was bought | No need |
+| `resolved_refund` | an operator refunded it. It has no ticket and never will | Yes, as a new order |
+| `refused` | the railway said no, and nothing was sold | Yes |
+
+The `reconcileKey` is worked out from the signed purchase, so whoever sent it can compute it. It is also in the accounts and the operator's queue, so it is not a secret. An unknown key gets `404 order_not_found`.
+
+### Collecting the ticket
+
+```bash
+curl -X POST https://opengbr.sibylline.group/api/orders/pickup \
+  -H "content-type: application/json" \
+  -d '{"reconcileKey":"<reconcileKey>","pickupSecret":"<pickupSecret>"}'
+```
+
+The answer is the order's status with `ticket`: `{ utn, barcode233, totalPence }` while the order has a ticket that is good for travel, else `null`.
+
+`pickupSecret` is a SHA-256 over the `reconcileKey` and the signatures in the Mandate ([`order-key.ts`](../packages/rail-core/src/order-key.ts)). Only whoever holds the signed Mandate can work it out. An app that opened the purchase knows what was asked for, but not the signature. To repeat a purchase, send the same Mandate again. The same order signed again, by anyone, has another secret: it collects nothing and gets `409 conflict`, and the ledger keeps only its hash. Treat it like the barcode, and never put it in an address. A wrong one gets `404 order_not_found`, as an unknown order does.
+
+A ticket change is an order too. Its `reconcileKey` is `change:` and the digest of the Mandate's request, so its buyer can work out both values before sending it. If the change answers `409 order_reconciling`, do not sign another: send the same Mandate again, or collect the new ticket here once the status is `issued`.
+
+One network may ask 120 times a minute about orders, over both routes and `/mcp`. After that the answer is `429`. Without its limiter the gateway answers `503`. The routes are for the site and `/mcp`, and are not on the API host for other apps.
 
 ---
 
@@ -363,7 +405,7 @@ Each has a `/quote` that says what it would pay or cost and moves nothing. The s
 
 ---
 
-## Streamable HTTP MCP Server (`/mcp` — 17 Tools, 3 Resources + Mandate)
+## Streamable HTTP MCP Server (`/mcp` — 18 Tools, 3 Resources + Mandate)
 
 Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. Every tool validates its arguments with an Effect `Schema` (a bad argument is JSON-RPC `-32602`) and works in exact integer pence.
 
@@ -379,6 +421,7 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_book_with_mandate` | `from`, `to`, `farePence?`, `couponType?`, `scheme?`, `mandate` | Verifies a WebAuthn ES256 `@sibylline-labs/mandate` proof (`crs_route` + `max_pence`, offline `mandate-proof@1` or HTTP Edge PoP headers); fails closed `403` before `open-gbr-tis` on invalid, expired, wrong-route, or over-budget proofs |
 | `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
 | `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
+| `rail_check_order_status` | `reconcileKey` (`pickupSecret` opt) | Same answer as `GET /v1/orders/{reconcileKey}/status`, or with `pickupSecret` as `POST /v1/orders/pickup`. When `rail_book_with_mandate` fails in a way that may still end in a ticket, its error carries the `reconcileKey` and `pickupSecret` to ask with |
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg`, `serviceId`, `mandate` | Same settlement as `POST /v1/tickets/delay-repay`. The Mandate is scoped `rail:delay_repay` to the ticket's `ticket_utn` and capped by `max_pence`; the delay is read from Darwin. Any extra argument, such as a delay in minutes, is `-32602`. A missing, invalid, expired, other-ticket or over-cap Mandate is `403` before the ledger moves, and a repeated claim is reported as a `duplicate` and pays nothing more |
 | `rail_quote_refund` | `barcode233`, `serviceId?`, `outwardUsed?` | What `POST /v1/tickets/refund/quote` answers. Moves nothing |
 | `rail_refund_ticket` | the same, and `mandate` | Same refund as `POST /v1/tickets/refund`, under a `rail:ticket_refund` Mandate |
