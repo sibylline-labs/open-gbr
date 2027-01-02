@@ -150,29 +150,31 @@ const ledgerOf = (env: TisEnv): Effect.Effect<DurableObjectStub<TisLedger>, Hera
     ? Effect.sync(() => getTisLedgerStub(env, OPEN_GBR_DEFAULT_ORG_ID))
     : Effect.fail(HeraError.serviceUnavailable("TIS ledger binding is not configured"));
 
+const callAttestedLedger = <T extends { readonly attestation: string }, Result>(
+  env: TisEnv,
+  door: Parameters<typeof requireAttestation>[1],
+  request: T,
+  run: (ledger: DurableObjectStub<TisLedger>, unsigned: Omit<T, "attestation">) => Promise<HeraRpcResult<Result>>,
+): Effect.Effect<Result, HeraError | TisMandateError> =>
+  Effect.andThen(
+    requireAttestation(env.TIS_ATTESTATION_KEY, door, OPEN_GBR_DEFAULT_ORG_ID, request),
+    Effect.flatMap(ledgerOf(env), (ledger) => {
+      const { attestation: _attestation, ...unsigned } = request;
+      return unwrapDoRpcResult(() => run(ledger, unsigned));
+    }),
+  );
+
 const settleDarwinDelayEvent = (
   env: TisEnv,
   request: Attested<DarwinDelayEventClaimRequest>,
 ): Effect.Effect<DarwinDelayRepayBatchReceipt, HeraError | TisMandateError> =>
-  Effect.andThen(
-    requireAttestation(env.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, request),
-    Effect.flatMap(ledgerOf(env), (ledger) => {
-      const { attestation: _attestation, ...unsigned } = request;
-      return unwrapDoRpcResult(() => ledger.processDarwinDelayEventRpc(unsigned));
-    }),
-  );
+  callAttestedLedger(env, "delayRepay", request, (ledger, unsigned) => ledger.processDarwinDelayEventRpc(unsigned));
 
 const settlePassengerDelayRepay = (
   env: TisEnv,
   request: Attested<DelayRepayClaimRequest>,
 ): Effect.Effect<DelayRepayClaimReceipt, HeraError | TisMandateError> =>
-  Effect.andThen(
-    requireAttestation(env.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, request),
-    Effect.flatMap(ledgerOf(env), (ledger) => {
-      const { attestation: _attestation, ...unsigned } = request;
-      return unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(unsigned));
-    }),
-  );
+  callAttestedLedger(env, "delayRepay", request, (ledger, unsigned) => ledger.claimDelayRepayRpc(unsigned));
 
 const settleDelayRepay = (
   env: TisEnv,
@@ -211,17 +213,11 @@ const ticketInHand = (env: TisEnv, barcode233: string) =>
 /** What a caller admitted at the `issue` door may ask for. */
 const issueOperations = (env: TisEnv) => ({
   issue: (request: Attested<IssueTicketRequest>): Effect.Effect<IssuedTicketPayload, HeraError | TisMandateError> =>
-    Effect.andThen(
-      requireAttestation(env.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, request),
-      Effect.flatMap(ledgerOf(env), (ledger) => {
-        const { attestation: _attestation, ...unsigned } = request;
-        return unwrapDoRpcResult(() => ledger.issueTicketRpc(unsigned));
-      }),
-    ),
+    callAttestedLedger(env, "issue", request, (ledger, unsigned) => ledger.issueTicketRpc(unsigned)),
   delayRepay: (request: Attested<DelayRepayClaimRequest> | Attested<DarwinDelayEventClaimRequest>) =>
     settleDelayRepay(env, request),
-  exportNightlyLennon: (request: ExportNightlyLennonRequest): Effect.Effect<LennonNightlyExport, HeraError> =>
-    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.exportNightlyLennonRpc(request))),
+  exportNightlyLennon: (request: Attested<ExportNightlyLennonRequest>): Effect.Effect<LennonNightlyExport, HeraError | TisMandateError> =>
+    callAttestedLedger(env, "exportNightlyLennon", request, (ledger, unsigned) => ledger.exportNightlyLennonRpc(unsigned)),
   fulfilEticket: (request: FulfilEticketRpcRequest) =>
     Effect.andThen(verifyLiveTicket(env, request.barcode233), fulfilIssuedEticket(request)),
   verifyEticket: (barcode233: string) => verifyLiveTicket(env, barcode233),
@@ -259,10 +255,7 @@ const recoveryOperations = (env: TisEnv) => ({
   queue: (): Effect.Effect<RecoveryQueue, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.recoveryQueueRpc())),
   resolve: (request: Attested<ResolveOrderRequest>): Effect.Effect<ResolvedOrder, HeraError | TisMandateError> =>
-    Effect.andThen(
-      requireAttestation(env.TIS_ATTESTATION_KEY, "recovery", OPEN_GBR_DEFAULT_ORG_ID, request),
-      Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.resolveOrderRpc(request))),
-    ),
+    callAttestedLedger(env, "recovery", request, (ledger, unsigned) => ledger.resolveOrderRpc(unsigned)),
 });
 
 const tisLogger = makeTisLogger();
@@ -300,15 +293,9 @@ const tis = Hera.createWorker<TisEnv>()(
     delayRepay: ({ env }, request: Attested<DarwinDelayEventClaimRequest>) =>
       settleDarwinDelayEvent(env, request),
     change: ({ env }, request: Attested<ChangeTicketRequest>): Effect.Effect<TicketExchangeReceipt, HeraError | TisMandateError> =>
-      Effect.andThen(
-        requireAttestation(env.TIS_ATTESTATION_KEY, "change", OPEN_GBR_DEFAULT_ORG_ID, request),
-        Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.changeTicketRpc(request))),
-      ),
+      callAttestedLedger(env, "change", request, (ledger, unsigned) => ledger.changeTicketRpc(unsigned)),
     refund: ({ env }, request: Attested<RefundTicketRequest>): Effect.Effect<TicketRefundReceipt, HeraError | TisMandateError> =>
-      Effect.andThen(
-        requireAttestation(env.TIS_ATTESTATION_KEY, "refund", OPEN_GBR_DEFAULT_ORG_ID, request),
-        Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
-      ),
+      callAttestedLedger(env, "refund", request, (ledger, unsigned) => ledger.refundTicketRpc(unsigned)),
     recovery: ({ env }) => Effect.succeed(recoveryOperations(env)),
   reviewAlerts: ({ env, clients }, envelope: TisEventEnvelope) =>
     handleReviewAlert({
@@ -518,7 +505,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
 
   exportNightlyLennon(
     orgId: OrgId,
-    request: ExportNightlyLennonRequest,
+    request: Attested<ExportNightlyLennonRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<LennonNightlyExport>> {
     return Hera.rpcMethod({

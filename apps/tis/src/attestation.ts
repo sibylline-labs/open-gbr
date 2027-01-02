@@ -1,6 +1,6 @@
 /**
- * A caller's word that it verified the Mandate behind one sale, Delay Repay claim, refund or change,
- * the operator behind one recovery decision, or a Darwin delay event.
+ * A caller's word that it verified the Mandate behind one sale, Delay Repay claim, nightly LENNON
+ * export, refund or change, the operator behind one recovery decision, or a Darwin delay event.
  *
  * The token covers the door, the tenant and every field of the request, so it opens nothing else.
  * It has no expiry: the request carries its own reconcile or event key, and the ledger pays a key once.
@@ -12,6 +12,7 @@ import type {
   ChangeTicketRequest,
   DarwinDelayEventClaimRequest,
   DelayRepayClaimRequest,
+  ExportNightlyLennonRequest,
   IssueTicketRequest,
   RefundTicketRequest,
   ResolveOrderRequest,
@@ -21,6 +22,7 @@ import { TisMandateError } from "./ports.ts";
 interface AttestedDoors {
   readonly issue: IssueTicketRequest;
   readonly delayRepay: DelayRepayClaimRequest | DarwinDelayEventClaimRequest;
+  readonly exportNightlyLennon: ExportNightlyLennonRequest;
   readonly change: ChangeTicketRequest;
   readonly refund: RefundTicketRequest;
   readonly recovery: ResolveOrderRequest;
