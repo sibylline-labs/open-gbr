@@ -126,6 +126,29 @@ describe("Passenger Assist", () => {
     expect((await latest(ledger, utn)).status).toBe("confirmed");
   });
 
+  // admits: integration: wall-clock skew after readAssist persisted pending_timeout must still refuse amendments with assist_closed, keep revision 1, and enqueue no phantom desk operation.
+  test("refuses a change once pending_timeout even if the clock steps back before the deadline", async () => {
+    const { harness, ledger, utn, desk } = await sold("SKEW00001");
+    desk.silence("XC");
+    setSystemTime(new Date("2027-01-20T07:00:00Z"));
+    const made = value(await ledger.requestAssistRpc(utn, ask()));
+    await harness.triggerAlarm();
+    setSystemTime(new Date("2027-01-20T07:30:00Z"));
+    expect((await latest(ledger, utn)).status).toBe("pending_timeout");
+
+    // Simulate a small backward wall-clock step so nowMs < sla_deadline_ms.
+    setSystemTime(new Date("2027-01-20T07:29:59Z"));
+    expect(code(await ledger.amendAssistRpc(utn, made.requestId, amendOf({ notes: "Skewed amend" })))).toBe("assist_closed");
+    expect(code(await ledger.amendAssistRpc(utn, made.requestId, amendOf()))).toBe("assist_closed");
+
+    const row = harness.sqliteDb
+      .prepare("SELECT status, revision, notes FROM tis_assist_requests WHERE request_id = ?")
+      .get(made.requestId);
+    expect(row).toEqual({ status: "pending_timeout", revision: 1, notes: WORDS });
+    const ops = harness.sqliteDb.prepare("SELECT id FROM _hera_operations").all() as { id: string }[];
+    expect(ops.map(({ id }) => id)).toEqual([`${made.requestId}:1`]);
+  });
+
   // admits: integration: a change made while the desk is answering must not be confirmed by the answer to what it replaced.
   test("drops an answer to a request that was changed or cancelled in the meantime", async () => {
     const { harness, ledger, ports, utn, desk } = await sold("RACE00001");
