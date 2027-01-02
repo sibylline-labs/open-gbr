@@ -346,8 +346,22 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       expect(await list.getByRole("listitem").count()).toBe(Math.min(120, total));
 
       const search = list.getByLabel(EN["trains.search"]);
+      const searchBoxEl = list.locator("[data-search-box]").first();
+      const operatorSelect = list.getByRole("combobox", { name: EN["trains.operator"] });
+      expect(await list.locator("[data-scroll-fade]").count()).toBe(1);
       await search.fill("1A");
       const clear = list.getByRole("button", { name: EN["search.clearStation"] });
+      const [wrapperBox, inputBox, selectBox, clearBox] = [
+        (await searchBoxEl.boundingBox())!,
+        (await search.boundingBox())!,
+        (await operatorSelect.boundingBox())!,
+        (await clear.boundingBox())!,
+      ];
+      expect(Math.abs(wrapperBox.x + wrapperBox.width - (selectBox.x + selectBox.width))).toBeLessThanOrEqual(1);
+      expect(clearBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width - 0.5);
+      expect(clearBox.x + clearBox.width).toBeLessThanOrEqual(wrapperBox.x + wrapperBox.width + 0.5);
+      expect(clearBox.width).toBeGreaterThanOrEqual(43);
+      expect(clearBox.height).toBeGreaterThanOrEqual(42);
       await clear.click();
       expect(await search.inputValue()).toBe("");
       expect(await clear.count()).toBe(0);
@@ -383,6 +397,21 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       expect(await row.innerText()).toContain("Caerdydd Canolog");
       expect(await row.innerText()).not.toContain("Cardiff Central");
       expect(await panel(page).getByRole("button", { name: cy["train.following"] }).getAttribute("aria-pressed")).toBe("true");
+      // Every Welsh desktop nav link stays on one line and clears the brand mark cleanly at 1280px.
+      const navTops = await page.locator("header nav a").evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().height)));
+      expect(Math.max(...navTops) - Math.min(...navTops)).toBeLessThanOrEqual(2);
+      const [brandBox, firstNavBox] = [
+        (await page.locator("header a").first().boundingBox())!,
+        (await page.locator("header nav a").first().boundingBox())!,
+      ];
+      expect(firstNavBox.x - (brandBox.x + brandBox.width)).toBeGreaterThanOrEqual(8);
+      const legendTops = await main(page).getByRole("list", { name: cy["map.key"] }).locator("li").evaluateAll((items) => items.map((li) => Math.round(li.getBoundingClientRect().top)));
+      expect(Math.max(...legendTops) - Math.min(...legendTops)).toBeLessThanOrEqual(2);
+      // Verify the live delay reason renders in Welsh when present.
+      const reason = service.snapshot().trains.find(({ id }) => id === train.id)?.reason;
+      if (reason !== null && reason !== undefined) {
+        expect(await panel(page).innerText()).not.toContain(reason);
+      }
       expect(noise).toEqual([]);
       await leave(context);
     },
@@ -414,6 +443,93 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       const drawerBox = (await panel(page).boundingBox())!;
       const footerBox = (await page.locator("footer").boundingBox())!;
       expect(drawerBox.y + drawerBox.height).toBeLessThanOrEqual(footerBox.y + 1);
+      expect(await panel(page).locator("[data-scroll-fade]").count()).toBe(1);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the phone sheet must collapse to a compact bar without dismissing the train, reopen at the same framing without internal scroll, and switch to an adjacent train without losing it behind the sheet.
+  test(
+    "on a phone, the train panel collapses and expands without dismissing the train",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const [first, second] = service.snapshot().trains;
+      const { context, page, noise } = await openLive(`/live?view=map&train=${first!.rid}`, service, PHONE);
+      const heading = panel(page).getByRole("heading", { level: 2 });
+      await heading.waitFor();
+      await mapReport(page).waitFor();
+      const measurePanel = () =>
+        page.evaluate(() => {
+          const p = document.querySelector<HTMLElement>("[data-train-panel]")!;
+          const h = p.querySelector("h2")!;
+          return {
+            top: Math.round(p.getBoundingClientRect().top),
+            height: Math.round(p.getBoundingClientRect().height),
+            scrollTop: p.scrollTop,
+            titleTop: Math.round(h.getBoundingClientRect().top),
+          };
+        });
+      const initial = await measurePanel();
+      expect(initial.height).toBeGreaterThan(250);
+      expect(initial.scrollTop).toBe(0);
+
+      await panel(page).getByRole("button", { name: EN["train.collapse"] }).tap();
+      await page.locator("[data-train-panel][data-collapsed]").waitFor();
+      const collapsedHeight = (await panel(page).boundingBox())!.height;
+      expect(collapsedHeight).toBeLessThan(140);
+      expect(await panel(page).getByRole("button", { name: EN["train.expand"] }).getAttribute("aria-expanded")).toBe("false");
+
+      await panel(page).getByRole("button", { name: EN["train.expand"] }).tap();
+      expect(await panel(page).getAttribute("data-collapsed")).toBeNull();
+      await page.waitForFunction((expectedTop) => {
+        const p = document.querySelector<HTMLElement>("[data-train-panel]");
+        return p !== null && Math.abs(Math.round(p.getBoundingClientRect().top) - expectedTop) <= 1;
+      }, initial.top);
+      const reexpanded = await measurePanel();
+      expect(reexpanded.height).toBeGreaterThan(250);
+      expect(reexpanded.scrollTop).toBe(0);
+      expect(Math.abs(reexpanded.titleTop - initial.titleTop)).toBeLessThanOrEqual(1);
+
+      // Collapse again, then switch trains via the list: the new train opens expanded and stays visible above the sheet.
+      await panel(page).getByRole("button", { name: EN["train.collapse"] }).tap();
+      const list = main(page).getByRole("region", { name: EN["trains.heading"] });
+      await list.getByLabel(EN["trains.search"]).fill(second!.headcode);
+      await list.getByRole("button", { name: new RegExp(`^${second!.headcode}`) }).first().tap();
+      await panel(page).getByRole("heading", { level: 2, name: new RegExp(`^${second!.headcode}`) }).waitFor();
+      expect(await panel(page).getAttribute("data-collapsed")).toBeNull();
+      await mapReport(page).waitFor();
+      expect(await main(page).locator("[data-map-off]").count()).toBe(0);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: under reduced motion, filter changes must repaint and refresh Trains in view immediately instead of waiting for a 1Hz tick.
+  test(
+    "under reduced motion, filtering updates Trains in view right away",
+    async () => {
+      const service = createLiveService(T0, "live");
+      const total = service.snapshot().trains.length;
+      const target = service.snapshot().trains[0]!;
+      const { context, page, noise } = await openLive("/live?view=map", service);
+      await mapReport(page).getByText(`Trains in view: ${total}.`).waitFor();
+      const started = performance.now();
+      await main(page).getByLabel(EN["trains.search"]).fill(target.headcode);
+      await mapReport(page).waitFor({ state: "visible" });
+      await page.waitForFunction(
+        (all) => {
+          const text = document.querySelector("[data-map-report]")?.textContent ?? "";
+          const match = /Trains in view: (\d+)/.exec(text);
+          return match !== null && Number(match[1]) < all;
+        },
+        total,
+        { timeout: 350 },
+      );
+      const elapsed = performance.now() - started;
+      expect(elapsed).toBeLessThan(350);
       expect(noise).toEqual([]);
       await leave(context);
     },

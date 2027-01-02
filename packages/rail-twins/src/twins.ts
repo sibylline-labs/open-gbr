@@ -417,6 +417,8 @@ export interface RspSignInput {
   readonly travelClass?: "standard" | "first";
   /** 3-character fares feed ticket code, such as `SOS`. */
   readonly ticketCode?: string;
+  /** Railcard code applied to this ticket, when discounted. */
+  readonly railcard?: string;
 }
 
 export interface RspSignedBarcode {

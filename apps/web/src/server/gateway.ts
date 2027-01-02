@@ -109,6 +109,7 @@ const FORWARDED_POST_HEADERS = [
   "signature-input",
   "content-digest",
   "x-mandate-proof",
+  "x-mandate-pop",
 ] as const;
 
 const FORWARDED_MCP_HEADERS = [

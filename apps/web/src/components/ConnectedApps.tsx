@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Unplug } from "lucide-react";
 import { useState } from "react";
 import { connectedAppsQuery, type Passenger, revokeApp } from "../lib/account.ts";
+import { formatLocaleDate } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -15,7 +16,6 @@ export function ConnectedApps({ locale, passenger }: { readonly locale: Locale; 
   const { data: apps, error } = useQuery(connectedAppsQuery);
   const action = useAction();
   const [revoked, setRevoked] = useState<string | null>(null);
-  const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
   const revoke = (clientId: string, name: string) => {
     setRevoked(null);
     void action.run(async () => {
@@ -49,7 +49,7 @@ export function ConnectedApps({ locale, passenger }: { readonly locale: Locale; 
                     </span>
                   ))}
                   <span className="text-ui text-ink-2">
-                    {t(locale, "saved.apps.granted", { date: dated.format(new Date(app.grantedAt)) })}
+                    {t(locale, "saved.apps.granted", { date: formatLocaleDate(app.grantedAt, locale, { timeZone: "Europe/London" }) })}
                   </span>
                 </div>
                 <div className="grid gap-1">

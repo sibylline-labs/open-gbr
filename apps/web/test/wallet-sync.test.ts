@@ -4,7 +4,7 @@ import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, signOutElsewhere, startWebTopology, watched } from "./browser.ts";
 
 /** `UI_PHONE=1` runs the journey on a touch phone, for filming. */
 const START = process.env.UI_PHONE ? { width: 390, height: 844 } : { width: 1280, height: 840 };
@@ -149,4 +149,45 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
     TIMEOUT_MS,
   );
   }
+
+  // admits: integration: a late Google Wallet saveUrl reply navigates the next person's tab via window.location.assign only in a real browser, while a device ticket in an unchanged session still proceeds.
+  test(
+    "a late Google Wallet reply released after signing out leaves the tab on /tickets, and a fresh click still opens Google Wallet",
+    async () => {
+      const T = DICTIONARIES["en-GB"];
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "en-GB"));
+      context.setDefaultTimeout(10_000);
+      await context.route("https://pay.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Google Wallet</title>" }));
+      const page = await watched(context);
+      await addDevice(context, page);
+
+      await toCheckout(page, T);
+      await main(page).getByRole("button", { name: T["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").first().waitFor();
+      await main(page).getByRole("link", { name: T["wallet.signInLink"] }).click();
+      await press(page, T["account.create"]);
+      await main(page).getByRole("heading", { name: T["account.signedIn"], exact: true }).waitFor();
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await main(page).getByRole("article").first().waitFor();
+
+      const save = { json: { data: { configured: true, saveUrl: "https://pay.google.com/gp/v/save/late-test", transitClass: {}, transitObject: {} } } };
+      const wallet = await holdReply(page, "**/api/tickets/google-wallet", "POST", save);
+      await press(page, T["wallet.google"]);
+      await wallet.asked;
+
+      await signOutElsewhere(page);
+      await main(page).getByRole("link", { name: T["wallet.signInLink"] }).waitFor();
+      await wallet.release();
+      expect(page.url()).toBe(`${site()}/tickets`);
+
+      await press(page, T["wallet.google"]);
+      await page.waitForURL("https://pay.google.com/**");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

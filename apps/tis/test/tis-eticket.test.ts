@@ -166,5 +166,84 @@ describe("apps/tis RSPS3001 Type 06 & RSPS3030 eTicket fulfilment", () => {
       ),
     );
     expect(forgedTocErr.reasonCode).toBe("live_toc_impersonation_forbidden");
+    expect(bundle.decoded.payload.hasDiscountCardNumber).toBe(false);
+    expect(bundle.decoded.payload.discountStatusCode).toBe(0);
+    expect(bundle.decoded.payload.purchaseDetails?.discounted).toBe(false);
+  });
+
+  // admits: integration: a ticket issued with a Railcard must encode discount status and flags in the signed RSPS3001 barcode, and unknown railcards must fail closed.
+  test("tis_ledger_encodes_railcard_discount_and_rejects_unknown_railcard", async () => {
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 10 });
+    const signer = await Effect.runPromise(RspTestSigner.createEphemeral("zz-tis-test-02"));
+    const portsLayer = makeTestSignerTisPortsLayer(twins, signer);
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: HeraTest.SAMPLE_IDS.orgId,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+
+    const issued = await harness.instance.issueTicket(
+      {
+        quote: {
+          reconcileKey: "rk-eticket-railcard-01",
+          sequence9: "D1F23B8HG",
+          couponType: "single",
+          validDate: "2026-12-29",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-ref",
+          isReturnTicket: false,
+          delayRepayScheme: "dr15",
+          party: { adults: 2, children: 1, railcard: "YNG" },
+          seatReservation: { holdId: "hold-rc-01", trainKey: "GW:2026-12-29:09:45:PAD-CDF", seats: 3 },
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "CDF",
+              farePence: 4000,
+              ticketType: "SVR",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+          ],
+        },
+        mandate: makeMandate({ maxPence: 10_000 }),
+      },
+      portsLayer,
+    );
+
+    const decoded = await Effect.runPromise(
+      verifyEticketBarcode({ barcode233: issued.barcode.payload, verifier: signer }),
+    );
+    expect(decoded.payload.hasDiscountCardNumber).toBe(true);
+    expect(decoded.payload.discountStatusCode).toBe(40);
+    expect(decoded.payload.purchaseDetails?.discounted).toBe(true);
+    expect(twins.rars2.allocatedSeats("GW:2026-12-29:09:45:PAD-CDF")).toBe(3);
+
+    await expect(
+      harness.instance.issueTicket(
+        {
+          quote: {
+            reconcileKey: "rk-eticket-railcard-bad",
+            sequence9: "E2F23B8HG",
+            couponType: "single",
+            validDate: "2026-12-29",
+            fulfilmentMethod: "eticket",
+            retailerId: "open-gbr-ref",
+            isReturnTicket: false,
+            delayRepayScheme: "dr15",
+            party: { adults: 1, children: 0, railcard: "INVALID" },
+            legs: [
+              {
+                originCrs: "PAD",
+                destinationCrs: "CDF",
+                farePence: 4000,
+                ticketType: "SVR",
+                tocShares: [{ tocCode: "GW", weight: 1 }],
+              },
+            ],
+          },
+          mandate: makeMandate({ maxPence: 10_000 }),
+        },
+        portsLayer,
+      ),
+    ).rejects.toThrow();
   });
 });

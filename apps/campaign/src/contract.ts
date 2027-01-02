@@ -17,9 +17,9 @@ const text = (pattern: RegExp, max: number) =>
   Schema.String.check(Schema.isPattern(pattern), Schema.isMaxLength(max));
 
 /** No control characters or Unicode bidi overrides (which can reverse text that follows them). */
-const SAFE_LINE = /^[^\p{Cc}\u202A-\u202E\u2066-\u2069\u200E\u200F]*\S[^\p{Cc}\u202A-\u202E\u2066-\u2069\u200E\u200F]*$/u;
+const SAFE_LINE = /^[^\p{Cc}\u202A-\u202E\u2066-\u2069\u200E\u200F]*[^\s\p{Cc}\u202A-\u202E\u2066-\u2069\u200E\u200F][^\p{Cc}\u202A-\u202E\u2066-\u2069\u200E\u200F]*$/u;
 const SAFE_OPT_LINE = /^[^\p{Cc}\u202A-\u202E\u2066-\u2069\u200E\u200F]*$/u;
-const SAFE_BODY = /^(?:[^\p{Cc}\u202A-\u202E\u2066-\u2069]|[\n\r\t])*\S(?:[^\p{Cc}\u202A-\u202E\u2066-\u2069]|[\n\r\t])*$/u;
+const SAFE_BODY = /^(?:[^\p{Cc}\u202A-\u202E\u2066-\u2069]|[\n\r\t])*[^\s\p{Cc}\u202A-\u202E\u2066-\u2069](?:[^\p{Cc}\u202A-\u202E\u2066-\u2069]|[\n\r\t])*$/u;
 
 /** Standard UK postcode (including GIR 0AA), normalised to uppercase with a single space before the inward code. */
 const UK_POSTCODE_RE = /^(?:GIR 0AA|(?:[A-PR-UWYZ][0-9][0-9]?|[A-PR-UWYZ][A-HK-Y][0-9][0-9]?|[A-PR-UWYZ][0-9][A-HJKPSTUW]|[A-PR-UWYZ][A-HK-Y][0-9][ABEHMNPRVWXY]) [0-9][ABD-HJLNP-UW-Z]{2})$/;

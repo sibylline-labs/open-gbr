@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -97,7 +97,13 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       const device = await addDevice(context, page);
       await press(page, copy["account.create"]);
       await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
-      expect(await main(page).getByRole("button", { name: named("saved.removeNamed", "Passkey") }).count()).toBe(0);
+      expect(await main(page).getByRole("button", { name: named("saved.removeNamed", copy["account.passkeyDefault"]) }).count()).toBe(0);
+      if (locale === "cy-GB") {
+        const text = await main(page).innerText();
+        expect(text).toContain("Cod pas");
+        expect(text).not.toContain("Passkey");
+        expect(text).not.toMatch(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/);
+      }
       await device.swap();
       await page.getByLabel(copy["account.label"]).fill("Phone");
       await press(page, copy["account.add"]);
@@ -141,12 +147,13 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
         await held.promise;
         await route.fulfill({ response });
       });
-      await press(page, named("account.passkeyRenameNamed", "Passkey"));
+      await press(page, named("account.passkeyRenameNamed", copy["account.passkeyDefault"]));
       const late = page.waitForResponse("**/api/account/passkeys/*");
       await press(page, copy["account.passkeySave"]);
       await answered.promise;
       await press(page, copy["account.signOut"]);
       await heading(page, copy["account.signIn"]).waitFor();
+      await main(page).getByText(copy["account.signedOut"]).waitFor();
       held.resolve();
       await (await late).finished();
       await page.waitForTimeout(200);
@@ -156,6 +163,7 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       // The device still holds the key it was removed from, and signing in with it opens nothing.
       await press(page, copy["account.signInPasskey"]);
       await main(page).getByText(copy["refusal.sign_in_refused"]).waitFor();
+      expect(await main(page).getByText(copy["account.signedOut"]).count()).toBe(0);
       expect(noise.filter((line) => !/status of 40[13]/.test(line))).toEqual([]);
       await leave(context);
     },
@@ -171,7 +179,10 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await press(page, cy["account.sendCode"]);
       await main(page).getByText(cy["account.emailNeeded"]).waitFor();
       await page.getByLabel(cy["account.email"]).fill("Ada@Example.com");
+      const started = page.waitForResponse((reply) => reply.url().endsWith("/api/auth/email/start") && reply.request().method() === "POST");
       await press(page, cy["account.sendCode"]);
+      const { attempt } = (await (await started).json()) as { attempt: string };
+      expect(attempt).toMatch(/^[0-9a-f-]{36}$/);
       const note = main(page).getByText(cy["account.codeNoteDev"].split("{code}")[0]!);
       const code = /\d{6}/.exec(await note.innerText())![0];
       const field = page.getByLabel(cy["account.code"]);
@@ -181,7 +192,10 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await field.fill(code);
       expect(await main(page).getByText(cy["refusal.code_refused"]).count()).toBe(0);
+      // Every request here shares one loopback address, so only the attempt itself reaches the code that was sent.
+      const verifying = page.waitForRequest((request) => request.url().endsWith("/api/auth/email/verify") && request.method() === "POST");
       await field.press("Enter");
+      expect((await verifying).postDataJSON()).toMatchObject({ code, attempt });
       await main(page).getByText("ada@example.com").waitFor();
       await main(page).getByText(cy["account.noPasskeys"]).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
@@ -270,6 +284,31 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
         await reply.release();
         expect({ refusal, typed: await label.inputValue() }).toEqual({ refusal, typed: "My phone" });
       }
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the session, the device's prompt and the next passenger's half-typed form meet only in a browser.
+  test.each(["start", "prompt", "finish"] as const)(
+    "a new passkey whose passenger signs out at its %s asks nothing more of the next one",
+    async (step) => {
+      const { context, page } = await open();
+      const device = await addDevice(context, page);
+      await press(page, EN["account.create"]);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      await device.swap();
+      const held = step === "prompt" ? await holdDevice(page, "create") : await holdReply(page, `**/api/account/passkeys/${step}`, "POST");
+      await press(page, EN["account.add"]);
+      await held.asked;
+
+      await handOver(page);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      const label = page.getByLabel(EN["account.label"]);
+      await label.fill("My phone");
+      const acts = await listenForActs(page);
+      await held.release();
+      expect({ acts, typed: await label.inputValue() }).toEqual({ acts: [], typed: "My phone" });
       await leave(context);
     },
     TIMEOUT_MS,

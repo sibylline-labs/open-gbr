@@ -157,4 +157,38 @@ describe("a purchase that an app asks for", () => {
     await settle(DAY + 10 * MINUTE);
     expect(world.held(`intent:${mine.intentId}`)).not.toContain(keyA);
   });
+
+  // admits: boundary-io: checkout names are shown to passengers and must refuse control characters even when one is the only non-whitespace character.
+  test("refuses control characters and whitespace-only names while accepting ordinary names", async () => {
+    const world = makeWorld();
+    const { clients } = world;
+    const clientId = await active(world);
+    const [firstLeg, ...restLegs] = order.legs;
+    const rejected = ["\u0000", "\u001B", "\u0085", " \u0000 ", " \u001B ", " \u0085 ", "a\u0000b", "a\u001Bb", "a\u0085b", "   "];
+    for (const bad of rejected) {
+      expect(code(await clients.openCheckout(wanted(clientId, { order: { ...order, fromName: bad } })))).toBe("invalid_rpc_input");
+      expect(code(await clients.openCheckout(wanted(clientId, { order: { ...order, toName: bad } })))).toBe("invalid_rpc_input");
+      expect(
+        code(
+          await clients.openCheckout(
+            wanted(clientId, { order: { ...order, legs: [{ ...firstLeg, ticketType: bad }, ...restLegs] } }),
+          ),
+        ),
+      ).toBe("invalid_rpc_input");
+    }
+    expect(
+      (
+        await clients.openCheckout(
+          wanted(clientId, {
+            order: {
+              ...order,
+              fromName: "London Paddington",
+              toName: "Caerdydd Canolog",
+              legs: [{ ...firstLeg, ticketType: "SVR" }, ...restLegs],
+            },
+          }),
+        )
+      ).ok,
+    ).toBe(true);
+  });
 });

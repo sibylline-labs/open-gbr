@@ -47,6 +47,9 @@ const POINTER_INSET = 28;
 /** Station names are not drawn below this zoom, apart from the hubs'. */
 const STOP_NAME_ZOOM = 10.5;
 const HUB_NAME_ZOOM = 6.5;
+/** Station label offset in em from the station dot, kept clear of a followed train's selection ring. */
+const LABEL_OFFSET_X = 1.75;
+const LABEL_OFFSET_Y = -1.25;
 
 interface Box {
   readonly left: number;
@@ -56,6 +59,14 @@ interface Box {
 }
 
 const overlaps = (a: Box, b: Box): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+const samePadding = (
+  a: { readonly top?: number; readonly right?: number; readonly bottom?: number; readonly left?: number },
+  b: { readonly top?: number; readonly right?: number; readonly bottom?: number; readonly left?: number },
+): boolean =>
+  Math.abs((a.top ?? 0) - (b.top ?? 0)) < 0.5 &&
+  Math.abs((a.right ?? 0) - (b.right ?? 0)) < 0.5 &&
+  Math.abs((a.bottom ?? 0) - (b.bottom ?? 0)) < 0.5 &&
+  Math.abs((a.left ?? 0) - (b.left ?? 0)) < 0.5;
 /** The size the map draws station names at, which is what `byZoom(6, 11, 12, 14)` says. */
 const nameSize = (zoom: number): number => 11 + Math.min(1, Math.max(0, (zoom - 6) / 6)) * 3;
 
@@ -179,7 +190,7 @@ function styleOf(theme: Theme, map: RailMap, locale: Locale): StyleSpecification
       "text-size": byZoom(6, 11, 12, 14),
       // Above the line and to the right of the station, because the railway runs through a name set on it and strikes it out.
       "text-anchor": "bottom-left" as const,
-      "text-offset": [1.2, -0.9] as [number, number],
+      "text-offset": [LABEL_OFFSET_X, LABEL_OFFSET_Y] as [number, number],
       "text-max-width": 9,
       "text-justify": "left" as const,
     },
@@ -325,6 +336,9 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
   let travelsUntil = 0;
   let lastFrame = -REPORT_MS;
   let lastReport = -REPORT_MS;
+  let isDirty = false;
+  /** True after a camera move until MapLibre finishes rendering WebGL for it, so the 2D overlay never draws ahead of the tracks. */
+  let awaitsRender = false;
 
   const move = (time: number): void => {
     const blend = isStill.matches || lastFrame < 0 ? 1 : 1 - Math.exp((lastFrame - time) / EASE_MS);
@@ -349,14 +363,16 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     const { right, bottom } = clearOf();
     return x < 0 || y < 0 || x > right || y > bottom;
   };
-  const bring = (target: Drawn): void =>
-    void map.easeTo({
+  const bring = (target: Drawn): void => {
+    awaitsRender = true;
+    map.easeTo({
       center: target.place as [number, number],
       zoom: Math.max(map.getZoom(), FOLLOW_ZOOM),
       padding: coverOf(container),
       duration: travel(MOVE_MS),
       essential: true,
     });
+  };
 
   /** Where the names of the stations in view are, as the map's own labels will have placed them. */
   const nameBoxes = (zoom: number): Box[] => {
@@ -369,7 +385,12 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       const { x, y } = map.project([lon, lat]);
       const length = name.length * 0.56 * size;
       const lines = Math.ceil(length / (9 * size));
-      boxes.push({ left: x + 1.2 * size, right: x + 1.2 * size + Math.min(length, 9 * size), top: y - 0.9 * size - lines * 1.2 * size, bottom: y - 0.9 * size });
+      boxes.push({
+        left: x + LABEL_OFFSET_X * size,
+        right: x + LABEL_OFFSET_X * size + Math.min(length, 9 * size),
+        top: y + LABEL_OFFSET_Y * size - lines * 1.2 * size,
+        bottom: y + LABEL_OFFSET_Y * size,
+      });
     }
     return boxes;
   };
@@ -426,11 +447,12 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     };
 
     const ringed = chosen === null ? undefined : trains.get(chosen);
-    if (ringed) taken.push(map.project(ringed.place as [number, number]));
+    const isRingedOff = ringed !== undefined && isOff(ringed.place);
+    if (ringed && !isRingedOff) taken.push(map.project(ringed.place as [number, number]));
     for (const drawn of trains.values()) if (drawn !== ringed) draw(drawn, false);
-    if (ringed) draw(ringed, true);
-    if (ringed && isOff(ringed.place)) {
-      // The train is beyond the edge: a pointer at the edge, towards it, with its number.
+    if (ringed && !isRingedOff) draw(ringed, true);
+    if (ringed && isRingedOff) {
+      // The train is beyond the visible edge: an open chevron pointer towards it, never a clipped marker tip or legend shape.
       const at = map.project(ringed.place as [number, number]);
       const { right, bottom } = clearOf();
       const [px, py] = [Math.min(Math.max(at.x, POINTER_INSET), right - POINTER_INSET), Math.min(Math.max(at.y, POINTER_INSET), bottom - POINTER_INSET)];
@@ -438,22 +460,36 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
       pen.translate(px, py);
       pen.rotate(Math.atan2(at.y - py, at.x - px));
       pen.beginPath();
-      pen.moveTo(13, 0);
-      pen.lineTo(-8, -10);
-      pen.lineTo(-8, 10);
-      pen.closePath();
+      pen.moveTo(-6, -8);
+      pen.lineTo(6, 0);
+      pen.lineTo(-6, 8);
+      pen.lineCap = "round";
+      pen.lineJoin = "round";
       pen.strokeStyle = edge;
+      pen.lineWidth = 7;
+      pen.stroke();
+      pen.strokeStyle = theme.colour.focus;
       pen.lineWidth = 3;
       pen.stroke();
-      pen.fillStyle = theme.colour.focus;
-      pen.fill();
       pen.restore();
-      const labelY = py < POINTER_INSET + 20 ? py + 28 : py - 18;
+      const tag = pen.measureText(ringed.train.headcode).width;
+      const half = tag / 2;
+      const candidates: readonly { readonly x: number; readonly y: number }[] =
+        py < POINTER_INSET + 20
+          ? [{ x: px, y: py + 26 }, { x: px - half - 14, y: py + 4 }, { x: px + half + 14, y: py + 4 }]
+          : [{ x: px, y: py - 18 }, { x: px - half - 14, y: py + 4 }, { x: px + half + 14, y: py + 4 }, { x: px, y: py - 32 }];
+      const fits = (spot: { readonly x: number; readonly y: number }): boolean =>
+        spot.x - half >= 4 &&
+        spot.x + half <= right - 4 &&
+        spot.y - 12 >= 4 &&
+        spot.y + 3 <= bottom - 4 &&
+        !names.some((name) => overlaps(name, { left: spot.x - half - 2, right: spot.x + half + 2, top: spot.y - 12, bottom: spot.y + 3 }));
+      const labelSpot = candidates.find(fits) ?? candidates[0]!;
       pen.strokeStyle = edge;
       pen.lineWidth = 4;
-      pen.strokeText(ringed.train.headcode, px, labelY);
+      pen.strokeText(ringed.train.headcode, labelSpot.x, labelSpot.y);
       pen.fillStyle = theme.colour.ink;
-      pen.fillText(ringed.train.headcode, px, labelY);
+      pen.fillText(ringed.train.headcode, labelSpot.x, labelSpot.y);
     }
   };
 
@@ -489,6 +525,7 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     const center = target.place as [number, number];
     if (isArriving) {
       isArriving = false;
+      awaitsRender = true;
       map.easeTo({
         center,
         zoom: Math.max(map.getZoom(), FOLLOW_ZOOM),
@@ -497,17 +534,28 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
         essential: true,
       });
     } else if (time > travelsUntil && !map.isZooming()) {
-      map.jumpTo({ center, padding: coverOf(container) });
+      const rect = container.getBoundingClientRect();
+      const isOffScreen = rect.bottom <= 0 || rect.top >= window.innerHeight;
+      const isPhoneCollapsed = document.querySelector("[data-train-panel][data-open][data-collapsed]") !== null;
+      const padding = isOffScreen || isPhoneCollapsed ? map.getPadding() : coverOf(container);
+      const current = map.getCenter();
+      if (metresBetween([current.lng, current.lat], center) < 0.1 && samePadding(map.getPadding(), padding)) return;
+      awaitsRender = true;
+      map.jumpTo({ center, padding });
     }
   };
 
   const tick = (time: number): void => {
     frame = requestAnimationFrame(tick);
-    // With motion turned down, trains step on once a second, as each report comes in.
-    if (isStill.matches && time - lastFrame < REPORT_MS && !isArriving) return;
-    move(time);
-    follow(time);
-    paint();
+    // With motion turned down, trains step on once a second, while filter or selection changes repaint and report immediately.
+    const shouldStep = !isStill.matches || time - lastFrame >= REPORT_MS || isArriving;
+    if (!shouldStep && !isDirty) return;
+    isDirty = false;
+    if (shouldStep) {
+      move(time);
+      follow(time);
+    }
+    if (!awaitsRender) paint();
     report(time);
   };
 
@@ -516,7 +564,10 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
     isFollowed = false;
     onGrab();
   };
-  map.on("render", paint);
+  map.on("render", () => {
+    awaitsRender = false;
+    paint();
+  });
   map.on("dragstart", grab);
   // Ahead of the map's own handler, so that the camera is free by the time it moves.
   container.addEventListener("keydown", ({ key }) => key.startsWith("Arrow") && grab(), { capture: true, signal });
@@ -561,10 +612,12 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
         }),
       );
       lastReport = -REPORT_MS;
+      isDirty = true;
     },
     setChosen: (id, followed) => {
       isArriving = followed && (id !== chosen || !isFollowed);
       lastReport = -REPORT_MS;
+      isDirty = true;
       chosen = id;
       isFollowed = followed;
       // The map ignores new settings for a gesture that is already on.

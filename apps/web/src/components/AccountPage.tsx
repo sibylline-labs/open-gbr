@@ -52,12 +52,14 @@ interface EmailSignInProps {
   readonly action: ReturnType<typeof useAction>;
   /** Something else on the page is under way. */
   readonly blocked: boolean;
+  /** The passenger is trying to sign in, so any older notice no longer holds. */
+  readonly onAttempt?: () => void;
   /** Told whether a code is on its way, which makes entering it the next step. */
   readonly onSent: (sent: boolean) => void;
   readonly onSignedIn: () => Promise<unknown>;
 }
 
-function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, blocked, onSent, onSignedIn }: EmailSignInProps) {
+function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, blocked, onAttempt, onSent, onSignedIn }: EmailSignInProps) {
   const busy = working || blocked;
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState<EmailStarted | null>(null);
@@ -75,6 +77,7 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
 
   const send = (event: FormEvent) => {
     event.preventDefault();
+    onAttempt?.();
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
       setInvalid(t(locale, "account.emailNeeded"));
       return;
@@ -87,6 +90,7 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
   };
   const verify = (event: FormEvent) => {
     event.preventDefault();
+    onAttempt?.();
     if (!/^\d{6}$/.test(code)) {
       setInvalid(t(locale, "account.codeNeeded"));
       return;
@@ -177,7 +181,15 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
 }
 
 /** Every way to sign in or up here. */
-export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly onSignedIn: () => Promise<unknown> }) {
+export function SignedOut({
+  locale,
+  onAttempt,
+  onSignedIn,
+}: {
+  readonly locale: Locale;
+  readonly onAttempt?: () => void;
+  readonly onSignedIn: () => Promise<unknown>;
+}) {
   const { data: methods, error } = useQuery(signInMethodsQuery);
   const signIn = useAction();
   const byEmail = useAction();
@@ -198,7 +210,15 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
         </h2>
         {signIn.refusal !== null && <Problem locale={locale} error={signIn.refusal} />}
         {methods.passkey && (
-          <Button variant={codeSent ? "secondary" : "primary"} size="lg" disabled={busy} onClick={() => signIn.run(then(signInWithPasskey))}>
+          <Button
+            variant={codeSent ? "secondary" : "primary"}
+            size="lg"
+            disabled={busy}
+            onClick={() => {
+              onAttempt?.();
+              void signIn.run(then(signInWithPasskey));
+            }}
+          >
             <Fingerprint aria-hidden="true" />
             {t(locale, "account.signInPasskey")}
           </Button>
@@ -210,6 +230,7 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
               locale={locale}
               action={byEmail}
               blocked={signIn.busy || signUp.busy}
+              {...(onAttempt === undefined ? {} : { onAttempt })}
               onSent={setCodeSent}
               onSignedIn={onSignedIn}
             />
@@ -221,7 +242,14 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
           <h2 className="type-h3 text-ink">{t(locale, "account.new")}</h2>
           <p className="text-row text-ink-2">{t(locale, "account.newNote")}</p>
           {signUp.refusal !== null && <Problem locale={locale} error={signUp.refusal} />}
-          <Button size="lg" disabled={busy} onClick={() => signUp.run(then(() => signUpWithPasskey("Open GBR")))}>
+          <Button
+            size="lg"
+            disabled={busy}
+            onClick={() => {
+              onAttempt?.();
+              void signUp.run(then(() => signUpWithPasskey("Open GBR")));
+            }}
+          >
             <UserPlus aria-hidden="true" />
             {t(locale, "account.create")}
           </Button>
@@ -253,12 +281,13 @@ function SignedIn({ locale, account, passenger, onOver }: SignedInProps) {
     void adding.run(async () => {
       const stillHere = sameSession(queryClient);
       try {
-        await addPasskey(passenger, account.email ?? "Open GBR", label.trim());
+        await addPasskey(passenger, account.email ?? "Open GBR", label.trim(), stillHere);
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
         if (stillHere()) await onOver("refusal.unauthenticated");
         return;
       }
+      if (!stillHere()) return;
       setLabel("");
       setAdded(true);
       await queryClient.invalidateQueries({ queryKey: accountQuery.queryKey });
@@ -369,7 +398,7 @@ export function AccountPage() {
             {t(locale, notice)}
           </Status>
         )}
-        {account === null && <SignedOut locale={locale} onSignedIn={() => change(null)} />}
+        {account === null && <SignedOut locale={locale} onAttempt={() => setNotice(null)} onSignedIn={() => change(null)} />}
         {account && <SaveTickets key={`tickets:${account.userId}`} locale={locale} />}
         {account && passenger && <SignedIn key={`account:${account.userId}`} locale={locale} account={account} passenger={passenger} onOver={change} />}
         {account && passenger && (

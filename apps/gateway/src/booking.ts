@@ -432,7 +432,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   const seatReservation = {
     holdId: `rars2:${sequence9}`,
     trainKey: `${primaryToc}:${travelDate}:${departureTime ?? "00:00"}:${crsRoute}`,
-    seats: 1,
+    seats: party.adults + party.children,
   };
 
   const signatures = yield* presentedSignatures(presented, options.httpRequest);
