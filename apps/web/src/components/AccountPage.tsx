@@ -367,6 +367,8 @@ export function AccountPage() {
   const content = useRef<HTMLDivElement>(null);
   const shown = useRef<boolean>(undefined);
   const signedIn = account === undefined ? undefined : account !== null;
+  // A sign-in in another tab brings a session here without calling `change(null)`, so any earlier notice no longer holds.
+  if (signedIn && notice !== null) setNotice(null);
   const passenger = account ? passengerFor(account.userId) : null;
 
   // The button that was pressed goes away with its view and the focus with it, so the new view's heading takes it.
