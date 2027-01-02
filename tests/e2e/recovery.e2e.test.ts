@@ -18,9 +18,13 @@ const resolve = (key: string) => `${QUEUE}/${encodeURIComponent(key)}/resolve`;
 /** An order as the ledger stores it. One that asks for more seats than a train has can never be sold. */
 const stored = (id: string, seats = 1) => {
   const reconcileKey = `sale:e2e-recovery-order-${id}`;
-  const line = { tocCode: "GW", amountPence: 6020, utn: `ZZ${id}`, entryKind: "ticket_sale" };
+  const utn = `ZZ${id}`;
+  const holdId = `rars2:${id}`;
+  const farePence = 6020;
+  const line = { tocCode: "GW", amountPence: farePence, utn, entryKind: "ticket_sale" };
   return {
     reconcileKey,
+    keyPayload: JSON.stringify({ utn, originCrs: "PAD", destinationCrs: "CDF", holdId, farePence }),
     payload: JSON.stringify({
       kind: "ticket_issue",
       request: {
@@ -33,8 +37,8 @@ const stored = (id: string, seats = 1) => {
           retailerId: "open-gbr-gateway",
           isReturnTicket: false,
           delayRepayScheme: "dr15",
-          legs: [{ originCrs: "PAD", destinationCrs: "CDF", farePence: 6020, ticketType: "SDS", tocShares: [{ tocCode: "GW", weight: 1 }] }],
-          seatReservation: { ...TRAIN, holdId: `rars2:${id}`, seats },
+          legs: [{ originCrs: "PAD", destinationCrs: "CDF", farePence, ticketType: "SDS", tocShares: [{ tocCode: "GW", weight: 1 }] }],
+          seatReservation: { ...TRAIN, holdId, seats },
         },
         mandate: { mandateId: "m", maxPence: 20_000, allowedOriginCrs: "PAD", allowedDestinationCrs: "CDF" },
       },
@@ -69,8 +73,8 @@ describe("orders that were cut off, in workerd", () => {
   const sql = async (query: string) =>
     (await topology.miniflare.unsafeGetDurableObjectStorage("open-gbr-tis", "TisLedger", { name: LEDGER })).exec(query);
   /** Leaves an order as a Durable Object that died would. */
-  const leave = async ({ reconcileKey, payload }: ReturnType<typeof stored>, status: string, attempts: number, due: number | null) => {
-    await sql(`INSERT INTO tis_reconcile_keys VALUES ('${reconcileKey}', 'ticket_issue', 6020, 'pending', '{}', 0)`);
+  const leave = async ({ reconcileKey, keyPayload, payload }: ReturnType<typeof stored>, status: string, attempts: number, due: number | null) => {
+    await sql(`INSERT INTO tis_reconcile_keys VALUES ('${reconcileKey}', 'ticket_issue', 6020, 'pending', '${keyPayload}', 0)`);
     await sql(`INSERT INTO tis_recovery_cases
       (reconcile_key, kind, status, attempt_count, next_retry_at_ms, payload_json, pickup_hash, created_at, updated_at)
       VALUES ('${reconcileKey}', 'ticket_issue', '${status}', ${attempts}, ${due}, '${payload}', '${await orderPickupHash(PICKUP)}', 0, 0)`);

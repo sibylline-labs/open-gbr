@@ -15,7 +15,7 @@ import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
 import { queueDoor } from "@sibylline-labs/hera/v1";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
-import { requireAttestation } from "./attestation.ts";
+import { isAttestationKeyConfigured, requireAttestation } from "./attestation.ts";
 import type { Rsps3001DecodedBarcode } from "../../../packages/rail-core/src/index.ts";
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
@@ -567,7 +567,7 @@ export default Hera.worker(
           mode: "test-unaccredited",
           ledgerBound: Boolean(env.TisLedger),
           outboxQueueBound: Boolean(env.EVENTS),
-          attestationConfigured: Boolean(env.TIS_ATTESTATION_KEY),
+          attestationConfigured: isAttestationKeyConfigured(env.TIS_ATTESTATION_KEY),
           reviewAlertEmailConfigured: alertEmailRoute(env) !== null,
         });
       }

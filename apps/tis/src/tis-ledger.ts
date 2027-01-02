@@ -13,7 +13,9 @@ import { HeraOperation } from "@sibylline-labs/hera/durable-object";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
 import {
   addPence,
+  buildTestRsps3001Header,
   calculateDelayRepay,
+  InvalidPenceError,
   mintPence,
   type Pence,
 } from "../../../packages/rail-core/src/index.ts";
@@ -76,6 +78,7 @@ import {
   readJournalLines,
   readPayouts,
   requireKeyKind,
+  requireOwnKey,
   requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
@@ -150,14 +153,14 @@ const CRS_CODE_RE = /^[A-Z]{3}$/;
 const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
 
 function toTisRpcFailure(err: unknown): HeraRpcResult<never> {
-  if (err instanceof TisValidationError || err instanceof LennonAllocationError) {
+  if (err instanceof TisValidationError || err instanceof LennonAllocationError || err instanceof InvalidPenceError) {
     return {
       ok: false,
       status: 400,
       code: "invalid_request",
       error: "invalid_request",
       message: err.publicMessage,
-      fields: { reason: err.reason },
+      fields: { reason: err instanceof InvalidPenceError ? err.publicMessage : err.reason },
     };
   }
   if (err instanceof TisMandateError) {
@@ -721,10 +724,42 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           return yield* new TisValidationError({ reason: "reconcileKey and at least one journey leg are required" });
         }
 
-        // Fast idempotent replay if ticket was already issued under this reconcileKey.
         if (isInit()) {
           // A change stores its key on the new ticket, so that ticket must not answer for a sale.
           yield* requireKeyKind(db, quote.reconcileKey, "ticket_issue");
+        }
+
+        const firstLeg = quote.legs[0]!;
+        const lastLeg = quote.legs.at(-1)!;
+        const { originCrs } = firstLeg;
+        const { destinationCrs } = lastLeg;
+        const header = yield* Effect.try({
+          try: () => buildTestRsps3001Header({ sequence9: quote.sequence9, couponType: quote.couponType }),
+          catch: () => new TisValidationError({ reason: "RSPS3001 UTN sequence9 must be exactly 9 alphanumeric characters" }),
+        });
+
+        // Build balanced multi-TOC split-ticket double-entry LENNON journal lines.
+        const saleJournal = yield* buildTicketSaleJournal({
+          utn: header.utn,
+          reconcileKey: quote.reconcileKey,
+          legs: quote.legs,
+        });
+
+        const saleKey = {
+          reconcileKey: quote.reconcileKey,
+          kind: "ticket_issue",
+          payloadJson: JSON.stringify({
+            utn: header.utn,
+            originCrs,
+            destinationCrs,
+            holdId: quote.seatReservation?.holdId ?? null,
+            farePence: saleJournal.totalFarePence,
+          }),
+        } as const;
+        yield* requireOwnKey(db, saleKey);
+
+        // Fast idempotent replay if ticket was already issued under this reconcileKey.
+        if (isInit()) {
           const existingRows = yield* db.query<TicketRow>(
             `SELECT ${TICKET_COLUMNS} FROM tis_tickets WHERE reconcile_key = ?`,
             [quote.reconcileKey],
@@ -738,16 +773,9 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
         if (resume === undefined) yield* requireRepeatable(db, quote);
 
-        const { header, originCrs, destinationCrs } = yield* checkSellable(quote);
+        yield* checkSellable(quote);
         // Before the rail is asked: a dead ticket's released hold would otherwise be taken afresh, for nobody.
         if (isInit()) yield* requireUnclaimed(db, header.utn, quote.seatReservation?.holdId ?? null);
-
-        // Build balanced multi-TOC split-ticket double-entry LENNON journal lines.
-        const saleJournal = yield* buildTicketSaleJournal({
-          utn: header.utn,
-          reconcileKey: quote.reconcileKey,
-          legs: quote.legs,
-        });
 
         // Mint Minted<ReservedSettlementPayload, "reserved"> through anchored verifier (checks mandate cap & route).
         const reserved: Minted<ReservedSettlementPayload, "reserved"> = yield* reserveTicketSettlement({
@@ -769,7 +797,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
               reconcileKey: reserved.reconcileKey,
               kind: "ticket_issue",
               amountPence: reserved.totalPence,
-              payloadJson: JSON.stringify({ utn: header.utn, originCrs, destinationCrs }),
+              payloadJson: saleKey.payloadJson,
             },
             { kind: "ticket_issue", request, lines: saleJournal.lines },
           );
