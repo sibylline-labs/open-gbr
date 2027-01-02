@@ -16,6 +16,8 @@ export interface GateOutput {
 interface Context {
   readonly root: string;
   readonly env: Env;
+  /** `--shard i/n`: which slice of the browser tests this run owns. */
+  readonly shard?: { readonly index: number; readonly count: number };
 }
 
 const IGNORE = new Set(["node_modules", ".git", "dist", "dst", ".cloudflare", ".output"]);
@@ -24,6 +26,32 @@ const RETIRED_FILE_RE = /^(wrangler\.(toml|json|jsonc)|eris\.ya?ml|pragma(\.boun
 const PRIVATE_KEY_RE = new RegExp(`\\b(${["SKW", "FLUID", "ENG", "HYP", "SDK"].join("|")})-\\d+\\b`);
 
 const bin = (name: string, dir: string): string => join(dir, "node_modules", ".bin", name);
+
+/** A test file that imports the shared browser helpers boots Chrome and its own Workers. */
+const BROWSER_IMPORT_RE = /from "\.\/(browser|live-page)(\.ts)?"/;
+
+/** Every `*.test.ts` under `apps` and `packages`, as `./`-prefixed repo paths in a stable order. */
+function testFiles(root: string): { readonly unit: readonly string[]; readonly browser: readonly string[] } {
+  const unit: string[] = [];
+  const browser: string[] = [];
+  for (const top of ["apps", "packages"]) {
+    for (const full of walk(join(root, top)).toSorted()) {
+      if (!full.endsWith(".test.ts")) continue;
+      (BROWSER_IMPORT_RE.test(readFileSync(full, "utf8")) ? browser : unit).push(`./${relative(root, full)}`);
+    }
+  }
+  return { unit, browser };
+}
+
+/** Shard `index` of `count` (1-based): every browser file falls in exactly one shard. */
+export const shardOf = (files: readonly string[], index: number, count: number): readonly string[] =>
+  files.filter((_, position) => position % count === index - 1);
+
+async function runTests(ctx: Context, pick: (files: ReturnType<typeof testFiles>) => readonly string[]): Promise<GateOutput> {
+  const files = pick(testFiles(ctx.root));
+  if (files.length === 0) return { exitCode: 1, text: "  FAIL: no test files selected\n" };
+  return run(ctx, [process.execPath, "test", ...files]);
+}
 
 async function run({ root, env }: Context, cmd: readonly string[], cwd = root): Promise<GateOutput> {
   try {
@@ -112,7 +140,11 @@ const GATES = {
   "pragma-lint": (ctx) => run(ctx, [bin("pragma", ctx.root), "lint", ".", "--strict"]),
   "cf-build": (ctx) =>
     run(ctx, [process.execPath, "scripts/build-workers.ts", ...WORKER_APPS.filter((app) => !CONTAINER_APPS.includes(app))]),
-  test: (ctx) => run(ctx, [process.execPath, "test", "apps", "packages"]),
+  // Every test file that does not boot Chrome.
+  test: (ctx) => runTests(ctx, (files) => files.unit),
+  // The Chrome page tests, each on its own Workers, so shards can run as parallel jobs.
+  "test-browser": (ctx) =>
+    runTests(ctx, (files) => (ctx.shard ? shardOf(files.browser, ctx.shard.index, ctx.shard.count) : files.browser)),
   // Boots every Worker, the live one included, and that one builds and starts only beside a Docker daemon.
   "e2e-topology": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/topology.e2e.test.ts"]),
   "e2e-web-meta": (ctx) => run(ctx, [process.execPath, "scripts/e2e/harness.ts", "tests/e2e/web-meta.e2e.test.ts"]),
@@ -134,7 +166,7 @@ const GATES = {
 export type CiGateName = keyof typeof GATES;
 export const ALL_CI_GATES = Object.keys(GATES) as readonly CiGateName[];
 /** Heavy or build-dependent gates run one at a time in order after the parallel light gates. */
-const SERIAL: readonly CiGateName[] = ["cf-build", "test", "e2e-topology", "e2e-web-meta", "e2e-accounts", "e2e-public-door", "e2e-developers", "e2e-oauth", "e2e-checkout", "e2e-recovery", "e2e-quotas", "e2e-open-letter", "e2e-chat", "threat-sim", "live-container", "e2e-third-party"];
+const SERIAL: readonly CiGateName[] = ["cf-build", "test", "test-browser", "e2e-topology", "e2e-web-meta", "e2e-accounts", "e2e-public-door", "e2e-developers", "e2e-oauth", "e2e-checkout", "e2e-recovery", "e2e-quotas", "e2e-open-letter", "e2e-chat", "threat-sim", "live-container", "e2e-third-party"];
 
 export type ParsedCiArgs =
   | { readonly ok: true; readonly mode: "all" | "only" | "skip"; readonly gates: readonly CiGateName[] }
@@ -142,7 +174,21 @@ export type ParsedCiArgs =
   | { readonly ok: true; readonly mode: "help" }
   | { readonly ok: false; readonly error: string };
 
-const USAGE = "usage: bun scripts/ci.ts [--all | --only <gate,...> | --skip <gate,...> | --list | --help]";
+const USAGE = "usage: bun scripts/ci.ts [--all | --only <gate,...> | --skip <gate,...> | --list | --help] [--shard <i>/<n>]";
+
+/** Splits `--shard <i>/<n>` (or `--shard=<i>/<n>`) off the arguments. */
+export function parseShard(argv: readonly string[]): { readonly rest: readonly string[]; readonly shard?: Context["shard"]; readonly error?: string } {
+  const at = argv.findIndex((arg) => arg === "--shard" || arg.startsWith("--shard="));
+  if (at === -1) return { rest: argv };
+  const inline = argv[at]?.startsWith("--shard=") === true;
+  const value = inline ? (argv[at] ?? "").slice("--shard=".length) : argv[at + 1];
+  const rest = argv.filter((_, position) => position !== at && (inline || position !== at + 1));
+  const match = /^(\d+)\/(\d+)$/.exec(value ?? "");
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || index < 1 || index > count) return { rest, error: `--shard wants <i>/<n> with 1 <= i <= n, got '${value ?? ""}'` };
+  return { rest, shard: { index, count } };
+}
 
 export function parseCiArgs(argv: readonly string[]): ParsedCiArgs {
   if (argv.length === 0 || (argv.length === 1 && argv[0] === "--all")) {
@@ -196,7 +242,12 @@ async function runPipeline(gates: readonly CiGateName[], ctx: Context): Promise<
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  const parsed = parseCiArgs(argv);
+  const { rest, shard, error } = parseShard(argv);
+  if (error) {
+    console.error(`ci: ${error}`);
+    return 2;
+  }
+  const parsed = parseCiArgs(rest);
   if (!parsed.ok) {
     console.error(`ci: ${parsed.error}`);
     return 2;
@@ -209,7 +260,11 @@ async function main(argv: readonly string[]): Promise<number> {
     );
     return 0;
   }
-  return runPipeline(parsed.gates, { root: join(import.meta.dir, ".."), env: process.env });
+  if (shard && !parsed.gates.includes("test-browser")) {
+    console.error("ci: --shard only applies to the test-browser gate");
+    return 2;
+  }
+  return runPipeline(parsed.gates, { root: join(import.meta.dir, ".."), env: process.env, ...(shard ? { shard } : {}) });
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));

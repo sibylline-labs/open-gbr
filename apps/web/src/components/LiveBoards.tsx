@@ -6,7 +6,7 @@ import { parsePounds, useBoard } from "../lib/departures.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { LiveSearch } from "../lib/live-search.ts";
 import { operatorName } from "../lib/operators.ts";
-import { stationName } from "../lib/stations.ts";
+import { localiseStationName, stationName } from "../lib/stations.ts";
 import { useDelayRepayPreference } from "../lib/use-saved.ts";
 import { useApp } from "./AppState.tsx";
 import { DEFAULT_FARE, FareFields } from "./FareFields.tsx";
@@ -62,7 +62,7 @@ function BoardTable({ rows, locale }: { readonly rows: readonly DepartureBoardRo
             <tr key={row.serviceId} className="border-b border-hairline align-baseline last:border-b-0">
               <td className="py-3 pr-3 font-mono font-semibold text-ink">{row.scheduledTime}</td>
               <td className="py-3 pr-3 font-medium text-ink">
-                {row.destinationName}
+                {localiseStationName(row.destinationName, locale)}
                 <span className="block text-micro font-normal text-ink-3">{operatorName(row.operator)}</span>
                 <span className="block text-micro font-normal text-ink-3 sm:hidden">
                   {t(locale, "results.platform", { platform: row.platform })}

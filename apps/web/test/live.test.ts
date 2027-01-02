@@ -6,7 +6,7 @@ import { getGbStation, pence } from "@open-gbr/rail-core";
 import { mapGatewayDelayRepayPayload } from "../src/lib/corridors.ts";
 import { drawnAt, feedStatus, pictureStatus } from "../src/lib/feed-status.ts";
 import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
-import { lookupTrainsByStationTime, refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
+import { lookupTrainsByStationTime, matchesFilter, refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
 import { createRailMap, metresBetween, placeTrain } from "../src/lib/rail-map.ts";
 import type { Position } from "../src/lib/polyline.ts";
 
@@ -209,5 +209,13 @@ describe("a chosen train", () => {
     expect(matches).toHaveLength(1);
     expect(matches[0]?.train?.id).toBe("trust:771F25MS31");
     expect(matches[0]?.headcode).toBe("1F25");
+  });
+
+  // admits: algorithmic: Welsh search terms must match live trains whose feed payload only supplies English station names.
+  test("matchesFilter matches Welsh station names when searching in cy-GB", () => {
+    const gw = train({ id: "trust:gw", headcode: "1L07", origin: "London Paddington", destination: "Cardiff Central" });
+    expect(matchesFilter(gw, { operator: null, band: null, text: "Caerdydd" }, "cy-GB")).toBe(true);
+    expect(matchesFilter(gw, { operator: null, band: null, text: "Caerdydd" }, "en-GB")).toBe(false);
+    expect(matchesFilter(gw, { operator: null, band: null, text: "Cardiff" }, "cy-GB")).toBe(true);
   });
 });

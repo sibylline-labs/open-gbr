@@ -122,6 +122,13 @@ import {
   settleOrder,
   type StoredOrder,
 } from "./recovery.ts";
+import {
+  claimReviewAlert,
+  failReviewAlert,
+  markReviewAlertSent,
+  REVIEW_ALERTS_MIGRATION,
+  type ReviewAlertClaim,
+} from "./review-alerts.ts";
 
 export type {
   DarwinDelayEventClaimRequest,
@@ -226,6 +233,10 @@ export interface TisEnv {
   readonly TIS_ATTESTATION_KEY: string;
   readonly TisLedger: DurableObjectNamespace<TisLedger>;
   readonly EVENTS?: Queue;
+  readonly EMAIL?: SendEmail;
+  readonly EMAIL_FROM?: string;
+  /** @pragma:key srn:secret:open-gbr-tis/OPERATOR_ALERT_EMAIL */
+  readonly OPERATOR_ALERT_EMAIL?: string;
 }
 
 const DATE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -467,6 +478,7 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
     ],
   },
   RECOVERY_MIGRATION,
+  REVIEW_ALERTS_MIGRATION,
 ];
 
 interface ClaimRow {
@@ -686,6 +698,18 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     return this.answer(resolveOrder(this.book, this.runner, request).pipe(Effect.provide(this.resolvePortsLayer())));
   }
 
+  claimReviewAlertRpc(eventId: string): Promise<HeraRpcResult<ReviewAlertClaim>> {
+    return this.answer(claimReviewAlert(this.db, eventId, this.now()));
+  }
+
+  markReviewAlertSentRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(markReviewAlertSent(this.db, eventId, leaseToken, this.now()));
+  }
+
+  failReviewAlertRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(failReviewAlert(this.db, eventId, leaseToken, this.now()));
+  }
+
   /** Sells a ticket, or with `resume` finishes a sale that an earlier attempt opened. */
   private sell(request: IssueTicketRequest, resume?: Resume) {
     const { db, book } = this;
@@ -828,12 +852,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   issueTicketRpc(request: IssueTicketRequest): Promise<HeraRpcResult<IssuedTicketPayload>> {
-    return this.runWithTenantCtx(
-      this.issueTicketEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<IssuedTicketPayload> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.issueTicketEffect(request));
   }
 
   refundTicket(request: RefundTicketRequest): Promise<TicketRefundReceipt> {
@@ -1011,12 +1030,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   claimDelayRepayRpc(request: DelayRepayClaimRequest): Promise<HeraRpcResult<DelayRepayClaimReceipt>> {
-    return this.runWithTenantCtx(
-      this.claimDelayRepayEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<DelayRepayClaimReceipt> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.claimDelayRepayEffect(request));
   }
 
   private processDarwinDelayEventEffect(request: DarwinDelayEventClaimRequest) {
@@ -1175,12 +1189,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   processDarwinDelayEventRpc(
     request: DarwinDelayEventClaimRequest,
   ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>> {
-    return this.runWithTenantCtx(
-      this.processDarwinDelayEventEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<DarwinDelayRepayBatchReceipt> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.processDarwinDelayEventEffect(request));
   }
 
   private exportNightlyLennonEffect(
@@ -1329,12 +1338,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   exportNightlyLennonRpc(
     request: ExportNightlyLennonRequest,
   ): Promise<HeraRpcResult<LennonNightlyExport>> {
-    return this.runWithTenantCtx(
-      this.exportNightlyLennonEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<LennonNightlyExport> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.exportNightlyLennonEffect(request));
   }
 
   getLedgerSummary(): Promise<TisLedgerSummary> {

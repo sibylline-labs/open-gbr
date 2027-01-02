@@ -300,7 +300,7 @@ Served by `open-gbr-live-ingest`. The shapes are the Effect schemas in [`package
 
 | Path | Returns |
 |---|---|
-| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again. With `frames=gzip`, each frame is a binary message holding the same JSON in gzip, about a fifth of the size |
+| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again. With `frames=gzip`, each frame is a binary message holding the same JSON in gzip, about a fifth of the size. With `frames=gzip-compact`, frames also deduplicate places and station names per stream and omit default fields (`CompactEnvelope`, read with `createWireDecoder`) |
 | `GET /v1/live/snapshot` | A `LiveSnapshot` |
 | `GET /v1/live/areas/:areaId` | `{ at, feed, schematic }`: the berth diagram of a signalling area such as `D1`. Every berth, and every way out to another area, has its own place on a grid. `404` until a train has been seen there |
 | `GET /v1/live/trains/:id` | A `LiveTrainDetail` with `at` and `feed`: calling points, coaches, delay reason, and what is in front |

@@ -87,7 +87,7 @@ function startSnapshotPolling() {
 
 #### Step 4: Verify bandwidth and `FeedHealth` display [agent]
 
-In a simulated national peak (3,500 concurrent trains), gzip map streaming uses roughly **1–3 MB/hour** for a region, **4 MB/hour** for half of England, and **5–6 MB/hour** for all of Great Britain. Always render `state.feed.mode` (`live` vs `simulated`) and `state.feed.health` (`fresh`, `stale`, `unavailable`) visibly to users.
+Use `frames=gzip-compact` (with `createWireDecoder()` from `@open-gbr/live-rail`) to deduplicate places and station names once per stream and omit default fields while keeping the 1 Hz cadence. Plain JSON (no `frames`) and `frames=gzip` (`LiveEnvelope`) remain unchanged for API callers. Always render `state.feed.mode` (`live` vs `simulated`) and `state.feed.health` (`fresh`, `stale`, `unavailable`) visibly to users.
 :::
 
 ## Next Steps

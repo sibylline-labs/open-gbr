@@ -6,6 +6,7 @@ import {
   LENNON_NEGATIVE_MUTANTS,
   RARS2_NEGATIVE_MUTANTS,
   RECOVERY_NEGATIVE_MUTANTS,
+  REVIEW_ALERT_NEGATIVE_MUTANTS,
   allocateMultiTocRevenuePence,
   createRars2Twin,
   makeAftercareDstSuite,
@@ -13,15 +14,18 @@ import {
   makeLennonValueConservationDstSuite,
   makeRars2QuotaDstSuite,
   makeRecoveryDstSuite,
+  makeReviewAlertDstSuite,
   runAftercareDst,
   runDelayRepayDst,
   runLennonValueConservationDst,
   runRars2QuotaDst,
   runRecoveryDst,
+  runReviewAlertDst,
   type AftercareNegativeMutant,
   type DelayRepayNegativeMutant,
   type LennonNegativeMutant,
   type RecoveryNegativeMutant,
+  type ReviewAlertNegativeMutant,
 } from "../src/index.ts";
 
 describe("rail-twins 1,000-seed DST proofs", () => {
@@ -139,6 +143,37 @@ describe("rail-twins 1,000-seed DST proofs", () => {
     for (const mutant of RECOVERY_NEGATIVE_MUTANTS) {
       const report = HeraDst.run(makeRecoveryDstSuite({ mutant }), { seeds: { start: 1, count: 250 } });
       expect(report.shrunkCounterexample?.invariantViolated).toBe(expectedByMutant[mutant]);
+    }
+  }, 30_000);
+
+  // admits: integration: proves review-alert deduplication, lease fencing, and delayed retries deliver each event once with zero stranded rows across 1,000 seeds.
+  test("review-alert-once-per-event passes across 1,000 seeds and exercises stale-lease reclaim", () => {
+    let staleLeaseReclaims = 0;
+    const report = runReviewAlertDst({
+      startSeed: 1,
+      count: 1_000,
+      onStaleLeaseReclaim: () => {
+        staleLeaseReclaims += 1;
+      },
+    });
+    HeraDst.assertPassed(report);
+    expect(report.status).toBe("pass");
+    expect(report.seedsRun).toBe(1_000);
+    expect(staleLeaseReclaims).toBeGreaterThan(50);
+  }, 30_000);
+
+  // admits: algorithmic: proves each review-alert negative mutant (skip-sent-dedupe, unfenced-fail-clobbers-lease, immediate-retry-hot-loop, ignore-stale-lease) fails its target invariant.
+  test("review-alert-once-per-event catches all negative mutants", () => {
+    const expectedByMutant: Readonly<Record<ReviewAlertNegativeMutant, readonly string[]>> = {
+      "skip-sent-dedupe": ["each-event-alerts-at-most-once", "sent-events-match-sent-rows"],
+      "unfenced-fail-clobbers-lease": ["each-event-alerts-at-most-once", "sent-events-match-sent-rows"],
+      "immediate-retry-hot-loop": ["no-event-stranded"],
+      "ignore-stale-lease": ["no-event-stranded"],
+    };
+    for (const mutant of REVIEW_ALERT_NEGATIVE_MUTANTS) {
+      const report = HeraDst.run(makeReviewAlertDstSuite({ mutant }), { seeds: { start: 1, count: 250 } });
+      expect(report.status).toBe("fail");
+      expect(expectedByMutant[mutant]).toContain(report.shrunkCounterexample?.invariantViolated ?? "");
     }
   }, 30_000);
 

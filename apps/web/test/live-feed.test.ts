@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { scopeDelta, type LiveScope, type LiveSnapshot } from "@open-gbr/live-rail";
+import { createWireEncoder, scopeDelta, type LiveScope, type LiveSnapshot } from "@open-gbr/live-rail";
 import type { ServerWebSocket } from "bun";
 import { createLiveFeed, type LiveFeed, type LivePicture } from "../src/lib/live-feed.ts";
 import { createLiveService } from "./live-service.ts";
@@ -65,14 +65,18 @@ describe("the live feed client", () => {
   // admits: boundary-io: a real socket and real JSON carry the deltas, and one that goes missing must not leave the picture quietly wrong.
   test("holds what the service holds, and starts again when it misses a delta", async () => {
     const service = createLiveService(T0, "live");
+    const encoder = createWireEncoder();
     const server = serve(() => Response.json(service.snapshot()), "accept");
     const { feed, until } = follow(server.origin);
     const send = (ms: number): void => {
-      const text = JSON.stringify(scopeDelta(service.advance(ms), { kind: "gb" }));
+      const text = JSON.stringify(encoder.delta(scopeDelta(service.advance(ms), { kind: "gb" })));
       for (const socket of server.sockets) socket.send(text);
     };
     await until(({ snapshot }) => snapshot !== null);
     while (server.sockets.size === 0) await Bun.sleep(5);
+    // The mock HTTP snapshot carries no compact dictionary; send a compact snapshot on socket open as the engine does.
+    for (const socket of server.sockets) socket.send(JSON.stringify(encoder.snapshot(service.snapshot())));
+    await until(({ link }) => link === "stream");
     for (let i = 0; i < 5; i++) send(60_000);
     const { snapshot } = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
     expect(snapshot!.trains).toEqual(service.snapshot().trains);
@@ -83,32 +87,36 @@ describe("the live feed client", () => {
     send(60_000);
     const again = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
     expect(again.snapshot!.trains).toEqual(service.snapshot().trains);
-    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip", "snapshot"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip-compact", "snapshot"]);
   });
 
   // admits: boundary-io: frames unpack out of step with their arrival, and one applied early would be taken for a gap.
   test("reads packed frames in the order they came, large and small", async () => {
     const service = createLiveService(T0, "live");
+    const encoder = createWireEncoder();
     const server = serve(() => Response.json(service.snapshot()), "accept");
     const { until } = follow(server.origin);
     while (server.sockets.size === 0) await Bun.sleep(5);
     const [socket] = server.sockets;
-    socket!.send(Bun.gzipSync(JSON.stringify(service.snapshot())));
-    for (let i = 0; i < 20; i++) socket!.send(Bun.gzipSync(JSON.stringify(scopeDelta(service.advance(i % 2 === 0 ? 60_000 : 1_000), { kind: "gb" }))));
+    socket!.send(Bun.gzipSync(JSON.stringify(encoder.snapshot(service.snapshot()))));
+    for (let i = 0; i < 20; i++) {
+      socket!.send(Bun.gzipSync(JSON.stringify(encoder.delta(scopeDelta(service.advance(i % 2 === 0 ? 60_000 : 1_000), { kind: "gb" })))));
+    }
     const { snapshot, link } = await until((picture) => picture.snapshot?.seq === service.snapshot().seq);
     expect({ link, trains: snapshot!.trains }).toEqual({ link: "stream", trains: service.snapshot().trains });
-    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip-compact"]);
   });
 
   // admits: boundary-io: each move of the map opens a new stream, and must neither blank the map nor fetch the same trains twice.
   test("moves to another part of the map without losing the picture or asking for a snapshot", async () => {
     const service = createLiveService(T0, "live");
+    const encoder = createWireEncoder();
     const box: LiveScope = { kind: "bbox", west: -1.5, south: 51, east: 0, north: 52 };
     const server = serve(() => Response.json(service.snapshot()), "accept");
     const { feed, until } = follow(server.origin);
     while (server.sockets.size === 0) await Bun.sleep(5);
     const [first] = server.sockets;
-    first!.send(JSON.stringify(service.snapshot()));
+    first!.send(JSON.stringify(encoder.snapshot(service.snapshot())));
     const before = await until(({ link }) => link === "stream");
     const links = new Set<string>();
     feed.subscribe(() => void links.add(feed.getPicture().link));
@@ -116,11 +124,12 @@ describe("the live feed client", () => {
     feed.setScope(box);
     expect(feed.getPicture()).toBe(before);
     while (server.sockets.has(first!) || server.sockets.size === 0) await Bun.sleep(5);
-    for (const socket of server.sockets) socket.send(JSON.stringify(service.snapshot(box)));
+    const boxEncoder = createWireEncoder();
+    for (const socket of server.sockets) socket.send(JSON.stringify(boxEncoder.snapshot(service.snapshot(box))));
     const { snapshot } = await until((picture) => picture.snapshot?.scope.kind === "bbox");
     expect(snapshot!.trains.length).toBeWithin(1, before.snapshot!.trains.length);
     expect([...links]).toEqual(["stream"]);
-    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip", "stream?bbox=-1.5,51,0,52&frames=gzip"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip-compact", "stream?bbox=-1.5,51,0,52&frames=gzip-compact"]);
 
     // A signalling area is another drawing altogether, so nothing is carried over to it.
     feed.setScope({ kind: "area", area: "D1" });
@@ -138,7 +147,7 @@ describe("the live feed client", () => {
     const first = await until(({ snapshot }) => snapshot !== null);
     const second = await until(({ snapshot }) => snapshot !== first.snapshot);
     expect(second.link).toBe("poll");
-    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip", "snapshot"]);
+    expect(server.asked).toEqual(["snapshot", "stream?frames=gzip-compact", "snapshot"]);
   }, 10_000);
 
   // admits: boundary-io: the replay may stand in only for a service that has never answered, whether it refuses or sends something unreadable.
@@ -228,5 +237,32 @@ describe("the live feed client", () => {
     feed.start();
     await until(({ link }) => link === "lost");
     expect(age()).toBeWithin(600_000, 605_000);
+  }, 10_000);
+
+  // admits: boundary-io: an unknown place index on a compact stream must close and resync from a fresh snapshot instead of throwing or blanking the map.
+  test("resyncs from a fresh snapshot when a compact delta references an unknown place index", async () => {
+    const service = createLiveService(T0, "live");
+    const encoder = createWireEncoder();
+    const server = serve(() => Response.json(service.snapshot()), "accept");
+    const { until } = follow(server.origin);
+    while (server.sockets.size === 0) await Bun.sleep(5);
+    const [socket] = server.sockets;
+    const snap = encoder.snapshot(service.snapshot());
+    socket!.send(JSON.stringify(snap));
+    await until(({ link }) => link === "stream");
+    socket!.send(
+      JSON.stringify({
+        kind: "delta",
+        v: 1,
+        at: snap.at + 1_000,
+        base: snap.seq,
+        seq: snap.seq + 1,
+        scope: snap.scope,
+        feed: snap.feed,
+        trains: [{ id: "bad", headcode: "1Z99", berths: [], segment: { from: [999, snap.at + 1_000] } }],
+      }),
+    );
+    await until(() => server.asked.filter((path) => path === "snapshot").length >= 2);
+    expect(server.asked.slice(0, 3)).toEqual(["snapshot", "stream?frames=gzip-compact", "snapshot"]);
   }, 10_000);
 });

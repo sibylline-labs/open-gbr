@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { CheckoutView } from "../../../clients/src/contract.ts";
 import type { CheckoutReceipt } from "../../../gateway/src/checkout.ts";
-import { accountQuery, addPasskey, sessionChanged, signersQuery, signOut, vaultWriter } from "../lib/account.ts";
+import { accountQuery, addPasskey, sameSession, sessionChanged, signersQuery, signOut, vaultWriter } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { approve, checkoutQuery, displayPence, type Purchase, recoverCheckout, returnPath } from "../lib/checkout.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -104,13 +104,14 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
 
   const sign = () =>
     void approving.run(async () => {
+      const stillHere = sameSession(queryClient);
       let receipt: CheckoutReceipt;
       try {
         receipt = await approve(passenger, intent, purchase);
       } catch (reason) {
         // The device's own refusals have the status 0, and leave the purchase as it was.
         if (!(reason instanceof ApiError) || reason.status === 0) throw reason;
-        await onRefused(reason);
+        if (stillHere()) await onRefused(reason);
         return;
       }
       await onDone(receipt);

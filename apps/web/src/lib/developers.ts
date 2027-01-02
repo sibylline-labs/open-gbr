@@ -1,7 +1,7 @@
 /** A builder's apps as the page sees them: what it asks the web Worker, and what a form's text says. */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import type { AppDetails, BuilderApp, BuilderPortal, ContactStarted, PublicJwk } from "../../../clients/src/contract.ts";
-import { type Passenger, vaultWriter, writeAs } from "./account.ts";
+import { type Passenger, sameSession, vaultWriter, writeAs } from "./account.ts";
 import { ApiError, callApi } from "./api.ts";
 import type { TranslationKey } from "./i18n.ts";
 import { SITE_ORIGIN } from "./page-head.ts";
@@ -42,9 +42,11 @@ export const verifyContact = (passenger: Passenger, clientId: string, code: stri
   writeAs<BuilderApp>(passenger, "POST", `${pathOf(clientId)}/contact/verify`, { code });
 export const unlinkGithub = (passenger: Passenger) => writeAs(passenger, "DELETE", "/api/developers/github");
 
-/** Leaves for GitHub. The page is on its way out once this resolves. */
-export async function linkGithub(passenger: Passenger): Promise<void> {
+/** Leaves for GitHub, unless the session it was asked in is over by then: the tab is the next builder's. */
+export async function linkGithub(client: QueryClient, passenger: Passenger): Promise<void> {
+  const stillHere = sameSession(client);
   const { authorizeUrl } = await writeAs<{ readonly authorizeUrl: string }>(passenger, "POST", "/api/developers/github/start", {});
+  if (!stillHere()) return;
   if (new URL(authorizeUrl).origin !== "https://github.com") throw new ApiError(0, "unavailable", "Not a GitHub address");
   window.location.assign(authorizeUrl);
 }

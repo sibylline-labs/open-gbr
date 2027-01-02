@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
-import { FeedHealth, LiveTrainDetail, Schematic, snapBox, type LiveScope } from "@open-gbr/live-rail";
+import { FeedHealth, FrameFormat, LiveTrainDetail, Schematic, snapBox, type LiveScope } from "@open-gbr/live-rail";
 
 export { LiveSnapshot, scopeSearch, streamSearch } from "@open-gbr/live-rail";
 
@@ -66,8 +66,12 @@ export const LiveQuery = Schema.Struct({
 });
 export type LiveQuery = typeof LiveQuery.Type;
 
-/** `frames=gzip` sends each frame as a binary message holding gzip. Between Workers a WebSocket cannot compress by itself. */
-export const StreamQuery = Schema.Struct({ ...LiveQuery.fields, frames: Schema.optionalKey(Schema.Literal("gzip")) });
+/**
+ * `frames=gzip` sends each frame as a binary message holding gzip JSON (`LiveEnvelope`).
+ * `frames=gzip-compact` packs the same updates with per-stream place and name tables (`CompactEnvelope`).
+ * Between Workers a WebSocket cannot compress by itself.
+ */
+export const StreamQuery = Schema.Struct({ ...LiveQuery.fields, frames: Schema.optionalKey(FrameFormat) });
 export type StreamQuery = typeof StreamQuery.Type;
 
 export const LiveHealthReply = Schema.Struct({ at: Schema.Int, feed: FeedHealth });
