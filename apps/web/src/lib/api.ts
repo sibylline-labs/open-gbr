@@ -18,17 +18,20 @@ export interface ApiReply<T> {
   readonly live: boolean;
 }
 
+/** The refusal a problem+json answer holds, or one that says only its status. */
+export function refusalIn(status: number, body: Readonly<Record<string, unknown>> | null): ApiError {
+  const detail = body?.["detail"] ?? body?.["title"];
+  return new ApiError(
+    status,
+    typeof body?.["code"] === "string" ? body["code"] : "unavailable",
+    typeof detail === "string" ? detail : `HTTP ${status}`,
+  );
+}
+
 export async function callApi<T>(path: string, init: RequestInit = {}): Promise<ApiReply<T>> {
   const response = await fetch(path, { ...init, headers: { accept: "application/json", ...init.headers } });
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!response.ok || body === null) {
-    const detail = body?.["detail"] ?? body?.["title"];
-    throw new ApiError(
-      response.status,
-      typeof body?.["code"] === "string" ? body["code"] : "unavailable",
-      typeof detail === "string" ? detail : `HTTP ${response.status}`,
-    );
-  }
+  if (!response.ok || body === null) throw refusalIn(response.status, body);
   return {
     // A `null` answer is an answer: only a reply with no `data` at all is the data itself.
     data: (Object.hasOwn(body, "data") ? body["data"] : body) as T,
