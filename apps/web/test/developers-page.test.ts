@@ -4,7 +4,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -192,6 +192,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     async () => {
       const en = EN;
       const { context, page } = await open("first-builder@example.com");
+      await addDevice(context, page);
       await field(page, en["developers.name"]).fill("First Builders App");
       await field(page, en["developers.origins"]).fill("https://first.example");
       await field(page, en["developers.redirects"]).fill("https://first.example/signed-in");
@@ -203,7 +204,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       await field(page, en["developers.name"]).first().fill("First Builders Renamed");
       await press(page, en["developers.save"]);
       await save.asked;
-      await handOver(page, "second-builder@example.com");
+      await handOver(page);
       await said(page, en["developers.none"]);
       await save.release();
       expect(await main(page).getByText("First Builders Renamed").count()).toBe(0);
@@ -219,6 +220,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     "a deletion that is answered after its builder signed out leaves the next builder's focus alone",
     async () => {
       const { context, page } = await open("deleting-builder@example.com");
+      await addDevice(context, page);
       await fillApp(page, "Old App");
       await press(page, EN["developers.register"]);
       await said(page, EN["developers.registered"]);
@@ -227,7 +229,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       await press(page, EN["developers.deleteYes"]);
       await deletion.asked;
 
-      await handOver(page, "typing-builder@example.com");
+      await handOver(page);
       await said(page, EN["developers.none"]);
       const name = field(page, EN["developers.name"]);
       await name.fill("New App");
@@ -245,12 +247,13 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     "a refusal that arrives after its builder signed out does not empty the next builder's form",
     async () => {
       const { context, page } = await open("refused-builder@example.com");
+      await addDevice(context, page);
       const registration = await holdReply(page, "**/api/developers/apps", "POST", SESSION_OVER);
       await fillApp(page, "Old App");
       await press(page, EN["developers.register"]);
       await registration.asked;
 
-      await handOver(page, "drafting-builder@example.com");
+      await handOver(page);
       await said(page, EN["developers.none"]);
       await field(page, EN["developers.name"]).fill("New App");
       await registration.release();
@@ -265,6 +268,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     "a trip to GitHub that is answered after its builder signed out does not take the next builder there",
     async () => {
       const { context, page } = await open("linking-builder@example.com");
+      await addDevice(context, page);
       await context.route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>GitHub</title>" }));
       await page.route("**/api/developers", (route) => route.fulfill({ json: { data: { github: { required: true, linked: null }, apps: [] } } }));
       const start = { json: { data: { authorizeUrl: "https://github.com/login/oauth/authorize?state=s1" } } };
@@ -273,7 +277,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       await press(page, EN["developers.githubLink"]);
       await trip.asked;
 
-      await handOver(page, "staying-builder@example.com");
+      await handOver(page);
       await button(page, EN["developers.githubLink"]).waitFor();
       await trip.release();
       expect(page.url()).toBe(url());

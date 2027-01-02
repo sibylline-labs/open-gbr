@@ -262,7 +262,7 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await press(page, EN["account.passkeySave"]);
       await renaming.asked;
 
-      await handOver(page, "next-passenger@example.com");
+      await handOver(page);
       await heading(page, EN["account.signedIn"]).waitFor();
       const label = page.getByLabel(EN["account.label"]);
       await label.fill("My phone");

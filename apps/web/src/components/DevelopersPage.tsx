@@ -163,7 +163,7 @@ export function DevelopersPage({ search: { github: returned } }: { readonly sear
     forgetReplaced();
     return sessionChanged(queryClient);
   };
-  /** Runs an action, and shows the sign-in when the session turns out to be over, unless another has begun since. */
+  /** Runs an action, and shows the sign-in when the session turns out to be over, unless the page knew that already. */
   const guardFor = ({ userId }: Account): Guard => (action) => async () => {
     const stillHere = sameSession(queryClient);
     try {

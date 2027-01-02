@@ -149,8 +149,9 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       await button(page, en["ceremony.approve"]).click();
       await approval.asked;
 
-      await handOver(page, "next-ceremony@example.com");
-      await said(page, t("en-GB", "consent.signedInAs", { email: "next-ceremony@example.com" }));
+      await handOver(page);
+      // The purchase is the last passenger's, so this is all the next one sees of it.
+      await said(page, en["ceremony.closed.unknown"]);
       const asked: string[] = [];
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await approval.release();

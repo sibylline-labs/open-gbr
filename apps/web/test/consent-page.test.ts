@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey, s256 } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -173,17 +173,17 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
     async (kind, instead) => {
       const en = DICTIONARIES["en-GB"];
       const { context, page } = await open("en-GB");
-      const [first, next] = [`first-${kind.slice(-6)}@example.com`, `next-${kind.slice(-6)}@example.com`];
+      await addDevice(context, page);
       await page.goto(`${site}/developers`, { waitUntil: "networkidle" });
-      await signIn(page, first, "en-GB");
+      await signIn(page, `first-${kind.slice(-6)}@example.com`, "en-GB");
       await said(page, en["developers.none"]);
       await authorize(page, await register(page, "Cheap Trains"));
       const decision = await holdReply(page, "**/api/oauth/decision", "POST", instead);
       await button(page, en["consent.allow"]).click();
       await decision.asked;
 
-      await handOver(page, next);
-      await said(page, t("en-GB", "consent.signedInAs", { email: next }));
+      await handOver(page);
+      await said(page, en["ceremony.signedInPasskey"]);
       const asked: string[] = [];
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await decision.release();
