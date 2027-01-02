@@ -481,6 +481,7 @@ flowchart LR
 * **One ticket each.** A seat hold, a UTN and a reconcile key belong to one ticket for good, for sales as well as changes. A second request for a hold or key in use gets `409` with `request_in_progress`, and may be sent again. A sale or change that fails gives back its seat and collection reference.
 * **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
 * **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
+* **Fee ceilings.** A voluntary refund fee is capped at £5 (500p) per National Rail condition 29.2 (£10 applies only to Season Tickets, which this refund path does not handle). Booking changes sit outside condition 29.2, so their ceiling remains £10 (1000p) with a £5 (500p) default.
 * **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
 
 ---
