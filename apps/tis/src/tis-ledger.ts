@@ -122,6 +122,13 @@ import {
   settleOrder,
   type StoredOrder,
 } from "./recovery.ts";
+import {
+  claimReviewAlert,
+  failReviewAlert,
+  markReviewAlertSent,
+  REVIEW_ALERTS_MIGRATION,
+  type ReviewAlertClaim,
+} from "./review-alerts.ts";
 
 export type {
   DarwinDelayEventClaimRequest,
@@ -226,6 +233,10 @@ export interface TisEnv {
   readonly TIS_ATTESTATION_KEY: string;
   readonly TisLedger: DurableObjectNamespace<TisLedger>;
   readonly EVENTS?: Queue;
+  readonly EMAIL?: SendEmail;
+  readonly EMAIL_FROM?: string;
+  /** @pragma:key srn:secret:open-gbr-tis/OPERATOR_ALERT_EMAIL */
+  readonly OPERATOR_ALERT_EMAIL?: string;
 }
 
 const DATE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -467,6 +478,7 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
     ],
   },
   RECOVERY_MIGRATION,
+  REVIEW_ALERTS_MIGRATION,
 ];
 
 interface ClaimRow {
@@ -684,6 +696,18 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
   resolveOrderRpc(request: ResolveOrderRequest): Promise<HeraRpcResult<ResolvedOrder>> {
     return this.answer(resolveOrder(this.book, this.runner, request).pipe(Effect.provide(this.resolvePortsLayer())));
+  }
+
+  claimReviewAlertRpc(eventId: string): Promise<HeraRpcResult<ReviewAlertClaim>> {
+    return this.answer(claimReviewAlert(this.db, eventId, this.now()));
+  }
+
+  markReviewAlertSentRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(markReviewAlertSent(this.db, eventId, leaseToken, this.now()));
+  }
+
+  failReviewAlertRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(failReviewAlert(this.db, eventId, leaseToken, this.now()));
   }
 
   /** Sells a ticket, or with `resume` finishes a sale that an earlier attempt opened. */
