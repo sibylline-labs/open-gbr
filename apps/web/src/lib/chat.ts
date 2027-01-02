@@ -57,7 +57,16 @@ function quoteFor(items: readonly Item[], offer: MandateActionProposal): SplitSe
   if (offer.kind !== "rail:ticket_issue") return null;
   for (const item of items) {
     const quote = item.kind === "lookup" && item.result?.ok ? foundBy(item.result, "rail_search_split_tickets") : null;
-    if (quote?.crsRoute === offer.crsRoute && quote.date === offer.date && quote.totalPence === offer.maxPence) return quote;
+    if (
+      quote?.from === offer.from &&
+      quote.to === offer.to &&
+      quote.date === offer.date &&
+      quote.departureTime === offer.departAfter &&
+      quote.crsRoute === offer.crsRoute &&
+      quote.totalPence === offer.maxPence
+    ) {
+      return quote;
+    }
   }
   return null;
 }
@@ -86,15 +95,19 @@ export function withEvent(turn: Turn, event: ChatEvent): Turn {
   }
 }
 
-/** The latest of the conversation, ending with the new question. A question that got no words back is left out. */
+/**
+ * The latest of the conversation, ending with the new question. Whole exchanges only, so it also opens on the passenger.
+ * A question that got no words back is left out.
+ */
 export function messagesFor(turns: readonly Turn[], question: string): readonly ChatMessage[] {
   const said = turns
     .filter(({ text }) => text.trim() !== "")
+    .slice(-Math.floor((MAX_MESSAGES - 1) / 2))
     .flatMap((turn): ChatMessage[] => [
       { role: "user", content: turn.question },
       { role: "assistant", content: turn.text.trim().slice(0, MAX_MESSAGE_CHARS) },
     ]);
-  return [...said, { role: "user" as const, content: question }].slice(-MAX_MESSAGES);
+  return [...said, { role: "user" as const, content: question }];
 }
 
 /** Asks, and passes on each event of the answer as it comes. Throws what refused it or cut it short. */

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readQuestion } from "../../chat/src/intent.ts";
-import { MAX_MESSAGES, messagesFor, newTurn, type Turn } from "../src/lib/chat.ts";
+import type { MandateActionProposal } from "../../chat/src/contract.ts";
+import { MAX_MESSAGES, messagesFor, newTurn, type Turn, withEvent } from "../src/lib/chat.ts";
 import { quickQuestions, routeContext } from "../src/lib/chat-context.ts";
 import type { Locale } from "../src/lib/i18n.ts";
 import type { WalletTicket } from "../src/lib/pwa-wallet.ts";
@@ -24,14 +25,32 @@ const readAll = (path: string, search: Record<string, unknown>, locale: Locale, 
 
 describe("what the page asks the concierge", () => {
   // admits: algorithmic: the window is cut from the front, skips answers with no words and has to end on the passenger, or the Worker refuses it.
-  test("the window keeps the latest 20 messages and ends with the new question", () => {
+  test("the window keeps the latest whole exchanges, opening and ending on the passenger", () => {
     const long = Array.from({ length: 15 }, (_, at) => turn(`q${at}`, `a${at}`));
     const sent = messagesFor([...long, turn("lost", "  ")], "now");
-    expect(sent).toHaveLength(MAX_MESSAGES);
+    expect(sent).toHaveLength(MAX_MESSAGES - 1);
+    expect(sent.map(({ role }) => role)).toEqual(sent.map((_, at) => (at % 2 === 0 ? "user" : "assistant")));
     expect(sent.at(-1)).toEqual({ role: "user", content: "now" });
     expect(sent.at(-2)).toEqual({ role: "assistant", content: "a14" });
     expect(sent.some(({ content }) => content === "lost")).toBe(false);
     expect(messagesFor([turn("q", "x".repeat(2_500))], "now")[1]!.content).toHaveLength(2_000);
+  });
+
+  // admits: algorithmic: two searches can come to one fare on different trains, and only the departure tells the offers apart.
+  test("each offer to buy keeps the train of its own search when two come to one fare", () => {
+    const search = { from: "PAD", to: "CDF", date: "2027-01-12", crsRoute: "PAD-CDF", totalPence: 11_200 };
+    const trains = ["09:15", "11:15"] as const;
+    const looked = trains.reduce((now, departureTime) => {
+      const id = departureTime;
+      const called = withEvent(now, { type: "tool_call", id, tool: "rail_search_split_tickets" });
+      const result = { type: "tool_result", id, tool: "rail_search_split_tickets", ok: true, provenance: "timetable", data: { ...search, departureTime } };
+      return withEvent(called, result as never);
+    }, newTurn("t", "Buy"));
+    const offered = trains.reduce((now, departAfter) => {
+      const proposal = { ...search, kind: "rail:ticket_issue", maxPence: search.totalPence, departAfter } as unknown as MandateActionProposal;
+      return withEvent(now, { type: "action_proposal", proposal });
+    }, looked);
+    expect(offered.items.flatMap((item) => (item.kind === "offer" ? [item.quote?.departureTime] : []))).toEqual([...trains]);
   });
 
   // admits: integration: the address of a city search and the tickets of the wallet hold what the concierge must not be told.

@@ -40,13 +40,16 @@ export interface AppState {
   readonly tickets: readonly WalletTicket[] | null;
   /** Whether a passenger is signed in. `false` until that is known. */
   readonly signedIn: boolean;
+  /** Whose session the page holds. Null while signed out, and while that is not known. */
+  readonly passengerId: string | null;
   /** How many of this device's tickets the account does not hold yet. Zero while signed out. */
   readonly unsaved: number;
   /** Keeps this device's tickets in the account. Resolves when they are there, rejects with the refusal. */
   readonly saveToAccount: () => Promise<void>;
   /** The account's tickets could not be read. The device's own still show. */
   readonly vaultError: unknown;
-  readonly saveTicket: (ticket: WalletTicket) => Promise<void>;
+  /** `deviceOnly` keeps it out of the account, for a ticket whose buyer is no longer the one signed in. */
+  readonly saveTicket: (ticket: WalletTicket, options?: { readonly deviceOnly?: boolean }) => Promise<void>;
   readonly clearTickets: () => Promise<void>;
   readonly isOffline: boolean;
 }
@@ -136,14 +139,15 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       tickets: tickets === null ? null : mergeTickets(tickets, signedIn ? vaultTickets : []),
       signedIn,
+      passengerId: account?.userId ?? null,
       unsaved,
       saveToAccount,
       vaultError: signedIn ? vaultError : null,
-      saveTicket: async (ticket) => {
+      saveTicket: async (ticket, { deviceOnly = false } = {}) => {
         setTickets(await saveOfflineTicket(ticket));
         // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
         // wallet offers to save it.
-        const row = signedIn ? toSaved(ticket) : null;
+        const row = signedIn && !deviceOnly ? toSaved(ticket) : null;
         if (row !== null) {
           await importTickets([row]).then(
             () => queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }),
@@ -157,7 +161,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       isOffline,
     }),
-    [locale, tickets, isOffline, signedIn, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
+    [locale, tickets, isOffline, signedIn, account?.userId, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }
