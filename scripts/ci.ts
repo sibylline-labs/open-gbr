@@ -28,15 +28,18 @@ const PRIVATE_KEY_RE = new RegExp(`\\b(${["SKW", "FLUID", "ENG", "HYP", "SDK"].j
 const bin = (name: string, dir: string): string => join(dir, "node_modules", ".bin", name);
 
 /** A test file that imports the shared browser helpers boots Chrome and its own Workers. */
-const BROWSER_IMPORT_RE = /from "\.\/(browser|live-page)(\.ts)?"/;
+const BROWSER_IMPORT_RE = /^\s*(?:import|export)\b[^\n]*\bfrom "\.\/(browser|live-page)(\.ts)?"/m;
 
-/** Every `*.test.ts` under `apps` and `packages`, as `./`-prefixed repo paths in a stable order. */
-function testFiles(root: string): { readonly unit: readonly string[]; readonly browser: readonly string[] } {
+/** The files `bun test` itself picks up: `*.test.*`, `*_test.*`, `*.spec.*` and `*_spec.*` (any case) with the extensions Bun accepts: `.js .jsx .ts .tsx .mjs .cjs .mts .cts`. */
+export const TEST_FILE_RE = /[._](test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+
+/** Every file `bun test` would pick up under `apps` and `packages`, as `./`-prefixed repo paths in a stable order. */
+export function testFiles(root: string): { readonly unit: readonly string[]; readonly browser: readonly string[] } {
   const unit: string[] = [];
   const browser: string[] = [];
   for (const top of ["apps", "packages"]) {
     for (const full of walk(join(root, top)).toSorted()) {
-      if (!full.endsWith(".test.ts")) continue;
+      if (!TEST_FILE_RE.test(full)) continue;
       (BROWSER_IMPORT_RE.test(readFileSync(full, "utf8")) ? browser : unit).push(`./${relative(root, full)}`);
     }
   }

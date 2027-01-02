@@ -4,17 +4,17 @@ import { runCanonicalDstLab } from "../src/components/ThreatSimLab.tsx";
 import { evaluatePragmaEstate, OPEN_GBR_VIRTUAL_REPO } from "../src/lib/pragma-snapshot.ts";
 
 describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced Pragma Graph", () => {
-  // admits: integration: executes real @open-gbr/threat-sim suite against the auto-synced OPEN_GBR_VIRTUAL_REPO snapshot blocking 7/7 attacks and killing 7/7 mutants.
-  test("runs real @open-gbr/threat-sim suite with synced OPEN_GBR_VIRTUAL_REPO blocking 7/7 attacks and killing 7/7 mutants", async () => {
+  // admits: integration: executes real @open-gbr/threat-sim suite against the auto-synced OPEN_GBR_VIRTUAL_REPO snapshot blocking 8/8 attacks and killing 8/8 mutants.
+  test("runs real @open-gbr/threat-sim suite with synced OPEN_GBR_VIRTUAL_REPO blocking 8/8 attacks and killing 8/8 mutants", async () => {
     const report = await runThreatSimSuite({
       dstSeeds: 50,
       workspace: OPEN_GBR_VIRTUAL_REPO,
       runtimeMode: "browser-pure",
     });
 
-    expect(report.summary.totalScenarios).toBe(7);
-    expect(report.summary.attacksBlocked).toBe(7);
-    expect(report.summary.mutantsKilled).toBe(7);
+    expect(report.summary.totalScenarios).toBe(8);
+    expect(report.summary.attacksBlocked).toBe(8);
+    expect(report.summary.mutantsKilled).toBe(8);
     expect(report.summary.passed).toBe(true);
 
     for (const scenario of report.scenarios) {

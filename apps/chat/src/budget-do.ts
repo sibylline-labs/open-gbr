@@ -13,17 +13,12 @@ import type { HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import { type HeraJobNames, type HeraJobScheduler, KeyedDurableObject } from "@sibylline-labs/hera/durable-object";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Effect, Schema } from "effect";
+import { capPassed, SESSION_TURNS } from "./budget-caps.ts";
 import { type BudgetTier, ChatCodes, SELF_HOST_URL } from "./contract.ts";
 import { type ChatEnv, dailyBudget, SERVICE } from "./env.ts";
 import { log, misconfigured } from "./log.ts";
 import { chatBudgetKey } from "./namer.ts";
 import { answer } from "./rpc.ts";
-
-const SESSION_TURNS = 20;
-const SESSION_TOKENS = 40_000;
-const SESSION_TOOL_CALLS = 16;
-const ACCOUNT_DAY_TOKENS = 100_000;
-const MICROPENCE = 1_000_000;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -141,28 +136,25 @@ export class ChatBudgetDO extends Base {
           const outcome = yield* db.transactSync((tx) =>
             tx.gen(function* () {
               const [global] = yield* tx.query<{ micropence: number }>("SELECT micropence FROM global_days WHERE day = ?", [day]);
-              if (cap === 0 || (global?.micropence ?? 0) + micropence > cap * MICROPENCE) return refused("global", midnight, now);
-
-              if (accountKey !== null) {
-                const [account] = yield* tx.query<{ tokens: number }>(
-                  "SELECT tokens FROM account_days WHERE account_key = ? AND day = ?",
-                  [accountKey, day],
-                );
-                if ((account?.tokens ?? 0) + tokens > ACCOUNT_DAY_TOKENS) return refused("account", midnight, now);
-              }
+              const [account] =
+                accountKey === null
+                  ? []
+                  : yield* tx.query<{ tokens: number }>("SELECT tokens FROM account_days WHERE account_key = ? AND day = ?", [
+                      accountKey,
+                      day,
+                    ]);
 
               yield* tx.exec("DELETE FROM sessions WHERE session_key = ? AND opened_at <= ?", [sessionKey, now - DAY_MS]);
               const [session = { turns: 0, tokens: 0, tool_calls: 0, opened_at: now }] = yield* tx.query<SessionRow>(
                 "SELECT turns, tokens, tool_calls, opened_at FROM sessions WHERE session_key = ?",
                 [sessionKey],
               );
-              if (
-                session.turns + turns > SESSION_TURNS ||
-                session.tokens + tokens > SESSION_TOKENS ||
-                session.tool_calls + toolCalls > SESSION_TOOL_CALLS
-              ) {
-                return refused("session", session.opened_at + DAY_MS, now);
-              }
+              const passed = capPassed(
+                cap,
+                { global: global?.micropence ?? 0, account: accountKey === null ? null : (account?.tokens ?? 0), session },
+                { turns, toolCalls, tokens, micropence },
+              );
+              if (passed !== null) return refused(passed, passed === "session" ? session.opened_at + DAY_MS : midnight, now);
 
               yield* tx.exec(
                 `INSERT INTO sessions (session_key, turns, tokens, tool_calls, opened_at) VALUES (?, ?, ?, ?, ?)

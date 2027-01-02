@@ -71,17 +71,17 @@ $ bunx pragma graph . --format mermaid
 
 ## 2. Development Setup & 2-Minute Rail Data Marketplace Guide
 
-Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), [`ast-grep`](https://ast-grep.github.io) (enforced in CI), and a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon for the live train engine's image. Without Docker, run `bun scripts/ci.ts --skip live-container`; CI runs that gate for you. CI runs the Chrome page tests (`test-browser`) as four parallel shards (`bun scripts/ci.ts --only test-browser --shard 2/4`); `test` runs every other test file.
+Requirements: [Bun](https://bun.sh) (`>= 1.4`), [Node.js](https://nodejs.org) (`>= 22.19`, for `cf build` and `workerd` E2E), [`ast-grep`](https://ast-grep.github.io) (enforced in CI), and a running [Docker](https://docs.docker.com/get-started/get-docker/) daemon for the live train engine's image. Without Docker, run `bun scripts/ci.ts --skip live-container`; CI runs that gate for you. CI runs the Chrome page tests (`test-browser`) as four parallel shards (`bun scripts/ci.ts --only cf-build,test-browser --shard 2/4`, building the Workers first so the build never counts against a test file's timeout); `test` runs every other test file. Both gates pick up whatever `bun test` does: `*.test.*`, `*_test.*`, `*.spec.*` and `*_spec.*` in `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts` and the like.
 
 ```bash
 bun install --frozen-lockfile
-bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (10 Workers), unit tests, workerd E2E, the live engine container & 7/7 threat-sim
+bun run ci                    # full CI gate: scrub, tsc, oxlint, ast-grep, pragma, cf build (10 Workers), unit tests, workerd E2E, the live engine container & 8/8 threat-sim
 bun run build:workers         # build & verify all 10 Cloudflare Workers via cf build, or only those named: bun run build:workers apps/gateway
 bun run test:e2e              # boot all 10 Workers + SQLite DOs + RAIL_EVENTS Queue in one workerd instance (needs Docker), check every page's link-preview tags, and run passenger accounts, developer apps and their sign-in end to end
 CLOUDFLARE_ACCOUNT_ID=<id> bun run deploy   # ensure queues, deploy all 10 Workers in topological order, bind test keys & smoke-verify
 bun run dev                   # local journey & split-ticket server on http://localhost:8788 (zero keys)
 bun run --cwd apps/web dev    # local TanStack Start passenger web app & interactive proof labs
-bun run threat-sim            # 7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds
+bun run threat-sim            # 8/8 attacks blocked · 8/8 negative mutants killed · 1,000 DST seeds
 ```
 
 Cloudflare Workers are configured with `cloudflare.config.ts` and deployed via the **`cf` CLI**.
@@ -190,7 +190,7 @@ Looking for a focused, self-contained first PR? Pick one of these starter tasks 
 ## 5. Submitting a Pull Request
 
 1. Branch from `main` with a clear descriptive name (e.g. `feat/rsps5045-nfo-parser` or `fix/railcard-july-exemption`).
-2. Run `bun run ci` locally — public scrub, `tsc --noEmit`, `oxlint --deny-warnings`, `ast-grep`, `pragma lint . --strict`, all unit & 1,000-seed DST tests, and `threat-sim` (7/7 + 7/7) must all pass.
+2. Run `bun run ci` locally — public scrub, `tsc --noEmit`, `oxlint --deny-warnings`, `ast-grep`, `pragma lint . --strict`, all unit & 1,000-seed DST tests, and `threat-sim` (8/8 + 8/8) must all pass.
 3. Open a PR explaining the UK rail spec or behaviour covered, test vectors or DST seeds added, and any `pragma.ts` boundary changes.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

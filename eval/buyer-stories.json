@@ -333,10 +333,10 @@
       "pillar": "Agents & Verification",
       "slug": "prove-correctness-with-dst-pragma-and-threat-sim",
       "persona": "Staff Engineer / Auditor",
-      "story": "Run Open GBR's deterministic simulation suite, 7-vector adversarial threat simulator, and static Pragma 2.0 boundary checks.",
+      "story": "Run Open GBR's deterministic simulation suite, 8-vector adversarial threat simulator, and static Pragma 2.0 boundary checks.",
       "buyerQuestion": "How does Open GBR prove its financial ledger, seat reservations, and Worker trust boundaries hold under crashes, retries, and active attacks?",
       "passCriteria": [
-        "Documents all 7 threat-sim scenarios and paired bug mutants (bun run threat-sim and --json)",
+        "Documents all 8 threat-sim scenarios and paired bug mutants (bun run threat-sim and --json)",
         "Explains 1,000-seed HeraDst concurrent simulation (seat oversell, double Delay Repay, penny-rounding drift)",
         "Documents static Pragma 2.0 boundary checks (bunx pragma lint . --strict, bunx pragma inspect, bun run graph)"
       ],

@@ -10,7 +10,7 @@ import type { TisEnv } from "../src/tis-ledger.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { TenantDurableObject } = await import("@sibylline-labs/hera");
-const { attestTicketRequest, OPEN_GBR_DEFAULT_ORG_ID, TIS_LEDGER_MIGRATIONS, TisEntrypoint, TisLedger } = await import("../src/index.ts");
+const { attestTicketRequest, default: tisWorker, OPEN_GBR_DEFAULT_ORG_ID, TIS_LEDGER_MIGRATIONS, TisEntrypoint, TisLedger } = await import("../src/index.ts");
 
 const ENV = { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv;
 const TRAIN = "GW:2027-01-20:PAD-CDF";
@@ -642,5 +642,132 @@ describe("the entrypoint", () => {
       tis.quoteRefund(stranger, {} as never),
     ]);
     expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([403, 403, 403, 403]);
+  });
+
+  // admits: boundary-io: /healthz reads env.TIS_ATTESTATION_KEY directly, so blank or short keys must match attestationKey().
+  test("reports attestationConfigured false on /healthz when TIS_ATTESTATION_KEY is blank or under 16 trimmed chars", async () => {
+    for (const [key, expected] of [
+      [undefined, false],
+      ["", false],
+      [" ".repeat(32), false],
+      ["k", false],
+      [`${" ".repeat(16)}short`, false],
+      ["test-attestation-key", true],
+      [`  ${"a".repeat(16)}  `, true],
+    ] as const) {
+      const response = await (Reflect.apply(tisWorker.fetch, tisWorker, [
+        new Request("https://open-gbr-tis/healthz"),
+        { TIS_ATTESTATION_KEY: key },
+        { waitUntil() {}, passThroughOnException() {} },
+      ]) as Promise<Response>);
+      const body = (await response.json()) as { attestationConfigured: boolean };
+      expect(body.attestationConfigured).toBe(expected);
+    }
+  });
+});
+
+describe("RPC error mapping and guard mutations", () => {
+  // admits: boundary-io: InvalidPenceError is defined via HeraError.define so HeraError.is() is false; toTisRpcFailure must still return 400 invalid_request.
+  test("returns 400 invalid_request for negative, float, and NaN pence inputs across RPC money doors", async () => {
+    const { ledger, ports } = open();
+    await ledger.issueTicket(sale("PNC000001", { isReturnTicket: true, couponType: "return" }), ports);
+    for (const bad of [-1, 12.5, Number.NaN]) {
+      const refund = await ledger.quoteRefundRpc({
+        utn: "ZZPNC000001",
+        circumstance: "passenger_choice",
+        usedOutwardFarePence: bad,
+      });
+      const change = await ledger.quoteChangeRpc({
+        utn: "ZZPNC000001",
+        newFarePence: bad,
+        circumstance: "passenger_choice",
+        departed: false,
+      });
+      const badLeg = { ...quote("PNC000002").legs[0]!, farePence: bad };
+      const issue = await ledger.issueTicketRpc(
+        sale("PNC000002", { legs: [badLeg] }),
+      );
+      for (const reply of [refund, change, issue]) {
+        expect(reply).toMatchObject({ ok: false, status: 400, code: "invalid_request" });
+      }
+    }
+  });
+
+  // admits: integration: a reconcile key covers both its kind and its payload; reusing it for another ticket must fail closed with 409.
+  test("refuses reusing a ticket_refund or ticket_change reconcile key for a different ticket", async () => {
+    const { ledger, ports } = open();
+    for (const id of ["PLR000001", "PLR000002", "PLC000001", "PLC000002"]) {
+      await ledger.issueTicket(sale(id), ports);
+    }
+    await ledger.refundTicket(refundOf("PLR000001"));
+    await ledger.changeTicket(changeOf("PLC000001", "PLC000003"), ports);
+
+    const reusedRefund = await ledger.refundTicketRpc(
+      refundOf("PLR000002", { refundReconcileKey: "refund-PLR000001" }),
+    );
+    const reusedChangeOldUtn = await ledger.changeTicketRpc(
+      changeOf("PLC000002", "PLC000003", { quote: quote("PLC000003", { reconcileKey: "change-PLC000003" }) }),
+    );
+    const reusedChangeNewTicket = await ledger.changeTicketRpc(
+      changeOf("PLC000001", "PLC000004", { quote: quote("PLC000004", { reconcileKey: "change-PLC000003" }) }),
+    );
+    expect([reusedRefund, reusedChangeOldUtn, reusedChangeNewTicket].map(reason)).toEqual([
+      "reconcile_key_reused",
+      "reconcile_key_reused",
+      "reconcile_key_reused",
+    ]);
+    expect([reusedRefund, reusedChangeOldUtn, reusedChangeNewTicket].map((r) => !r.ok && r.status)).toEqual([409, 409, 409]);
+  });
+
+  // admits: integration: mandate route check runs in commitChange before any seat reservation or rail call.
+  test("refuses changeTicketRpc when mandate allowed CRS route mismatches the ticket route", async () => {
+    const { twins, ledger, ports } = open();
+    await ledger.issueTicket(sale("MRC000001"), ports);
+    const baseMandate = changeOf("MRC000001", "MRC000002").mandate;
+    const wrongOrigin = await ledger.changeTicketRpc(
+      changeOf("MRC000001", "MRC000002", { mandate: { ...baseMandate, allowedOriginCrs: "KGX" } }),
+    );
+    const wrongDest = await ledger.changeTicketRpc(
+      changeOf("MRC000001", "MRC000003", { mandate: { ...baseMandate, allowedDestinationCrs: "SWA" } }),
+    );
+    expect([wrongOrigin, wrongDest].map((r) => !r.ok && r.status)).toEqual([403, 403]);
+    expect([wrongOrigin, wrongDest].map(reason)).toEqual([
+      "CRS route does not match verified mandate predicate",
+      "CRS route does not match verified mandate predicate",
+    ]);
+    expect(liveHolds(twins)).toEqual(["hold-MRC000001"]);
+  });
+
+  // admits: integration: after a crash leaves a pending ticket_issue key, retrying with a different UTN, hold, or fare must fail closed with 409.
+  test("refuses retrying a pending ticket_issue reconcile key with a mismatched UTN, hold, or fare", async () => {
+    const { twins, harness, ledger, ports } = open();
+    // Initialize SQLite schema by issuing an unrelated ticket first.
+    await ledger.issueTicket(sale("PND000000"), ports);
+    const original = sale("PND000001");
+    const payload = JSON.stringify({
+      utn: "ZZPND000001",
+      originCrs: "PAD",
+      destinationCrs: "CDF",
+      holdId: "hold-PND000001",
+      farePence: 6020,
+    });
+    harness.sqliteDb
+      .prepare("INSERT INTO tis_reconcile_keys VALUES ('sale-PND000001', 'ticket_issue', 6020, 'pending', ?, 0)")
+      .all(payload);
+
+    const wrongUtn = await ledger.issueTicketRpc(
+      sale("PND000002", { reconcileKey: "sale-PND000001", seatReservation: original.quote.seatReservation! }),
+    );
+    const wrongHold = await ledger.issueTicketRpc(
+      sale("PND000001", { seatReservation: { holdId: "hold-DIFFERENT", trainKey: TRAIN, seats: 1 } }),
+    );
+    const wrongFare = await ledger.issueTicketRpc(
+      sale("PND000001", { legs: [{ ...original.quote.legs[0]!, farePence: 7020 }] }),
+    );
+    for (const reply of [wrongUtn, wrongHold, wrongFare]) {
+      expect(reply).toMatchObject({ ok: false, status: 409, code: "conflict", fields: { reason: "reconcile_key_reused" } });
+    }
+    expect(liveHolds(twins)).toEqual(["hold-PND000000"]);
+    expect(await ledger.getLedgerSummary()).toMatchObject({ ticketCount: 1 });
   });
 });

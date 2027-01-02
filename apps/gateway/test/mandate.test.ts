@@ -3,9 +3,11 @@ import { describe, expect, test } from "bun:test";
 import {
   attenuateOfflineProof,
   createMemoryReplayStore,
+  encodeProofHeader,
   exportPublicJwk,
   generateP256KeyPair,
   MANDATE_LINK_JWS_TYP,
+  MANDATE_POP_HEADER,
   rootRequestDigest,
   signCompactEs256Jws,
   signHttpRequest,
@@ -517,6 +519,87 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     );
     expect(mutated.status).toBe(403);
     expect(((await mutated.json()) as any).reason).toBe("pop_body_mismatch");
+    expect(tisHarness.issueCalls).toHaveLength(1);
+  });
+
+  // admits: integration: pins agreement between verifyHttpRequest and presentedSignatures on base64url string body.mandate with X-Mandate-Pop alone (no X-Mandate-Proof header), preventing pop.jti burn followed by 403 missing_proof, and checks explicit null does not fall back to X-Mandate-Proof.
+  test("accepts base64url string body.mandate with X-Mandate-Pop header alone and blocks replay", async () => {
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    const leafKey = await generateP256KeyPair();
+    const leafPub = await exportPublicJwk(leafKey.publicKey);
+    const proof = await auth.signRootProof({
+      request_id: "req_http_pop_string_body_001",
+      iat: FIXED_NOW - 10,
+      exp: FIXED_NOW + 600,
+      max_depth: 1,
+      max_uses: 1,
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6500) })],
+      principal: { _tag: "member", member_id: "passenger_uk_4b" },
+      cnf: { jwk: leafPub },
+    });
+
+    const encodedProof = encodeProofHeader(proof);
+    const rawBody = JSON.stringify({ from: "PAD", to: "CDF", farePence: 6020, mandate: encodedProof });
+    const signed = await signHttpRequest(
+      { method: "POST", url: "https://gateway.test/v1/tickets/issue" },
+      proof,
+      leafKey.privateKey,
+      { body: rawBody, iat: FIXED_NOW },
+    );
+
+    const tisHarness = makeRealTisHarness();
+    const replayStore = createMemoryReplayStore({ now: () => FIXED_NOW });
+    const fetchGateway = createGatewayFetch({
+      now: FIXED_NOW,
+      expectedRpId: RP_ID,
+      expectedOrigin: ORIGIN,
+      replayStore,
+    });
+
+    const res = await fetchGateway(
+      new Request("https://gateway.test/v1/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json", [MANDATE_POP_HEADER]: signed.pop },
+        body: rawBody,
+      }),
+      makeEnv(tisHarness.tis),
+    );
+    expect(res.status).toBe(200);
+    expect(tisHarness.issueCalls).toHaveLength(1);
+    const body = (await res.json()) as any;
+    expect(body.data.mandate.verificationMode).toBe("http-pop");
+    expect(body.data.mandate.popJti).toBe(signed.payload.jti);
+
+    const replay = await fetchGateway(
+      new Request("https://gateway.test/v1/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json", [MANDATE_POP_HEADER]: signed.pop },
+        body: rawBody,
+      }),
+      makeEnv(tisHarness.tis),
+    );
+    expect(replay.status).toBe(403);
+    expect(((await replay.json()) as any).reason).toBe("pop_replayed");
+    expect(tisHarness.issueCalls).toHaveLength(1);
+
+    // Explicit null body.mandate must not fall back to X-Mandate-Proof header in either helper.
+    const nullBody = JSON.stringify({ from: "PAD", to: "CDF", farePence: 6020, mandate: null });
+    const signedNull = await signHttpRequest(
+      { method: "POST", url: "https://gateway.test/v1/tickets/issue" },
+      proof,
+      leafKey.privateKey,
+      { body: nullBody, iat: FIXED_NOW },
+    );
+    const nullRes = await fetchGateway(
+      new Request("https://gateway.test/v1/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...signedNull.headers },
+        body: nullBody,
+      }),
+      makeEnv(tisHarness.tis),
+    );
+    expect(nullRes.status).toBe(403);
+    expect(((await nullRes.json()) as any).reason).toBe("invalid_format");
     expect(tisHarness.issueCalls).toHaveLength(1);
   });
 

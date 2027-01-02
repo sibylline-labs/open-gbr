@@ -89,3 +89,17 @@ deterministic mode or to a free turn.
 **Typical severity:** medium.
 
 **Check mode:** deterministic. `apps/chat/test/turn.test.ts`.
+
+## H7: Concierge tool set grows past its closed list
+
+**Shape:** a name in `CHAT_TOOLS` (`apps/chat/src/tool-names.ts`) beyond the nine rail tools and
+`rail_lookup_policy`, or a tool there that changes something. This is H2 for the concierge's own list.
+
+**Why it kills:** text written by a stranger, or returned by a tool, could then spend a passenger's
+money with no signature.
+
+**Fingerprint:** `apps/chat/src/tool-names.ts` gaining a name, or `ChatToolName` widened.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `bun run typecheck` and `bun run threat-sim` (`S8`).

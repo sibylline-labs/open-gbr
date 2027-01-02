@@ -179,8 +179,13 @@ export const finishPasskeyEnrolment = Hera.fn("accounts.finishPasskeyEnrolment")
   if ((yield* pointer.claim({ userId })) !== userId) return yield* AccountsCodes.make("already_linked");
   const added = yield* own.addPasskey({ hash, passkey });
   if ((yield* pointer.claim({ userId })) !== userId) {
-    yield* own.dropPasskey({ id: passkey.id });
+    // A vault from before the fence has no `createdAt` to give, and refuses a fence it does not know: ask again with the id alone.
+    const createdAt: number | undefined = added.createdAt;
+    const fence = createdAt === undefined ? { id: passkey.id } : { id: passkey.id, createdAt, publicKey: passkey.publicKey };
+    yield* own
+      .dropPasskey(fence)
+      .pipe(Effect.catch((error) => (error.code === "invalid_rpc_input" ? own.dropPasskey({ id: passkey.id }) : Effect.fail(error))));
     return yield* AccountsCodes.make("already_linked");
   }
-  return added;
+  return { enrolled: added.enrolled };
 });

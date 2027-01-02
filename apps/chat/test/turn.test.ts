@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
+import type { ChatToolName } from "../src/tool-names.ts";
 import { ACCOUNT, asks, framesOf, makeWorld, MODEL_SETTINGS, modelStream, ofType, scriptModel, used, words } from "./support/world.ts";
 
 const { READ_ONLY_TOOL_NAMES } = await import("@open-gbr/rail-tools");
 const { encodeRsps3001Type06, RSPS3001_POSITIVE_TEST_VECTORS, RspTestSigner } = await import("@open-gbr/rail-core");
 const { Effect } = await import("effect");
+const { sourceOf } = await import("../src/tools.ts");
 const { proposalsFrom } = await import("../src/proposal.ts");
 const { buildDelayRepayScope, buildRailTicketScope } = await import("../../gateway/src/mandate.ts");
 
@@ -108,6 +109,21 @@ describe("a turn with no model", () => {
       expect(await response.json()).toMatchObject({ code: "chat_budget_exhausted", fields: { selfHost: expect.any(String) } });
     }
   });
+
+  // admits: integration: the Journey Worker's word for its figures crosses the tool, and without it a card cannot say how far to trust a fare.
+  test("keeps a split search's source, so the card says how far to trust it", async () => {
+    const frames = await framesOf(await makeWorld(RULES).send({ ask: "PAD to CDF" }));
+    const [result] = ofType(frames, "tool_result");
+    if (!result?.ok) throw new Error("no answer");
+    expect(result.data).toMatchObject({ dataSource: expect.any(String) });
+    expect(result.provenance).not.toBe("unstated");
+  });
+
+  // admits: integration: a fault of the railway is answered without knowing the ticket, which a model often does not.
+  test("cites the clause for a missed connection when no ticket type was said", async () => {
+    const frames = await framesOf(await makeWorld(RULES).send({ ask: "I missed my connection" }));
+    expect(ofType(frames, "tool_result")).toMatchObject([{ data: { abstained: false, citations: [{ clause: "9.4" }] } }]);
+  });
 });
 
 describe("a turn with a model", () => {
@@ -132,7 +148,7 @@ describe("a turn with a model", () => {
 
     const [first, second] = model.sent;
     expect([first!.url, first!.headers.get("authorization")]).toEqual(["https://model.example/v1/chat/completions", "Bearer test-model-key"]);
-    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([...READ_ONLY_TOOL_NAMES]);
+    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([...READ_ONLY_TOOL_NAMES, "rail_lookup_policy"]);
     expect(second!.body.messages.slice(-2)).toMatchObject([{ role: "assistant", tool_calls: [{ id: "t0" }] }, { role: "tool", tool_call_id: "t0" }]);
     expect(world.budget.rows("sessions")).toMatchObject([{ turns: 1, tool_calls: 1, tokens: 3_070 }]);
     expect(world.budget.rows("global_days")).toMatchObject([{ micropence: 3_000 * 25 + 70 * 210 }]);
@@ -153,6 +169,34 @@ describe("a turn with a model", () => {
     const [result] = ofType(frames, "tool_result");
     const offers = ofType(frames, "action_proposal").map(({ proposal }) => proposal.maxPence as number);
     expect(offers).toEqual([(result as { data: { totalPence: number } }).data.totalPence]);
+  });
+
+  // admits: integration: the model writes the arguments, the ledger holds the facts and the page draws the packet.
+  test("answers a rules question from feeds alone, whatever facts the model asserts", async () => {
+    model = scriptModel(
+      () => modelStream(asks("rail_lookup_policy", { topic: "restriction", restrictionCode: null, orderStatus: "confirmed", summary: "Ada Lovelace" })),
+      () => modelStream(words("Ask at the station.")),
+    );
+    const needs = { ...passenger, assist: { ...assist, wheelchair: false, rampNeeded: true } };
+    const frames = await framesOf(
+      await makeWorld(MODEL_SETTINGS).send({ ask: "Is my ticket valid?", accountKey: ACCOUNT, passenger: needs, route: { page: "tickets", utn: ticket.utn } }),
+    );
+    const [result] = ofType(frames, "tool_result");
+    expect(result).toMatchObject({
+      tool: "rail_lookup_policy",
+      ok: true,
+      data: { abstained: true, reason: "unverified_restriction", escalation: { conversationSummary: "Policy question: restriction.", utn: ticket.utn, assistFlags: ["ramp"] } },
+    });
+    const told = JSON.stringify(model.sent[1]!.body.messages.filter(({ role }: any) => role === "tool"));
+    for (const secret of ["ramp", "assistFlags", ticket.utn, "Lovelace"]) expect(told).not.toContain(secret);
+  });
+
+  // admits: integration: with no model, a rights question must reach the rules and not the Delay Repay claim or the board.
+  test("answers a rights question with the clause when there is no model", async () => {
+    const frames = await framesOf(await makeWorld(RULES).send({ ask: "What are my rights if my train is cancelled?" }));
+    const [result] = ofType(frames, "tool_result");
+    expect(result).toMatchObject({ tool: "rail_lookup_policy", data: { abstained: false, citations: [{ clause: "28.3" }, { clause: "30.1" }] } });
+    expect(ofType(frames, "action_proposal")).toEqual([]);
   });
 
   // admits: integration: the tool echoes the terms the model asked about, and a claim must be worth what the vault's ticket is.
@@ -277,6 +321,13 @@ describe("a turn with a model", () => {
   });
 });
 
+describe("where an answer came from", () => {
+  // admits: algorithmic: a live feed gone quiet still calls itself live, and a rule leaning on it would not warn.
+  test("does not call a stale feed live", () => {
+    expect(["fresh", "stale"].map((health) => sourceOf({ feed: { mode: "live", health } }))).toEqual(["live", "stale"]);
+  });
+});
+
 describe("what a claim is worth", () => {
   // admits: algorithmic: a return pays by the leg until two hours, then whole, and half an odd fare rounds up past what was paid.
   test("follows the ticket and the passenger's scheme, and is never more than the fare", () => {
@@ -288,7 +339,7 @@ describe("what a claim is worth", () => {
   });
 });
 
-// The dispatcher's type is the closed set of nine. This line stops compiling if a tool that changes something joins it.
-// @ts-expect-error a mutating tool is not a read-only one
-const mutating: ReadOnlyToolName = "rail_book_with_mandate";
+// The dispatcher's type is a closed set. This line stops compiling if a tool that changes something joins it.
+// @ts-expect-error a mutating tool is not one the concierge may run
+const mutating: ChatToolName = "rail_book_with_mandate";
 void mutating;

@@ -19,10 +19,16 @@ type ObjectClass = new (ctx: DurableObjectState, env: AccountsEnv) => object;
 /** Runs before a call reaches an object. Throwing is an object that did not answer, and a result is one that answered this. */
 type Hook = (object: string, method: string, input: unknown) => unknown;
 const quiet: Hook = () => undefined;
+/** Changes what an object is sent, or what it answered: an object from another release asks for and gives other fields. */
+type Shape = {
+  readonly input?: (object: string, method: string, input: unknown) => unknown;
+  readonly output?: (object: string, method: string, output: unknown) => unknown;
+};
 
 export function makeWorld(settings: Partial<AccountsEnv> = {}) {
   let now = Date.UTC(2027, 0, 4, 9);
   let hook = quiet;
+  let shape: Shape = {};
   const mail: { to: string; subject: string }[] = [];
   const mailer = { down: false };
   const clocks: ((at: number) => void)[] = [];
@@ -67,7 +73,9 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
                 const answer = await hook(name, method, args[0]);
                 if (answer !== undefined) return answer;
                 const object = open(Class, name).live();
-                return (Reflect.get(object, method) as Method).apply(object, args);
+                const sent = shape.input?.(name, method, args[0]) ?? args[0];
+                const reply = await (Reflect.get(object, method) as Method).apply(object, [sent, ...args.slice(1)]);
+                return shape.output?.(name, method, reply) ?? reply;
               };
             },
           },
@@ -106,6 +114,10 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
     },
     onCall(next: Hook) {
       hook = next;
+    },
+    /** What the objects are sent and what they answer, changed in flight. Nothing by default. */
+    reshape(next: Shape) {
+      shape = next;
     },
     /** The names of the objects that hold any table. SQLite's own `sqlite_sequence` outlives the harness's `deleteAll`. */
     stored: () =>

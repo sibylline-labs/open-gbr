@@ -28,7 +28,8 @@ import { type Presented, type SavedTicket, type UserId } from "../../accounts/sr
 import { type CheckoutOrder, type ClientId, IntentId, RedirectUri } from "../../clients/src/contract.ts";
 import { type IssuedTicketPayload, OPEN_GBR_DEFAULT_ORG_ID } from "../../tis/src/contract.ts";
 import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
-import { type AccountsEnv, count, namedSession, presentedSession } from "./accounts.ts";
+import { type AccountsEnv, count, namedSession } from "./accounts.ts";
+import { presentedSession } from "./session.ts";
 import {
   type BookingDoor,
   type BookTicketOptions,

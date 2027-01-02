@@ -8,3 +8,4 @@ export * from "./scenarios/s4-mandate-escape.ts";
 export * from "./scenarios/s5-float-salami.ts";
 export * from "./scenarios/s6-pragma-erosion.ts";
 export * from "./scenarios/s7-scorecard-integrity.ts";
+export * from "./scenarios/s8-ai-concierge-boundary-escape.ts";

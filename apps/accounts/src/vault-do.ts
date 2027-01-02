@@ -82,7 +82,12 @@ const WithEmail = HeraSchema.closedStruct({ hash: CredentialHash, email: Schema.
 const WithNewPasskey = HeraSchema.closedStruct({ hash: CredentialHash, passkey: NewPasskey });
 const WithAssertion = HeraSchema.closedStruct({ hash: CredentialHash, assertion: PasskeyAssertion });
 const WithPasskeyId = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId });
-const ByPasskey = HeraSchema.closedStruct({ id: CredentialId });
+/** The fence is optional: a caller from before it sends the id alone, and a vault from before it refuses the whole input. */
+const ByPasskey = HeraSchema.closedStruct({
+  id: CredentialId,
+  createdAt: Schema.optionalKey(Schema.Number),
+  publicKey: Schema.optionalKey(Schema.Uint8Array),
+});
 const WithPasskeyName = HeraSchema.closedStruct({ hash: CredentialHash, id: CredentialId, label: PasskeyLabel });
 const WithConsent = HeraSchema.closedStruct({ hash: CredentialHash, change: ConsentChange });
 
@@ -256,6 +261,8 @@ export class PassengerVaultDO extends Base {
   declare readonly jobs: Jobs;
   /** The releases on their way, by passkey id. The owed job outlives an instance that stops, and runs again. */
   readonly #releasing = new Map<string, Fiber.Fiber<void, unknown>>();
+  /** The last time a passkey row was stamped, so a passkey added after another was removed never shares its stamp. */
+  #lastPasskeyAt = 0;
 
   /** Opens a session for a proven address. */
   openWithEmail(input: typeof WithEmail.Encoded, meta?: HeraRpcInvokeMeta) {
@@ -346,6 +353,7 @@ export class PassengerVaultDO extends Base {
   addPasskey(input: typeof WithNewPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
     const now = this.now();
     const releaseOwed = (id: string) => this.#releasing.has(id) || this.jobs.nextAt("release", id) !== null;
+    const stamped = (newest: number) => (this.#lastPasskeyAt = Math.max(now, newest + 1, this.#lastPasskeyAt + 1));
     return answer("vault.addPasskey", WithNewPasskey, input, ({ hash, passkey }) =>
       this.#authed(hash, (tx) =>
         tx.gen(function* () {
@@ -354,18 +362,30 @@ export class PassengerVaultDO extends Base {
             return yield* AccountsCodes.make("already_linked");
           }
           if (releaseOwed(passkey.id)) return yield* AccountsCodes.make("unavailable");
-          yield* insertPasskey(tx, passkey, now);
-          return { enrolled: true as const };
+          const [newest] = yield* tx.query<{ at: number | null }>("SELECT MAX(created_at) AS at FROM passkeys");
+          const createdAt = stamped(newest?.at ?? 0);
+          yield* insertPasskey(tx, passkey, createdAt);
+          return { enrolled: true as const, createdAt };
         }), FRESH_MS), meta);
   }
 
   /**
    * Takes back a passkey just added, whose id turned out to be another account's. It is not a removal: it asks for no
-   * session, so none that has aged or ended can keep the row, and it ends none and owes no release.
+   * session, so none that has aged or ended can keep the row, and it ends none and owes no release. It deletes only the
+   * row `addPasskey` stamped: the one with this `createdAt` and `publicKey`, whichever were sent, so a late rollback never
+   * takes a later enrolment of the same id. It leaves a purged or purging vault alone.
    */
   dropPasskey(input: typeof ByPasskey.Encoded, meta?: HeraRpcInvokeMeta) {
-    return answer("vault.dropPasskey", ByPasskey, input, ({ id }) =>
-      Effect.as(this.db.exec("DELETE FROM passkeys WHERE id = ?", [id]), { dropped: true as const }), meta);
+    return answer("vault.dropPasskey", ByPasskey, input, ({ id, createdAt, publicKey }) =>
+      Effect.gen({ self: this }, function* () {
+        if (!this.isInitialized() || this.isPurged()) return { dropped: true as const };
+        // A fence field that was not sent matches any row: the statement stays one static string.
+        yield* this.db.exec(
+          "DELETE FROM passkeys WHERE id = ? AND (? IS NULL OR created_at = ?) AND (? IS NULL OR public_key = ?)",
+          [id, createdAt ?? null, createdAt ?? null, publicKey ?? null, publicKey ?? null],
+        );
+        return { dropped: true as const };
+      }), meta);
   }
 
   /**

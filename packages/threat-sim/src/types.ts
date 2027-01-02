@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { HeraError } from "@sibylline-labs/hera/core";
 import type { VirtualRepo } from "@sibylline-labs/pragma/browser";
 
-/** Closed set of the 7 Open GBR adversarial threat scenarios. */
+/** Closed set of the 8 Open GBR adversarial threat scenarios. */
 export const THREAT_SCENARIO_IDS = [
   "S1-rsps3001-barcode-tamper",
   "S2-rars2-seat-oversell",
@@ -11,6 +11,7 @@ export const THREAT_SCENARIO_IDS = [
   "S5-float-salami-penny-drift",
   "S6-pragma-boundary-erosion",
   "S7-scorecard-integrity-gate",
+  "S8-ai-concierge-boundary-escape",
 ] as const;
 
 export const ThreatScenarioIdSchema = Schema.Literals(THREAT_SCENARIO_IDS);

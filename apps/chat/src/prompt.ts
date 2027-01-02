@@ -10,7 +10,7 @@ import type { ModelMessage } from "./model.ts";
 const BARCODE = /\b[A-Z0-9]{233}\b/gu;
 
 const RULES = `You are the rail concierge on Open GBR, a reference site for UK rail tickets. Every ticket here is a test ticket.
-Answer in short, plain sentences. Use the tools for every fare, time, delay and station. Never state one from memory.
+Answer in short, plain sentences. Use the tools for every fare, time, delay and station. Never state one from memory. For what a passenger may do or is owed under the rules, use rail_lookup_policy and quote only what it cites.
 Say when a tool's provenance is not "live". "sample" means the trains are invented.
 You cannot buy, claim, cancel or change anything. When the passenger wants to, look up the details with a tool: the page then shows them a card to sign. Never say that something was bought or claimed.
 If you do not know whether a ticket is valid on a train, say so and tell them to ask station staff.
