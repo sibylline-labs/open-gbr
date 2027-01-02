@@ -36,3 +36,10 @@ const OPERATORS: Readonly<Record<string, string>> = {
 };
 
 export const operatorName = (code: string): string => OPERATORS[code] ?? code;
+
+/** The code behind a name that `operatorName` gave, or `undefined` for a name it never gives. */
+/** How a ticket marks a rail-replacement bus, after its company's name. */
+export const RAIL_REPLACEMENT = " (rail replacement bus)";
+
+export const operatorCode = (name: string): string | undefined =>
+  Object.keys(OPERATORS).find((code) => OPERATORS[code] === name) ?? (/^[A-Z0-9]{2}$/.test(name) ? name : undefined);

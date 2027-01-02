@@ -13,6 +13,7 @@
  *   - `POST /v1/tickets/delay-repay`
  *   - `POST /v1/tickets/{refund,change}` and `/quote` under each
  *   - `POST /v1/tickets/google-wallet`
+ *   - `GET|POST /v1/assist`, `GET /v1/assist/:id` and `POST /v1/assist/:id/{amend,cancel}`
  *   - `/v1/auth/*`, `/v1/account*`, `/v1/oauth/*` and `/v1/checkout/*`, in `account.ts`, which holds the session cookie
  *   - `POST /v1/chat/stream`, in `chat.ts`
  *   - `GET  /.well-known/{oauth-authorization-server,openid-configuration,jwks.json}`, in `oauth.ts`
@@ -613,6 +614,34 @@ const TICKET_ACTIONS: ReadonlySet<string> = new Set([
   "/api/tickets/google-wallet",
 ]);
 
+const ASSIST_ROUTE_RE = /^\/api\/assist(?:\/[0-9a-f-]{36}(\/(?:amend|cancel))?)?$/;
+
+/**
+ * Passenger Assist. The page proves the ticket with its barcode, in a header so that no log of addresses holds it. The
+ * session cookie is not read here, so another site has nothing of the visitor's to send with.
+ */
+async function handleAssist(request: Request, env: WebEnv, pathname: string): Promise<Response> {
+  const single = pathname !== "/api/assist";
+  const action = ASSIST_ROUTE_RE.exec(pathname)?.[1] !== undefined;
+  const allow = action ? "POST" : single ? "GET" : "GET, POST";
+  if (!allow.split(", ").includes(request.method)) {
+    return problemJson(405, "method_not_allowed", "Method not allowed", `${allow} is required for ${pathname}`, { allow });
+  }
+  if (!env.GATEWAY) {
+    return gatewayUnbound("Gateway binding required for Passenger Assist", `${pathname} requires the open-gbr-gateway service binding`);
+  }
+  const method = request.method === "GET" ? "GET" : "POST";
+  const body = method === "POST" ? await readCappedBody(request) : null;
+  if (body instanceof Response) return body;
+  const headers = new Headers({ "content-type": "application/json" });
+  const ticket = request.headers.get("x-rail-ticket");
+  if (ticket !== null) headers.set("x-rail-ticket", ticket);
+  const upstream = await proxyToGateway(env.GATEWAY, { method, pathAndQuery: pathname.replace(/^\/api\//, "/v1/"), headers, body });
+  const reply = new Response(upstream.body, upstream);
+  reply.headers.set("cache-control", "no-store");
+  return reply;
+}
+
 async function handleTicketAction(request: Request, env: WebEnv, pathname: string): Promise<Response> {
   if (request.method !== "POST") {
     return problemJson(
@@ -736,6 +765,9 @@ async function handleApiRequest(request: Request, env: WebEnv): Promise<Response
 
   if (isChatRoute(url.pathname)) {
     return handleChat(request, env, url);
+  }
+  if (ASSIST_ROUTE_RE.test(url.pathname)) {
+    return handleAssist(request, env, url.pathname);
   }
 
   if (TICKET_ACTIONS.has(url.pathname)) {
