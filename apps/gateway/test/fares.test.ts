@@ -135,3 +135,26 @@ test("every fare the checkout page offers sells at the price it shows", async ()
   }
   expect([...bands].toSorted()).toEqual(["advance", "anytime", "offPeak", "split"]);
 });
+
+// admits: integration: crosses JourneyEntrypoint, Mandate verification, and TisLedger to prove child-only pricing, multi-adult non-collision under one Mandate, and forged child fare refusal.
+test("sells per-passenger adult and child tickets with distinct UTNs under one Mandate, and refuses forged child fares", async () => {
+  const { post, issueCalls } = open();
+  const mandate = await sign("PAD-CDF", { max_uses: 3 });
+
+  // Zero passengers and forged child fare are refused before TIS.
+  expect((await post(ISSUE, { ...TRAIN, adults: 0, children: 0, mandate })).status).toBe(400);
+  expect((await post(ISSUE, { ...TRAIN, adults: 0, children: 1, farePence: 1, mandate })).status).toBe(404);
+  expect(issueCalls).toHaveLength(0);
+
+  const adult0 = await post(ISSUE, { ...TRAIN, adults: 1, children: 0, farePence: 6_020, passengerIndex: 0, mandate });
+  const adult1 = await post(ISSUE, { ...TRAIN, adults: 1, children: 0, farePence: 6_020, passengerIndex: 1, mandate });
+  const child = await post(ISSUE, { ...TRAIN, adults: 0, children: 1, farePence: 3_010, passengerIndex: 2, mandate });
+
+  expect([adult0.status, adult1.status, child.status]).toEqual([200, 200, 200]);
+  const utns = [adult0.body.data.eticket.utn, adult1.body.data.eticket.utn, child.body.data.eticket.utn];
+  expect(new Set(utns).size).toBe(3);
+  expect(adult0.body.data.eticket.rsps3030.pkpassPassJson.boardingPass.auxiliaryFields[0]?.label).toBe("ADULT");
+  expect(adult1.body.data.eticket.rsps3030.pkpassPassJson.boardingPass.auxiliaryFields[0]?.label).toBe("ADULT");
+  expect(child.body.data.eticket.rsps3030.pkpassPassJson.boardingPass.auxiliaryFields[0]?.label).toBe("CHILD");
+  expect(child.body.data.farePence).toBe(3_010);
+});

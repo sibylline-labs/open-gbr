@@ -203,13 +203,14 @@ const priceReplacement = Hera.fn("Gateway.priceReplacement")(function* (
   const now = yield* londonNow;
   if (date < now.date || (date === now.date && departs <= now.time)) return yield* AftercareCodes.make("new_train_departed");
   const { from, to } = yield* routeOf(record);
+  const childOnly = adults === 0 && children > 0;
   const { split, train } = yield* lookUpCorridor(clients, {
     from,
     to,
     date,
     departAfter: departs,
     limit: 1,
-    adults,
+    adults: Math.max(1, adults),
     children,
     ...(railcard === null ? {} : { railcard }),
   });
@@ -226,7 +227,11 @@ const priceReplacement = Hera.fn("Gateway.priceReplacement")(function* (
         )
       : undefined;
   if (fare === undefined) return yield* FareCodes.make("no_such_fare");
-  return { fare, farePence: yield* mintPence(fare.partyTotalPence), tocCode: split.operatorCode };
+  return {
+    fare,
+    farePence: yield* mintPence(childOnly ? fare.childUnitPence * children : fare.partyTotalPence),
+    tocCode: split.operatorCode,
+  };
 });
 
 const readRecord = Hera.fn("Gateway.readRecord")(function* ({ tis }: AftercareDoor["clients"], barcode233: string) {
@@ -452,6 +457,7 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
     ticket: {
       utn: ticket.utn,
       barcode233: ticket.barcode.payload,
+      ...(ticket.returnBarcode === undefined ? {} : { returnBarcode233: ticket.returnBarcode.payload }),
       watermarkBanner: TEST_UNACCREDITED_WATERMARK_BANNER,
       from: ticket.originCrs,
       to: ticket.destinationCrs,
