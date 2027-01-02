@@ -59,13 +59,16 @@ export function stationOptions(locale: Locale): readonly SearchOption[] {
         Number(b.isHub) - Number(a.isHub) ||
         a.name.localeCompare(b.name),
     )
-    .map(({ crs, name, aliases, isHub }) => ({
-      value: crs,
-      label: stationName(crs, locale),
-      hint: crs,
-      // Any word of a big station's name finds it first: `paddington` means the terminal.
-      keywords: [...(isHub ? [name] : []), ...aliases].join(" "),
-    }));
+    .map(({ crs, name, aliases, isHub }) => {
+      const label = stationName(crs, locale);
+      return {
+        value: crs,
+        label,
+        hint: crs,
+        // Any word of a big station's name finds it first, and Welsh-labelled stations stay searchable in English.
+        keywords: [...(isHub || label !== name ? [name] : []), ...aliases].join(" "),
+      };
+    });
   built.set(locale, options);
   return options;
 }

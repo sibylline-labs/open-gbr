@@ -15,12 +15,14 @@ import {
   evaluateRailcardDiscount,
   findFares,
   formatGbp,
+  getGbStation,
   normalizeRailcardCode,
   optimizeJourneySplit,
   planJourneys,
   seedFeeds,
   toIsoDate,
   tripsOn,
+  WELSH_STATION_NAMES,
   ZERO_PENCE,
   type DelayRepayResult,
   type DelayRepayScheme,
@@ -294,12 +296,17 @@ function parseClockMinutes(hhmm: string): number {
 }
 
 export function stationLabel(crs: string, locale: Locale): string {
+  if (locale === "cy-GB") {
+    const welsh = WELSH_STATION_NAMES[crs];
+    if (welsh !== undefined) return welsh;
+  }
   const entry = STATION_NAMES_BILINGUAL[crs];
   if (entry) {
     return locale === "cy-GB" ? entry.cy : entry.en;
   }
   const coreStation = getCoreDataset().stations.get(crs);
-  return coreStation ? coreStation.name : crs;
+  if (coreStation) return coreStation.name;
+  return getGbStation(crs)?.name ?? crs;
 }
 
 /** Delegates Railcard discounting directly to `@open-gbr/rail-core`'s `evaluateRailcardDiscount`. */

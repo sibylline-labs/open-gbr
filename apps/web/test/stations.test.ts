@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { matchOptions } from "../src/lib/sibylline-match.ts";
-import { localiseStationName, stationAndCityOptions, stationOptions } from "../src/lib/stations.ts";
+import { stationLabel } from "../src/lib/corridors.ts";
+import { localiseStationName, stationAndCityOptions, stationName, stationOptions } from "../src/lib/stations.ts";
 
 const codes = (query: string) => matchOptions(stationOptions("en-GB"), query).map((option) => option.value);
 
@@ -46,4 +47,30 @@ test("localiseStationName translates known station text in Welsh and leaves unkn
   expect(localiseStationName("Cardiff Central", "en-GB")).toBe("Cardiff Central");
   expect(localiseStationName("Swansea", "en-GB")).toBe("Swansea");
   expect(localiseStationName("Unknown Sidings", "cy-GB")).toBe("Unknown Sidings");
+});
+
+// admits: algorithmic: Welsh stations outside seed corridors must show official Welsh names via stationName, stationLabel and localiseStationName while staying searchable by English name on Welsh pages.
+test("Welsh stations display Welsh names in cy-GB across helpers and remain searchable in English", () => {
+  for (const [crs, english, welsh] of [
+    ["BGN", "Bridgend", "Pen-y-bont"],
+    ["AGV", "Abergavenny", "Y Fenni"],
+    ["BRY", "Barry", "Y Barri"],
+    ["FLN", "Flint", "Y Fflint"],
+    ["HVF", "Haverfordwest", "Hwlffordd"],
+    ["LWM", "Llantwit Major", "Llanilltud Fawr"],
+    ["MER", "Merthyr Tydfil", "Merthyr Tudful"],
+    ["PTA", "Port Talbot Parkway", "Parcffordd Port Talbot"],
+    ["TEN", "Tenby", "Dinbych-y-pysgod"],
+    ["VAL", "Valley", "Y Fali"],
+    ["WLP", "Welshpool", "Y Trallwng"],
+  ] as const) {
+    expect(stationName(crs, "cy-GB")).toBe(welsh);
+    expect(stationName(crs, "en-GB")).toBe(english);
+    expect(stationLabel(crs, "cy-GB")).toBe(welsh);
+    expect(stationLabel(crs, "en-GB")).toBe(english);
+    expect(localiseStationName(english, "cy-GB")).toBe(welsh);
+  }
+  const cyOptions = stationAndCityOptions("cy-GB");
+  expect(matchOptions(cyOptions, "bridgend")[0]).toMatchObject({ value: "BGN", label: "Pen-y-bont" });
+  expect(matchOptions(cyOptions, "pen-y-bont")[0]).toMatchObject({ value: "BGN", label: "Pen-y-bont" });
 });

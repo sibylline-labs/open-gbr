@@ -19,6 +19,7 @@ export function StationField({ locale, label, value, onChange, error, className,
   return (
     <Field label={label} error={error} {...(className === undefined ? {} : { className })}>
       <Combobox
+        key={locale}
         options={cities ? stationAndCityOptions(locale) : stationOptions(locale)}
         value={value}
         onValueChange={onChange}
