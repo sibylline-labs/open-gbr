@@ -22,7 +22,7 @@ export function Header({ pathname, onHelp }: HeaderProps) {
       <Status live tone={isOffline ? "quiet" : "good"} className="whitespace-nowrap">
         {isOffline ? t(locale, "nav.offlineBadge") : t(locale, "nav.onlineBadge")}
       </Status>
-      <SkinSwitcher inUrl label={t(locale, "a11y.skinToggle")} className="lg:w-76" />
+      <SkinSwitcher inUrl label={t(locale, "a11y.skinToggle")} className="xl:w-76" />
       <SegmentedControl
         size="sm"
         aria-label={t(locale, "a11y.languageToggle")}
@@ -32,7 +32,7 @@ export function Header({ pathname, onHelp }: HeaderProps) {
           { value: "en-GB", label: "EN" },
           { value: "cy-GB", label: "CY" },
         ]}
-        className="lg:w-28"
+        className="xl:w-28"
       />
     </>
   );
@@ -49,7 +49,7 @@ export function Header({ pathname, onHelp }: HeaderProps) {
   return (
     <div className="site-masthead sticky top-0 z-40">
       {/* Navigation links and preference controls stay cleanly separated on desktop. */}
-      <div className="reg-masthead hidden border-b-0 lg:block">
+      <div className="reg-masthead hidden border-b-0 xl:block">
         <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">
           {preferences}
           {help("sm", "")}
@@ -71,10 +71,10 @@ export function Header({ pathname, onHelp }: HeaderProps) {
         navLabel={t(locale, "a11y.primaryNav")}
         menuLabel={t(locale, "a11y.menu")}
         closeLabel={t(locale, "a11y.closeMenu")}
-        preferences={<div className="grid gap-3 lg:hidden">{preferences}</div>}
+        preferences={<div className="grid gap-3 xl:hidden">{preferences}</div>}
         actions={
           <>
-            {help("md", "max-sm:px-3 lg:hidden")}
+            {help("md", "max-sm:px-3 xl:hidden")}
             <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "max-sm:px-3" })}>
               <Wallet aria-hidden="true" className="text-accent" />
               <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>

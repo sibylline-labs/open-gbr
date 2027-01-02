@@ -23,8 +23,8 @@ const MARKS = {
 
 /** Where something stands: a word, and a mark whose shape says it again for anyone who cannot tell the colours apart. */
 export const Status = ({ tone, live = false, className, children, ...props }: StatusProps) => (
-  <p {...props} {...(live ? { role: "status" } : {})} className={cn("flex items-center gap-2 type-ui", TEXT[tone], className)}>
-    <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">
+  <p {...props} {...(live ? { role: "status" } : {})} className={cn("flex items-start gap-2 type-ui", TEXT[tone], className)}>
+    <span aria-hidden="true" className="grid h-[1lh] w-4 shrink-0 place-items-center">
       <span className={MARKS[tone]} />
     </span>
     <span>{children}</span>
