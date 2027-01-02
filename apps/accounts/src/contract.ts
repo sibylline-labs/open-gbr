@@ -12,7 +12,7 @@ import { sha256Hex } from "@sibylline-labs/hera/core";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera/rpc";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { Schema, SchemaTransformation } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 
 const ULID = "[0-7][0-9A-HJKMNP-TV-Z]{25}";
 const SECRET = "[A-Za-z0-9_-]{43}";
@@ -54,6 +54,17 @@ const network = Schema.optionalKey(text(/^\S+$/, 64));
 /** When it ends, in milliseconds, and a signature. An address hands it to a browser that signed in with an emailed code. */
 export const KnownBrowser = text(/^\d{13}\.[0-9a-f]{64}$/, 78).pipe(Schema.brand("KnownBrowser"));
 export type KnownBrowser = typeof KnownBrowser.Type;
+/**
+ * Asks with `known`, and again without it if the input is refused: a release from before the field refuses the whole
+ * input, and has done nothing by then. The passenger only loses the codes kept for a known browser.
+ */
+export const offerKnown = <A, E extends { readonly code: string }, R>(
+  known: KnownBrowser | undefined,
+  ask: (offered: { readonly known?: KnownBrowser }) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  known === undefined
+    ? ask({})
+    : ask({ known }).pipe(Effect.catch((error) => (error.code === "invalid_rpc_input" ? ask({}) : Effect.fail(error))));
 export const EmailStartFrom = HeraSchema.closedStruct({
   email: EmailAddress,
   network,

@@ -24,6 +24,7 @@ import {
   EmailStart,
   EmailVerify,
   KnownBrowser,
+  offerKnown,
   PasskeyAssertion,
   PasskeyName,
   PasskeyRegistration,
@@ -70,9 +71,9 @@ export function clientNetwork(address: string | null): string {
 
 export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
 
-const knownBrowser = (request: Request): { readonly known?: KnownBrowser } => {
+const knownBrowser = (request: Request): KnownBrowser | undefined => {
   const known = request.headers.get(KNOWN_BROWSER_HEADER);
-  return Schema.is(KnownBrowser)(known) ? { known } : {};
+  return Schema.is(KnownBrowser)(known) ? known : undefined;
 };
 
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
@@ -179,7 +180,12 @@ export function makeAccountsRoutes({
       path: "/v1/auth/email/start",
       body: EmailStart,
       handler: ({ request, body }) =>
-        Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail({ ...body, network: networkOf(request), ...knownBrowser(request) })),
+        Effect.andThen(
+          count(request, env.EMAIL_LIMIT),
+          offerKnown(knownBrowser(request), (offered) =>
+            accounts.startEmail({ ...body, network: networkOf(request), ...offered }),
+          ),
+        ),
     }),
     Hera.publicRoute({
       ...post,

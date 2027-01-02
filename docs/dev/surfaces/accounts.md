@@ -100,15 +100,13 @@ paths require review.
 ## A7: A stranger can block a passenger's email sign-in
 
 **Shape:** `IdentityDO` counts, replaces or locks codes by address alone, or lets a caller name its own
-network, or keeps no codes for a browser that has signed in.
+network.
 
 **Why it kills:** anyone who knows an address can keep its owner out by asking for codes or guessing
 wrong, at no cost.
 
 **Fingerprint:** `identity-do.ts` reading `email_codes` with neither the attempt nor the network, one
-network's cap as high as the address's, `network` in a public body of `contract.ts`, or `#isKnown` accepting a token for another
-address or account or past its end. A `reserved` code counted in either cap, or found without its
-attempt, tells a neighbour that the address has an account (A3).
+network's cap as high as the address's, or `network` in a public body of `contract.ts`.
 
 **Typical severity:** high.
 
@@ -127,6 +125,24 @@ credential id is held for good by an account that no longer has it.
 `release` job outside it, erasing without reading the owed releases, or `sign-in.ts` adding a passkey
 without the second claim, calling `#release` for a removed passkey outside `#releaseOwed`, or undoing a
 lost enrolment with `removePasskey`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.
+
+## A9: Codes kept for a known browser are lost, over-granted or noticed
+
+**Shape:** a browser that signed in by email is refused while strangers hold the address at its cap, a
+token works for another address or account or past its end, or anybody without one is answered
+differently because of the codes kept for it.
+
+**Why it kills:** strangers lock a passenger out of email sign-in, a mailbox gets more than 25 codes an
+hour, or a neighbour on the passenger's network learns that the address has an account (A3).
+
+**Fingerprint:** `identity-do.ts` counting a `reserved` code in either cap or finding one without its
+attempt, `#isKnown` leaving the address, the account or the end out of what is signed, the token signed
+with the key that hashes codes, or a call that sends `known` without `offerKnown`, which an older release
+refuses.
 
 **Typical severity:** high.
 

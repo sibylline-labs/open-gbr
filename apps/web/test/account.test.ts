@@ -75,6 +75,10 @@ describe("the session cookie", () => {
     const reply = await signIn.ask("/api/auth/email/verify");
     expect(reply.headers.getSetCookie()[1]).toBe(`${held}; Path=/; Max-Age=7776000; HttpOnly; Secure; SameSite=Lax`);
     expect(await reply.json()).toEqual({ signedIn: true });
+    for (const broken of [`${known}; Domain=evil.example`, `${known}0`, "", 7]) {
+      const other = await site(() => Response.json({ data: { credential: BEARER, known: broken } })).ask("/api/auth/email/verify");
+      expect(other.headers.getSetCookie().map((set) => set.split("=")[0])).toEqual(["__Host-open-gbr-session"]);
+    }
 
     const { ask, seen } = site(() => Response.json({ data: {} }));
     const cookie = `${COOKIE}; ${held}`;

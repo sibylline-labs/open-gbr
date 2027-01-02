@@ -1,4 +1,4 @@
-/** Random values and the keyed hash of an emailed code or a network. No state. */
+/** Random values, the keyed hash of an emailed code or a network, and what signs a known browser. No state. */
 import { Base64Url, Hex } from "effect/encoding";
 import type { UserId } from "./contract.ts";
 import { setting } from "./env.ts";
@@ -33,4 +33,9 @@ export async function keyedHash(pepper: string, subject: string, text: string): 
   const key = await crypto.subtle.importKey("raw", encoder.encode(pepper), algorithm, false, ["sign"]);
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(`${subject}:${text}`)));
   return Hex.encode(mac);
+}
+
+/** Signs what a browser is known by, with a key of its own, so that nothing hashed above can pass for a signature. */
+export async function signKnown(pepper: string, address: string, holder: string, until: string): Promise<string> {
+  return keyedHash(await keyedHash(pepper, "key", "known-browser-v1"), address, `${holder}:${until}`);
 }

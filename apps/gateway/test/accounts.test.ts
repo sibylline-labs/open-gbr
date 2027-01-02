@@ -12,12 +12,13 @@ const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
 const USER = "01JGBR00000000000000000000";
 const DOWN = { ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" };
+const UNREAD = { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" };
 
 /**
  * The routes over a limiter that admits `allow` calls to each key, and Workers that note what they are sent. `down` says
- * which calls get no answer.
+ * which calls get no answer, and `before` is an accounts Worker from before `known`, which refuses a field it does not know.
  */
-function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false } = {}) {
+function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false, before = false } = {}) {
   const calls: unknown[][] = [];
   const keys: string[] = [];
   const limiter = {
@@ -31,6 +32,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
       get: (_target, method) => async (...args: unknown[]) => {
         calls.push([method, ...args]);
         if (down(String(method), calls.filter(([seen]) => seen === method).length)) return DOWN;
+        if (before && Object.hasOwn(args[0] as object, "known")) return UNREAD;
         return { ok: true, value: method === "account" ? { userId: USER } : { sent: true } };
       },
     });
@@ -128,6 +130,20 @@ describe("passenger sign-in routes", () => {
       expect((await ask("/v1/auth/email/start", { body: { email: "ada@example.com" }, known: sent })).status).toBe(200);
     }
     expect(calls.map(([, input]) => (input as { known?: string }).known)).toEqual([known, undefined, undefined]);
+  });
+
+  // admits: integration: Workers are deployed and rolled back one by one, and the cookie outlives both by 90 days.
+  test("still gets a known browser its code from an accounts Worker that does not know the field", async () => {
+    const known = `1799999999999.${"a".repeat(64)}`;
+    const body = { email: "ada@example.com" };
+    const { ask, calls, keys } = gateway({ before: true });
+    expect((await ask("/v1/auth/email/start", { ip: "203.0.113.9", body, known })).status).toBe(200);
+    expect(calls.map(([, input]) => input)).toEqual([{ ...body, network: "203.0.113.9", known }, { ...body, network: "203.0.113.9" }]);
+    expect(keys).toHaveLength(1);
+
+    const down = gateway({ down: () => true });
+    expect((await down.ask("/v1/auth/email/start", { body, known })).status).toBe(503);
+    expect(down.calls).toHaveLength(1);
   });
 
   // admits: boundary-io: the header is the caller's text, and only a well-formed bearer's hash may go further.

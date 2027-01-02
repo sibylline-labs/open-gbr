@@ -8,8 +8,7 @@ What to check on a change to the `web` surface in `.claude/surfaces.yml`. Each c
 
 **Shape:** `__Host-open-gbr-session` drops `HttpOnly`, `Secure`, `SameSite=Lax`, or `Path=/`, adds a
 `Domain` attribute, leaks the `gbr_` bearer in JSON responses, or sets/drops the cookie on a read
-route. Or `__Host-open-gbr-known` loses the same protection, is set by anything but a sign-in, or is sent
-on by any route but `/api/auth/email/start`.
+route.
 
 **Why it kills:** XSS or sibling subdomains can steal the passenger's bearer, or a racy read can
 overwrite a concurrent sign-in or sign-out.
@@ -82,3 +81,20 @@ redirect target from query parameters rather than the gateway's settled intent r
 **Typical severity:** high.
 
 **Check mode:** deterministic. `tests/e2e/oauth.e2e.test.ts` and `tests/e2e/checkout.e2e.test.ts`.
+
+## W6: Known-browser token exposed or sent too widely
+
+**Shape:** `__Host-open-gbr-known` drops `HttpOnly`, `Secure`, `SameSite=Lax` or `Path=/`, adds a
+`Domain` attribute, is set by anything but a sign-in, reaches a response body, or is sent on by any route
+but `/api/auth/email/start`.
+
+**Why it kills:** whoever reads the token learns that the address was signed in to from this browser, and
+can use up the codes kept for its passenger.
+
+**Fingerprint:** `apps/web/src/server/account.ts` writing an upstream `known` that `KNOWN_RE` has not
+matched, setting `x-open-gbr-known` outside `EMAIL_START`, or keeping the cookie after the account is
+deleted.
+
+**Typical severity:** medium.
+
+**Check mode:** deterministic. `apps/web/test/` and `tests/e2e/accounts.e2e.test.ts`.

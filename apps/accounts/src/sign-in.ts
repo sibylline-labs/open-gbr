@@ -22,6 +22,7 @@ import {
   type SignInMethods,
   UserId,
   formatBearer,
+  offerKnown,
 } from "./contract.ts";
 import { type AccountsEnv, setting } from "./env.ts";
 import { log, misconfigured } from "./log.ts";
@@ -61,7 +62,7 @@ export const startEmail = Hera.fn("accounts.startEmail")(function* (
   const route = codeRoute(env, mailer);
   if (route === null) return yield* misconfigured("EMAIL_FROM");
   const address = yield* identityOf(env, "email", email);
-  const { id, code } = yield* address.issueCode({ network, ...(known === undefined ? {} : { known }) });
+  const { id, code } = yield* offerKnown(known, (offered) => address.issueCode({ network, ...offered }));
   if (route.via === "caller") return { sent: true, attempt: id, devCode: code } satisfies EmailStarted;
   yield* sendCode(route.mailer, route.from, email, code).pipe(
     Effect.catch((name: string) =>

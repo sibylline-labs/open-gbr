@@ -34,7 +34,7 @@ import { CODES } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
 import { CONFIRM_AFTER_MS, identityKey, vault } from "./namer.ts";
 import { answer, answerBare } from "./rpc.ts";
-import { drawCode, keyedHash, usablePepper } from "./secrets.ts";
+import { drawCode, keyedHash, signKnown, usablePepper } from "./secrets.ts";
 
 const CODE_TTL_MS = 5 * 60 * 1000;
 const WINDOW_MS = 60 * 60 * 1000;
@@ -247,6 +247,7 @@ export class IdentityDO extends Base {
 
   #mintKnown(userId: UserId) {
     return Effect.gen({ self: this }, function* () {
+      if (!this.isInitialized()) return null;
       const pepper = yield* this.#pepper();
       if ((yield* this.#claim())?.userId !== userId) return null;
       const until = String(this.now() + KNOWN_MS);
@@ -255,7 +256,7 @@ export class IdentityDO extends Base {
   }
 
   #signKnown(pepper: string, holder: string, until: string) {
-    return Effect.promise(() => keyedHash(pepper, this.key, `known:${holder}:${until}`));
+    return Effect.promise(() => signKnown(pepper, this.key, holder, until));
   }
 
   /** Signs whether or not anyone holds the address, so the time it takes does not tell. */

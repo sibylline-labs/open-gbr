@@ -130,6 +130,21 @@ describe("an emailed code", () => {
     expect(await without("192.0.2.44")).toMatchObject({ status: 429, retryAfter: 60 });
   });
 
+  // admits: algorithmic: a wait is the earlier of two, and the wrong one keeps a passenger away after a code has come free.
+  test("tells a known browser to wait for a kept code when that frees first", async () => {
+    const world = makeWorld();
+    const { known } = await signIn(world);
+    const ask = () => world.accounts.startEmail({ email: EMAIL, known: known! });
+    world.pass(HOUR);
+    for (let sent = 1; sent <= 5; sent += 1) await ask();
+    world.pass(10 * MINUTE);
+    for (let kept = 1; kept <= 5; kept += 1) expect(await ask()).toMatchObject({ ok: true });
+    expect(await ask()).toMatchObject({ status: 429, retryAfter: 50 * 60 });
+    world.pass(50 * MINUTE);
+    for (let sent = 1; sent <= 5; sent += 1) expect(await ask()).toMatchObject({ ok: true });
+    expect(await ask()).toMatchObject({ status: 429, retryAfter: 10 * 60 });
+  });
+
   // admits: algorithmic: the signature binds an address, an account and an end, and a token works elsewhere if one is left out.
   test("knows a browser for 90 days, at one address and one account", async () => {
     const world = makeWorld();
@@ -144,8 +159,16 @@ describe("an emailed code", () => {
     };
     expect(await works(known)).toBe(true);
     expect(await works(other)).toBe(false);
+    // Were both addresses one passenger's, a token would still be for one of them.
+    const held = (address: string, sql: string) => world.rows(address, sql);
+    const [adas, bens] = world.stored().filter((name) => name.startsWith("email:"));
+    const [ben] = held(bens!, "SELECT user_id FROM owner");
+    const [ada] = held(adas!, "SELECT user_id FROM owner");
+    held(adas!, `UPDATE owner SET user_id = '${ben!.user_id}'`);
+    expect(await works(other)).toBe(false);
+    held(adas!, `UPDATE owner SET user_id = '${ada!.user_id}'`);
     expect(await works(later)).toBe(false);
-    world.pass(90 * DAY - 4 * HOUR - 1);
+    world.pass(90 * DAY - 5 * HOUR - 1);
     expect(await works(known)).toBe(true);
     expect(await works(known)).toBe(false);
 
@@ -156,7 +179,15 @@ describe("an emailed code", () => {
     await signIn(world);
     expect(await works(user.known!)).toBe(false);
 
-    // An object still on the release before this one has no such method, and the code is spent by then.
+    // An object still on the release before this one refuses a field it does not know, and a code is still sent.
+    world.pass(HOUR);
+    world.onCall((_object, method, input) =>
+      method === "issueCode" && Object.hasOwn(input as object, "known")
+        ? { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" }
+        : undefined,
+    );
+    expect(await world.accounts.startEmail({ email: EMAIL, known })).toEqual(SENT);
+    // Nor has it this method, and the code is spent by then.
     world.pass(HOUR);
     world.onCall((_object, method) => {
       if (method === "knownBrowser") throw new Error("no such method");
