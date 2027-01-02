@@ -1,5 +1,5 @@
 import "@sibylline-labs/hera/testing/bun-preload";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import type { AccountsBinding } from "../../accounts/src/contract.ts";
 
 // Loaded after the preload has registered its stub: static imports would resolve first.
@@ -515,5 +515,212 @@ describe("the concierge's route", () => {
       restrictionCode: "B1",
       legs: [{ from: "PAD", to: "CDF", operator: "GW", departs: "15:18", arrives: "17:06" }],
     });
+  });
+
+  // admits: algorithmic: pins max(bumpClock(record.departureTime), bumpClock(now.time)) on same-day unscheduled-time change requests, preserves future booked departure, and keeps explicit past-time new_train_departed refusal; types and lint cannot express London-clock ordering.
+  test("clamps same-day unscheduled-time change departAfter to at least now.time when booked train has passed", async () => {
+    setSystemTime(new Date("2027-01-12T11:12:00Z"));
+    try {
+      let bookedDeparture = "09:00";
+      const journeyUrls: string[] = [];
+      const sent: any[] = [];
+      const vault = new Proxy({} as AccountsBinding, {
+        get: (_target, method) => async () => ({ ok: true, value: VAULT[String(method)] }),
+      });
+      const tisStub = {
+        ticketRecord: async () => ({
+          ok: true,
+          value: {
+            utn: "ZZ123456789",
+            status: "issued",
+            originCrs: "PAD",
+            destinationCrs: "CDF",
+            totalPence: 6_020,
+            isReturn: false,
+            band: "offPeak",
+            delayRepayScheme: "dr15",
+            ticketCode: "SOS",
+            travelClass: "standard",
+            travelDate: "2027-01-12",
+            departureTime: bookedDeparture,
+            party: { adults: 1, children: 0, railcard: null },
+            paidBackPence: 0,
+          },
+        }),
+        quoteChange: async (_org: string, req: { utn: string; newFarePence: number }) => ({
+          ok: true,
+          value: {
+            changeable: true,
+            utn: req.utn,
+            oldFarePence: 6_020,
+            newFarePence: req.newFarePence,
+            fareDifferencePence: Math.max(0, req.newFarePence - 6_020),
+            adminFeePence: 500,
+            totalDuePence: Math.max(0, req.newFarePence - 6_020) + 500,
+          },
+        }),
+      };
+      const journeyStub = {
+        handle: async (req: { url: string }) => {
+          journeyUrls.push(req.url);
+          const url = new URL(req.url);
+          const departAfter = url.searchParams.get("departAfter") ?? "09:00";
+          const trains =
+            departAfter < "11:13"
+              ? [
+                  { departs: "09:15", arrives: "11:03" },
+                  { departs: "09:45", arrives: "11:33" },
+                  { departs: "10:15", arrives: "12:03" },
+                  { departs: "10:45", arrives: "12:33" },
+                ]
+              : [{ departs: departAfter >= "14:01" ? "14:30" : "11:30", arrives: departAfter >= "14:01" ? "16:18" : "13:18" }];
+          return {
+            status: 200,
+            headers: [["content-type", "application/json"]],
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                from: { crs: "PAD", name: "London Paddington" },
+                to: { crs: "CDF", name: "Cardiff Central" },
+                date: url.searchParams.get("date") ?? "2027-01-12",
+                journeys: trains.map(({ departs, arrives }) => ({
+                  departure: { time: departs, dayOffset: 0 },
+                  arrival: { time: arrives, dayOffset: 0 },
+                  legs: [
+                    {
+                      toc: "GW",
+                      from: { crs: "PAD", name: "London Paddington" },
+                      to: { crs: "CDF", name: "Cardiff Central" },
+                      departure: { time: departs, dayOffset: 0 },
+                      arrival: { time: arrives, dayOffset: 0 },
+                    },
+                  ],
+                  splitTicket: {
+                    throughPence: 6_520,
+                    splitPence: 6_520,
+                    savingsPence: 0,
+                    bookingFeePence: 0,
+                    isSplit: false,
+                    splitStations: [],
+                    routeing: { permitted: true, reason: "direct", matchedMaps: [] },
+                    legs: [
+                      {
+                        from: { crs: "PAD", name: "London Paddington" },
+                        to: { crs: "CDF", name: "Cardiff Central" },
+                        amountPence: 6_520,
+                        ticket: { code: "SOS", description: "Off-Peak Single" },
+                        toc: "GW",
+                      },
+                    ],
+                  },
+                  ticketOptions: [
+                    {
+                      id: "sos-std",
+                      ticketCode: "SOS",
+                      description: "Off-Peak Single",
+                      band: "offPeak",
+                      kind: "single",
+                      travelClass: "standard",
+                      amountPence: 6_520,
+                      partyTotalPence: 6_520,
+                      undiscountedPartyTotalPence: 6_520,
+                      railcardExclusion: null,
+                      restrictionCode: "B1",
+                      validForDeparture: true,
+                    },
+                  ],
+                })),
+              }),
+            ).buffer,
+          };
+        },
+      };
+      const darwinStub = {
+        board: async ({ crs }: { crs: string }) => ({
+          ok: true,
+          value: {
+            source: "live",
+            attribution: "",
+            generatedAt: "2027-01-12T11:12:00Z",
+            crs,
+            stationName: crs,
+            services: [
+              {
+                serviceId: "svc-0900",
+                operator: "GWR",
+                operatorCode: "GW",
+                origin: "London Paddington",
+                destination: "Cardiff Central",
+                alightingCrs: "CDF",
+                platform: null,
+                scheduledDeparture: "09:00",
+                expectedDeparture: null,
+                cancelled: true,
+                delay: null,
+                reason: "Signal failure",
+              },
+            ],
+          },
+        }),
+      };
+      const route = makeChatRoutes({
+        env: { CHAT_LIMIT: { limit: async () => ({ success: true }) } },
+        clients: {
+          accounts: clients.accounts({ ACCOUNTS: vault }),
+          darwin: clients.darwin({ DARWIN: darwinStub as never }),
+          tis: clients.tis({ TIS: tisStub as never }),
+          journey: clients.journey({ JOURNEY: journeyStub as never }),
+          chat: {
+            fetch: async (request) => {
+              sent.push(await request.json());
+              return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+            },
+          },
+        },
+      });
+      const send = (content: string) =>
+        route(
+          new Request("https://gateway/v1/chat/stream", {
+            method: "POST",
+            headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${BEARER}` },
+            body: JSON.stringify({
+              sessionId: TURN.sessionId,
+              messages: [{ role: "user", content }],
+              route: { page: "tickets", utn: "ZZ123456789" },
+            }),
+          }),
+        );
+
+      // Booked 09:00 cancelled, current London time 11:12, no explicit time -> searches from 11:13 instead of 09:01.
+      expect((await send("My train was cancelled, change my ticket")).status).toBe(200);
+      const searchUrls = journeyUrls.filter((u) => new URL(u).searchParams.get("limit") === "4");
+      expect(searchUrls).toHaveLength(1);
+      expect(new URL(searchUrls[0]!).searchParams.get("departAfter")).toBe("11:13");
+      expect(sent[0].aftercare.changeQuotes[0]).toMatchObject({
+        ok: true,
+        utn: "ZZ123456789",
+        date: "2027-01-12",
+        departs: "11:30",
+        circumstance: "disruption",
+        serviceId: "svc-0900",
+      });
+
+      // Booked 14:00 still ahead at 11:12, no explicit time -> keeps bumped booked departure 14:01.
+      journeyUrls.length = 0;
+      bookedDeparture = "14:00";
+      expect((await send("Change my ticket")).status).toBe(200);
+      const futureSearchUrls = journeyUrls.filter((u) => new URL(u).searchParams.get("limit") === "4");
+      expect(futureSearchUrls).toHaveLength(1);
+      expect(new URL(futureSearchUrls[0]!).searchParams.get("departAfter")).toBe("14:01");
+      expect(sent[1].aftercare.changeQuotes[0]).toMatchObject({ ok: true, utn: "ZZ123456789", date: "2027-01-12", departs: "14:30" });
+
+      // Explicit same-day past time (10:00 <= 11:12) still fails closed with new_train_departed.
+      journeyUrls.length = 0;
+      bookedDeparture = "09:00";
+      expect((await send("Change my ticket to 10:00")).status).toBe(200);
+      expect(journeyUrls).toHaveLength(0);
+      expect(sent[2].aftercare.changeQuotes).toMatchObject([{ ok: false, utn: "ZZ123456789", code: "new_train_departed" }]);
+    } finally {
+      setSystemTime();
+    }
   });
 });
