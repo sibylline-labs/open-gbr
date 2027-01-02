@@ -109,7 +109,8 @@ function policyIn(question: string): Readonly<Record<string, string>> | null {
     // Every ticket but a Season is treated alike here.
     return { topic: "disruption", disruption: "cancelled", ticketType: said ?? "anytime" };
   }
-  if (asksIf && /\brefund\b/iu.test(question)) return { topic: "refund", reason: "voluntary", ...typed };
+  // A late train is a claim against what the feed measured, not a change of mind.
+  if (asksIf && /\brefund\b/iu.test(question) && !/\b(?:delay\w*|late)\b/iu.test(question)) return { topic: "refund", reason: "voluntary", ...typed };
   if (asksIf && /\bsplit\b.*\bat\b/iu.test(question)) return { topic: "split_ticket" };
   if (/\b(?:valid|dilys)\b|\boff.?peak\b.*\b(?:train|on the)\b/iu.test(question)) return { topic: "restriction" };
   return null;
