@@ -859,18 +859,55 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     TIMEOUT_MS,
   );
 
-  // admits: integration: proves /proofs lets a real visitor mutate a Spend Mandate (+1p -> live HTTP 403) and double-dip Delay Repay across all skins with zero layout or contrast defects.
+  // admits: integration: proves /proofs lets a real visitor mutate a Spend Mandate across every corridor (+1p and Swap route -> live HTTP 403 not_covered, valid -> HTTP 200) and double-dip Delay Repay across all skins with zero layout or contrast defects.
   test(
     "the interactive proofs sandboxes let users break a Spend Mandate and Delay Repay ledger cleanly",
     async () => {
       const { page, context } = await openPage("/proofs", VIEWPORTS[2]);
       await page.getByText("ALLOWED — Mandate covers this purchase").waitFor();
 
-      await page.getByRole("button", { name: /Over cap by \+1p/ }).click();
-      await page.getByText(/BLOCKED \(not_covered\)/).waitFor();
+      const sendLive = async () => {
+        const [response] = await Promise.all([
+          page.waitForResponse((res) => res.url().endsWith("/api/tickets/issue") && res.request().method() === "POST"),
+          page.getByRole("button", { name: "Send live POST /api/tickets/issue" }).click(),
+        ]);
+        const body = (await response.json()) as { readonly code?: string; readonly reason?: string };
+        return { status: response.status(), code: body.code, reason: body.reason };
+      };
 
-      await page.getByRole("button", { name: "Send live POST /api/tickets/issue" }).click();
-      await page.getByText("HTTP 403", { exact: true }).waitFor();
+      const corridors = [
+        "PAD → CDF (Cardiff)",
+        "PAD → EDB (Edinburgh)",
+        "KGX → EDB (Edinburgh)",
+        "EUS → MAN (Manchester)",
+      ] as const;
+
+      for (const label of corridors) {
+        if (label !== corridors[0]) {
+          await page.getByRole("combobox", { name: "Signed route" }).click();
+          await page.getByRole("option", { name: label }).click();
+        }
+        await page.getByText("ALLOWED — Mandate covers this purchase").waitFor();
+        expect(await sendLive(), `${label} valid`).toMatchObject({ status: 200 });
+        await page.getByText("HTTP 200", { exact: true }).waitFor();
+
+        await page.getByRole("button", { name: /Over cap by \+1p/ }).click();
+        await page.getByText(/BLOCKED \(not_covered\)/).waitFor();
+        expect(await sendLive(), `${label} +1p`).toEqual({ status: 403, code: "forbidden", reason: "not_covered" });
+        await page.getByText("HTTP 403", { exact: true }).waitFor();
+
+        await page.getByRole("button", { name: "Swap route" }).click();
+        await page.getByText(/BLOCKED \(not_covered\)/).waitFor();
+        expect(await sendLive(), `${label} swap`).toEqual({ status: 403, code: "forbidden", reason: "not_covered" });
+        await page.getByText("HTTP 403", { exact: true }).waitFor();
+
+        // Verify Swap route -> +1p snaps the fare back to the signed route (no 404 no_such_fare), then reset for the next corridor.
+        await page.getByRole("button", { name: /Over cap by \+1p/ }).click();
+        await page.getByText(/BLOCKED \(not_covered\)/).waitFor();
+        expect(await sendLive(), `${label} swap then +1p`).toEqual({ status: 403, code: "forbidden", reason: "not_covered" });
+        await page.getByText("HTTP 403", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Reset to valid" }).click();
+      }
 
       await page.getByRole("button", { name: "Escalate to 60m" }).click();
       await page.getByText(/Total paid: £40\.00 \/ £40\.00 max cap/).waitFor();
@@ -884,7 +921,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       expect(await defectsBySkin(page)).toEqual(CLEAN);
       await leave(context);
     },
-    TIMEOUT_MS,
+    TIMEOUT_MS * 2,
   );
 
   // admits: integration: proves every docs page with a Mermaid fence renders a token-themed SVG diagram (never raw Mermaid source) across all skins on phone and desktop.

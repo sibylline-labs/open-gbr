@@ -31,14 +31,23 @@ interface CorridorOption {
   readonly from: string;
   readonly to: string;
   readonly label: string;
+  /** A single fare the gateway sells on every default departure (or the canonical off-peak single for PAD-CDF), paired with a cap strictly above it. */
+  readonly defaultFare: Pence;
+  readonly defaultCap: Pence;
 }
 
 const CORRIDORS: readonly CorridorOption[] = [
-  { value: "PAD-CDF", from: "PAD", to: "CDF", label: "PAD \u2192 CDF (Cardiff)" },
-  { value: "PAD-EDB", from: "PAD", to: "EDB", label: "PAD \u2192 EDB (Edinburgh)" },
-  { value: "KGX-EDB", from: "KGX", to: "EDB", label: "KGX \u2192 EDB (Edinburgh)" },
-  { value: "EUS-MAN", from: "EUS", to: "MAN", label: "EUS \u2192 MAN (Manchester)" },
+  { value: "PAD-CDF", from: "PAD", to: "CDF", label: "PAD \u2192 CDF (Cardiff)", defaultFare: pence(6020), defaultCap: pence(6500) },
+  { value: "PAD-EDB", from: "PAD", to: "EDB", label: "PAD \u2192 EDB (Edinburgh)", defaultFare: pence(20480), defaultCap: pence(21000) },
+  { value: "KGX-EDB", from: "KGX", to: "EDB", label: "KGX \u2192 EDB (Edinburgh)", defaultFare: pence(20480), defaultCap: pence(21000) },
+  { value: "EUS-MAN", from: "EUS", to: "MAN", label: "EUS \u2192 MAN (Manchester)", defaultFare: pence(19300), defaultCap: pence(20000) },
 ];
+
+const DEFAULT_CORRIDOR = CORRIDORS[0]!;
+
+function corridorFor(value: string): CorridorOption {
+  return CORRIDORS.find((c) => c.value === value) ?? DEFAULT_CORRIDOR;
+}
 
 const BROWSER_RAIL_REGISTRY: MandateRegistry = {
   ...MANDATE_REGISTRY,
@@ -101,32 +110,31 @@ interface LiveServerResponse {
   readonly bodyJson: string;
 }
 
-const DEFAULT_CAP = pence(6500);
-/** A fare the gateway sells on the first route, so that the live request is refused only for what is wrong with the Mandate. */
-const DEFAULT_FARE = pence(6020);
 const ONE_PENNY = pence(1);
 
 export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps) {
-  const [capInput, setCapInput] = useState<string>(penceToPoundsInput(DEFAULT_CAP));
-  const [signedRoute, setSignedRoute] = useState<string>("PAD-CDF");
+  const [capInput, setCapInput] = useState<string>(penceToPoundsInput(DEFAULT_CORRIDOR.defaultCap));
+  const [signedRoute, setSignedRoute] = useState<string>(DEFAULT_CORRIDOR.value);
   const [sigMode, setSigMode] = useState<SignatureMode>("valid");
 
-  const [fareInput, setFareInput] = useState<string>(penceToPoundsInput(DEFAULT_FARE));
-  const [attemptRoute, setAttemptRoute] = useState<string>("PAD-CDF");
+  const [fareInput, setFareInput] = useState<string>(penceToPoundsInput(DEFAULT_CORRIDOR.defaultFare));
+  const [attemptRoute, setAttemptRoute] = useState<string>(DEFAULT_CORRIDOR.value);
 
   const [signedProof, setSignedProof] = useState<MandateOfflineProof | null>(null);
   const [verdict, setVerdict] = useState<LocalVerdict>({
     status: "pending",
     code: "signing",
     reason: "Signing ephemeral P-256 Mandate in your browser...",
-    signedScope: issueScope(["PAD-CDF"], DEFAULT_CAP),
-    requiredScope: issueScope(["PAD-CDF"], DEFAULT_FARE),
+    signedScope: issueScope([DEFAULT_CORRIDOR.value], DEFAULT_CORRIDOR.defaultCap),
+    requiredScope: issueScope([DEFAULT_CORRIDOR.value], DEFAULT_CORRIDOR.defaultFare),
   });
   const [sending, setSending] = useState<boolean>(false);
   const [liveResult, setLiveResult] = useState<LiveServerResponse | null>(null);
 
-  const capPence = parsePoundsToPence(capInput) ?? DEFAULT_CAP;
-  const farePence = parsePoundsToPence(fareInput) ?? DEFAULT_FARE;
+  const signedCorridor = corridorFor(signedRoute);
+  const attemptCorridor = corridorFor(attemptRoute);
+  const capPence = parsePoundsToPence(capInput) ?? signedCorridor.defaultCap;
+  const farePence = parsePoundsToPence(fareInput) ?? attemptCorridor.defaultFare;
   const signedScope = issueScope([signedRoute], capPence);
   const requiredScope = issueScope([attemptRoute], farePence);
 
@@ -208,7 +216,7 @@ export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps
   }, [signedProof, sigMode, signedScope, requiredScope, capPence, farePence, signedRoute, attemptRoute]);
 
   const sendToLiveWorker = async () => {
-    const corridor = CORRIDORS.find((c) => c.value === attemptRoute) ?? CORRIDORS[0]!;
+    const corridor = corridorFor(attemptRoute);
     setSending(true);
     const started = performance.now();
     try {
@@ -285,27 +293,45 @@ export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps
     }
   };
 
+  const handleSignedRouteChange = (nextRoute: string) => {
+    const corridor = corridorFor(nextRoute);
+    setSignedRoute(corridor.value);
+    setCapInput(penceToPoundsInput(corridor.defaultCap));
+    if (attemptRoute === signedRoute) {
+      setAttemptRoute(corridor.value);
+      setFareInput(penceToPoundsInput(corridor.defaultFare));
+    }
+  };
+
+  const handleAttemptRouteChange = (nextRoute: string) => {
+    const corridor = corridorFor(nextRoute);
+    setAttemptRoute(corridor.value);
+    setFareInput(penceToPoundsInput(corridor.defaultFare));
+  };
+
   const applyPlusOnePenny = () => {
-    // The cap moves and not the fare, which has to stay one that is sold for the Mandate to be what refuses it.
-    const fare = farePence > ZERO_PENCE ? farePence : DEFAULT_FARE;
+    // The cap moves and not the fare, which has to stay one that is sold on the signed route for the Mandate to be what refuses it.
+    const signed = corridorFor(signedRoute);
+    const fare = attemptRoute === signed.value && farePence > ZERO_PENCE ? farePence : signed.defaultFare;
     setSigMode("valid");
-    setAttemptRoute(signedRoute);
+    setAttemptRoute(signed.value);
     setCapInput(penceToPoundsInput(subtractPence(fare, ONE_PENNY)));
     setFareInput(penceToPoundsInput(fare));
   };
 
   const applySwapRoute = () => {
+    const next = corridorFor(signedRoute === "PAD-EDB" ? "KGX-EDB" : "PAD-EDB");
     setSigMode("valid");
-    setFareInput(penceToPoundsInput(farePence <= capPence ? farePence : capPence));
-    setAttemptRoute(signedRoute === "PAD-EDB" ? "KGX-EDB" : "PAD-EDB");
+    setAttemptRoute(next.value);
+    setFareInput(penceToPoundsInput(next.defaultFare));
   };
 
   const applyResetValid = () => {
-    setCapInput(penceToPoundsInput(DEFAULT_CAP));
-    setSignedRoute("PAD-CDF");
+    setCapInput(penceToPoundsInput(DEFAULT_CORRIDOR.defaultCap));
+    setSignedRoute(DEFAULT_CORRIDOR.value);
     setSigMode("valid");
-    setFareInput(penceToPoundsInput(DEFAULT_FARE));
-    setAttemptRoute("PAD-CDF");
+    setFareInput(penceToPoundsInput(DEFAULT_CORRIDOR.defaultFare));
+    setAttemptRoute(DEFAULT_CORRIDOR.value);
   };
 
   return (
@@ -349,7 +375,7 @@ export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps
                 <Field label="Signed route">
                   <Select
                     value={signedRoute}
-                    onValueChange={setSignedRoute}
+                    onValueChange={handleSignedRouteChange}
                     options={CORRIDORS.map((c) => ({ value: c.value, label: c.label }))}
                   />
                 </Field>
@@ -401,7 +427,7 @@ export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps
                 <Field label="Attempted route">
                   <Select
                     value={attemptRoute}
-                    onValueChange={setAttemptRoute}
+                    onValueChange={handleAttemptRouteChange}
                     options={CORRIDORS.map((c) => ({ value: c.value, label: c.label }))}
                   />
                 </Field>
