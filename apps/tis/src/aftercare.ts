@@ -40,12 +40,12 @@ import {
   londonToday,
   mintIssuedTicket,
   readPayouts,
+  requireOwnKey,
   requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
   ticketRowToPayload,
   writeReconcileKey,
-  type ReconcileKind,
   type TicketRow,
 } from "./ledger-writes.ts";
 import {
@@ -58,7 +58,6 @@ import { TICKETS } from "./lifecycle.ts";
 import { closeFirstAttempt, isReconciling, openOrder, type OrderBook, requireRepeatable, requireSameBuyer, type Resume, settleOrder } from "./recovery.ts";
 import { Rars2Port, RspSigningPort, TisLedgerError, TisMandateError, TisValidationError, TodPort } from "./ports.ts";
 
-const MAX_RECONCILE_KEY_LENGTH = 256;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** What a ticket that stopped being valid still owes the rail. */
@@ -138,29 +137,6 @@ export const reserveTicketExchange = verifier(
       return payload;
     }),
 );
-
-/**
- * A key names one request for good. Under another kind or another ticket it is refused, never replayed.
- * Answers whether an earlier attempt under this key stopped before its commit.
- */
-const requireOwnKey = Hera.fn("Tis.requireOwnKey")(function* (
-  db: HeraSqlClient,
-  key: { readonly reconcileKey: string; readonly kind: ReconcileKind; readonly payloadJson: string },
-) {
-  if (key.reconcileKey.length === 0 || key.reconcileKey.length > MAX_RECONCILE_KEY_LENGTH) {
-    return yield* new TisValidationError({ reason: "reconcile key must be 1 to 256 characters" });
-  }
-  if (!db.isInitialized()) return false;
-  const rows = yield* db.query<{ readonly kind: string; readonly payload_json: string; readonly status: string }>(
-    "SELECT kind, payload_json, status FROM tis_reconcile_keys WHERE reconcile_key = ?",
-    [key.reconcileKey],
-  );
-  const held = rows[0];
-  if (held && (held.kind !== key.kind || held.payload_json !== key.payloadJson)) {
-    return yield* new TisLedgerError({ reason: "reconcile_key_reused" });
-  }
-  return held?.status === "pending";
-});
 
 /** A ticket as the ledger alone knows it. The signed barcode holds the rest of its record. */
 export type TicketFacts = Omit<TicketRecord, "travelClass" | "travelDate"> & { readonly travelDate: string | null };
