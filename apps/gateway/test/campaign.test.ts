@@ -6,7 +6,7 @@ import type { CampaignBinding } from "../../campaign/src/contract.ts";
 const { clients } = await import("../src/clients.ts");
 const { makeCampaignRoutes } = await import("../src/campaign.ts");
 
-function gateway() {
+function gateway(limiters: { EMAIL_LIMIT?: { limit: () => Promise<{ success: boolean }> }; CAMPAIGN_LIMIT?: { limit: () => Promise<{ success: boolean }> } } | "allow" = "allow") {
   const calls: unknown[][] = [];
   const limiter = { limit: async () => ({ success: true }) };
   const worker = new Proxy({} as CampaignBinding, {
@@ -16,7 +16,7 @@ function gateway() {
     },
   });
   const routes = makeCampaignRoutes({
-    env: { EMAIL_LIMIT: limiter, CAMPAIGN_LIMIT: limiter },
+    env: limiters === "allow" ? { EMAIL_LIMIT: limiter, CAMPAIGN_LIMIT: limiter } : limiters,
     clients: { campaign: clients.campaign({ CAMPAIGN: worker }) },
   });
   const ask = (path: string, ip: string, body: unknown) =>
@@ -45,5 +45,34 @@ describe("open letter verification routes", () => {
       expect((await ask(`/v1/open-letter/verify/${path}`, "2001:db8:1::1", { ...body, network })).status).toBe(400);
     }
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("open letter verification limiters", () => {
+  const refuse = { limit: async () => ({ success: false }) };
+  const start = { email: "ada@example.com", purpose: "participate" };
+  const confirm = { ...start, code: "123456", attempt: "01MB959S7D07GWEDBPK8V7J5T3" };
+  const cases = [
+    ["start", start, "EMAIL_LIMIT"],
+    ["confirm", confirm, "CAMPAIGN_LIMIT"],
+  ] as const;
+
+  // admits: boundary-io: dropping the limiter from a verification route leaves code sending and guessing unmetered, and no other test notices.
+  test("refuses with 503 and never reaches the campaign Worker when the limiter is unbound", async () => {
+    for (const [path, body] of cases) {
+      const { ask, calls } = gateway({});
+      expect((await ask(`/v1/open-letter/verify/${path}`, "2001:db8::1", body)).status).toBe(503);
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  // admits: boundary-io: the route must consult its own limiter, not merely any limiter.
+  test("refuses and never reaches the campaign Worker when its own limiter refuses", async () => {
+    for (const [path, body, name] of cases) {
+      const { ask, calls } = gateway({ EMAIL_LIMIT: { limit: async () => ({ success: true }) }, CAMPAIGN_LIMIT: { limit: async () => ({ success: true }) }, [name]: refuse });
+      const status = (await ask(`/v1/open-letter/verify/${path}`, "2001:db8::1", body)).status;
+      expect(status).toBe(429);
+      expect(calls).toHaveLength(0);
+    }
   });
 });
