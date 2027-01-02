@@ -53,7 +53,7 @@ import {
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
 import { LennonExportPort, PassengerAssistPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
-import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket, ResolveOrder } from "./requests.ts";
+import { ChangeTicket, DarwinClaim, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket, ResolveOrder } from "./requests.ts";
 import {
   alertEmailRoute,
   handleReviewAlert,
@@ -150,15 +150,19 @@ const ledgerOf = (env: TisEnv): Effect.Effect<DurableObjectStub<TisLedger>, Hera
     ? Effect.sync(() => getTisLedgerStub(env, OPEN_GBR_DEFAULT_ORG_ID))
     : Effect.fail(HeraError.serviceUnavailable("TIS ledger binding is not configured"));
 
+const settleDarwinDelayEvent = (
+  env: TisEnv,
+  request: DarwinDelayEventClaimRequest,
+): Effect.Effect<DarwinDelayRepayBatchReceipt, HeraError> =>
+  Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.processDarwinDelayEventRpc(request)));
+
 const settleDelayRepay = (
   env: TisEnv,
   request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest,
 ): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError> =>
-  Effect.flatMap(ledgerOf(env), (ledger): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError> =>
-    isDarwinDelayEventRequest(request)
-      ? unwrapDoRpcResult(() => ledger.processDarwinDelayEventRpc(request))
-      : unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(request)),
-  );
+  isDarwinDelayEventRequest(request)
+    ? settleDarwinDelayEvent(env, request)
+    : Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(request)));
 
 /** A good signature is not enough: the ledger says whether that ticket was refunded or changed since. */
 const verifyLiveTicket = (env: TisEnv, barcode233: string) =>
@@ -268,8 +272,8 @@ const tis = Hera.createWorker<TisEnv>()(
   service,
   {
     issue: ({ env }) => Effect.succeed(issueOperations(env)),
-    delayRepay: ({ env }, request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) =>
-      settleDelayRepay(env, request),
+    delayRepay: ({ env }, request: DarwinDelayEventClaimRequest) =>
+      settleDarwinDelayEvent(env, request),
     change: ({ env }, request: Attested<ChangeTicketRequest>): Effect.Effect<TicketExchangeReceipt, HeraError | TisMandateError> =>
       Effect.andThen(
         requireAttestation(env.TIS_ATTESTATION_KEY, "change", OPEN_GBR_DEFAULT_ORG_ID, request),
@@ -525,7 +529,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
 
 /**
  * Least-privilege Delay Repay RPC entrypoint bound by `open-gbr-darwin-ingest`.
- * Exposes `delayRepay` exclusively so Darwin ingestion cannot reach ticket issuance or LENNON export.
+ * Exposes `delayRepay` exclusively for Darwin delay events so passenger claims, ticket issuance, and LENNON export stay unreachable here.
  */
 export class TisDelayRepayEntrypoint
   extends WorkerEntrypoint<TisEnv>
@@ -535,21 +539,11 @@ export class TisDelayRepayEntrypoint
     orgId: OrgId,
     request: DarwinDelayEventClaimRequest,
     meta?: HeraRpcInvokeMeta,
-  ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>>;
-  delayRepay(
-    orgId: OrgId,
-    request: DelayRepayClaimRequest,
-    meta?: HeraRpcInvokeMeta,
-  ): Promise<HeraRpcResult<DelayRepayClaimReceipt>>;
-  delayRepay(
-    orgId: OrgId,
-    request: DarwinDelayEventClaimRequest | DelayRepayClaimRequest,
-    meta?: HeraRpcInvokeMeta,
-  ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt | DelayRepayClaimReceipt>> {
+  ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>> {
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      input: DelayRepayClaim,
+      input: DarwinClaim,
       handler: (input) =>
         Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, input)),
     })(request, meta);

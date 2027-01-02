@@ -66,7 +66,7 @@ const PassengerClaim = HeraSchema.closedStruct({
   mandate: VerifiedSpendMandate,
 });
 
-const DarwinClaim = HeraSchema.closedStruct({
+export const DarwinClaim = HeraSchema.closedStruct({
   kind: Schema.Literal("darwin_event"),
   eventId: Schema.String,
   boardingCrs: Schema.String,
