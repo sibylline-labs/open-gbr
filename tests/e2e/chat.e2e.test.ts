@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { printScope } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
-import { freePort, startTopology, type OutboundHandler, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+import { startTopology, type OutboundHandler, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { namedIn } from "./support/site.ts";
 
 const SESSION = "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11";
@@ -17,12 +17,10 @@ afterEach(async () => {
 
 /** The built web, gateway, accounts, rail and chat Workers, and one browser on the site. */
 async function site(chat: { vars?: Record<string, string>; secrets?: Record<string, string>; outbound?: OutboundHandler }) {
-  const port = freePort();
-  const origin = `http://localhost:${port}`;
   const running = await startTopology({
-    port,
+    originHost: "localhost",
     ...(chat.outbound === undefined ? {} : { outboundService: chat.outbound }),
-    workers: [
+    workers: (origin) => [
       { appDir: "apps/web" },
       {
         appDir: "apps/gateway",
@@ -44,6 +42,7 @@ async function site(chat: { vars?: Record<string, string>; secrets?: Record<stri
     ],
   });
   topology = running;
+  const origin = `http://localhost:${new URL(running.url).port}`;
   let cookie = "";
   // Not the harness's own `fetch`, which waits for a whole body.
   const send = async (path: string, body: unknown, method = "POST", from = origin) => {
@@ -64,6 +63,18 @@ async function site(chat: { vars?: Record<string, string>; secrets?: Record<stri
     expect((await send("/api/auth/passkey/register/finish", await phone.register(data.challenge))).status).toBe(200);
   };
   return { ask, send, signUp, origin };
+}
+
+async function readUntil(reader: ReadableStreamDefaultReader<string>, marker: string): Promise<string> {
+  let text = "";
+  while (!text.includes(marker)) {
+    const part = await reader.read();
+    if (part.done) {
+      throw new Error(`SSE stream ended before ${JSON.stringify(marker)} (received: ${JSON.stringify(text)})`);
+    }
+    text += part.value;
+  }
+  return text;
 }
 
 const sse = (chunk: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`);
@@ -168,8 +179,7 @@ describe("the concierge in workerd", () => {
     const response = await ask(WORDS);
     expect(response.status).toBe(200);
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-    let text = "";
-    while (!text.includes("Splitting at Didcot")) text += (await reader.read()).value ?? "";
+    let text = await readUntil(reader, "Splitting at Didcot");
     expect(text).not.toContain("may cost less.");
     gate.resolve();
     for (let part = await reader.read(); !part.done; part = await reader.read()) text += part.value;
@@ -196,8 +206,10 @@ describe("the concierge in workerd", () => {
             )
           : undefined,
     });
-    const reader = (await ask(WORDS)).body!.pipeThrough(new TextDecoderStream()).getReader();
-    for (let text = ""; !text.includes("Splitting at Didcot"); ) text += (await reader.read()).value ?? "";
+    const response = await ask(WORDS);
+    expect(response.status).toBe(200);
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    await readUntil(reader, "Splitting at Didcot");
     expect(isLogged(JSON.stringify(topology!.tailEvents()))).toBe(false);
     await reader.cancel();
     const events = await topology!.waitForTail((seen) => isLogged(JSON.stringify(seen)), 20_000);

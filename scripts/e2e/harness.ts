@@ -47,11 +47,18 @@ export type OutboundHandler = (
   request: Request,
 ) => Response | undefined | Promise<Response | undefined>;
 
+export type TopologyWorkersFactory = (
+  origin: string,
+  port: number,
+) => readonly TopologyWorkerInput[];
+
 export interface StartTopologyOptions {
-  readonly workers: readonly TopologyWorkerInput[];
+  readonly workers: readonly TopologyWorkerInput[] | TopologyWorkersFactory;
   readonly repoRoot?: string;
   /** The port to answer on, for a Worker whose settings name its own address. Any free one without it. */
   readonly port?: number;
+  /** Hostname used when constructing the `origin` passed to a `workers` factory (defaults to `"localhost"`). */
+  readonly originHost?: "localhost" | "127.0.0.1";
   readonly outboundService?: OutboundHandler;
   readonly queueConsumerMaxBatchTimeout?: number;
   readonly expectRuntimeFailures?: ExpectedRuntimeFailures;
@@ -459,6 +466,7 @@ function buildWorkerOptionsFromBuildOutput(
   input: TopologyWorkerInput,
   defaultQueueTimeout: number,
   outboundHandler: (request: MiniflareRequest) => Promise<MiniflareResponse>,
+  modules: Record<string, BuiltModuleEntry> = collectBundleModules(built.bundleDir),
 ): WorkerOptions {
   const rawConfig = JSON.parse(readFileSync(built.configPath, "utf8")) as Record<string, unknown>;
   const workerName = built.workerName;
@@ -496,7 +504,7 @@ function buildWorkerOptionsFromBuildOutput(
     tailConsumers,
     manifest: {
       mainModule: built.mainModule,
-      modules: collectBundleModules(built.bundleDir),
+      modules,
     },
   };
   if (triggers !== undefined) {
@@ -714,6 +722,40 @@ async function dispatchHttp(
   });
 }
 
+const MAX_PORT_BIND_ATTEMPTS = 10;
+const ADDRESS_IN_USE_RE = /\b(ERR_ADDRESS_IN_USE|EADDRINUSE)\b|Address already in use/;
+
+/** True when a Miniflare or socket startup error indicates the requested address is already bound. */
+export function isAddressInUseError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const { code } = error as { readonly code?: unknown };
+    if (code === "ERR_ADDRESS_IN_USE" || code === "EADDRINUSE") return true;
+  }
+  return error instanceof Error && ADDRESS_IN_USE_RE.test(error.message);
+}
+
+/** Retries a port-binding startup step on address-in-use collisions, allocating a fresh port each attempt. */
+export async function bindWithPortRetry<T>(
+  allocatePort: () => number,
+  attempt: (port: number) => Promise<T>,
+  maxAttempts = MAX_PORT_BIND_ATTEMPTS,
+): Promise<T> {
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+    throw new Error(`maxAttempts must be a positive integer, got ${maxAttempts}`);
+  }
+  for (let i = 1; i <= maxAttempts; i += 1) {
+    const port = allocatePort();
+    try {
+      return await attempt(port);
+    } catch (error) {
+      if (!isAddressInUseError(error) || i === maxAttempts) {
+        throw error;
+      }
+    }
+  }
+  throw new Error("unreachable");
+}
+
 /** A port nothing is using, to give `startTopology` when a setting has to name it first. */
 export function freePort(): number {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
@@ -724,7 +766,11 @@ export function freePort(): number {
 }
 
 export async function startTopology(options: StartTopologyOptions): Promise<TopologyHandle> {
-  if (options.workers.length === 0) {
+  const isFactory = typeof options.workers === "function";
+  const initialInputs = isFactory
+    ? options.workers(`http://${options.originHost ?? "localhost"}:0`, 0)
+    : options.workers;
+  if (initialInputs.length === 0) {
     throw new Error("startTopology requires at least one Worker input");
   }
   const repoRoot = options.repoRoot ?? REPO_ROOT;
@@ -732,52 +778,83 @@ export async function startTopology(options: StartTopologyOptions): Promise<Topo
   const outboundHandler = makeMiniflareOutbound(options.outboundService);
   const defaultQueueTimeout = options.queueConsumerMaxBatchTimeout ?? 0;
 
-  const builtWorkers = options.workers.map((input) => ({
-    input,
-    built: ensureBuiltWorker(input.appDir, repoRoot),
-  }));
+  // Build and read bundles once up front so port-collision retries perform zero disk or build work.
+  const preloaded = initialInputs.map((input) => {
+    const built = ensureBuiltWorker(input.appDir, repoRoot);
+    return {
+      appDir: input.appDir,
+      built,
+      modules: collectBundleModules(built.bundleDir),
+    };
+  });
+  const preloadedByAppDir = new Map(preloaded.map((entry) => [entry.appDir, entry]));
 
   const seenNames = new Set<string>();
-  const workerOptions: WorkerOptions[] = [];
-  for (const { input, built } of builtWorkers) {
+  for (const { built } of preloaded) {
     if (seenNames.has(built.workerName)) {
       throw new Error(`Duplicate worker name ${JSON.stringify(built.workerName)} in topology`);
     }
     seenNames.add(built.workerName);
-    workerOptions.push(
-      buildWorkerOptionsFromBuildOutput(built, input, defaultQueueTimeout, outboundHandler),
-    );
   }
 
   const tailEvents: TailEvent[] = [];
   let lastTailArrival = 0;
 
-  const mf = new Miniflare({
-    port: options.port ?? 0,
-    host: "127.0.0.1",
-    cf: false,
-    enableDevRegistry: false,
-    unsafeInspectDurableObjects: true,
-    ...(builtWorkers.some(({ input }) => CONTAINER_APPS.includes(input.appDir))
-      ? { containerEngine: localContainerEngine() }
-      : {}),
-    workers: [
-      ...workerOptions,
-      ...(options.drivers ?? []),
-      runtimeTailWorker((events) => {
-        tailEvents.push(...events);
-        lastTailArrival = Date.now();
-      }),
-    ],
-  });
+  const startAttempt = async (port: number): Promise<{ readonly mf: Miniflare; readonly readyOrigin: string; readonly inputs: readonly TopologyWorkerInput[] }> => {
+    const origin = `http://${options.originHost ?? "localhost"}:${port}`;
+    const inputs = isFactory ? options.workers(origin, port) : options.workers;
+    const workerOptions = inputs.map((input) => {
+      const entry = preloadedByAppDir.get(input.appDir);
+      if (entry === undefined) {
+        throw new Error(`workers factory returned unexpected appDir ${JSON.stringify(input.appDir)}`);
+      }
+      return buildWorkerOptionsFromBuildOutput(
+        entry.built,
+        input,
+        defaultQueueTimeout,
+        outboundHandler,
+        entry.modules,
+      );
+    });
 
-  let readyOrigin: string;
-  try {
-    readyOrigin = (await mf.ready).origin;
-  } catch (err) {
-    await mf.dispose().catch(() => undefined);
-    throw err;
-  }
+    const mf = new Miniflare({
+      port,
+      host: "127.0.0.1",
+      cf: false,
+      enableDevRegistry: false,
+      unsafeInspectDurableObjects: true,
+      ...(preloaded.some(({ appDir }) => CONTAINER_APPS.includes(appDir))
+        ? { containerEngine: localContainerEngine() }
+        : {}),
+      workers: [
+        ...workerOptions,
+        ...(options.drivers ?? []),
+        runtimeTailWorker((events) => {
+          tailEvents.push(...events);
+          lastTailArrival = Date.now();
+        }),
+      ],
+    });
+
+    try {
+      const readyOrigin = (await mf.ready).origin;
+      return { mf, readyOrigin, inputs };
+    } catch (err) {
+      await mf.dispose().catch(() => undefined);
+      throw err;
+    }
+  };
+
+  const hasExplicitPort = options.port !== undefined && options.port !== 0;
+  const { mf, readyOrigin, inputs: activeInputs } =
+    isFactory && !hasExplicitPort
+      ? await bindWithPortRetry(freePort, startAttempt)
+      : await startAttempt(options.port ?? 0);
+
+  const builtWorkers = activeInputs.map((input) => ({
+    input,
+    built: preloadedByAppDir.get(input.appDir)!.built,
+  }));
 
   const handlesByName = new Map<string, TopologyWorkerHandle>();
   const handles: TopologyWorkerHandle[] = builtWorkers.map(({ input, built }) => {
