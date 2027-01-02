@@ -569,7 +569,6 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await held.asked;
 
       await signInElsewhere(page, { signOutFirst: true });
-      await page.waitForLoadState("networkidle");
       const acts = await listenForActs(page);
       await held.release();
       expect(acts).toEqual([]);

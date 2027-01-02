@@ -187,7 +187,7 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
   const busy = signIn.busy || byEmail.busy || signUp.busy;
   const then = (action: (stillHere: () => boolean) => Promise<boolean>) => async () => {
     const stillHere = sameSession(queryClient);
-    if ((await action(stillHere)) && stillHere()) await onSignedIn();
+    if (await action(stillHere)) await onSignedIn();
   };
   if (error) return <Problem locale={locale} error={error} />;
   if (methods === undefined) return <Status tone="busy">{t(locale, "account.checking")}</Status>;

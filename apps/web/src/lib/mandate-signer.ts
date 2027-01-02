@@ -187,20 +187,23 @@ async function signWithPasskey(challenge: string): Promise<Signed> {
 
 const vaultUnused = (): ApiError => new ApiError(0, "passkey_unused", "No passkey was used");
 const sessionChanged = (): ApiError =>
-  new ApiError(0, "session_changed", "Your sign-in changed before your passkey was asked, so nothing was sent");
+  new ApiError(0, "session_changed", "Your sign-in changed before this was sent, so nothing happened");
 
 /**
  * Signs with a passkey from the passenger's account. Only a passkey made for this site's own domain is asked for, and
- * the assertion must come from one of them: the gateway holds the proof to the same domain and origin. The device is not
- * asked once `stillHere` says that the session is over, since whoever holds it now is somebody else.
+ * the assertion must come from one of them: the gateway holds the proof to the same domain and origin. Nothing goes
+ * further once `stillHere` says that the session is over, since whoever holds it now is somebody else.
  */
 async function signWithVault(challenge: string, stillHere: () => boolean): Promise<Signed> {
+  if (!stillHere()) throw sessionChanged();
   const rpId = window.location.hostname;
   const signers = await fetchSigners();
   if (!stillHere()) throw sessionChanged();
   const here = signers.filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
   if (here.length === 0) throw new ApiError(0, "no_vault_passkey", "No passkey on this account works on this site");
-  return assertWith(challenge, here, vaultUnused);
+  const signed = await assertWith(challenge, here, vaultUnused);
+  if (!stillHere()) throw sessionChanged();
+  return signed;
 }
 
 export async function signMandate(

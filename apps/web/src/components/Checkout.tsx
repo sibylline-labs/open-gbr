@@ -157,7 +157,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
   const [refusal, setRefusal] = useState<unknown>(null);
   const [buying, setBuying] = useState(false);
   const pendingOrders = usePendingOrders();
-  const [pendingSigner, setPendingSigner] = useState<SignerKind | null>(null);
+  const [pendingSigner, setPendingSigner] = useState<{ readonly signer: SignerKind; readonly stillHere: () => boolean } | null>(null);
 
   const outward = plan && selectFare(data?.data.journeys ?? [], plan, plan.out, plan.fare);
   const inward =
@@ -188,12 +188,12 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
     );
   }
 
-  const buy = async (signer: SignerKind) => {
+  const buy = async ({ signer, stillHere }: { readonly signer: SignerKind; readonly stillHere: () => boolean }) => {
     if (!outward) return;
     setRefusal(null);
     setBuying(true);
     try {
-      await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket, sameSession(queryClient));
+      await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket, stillHere);
       setPendingSigner(null);
       await navigate({ to: "/tickets" });
     } catch (reason) {
@@ -258,7 +258,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
                     locale={locale}
                     disabled={buying || locked}
                     hasVaultPasskey={hasVaultPasskey}
-                    onChoose={setPendingSigner}
+                    onChoose={(signer) => setPendingSigner({ signer, stillHere: sameSession(queryClient) })}
                   />
                 )}
               </JourneySummary>

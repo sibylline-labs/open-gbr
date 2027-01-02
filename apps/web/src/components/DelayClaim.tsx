@@ -5,7 +5,7 @@ import { sameSession } from "../lib/account.ts";
 import { claimDelayRepay, type ClaimReceipt } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
-import { useVaultSigner } from "../lib/use-vault-signer.ts";
+import { ticketSigner, useVaultSigner } from "../lib/use-vault-signer.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
 import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
@@ -47,7 +47,7 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     try {
       setOutcome(
         claimOutcome(
-          await claimDelayRepay(ticket, leg, row.serviceId, hasVaultPasskey ? "vault" : trip.signer, sameSession(queryClient)),
+          await claimDelayRepay(ticket, leg, row.serviceId, ticketSigner(hasVaultPasskey, trip.signer), sameSession(queryClient)),
           locale,
         ),
       );

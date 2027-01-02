@@ -4,7 +4,7 @@ import { formatGbp } from "@open-gbr/rail-core";
 import { sameSession } from "../lib/account.ts";
 import { quoteRefund, type RefundAsk, type RefundQuote, refundTicket } from "../lib/aftercare.ts";
 import { t } from "../lib/i18n.ts";
-import { useVaultSigner } from "../lib/use-vault-signer.ts";
+import { ticketSigner, useVaultSigner } from "../lib/use-vault-signer.ts";
 import { type AftercareProps, DisruptedTrain, QuoteLines, useAftercare } from "./AftercareParts.tsx";
 import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
@@ -29,7 +29,7 @@ export function RefundTicket({ locale, ticket, end, held = false }: AftercarePro
   };
   const sign = (agreed: RefundQuote) =>
     run(async () => {
-      const receipt = await refundTicket(ticket, ask, agreed, hasVaultPasskey ? "vault" : ticket.trip.signer, sameSession(queryClient));
+      const receipt = await refundTicket(ticket, ask, agreed, ticketSigner(hasVaultPasskey, ticket.trip.signer), sameSession(queryClient));
       await end({ how: "refunded", paidBackPence: receipt.netRefundPence });
     });
 
