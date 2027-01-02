@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { activated, agreedToken, type Ask, namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, listenForActs, saysReplaced, SESSION_OVER, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -156,6 +156,30 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await approval.release();
       expect(asked).not.toContain("/api/account");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: both reads come before the device's prompt, and only a browser has the prompt and the next passenger.
+  test.each(["/api/account", "/api/account/signers"])(
+    "an approval still waiting for %s when its passenger signs out does not ask the next one's device to sign",
+    async (path) => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const read = await holdReply(page, `**${path}`, "GET");
+      await button(page, en["ceremony.approve"]).click();
+      await read.asked;
+
+      await handOver(page);
+      await said(page, en["ceremony.closed.unknown"]);
+      const acts = await listenForActs(page);
+      await read.release();
+      expect(acts.filter((act) => !act.startsWith("GET "))).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

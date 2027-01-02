@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdNewPasskey, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -270,6 +270,31 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
         await reply.release();
         expect({ refusal, typed: await label.inputValue() }).toEqual({ refusal, typed: "My phone" });
       }
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the session, the device's prompt and the next passenger's half-typed form meet only in a browser.
+  test.each(["start", "prompt", "finish"] as const)(
+    "a new passkey whose passenger signs out at its %s asks nothing more of the next one",
+    async (step) => {
+      const { context, page } = await open();
+      const device = await addDevice(context, page);
+      await press(page, EN["account.create"]);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      await device.swap();
+      const held = step === "prompt" ? await holdNewPasskey(page) : await holdReply(page, `**/api/account/passkeys/${step}`, "POST");
+      await press(page, EN["account.add"]);
+      await held.asked;
+
+      await handOver(page);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      const label = page.getByLabel(EN["account.label"]);
+      await label.fill("My phone");
+      const acts = await listenForActs(page);
+      await held.release();
+      expect({ acts, typed: await label.inputValue() }).toEqual({ acts: [], typed: "My phone" });
       await leave(context);
     },
     TIMEOUT_MS,

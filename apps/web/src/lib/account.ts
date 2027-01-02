@@ -244,9 +244,12 @@ export async function verifyEmail(email: string, code: string, attempt: string):
   }
 }
 
-export async function addPasskey(passenger: Passenger, name: string, label: string): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: the page is the next passenger's by then. */
+export async function addPasskey(passenger: Passenger, name: string, label: string, stillHere: () => boolean): Promise<void> {
   const creation = await writeAs<PasskeyCreation>(passenger, "POST", "/api/account/passkeys/start", {});
+  if (!stillHere()) return;
   const passkey = await makePasskey(creation, name);
+  if (!stillHere()) return;
   await writeAs(passenger, "POST", "/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
 }
 

@@ -297,11 +297,17 @@ export async function handOver(page: Page): Promise<void> {
 /** What the service says once a session is over. */
 export const SESSION_OVER = { status: 401, json: { code: "unauthenticated" } } as const;
 
-/** Holds the reply to a page's own write until it is let go. It is the service's own unless another is given. */
+/**
+ * Holds the reply to the page's next such request until it is let go, and lets later ones through. It is the service's own
+ * unless another is given, which then answers the later ones too.
+ */
 export async function holdReply(page: Page, path: string, method: string, instead?: { readonly status?: number; readonly json: unknown }) {
   const [asked, letGo] = [Promise.withResolvers<Request>(), Promise.withResolvers<void>()];
+  let taken = false;
   await page.route(path, async (route) => {
     if (route.request().method() !== method) return route.fallback();
+    if (taken) return instead ? route.fulfill(instead) : route.fallback();
+    taken = true;
     const reply = instead ?? { response: await route.fetch() };
     asked.resolve(route.request());
     await letGo.promise;
@@ -318,6 +324,50 @@ export async function holdReply(page: Page, path: string, method: string, instea
       await page.waitForTimeout(500);
     },
   };
+}
+
+/** Holds what the device answers to the page's next request for a new passkey, as a passenger who takes their time would. */
+export async function holdNewPasskey(page: Page) {
+  const asked = Promise.withResolvers<void>();
+  await page.exposeFunction("passkeyMade", () => asked.resolve());
+  await page.evaluate(() => {
+    const held = window as unknown as { passkeyMade: () => void; handOverPasskey: () => void };
+    const create = navigator.credentials.create.bind(navigator.credentials);
+    navigator.credentials.create = async (options) => {
+      navigator.credentials.create = create;
+      const made = await create(options);
+      const answered = new Promise<void>((answer) => (held.handOverPasskey = answer));
+      held.passkeyMade();
+      await answered;
+      return made;
+    };
+  });
+  return {
+    asked: asked.promise,
+    /** Gives the page the passkey, and time to act on it. */
+    release: async () => {
+      await page.evaluate(() => (window as unknown as { handOverPasskey: () => void }).handOverPasskey());
+      await page.waitForTimeout(500);
+    },
+  };
+}
+
+/** What the page does from now on that a passenger would notice or the service would: device prompts and requests, in order. */
+export async function listenForActs(page: Page): Promise<string[]> {
+  const acts: string[] = [];
+  page.on("request", (request) => acts.push(`${request.method()} ${new URL(request.url()).pathname}`));
+  await page.exposeFunction("prompted", (kind: string) => acts.push(`prompt ${kind}`));
+  await page.evaluate(() => {
+    const { prompted } = window as unknown as { prompted: (kind: string) => void };
+    for (const kind of ["create", "get"] as const) {
+      const ask = navigator.credentials[kind].bind(navigator.credentials);
+      navigator.credentials[kind] = (options?: object) => {
+        prompted(kind);
+        return ask(options);
+      };
+    }
+  });
+  return acts;
 }
 
 /** The page says once, at its top, that it showed somebody else, and then shows who is signed in. */

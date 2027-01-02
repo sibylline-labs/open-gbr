@@ -253,12 +253,13 @@ function SignedIn({ locale, account, passenger, onOver }: SignedInProps) {
     void adding.run(async () => {
       const stillHere = sameSession(queryClient);
       try {
-        await addPasskey(passenger, account.email ?? "Open GBR", label.trim());
+        await addPasskey(passenger, account.email ?? "Open GBR", label.trim(), stillHere);
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
         if (stillHere()) await onOver("refusal.unauthenticated");
         return;
       }
+      if (!stillHere()) return;
       setLabel("");
       setAdded(true);
       await queryClient.invalidateQueries({ queryKey: accountQuery.queryKey });
