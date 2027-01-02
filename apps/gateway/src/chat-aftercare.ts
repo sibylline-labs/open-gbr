@@ -25,7 +25,7 @@ import type {
   ChatRefundQuoteLookup,
   ChatRequest,
 } from "../../chat/src/contract.ts";
-import { changeThreadOf, orderKeysInText, tripIn, utnIn } from "../../chat/src/intent.ts";
+import { changeThreadOf, orderKeysInText, selectTicket } from "../../chat/src/intent.ts";
 import { type AssistRequest, OPEN_GBR_DEFAULT_ORG_ID, type TicketRecord } from "../../tis/src/contract.ts";
 import { quoteTicketChange, quoteTicketRefund } from "./aftercare.ts";
 import { TURN_UP_AND_GO } from "./assist.ts";
@@ -117,48 +117,6 @@ const sanitizeAssist = (item: AssistRequest): ChatAssistItem => ({
   answerBy: item.answerBy,
   ...(item.status === "pending_timeout" ? { turnUpAndGo: TURN_UP_AND_GO } : {}),
 });
-
-/** Matches a live ticket named in one message (`null` = explicit UTN or corridor did not match any live ticket; `undefined` = no selector). */
-function pickTicketFromMessage(live: readonly SavedTicket[], msg: string): SavedTicket | null | undefined {
-  const explicitUtn = utnIn(msg);
-  if (explicitUtn !== undefined) {
-    return live.find(({ utn }) => utn === explicitUtn) ?? null;
-  }
-  const askedTrip = tripIn(msg, undefined);
-  if (askedTrip.from !== null && askedTrip.to !== null && askedTrip.from !== askedTrip.to) {
-    return live.find(({ originCrs, destCrs }) => originCrs === askedTrip.from && destCrs === askedTrip.to) ?? null;
-  }
-  if (askedTrip.from !== null || askedTrip.to !== null) {
-    const single = askedTrip.from ?? askedTrip.to;
-    const matches = live.filter(({ originCrs, destCrs }) => originCrs === single || destCrs === single);
-    if (matches.length === 1) return matches[0];
-  }
-  return undefined;
-}
-
-/** Picks the live vault ticket the passenger is asking about: explicit UTN/corridor, prior change turn, page UTN/corridor, or sole live ticket. */
-function pickTicket(
-  body: ChatRequest,
-  passenger: KnownPassenger | null,
-  question: string,
-  priorTurns: readonly string[],
-) {
-  const live = passenger?.savedTickets ?? [];
-  if (live.length === 0) return undefined;
-  const fromQuestion = pickTicketFromMessage(live, question);
-  if (fromQuestion !== undefined) return fromQuestion ?? undefined;
-  for (const earlier of priorTurns) {
-    const fromEarlier = pickTicketFromMessage(live, earlier);
-    if (fromEarlier !== undefined) return fromEarlier ?? undefined;
-  }
-  return (
-    (body.route?.utn === undefined ? undefined : live.find(({ utn }) => utn === body.route?.utn)) ??
-    (body.route?.from !== undefined && body.route?.to !== undefined
-      ? live.find(({ originCrs, destCrs }) => originCrs === body.route?.from && destCrs === body.route?.to)
-      : undefined) ??
-    (live.length === 1 ? live[0] : undefined)
-  );
-}
 
 /** Collects OrderKey-valid reconcileKeys in the latest message and (when relevant) the device's pending orderKey. */
 function orderKeysIn(body: ChatRequest, question: string): readonly string[] {
@@ -255,7 +213,7 @@ const resolveOrders = Hera.fn("Gateway.chatOrdersLookup")(function* (
 
 const resolveRefund = Hera.fn("Gateway.chatRefundLookup")(function* (
   door: ChatAftercareDoor,
-  ticket: NonNullable<ReturnType<typeof pickTicket>>,
+  ticket: SavedTicket,
   question: string,
 ) {
   const { tis, journey, darwin } = door.clients;
@@ -397,7 +355,7 @@ const searchCandidateTrains = Hera.fn("Gateway.chatChangeTrains")(function* (
 
 const resolveChange = Hera.fn("Gateway.chatChangeLookup")(function* (
   door: ChatAftercareDoor,
-  ticket: NonNullable<ReturnType<typeof pickTicket>>,
+  ticket: SavedTicket,
   changeContext: readonly string[],
 ) {
   const { tis, journey, darwin } = door.clients;
@@ -549,7 +507,12 @@ export const aftercareForChat = Hera.fn("Gateway.aftercareForChat")(function* (
     .toReversed();
   const question = userTexts[0] ?? "";
   const changeContext = changeThreadOf(userTexts, (msg) => WANTS_CHANGE_RE.test(msg));
-  const ticket = pickTicket(body, passenger, question, changeContext.slice(1));
+  const ticket = selectTicket(
+    (passenger?.savedTickets ?? []).map((saved) => ({ saved, utn: saved.utn, from: saved.originCrs, to: saved.destCrs })),
+    question,
+    body.route,
+    { priorTurns: changeContext.slice(1), strict: true },
+  )?.saved;
   const pastedBarcode = BARCODE_RE.exec(question)?.[0];
   const orderKeys = orderKeysIn(body, question);
 

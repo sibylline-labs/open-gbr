@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readQuestion, type Reading, tripIn } from "../src/intent.ts";
+import { readQuestion, type Reading, selectTicket, tripIn } from "../src/intent.ts";
 
 const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
 const passenger = { railcards: ["YNG"], tickets: [ticket], delayRepayScheme: "dr30", assist: null } as const;
@@ -154,5 +154,31 @@ describe("aftercare questions read without a model", () => {
       tool: "rail_check_delay_repay",
       args: { crs: "PAD", to: "CDF", farePence: 6_020, ticket: "single", scheme: "dr30" },
     });
+  });
+
+  // admits: algorithmic: priorTurns strict-mode stop-fallback vs non-strict fallthrough and single-station uniqueness cannot be proven by types or lint.
+  test("selects tickets across priorTurns while stopping fallback on unmatched explicit selectors in strict mode", () => {
+    const secondTicket = { utn: "ZZ222222222", from: "EDB", to: "KGX", travelDate: "2027-01-14", farePence: 12_000, isReturn: false };
+    const thirdTicket = { utn: "ZZ333333333", from: "PAD", to: "BRI", travelDate: "2027-01-15", farePence: 4_500, isReturn: false };
+    const route = { page: "tickets" as const, from: "PAD", to: "CDF", utn: ticket.utn };
+
+    // Matched explicit selector in priorTurns wins over route.utn.
+    expect(selectTicket([ticket, secondTicket], "What about 15:00?", route, { priorTurns: ["Change my ticket from Edinburgh to London Kings Cross"] })).toBe(secondTicket);
+    expect(selectTicket([ticket, secondTicket], "What about 15:00?", route, { priorTurns: [`Change ticket ${secondTicket.utn}`] })).toBe(secondTicket);
+
+    // Unmatched explicit UTN or corridor in priorTurns stops fallback in strict mode, even with a sole ticket and route.utn.
+    expect(selectTicket([ticket], "What about 15:00?", route, { priorTurns: ["Change ticket ZZ999999999"] })).toBeUndefined();
+    expect(selectTicket([ticket], "What about 15:00?", route, { priorTurns: ["Change from Edinburgh to London Kings Cross"] })).toBeUndefined();
+    expect(
+      selectTicket([ticket, secondTicket], "What about 15:00?", route, { priorTurns: ["Change ticket ZZ999999999", `Change ticket ${secondTicket.utn}`] }),
+    ).toBeUndefined();
+
+    // Non-strict mode skips unmatched explicit selectors and falls through to later turns or route/sole fallbacks.
+    expect(selectTicket([ticket], "claim for ZZ999999999", undefined, { strict: false })).toBe(ticket);
+    expect(selectTicket([ticket, secondTicket], "What about 15:00?", route, { priorTurns: ["from ZZ999999999", `ticket ${secondTicket.utn}`], strict: false })).toBe(secondTicket);
+
+    // Unique single-station match wins; ambiguous single-station falls through to route/sole fallback.
+    expect(selectTicket([ticket, thirdTicket], "my ticket to Bristol", route)).toBe(thirdTicket);
+    expect(selectTicket([ticket, thirdTicket], "my ticket from Paddington", route)).toBe(ticket);
   });
 });
