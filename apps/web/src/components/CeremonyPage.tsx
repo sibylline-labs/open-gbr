@@ -79,7 +79,7 @@ interface AskProps {
   readonly account: Account;
   readonly intent: string;
   readonly purchase: Purchase;
-  readonly onDone: (receipt: CheckoutReceipt) => Promise<unknown>;
+  readonly onDone: (receipt: CheckoutReceipt, stillHere: () => boolean) => Promise<unknown>;
   /** Nothing came of it. The purchase may be over, and the session too. */
   readonly onRefused: (reason: unknown) => Promise<unknown>;
   readonly onSignInAgain: () => Promise<unknown>;
@@ -114,7 +114,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
         if (stillHere()) await onRefused(reason);
         return;
       }
-      if (receipt !== null) await onDone(receipt);
+      if (receipt !== null) await onDone(receipt, stillHere);
     });
   const add = () =>
     void adding.run(async () => {
@@ -292,15 +292,18 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     setRefusal(reason);
     if (intent !== null) await queryClient.invalidateQueries({ queryKey: checkoutQuery(intent).queryKey });
   };
-  const onDone = async (done: CheckoutReceipt) => {
+  const onDone = async (done: CheckoutReceipt, stillHere: () => boolean) => {
     if (intent === null) return;
     if (done.kind === "ticket" && done.saved) {
+      if (!stillHere()) return;
       window.location.assign(returnPath(intent));
       // The page is on its way out, and its button stays as it is until then.
       await new Promise(() => undefined);
     }
     const ticket = done.kind === "ticket" ? fromSaved(done.ticket) : null;
-    if (ticket !== null) await saveTicket(ticket);
+    const current = stillHere();
+    if (ticket !== null) await saveTicket(ticket, { deviceOnly: !current });
+    if (!current || !stillHere()) return;
     window.scrollTo(0, 0);
     setReceipt(done);
   };
