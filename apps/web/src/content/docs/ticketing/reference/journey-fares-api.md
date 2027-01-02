@@ -106,6 +106,8 @@ The reply holds the city in `from` and `to`. The real stations are in each journ
 }
 ```
 
+Pass optional `boardAt` and/or `alightAt` 3-letter CRS codes when the train was diverted to a linked terminal (for example `from: "PAD", to: "BGN", boardAt: "EUS"`). Unlinked stations fail closed with `400 station_not_linked` before Darwin or `open-gbr-tis` is called, while `TisLedger` continues verifying the sold `from` and `to` route.
+
 ### `POST /v1/tickets/google-wallet`
 
 Required fields: `barcode233`, `from`, `to`, `fromName`, `toName`, `ticketName`, `routeDescription`, `couponType`, `purchaseDate`. Optional fields: `departureTime`, `restrictionCode`, `railcard`, `legs`. Returns `{ configured, saveUrl, transitClass, transitObject }`.

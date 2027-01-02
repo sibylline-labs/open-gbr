@@ -56,7 +56,7 @@ curl -s \
 
 #### Step 2: Settle a Delay Repay claim (`POST /v1/tickets/delay-repay`)
 
-Submit the ticket's sealed 233-character `barcode233`, the travelled leg (`from`, `to`, `leg`), the Darwin `serviceId`, and a `rail:delay_repay` Mandate scoped to `ticket_utn` and `max_pence`:
+Submit the ticket's sealed 233-character `barcode233`, the sold leg (`from`, `to`, `leg`), optional `boardAt` and `alightAt` CRS codes when trains were diverted to a linked terminal (such as `EUS` for a ticket sold from `PAD`), the Darwin `serviceId`, and a `rail:delay_repay` Mandate scoped to `ticket_utn` and `max_pence`:
 
 ```bash
 curl -s -X POST https://opengbr.sibylline.group/api/tickets/delay-repay \
@@ -71,7 +71,7 @@ curl -s -X POST https://opengbr.sibylline.group/api/tickets/delay-repay \
   }'
 ```
 
-The gateway verifies the barcode with `open-gbr-tis`, verifies the Mandate (`403` fail-closed before ledger access), reads the live delay for `serviceId` from `open-gbr-darwin-ingest`, and posts the claim to `TisDelayRepayEntrypoint`.
+The gateway checks that any supplied `boardAt` / `alightAt` is linked to `from` / `to` (`400 station_not_linked` before touching Darwin or the ledger), verifies the barcode with `open-gbr-tis`, verifies the Mandate (`403` fail-closed before ledger access), reads the live delay for `serviceId` from `open-gbr-darwin-ingest` on `(boardAt ?? from, alightAt ?? to)`, and posts the claim against the sold `(from, to)` route to `TisDelayRepayEntrypoint`.
 
 ```json title="Example output"
 {

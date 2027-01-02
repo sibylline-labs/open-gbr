@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page, type Request, type Route } from "playwright-core";
-import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { freePort, startTopology, type OutboundHandler, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { FILM_OFFERED_KEY } from "../src/lib/film.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
@@ -54,15 +54,20 @@ export function startWebTopology({
   pinned = false,
   concierge = false,
   clientSecrets = {},
+  darwinSecrets = {},
+  outboundService,
 }: {
   pinned?: boolean;
   /** Runs the chat Worker too, answering by rule with no model. */
   concierge?: boolean;
   clientSecrets?: Record<string, string>;
+  darwinSecrets?: Record<string, string>;
+  outboundService?: OutboundHandler;
 } = {}): Promise<TopologyHandle> {
   const port = freePort();
   return startTopology({
     port,
+    ...(outboundService === undefined ? {} : { outboundService }),
     workers: [
       { appDir: "apps/web" },
       {
@@ -77,7 +82,10 @@ export function startWebTopology({
         },
       },
       { appDir: "apps/journey" },
-      { appDir: "apps/darwin-ingest", secrets: { TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b" } },
+      {
+        appDir: "apps/darwin-ingest",
+        secrets: { TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b", ...darwinSecrets },
+      },
       {
         appDir: "apps/tis",
         vars: { HERA_LOCAL_WORKERD: "1" },

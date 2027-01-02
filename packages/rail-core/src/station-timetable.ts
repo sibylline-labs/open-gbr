@@ -19,9 +19,10 @@ import { weekdayIndex, type IsoDate } from "./feeds/fixed-width.ts";
 import type { FixedLinkMode } from "./feeds/rsps5046.ts";
 import { isFixedLink, trainsOf, type Journey, type JourneyLeg } from "./planner.ts";
 import {
+  areLinkedTerminals,
   greatCircleMiles,
-  LONDON_TRANSFER_LINKS,
   transferLinkActiveAt,
+  transferLinksFrom,
   type LondonTransferLink,
 } from "./network/graph.ts";
 import { getGbStation, getGbStations, type GbStation } from "./stations/index.ts";
@@ -267,22 +268,6 @@ function parseShardTrips(raw: unknown): readonly DecodedTrip[] {
   return trips;
 }
 
-function buildTransferMap(): ReadonlyMap<string, readonly LondonTransferLink[]> {
-  const map = new Map<string, LondonTransferLink[]>();
-  const push = (link: LondonTransferLink) => {
-    const list = map.get(link.from);
-    if (list) list.push(link);
-    else map.set(link.from, [link]);
-  };
-  for (const link of LONDON_TRANSFER_LINKS) {
-    push(link);
-    push({ ...link, from: link.to, to: link.from });
-  }
-  return map;
-}
-
-const TRANSFERS_BY_CRS = buildTransferMap();
-
 function stationChangeMinutes(crs: string): number {
   return getGbStation(crs)?.changeMinutes ?? 5;
 }
@@ -478,8 +463,8 @@ function collectOneChangeJourneys(
       }
 
       // 1b. Cross-London / city fixed transfer link (e.g. WAT -> Tube -> KGX)
-      const transfers = TRANSFERS_BY_CRS.get(midCall.crs);
-      if (transfers) {
+      const transfers = transferLinksFrom(midCall.crs);
+      if (transfers.length > 0) {
         const mctFrom = stationChangeMinutes(midCall.crs);
         for (const link of transfers) {
           if (link.to === fromCrs || link.to === toCrs) continue;
@@ -609,9 +594,6 @@ function collectTwoChangeJourneys(
   return results;
 }
 
-const linksFrom = (crs: string): readonly LondonTransferLink[] => TRANSFERS_BY_CRS.get(crs) ?? [];
-const areLinked = (a: string, b: string): boolean => linksFrom(a).some(({ to }) => to === b);
-
 /** The link out of `fromCrs`, left as late as the first train allows. A change like any other, so it never outranks a direct train. */
 function startWithLink(link: LondonTransferLink, rest: Journey, date: IsoDate, departAfter: number): Journey | null {
   const departure = rest.departure - stationChangeMinutes(link.to) - link.minutes;
@@ -708,7 +690,7 @@ function pickLinkInterchanges({ fromTrips, inboundByOrigin, fromCrs, toCrs, star
   const nearest = (near: string, reachable: Iterable<string>): readonly string[] => {
     const terminal = getGbStation(near);
     if (!terminal) return [];
-    const usable = [...new Set(reachable)].filter((crs) => crs !== fromCrs && crs !== toCrs && !areLinked(near, crs));
+    const usable = [...new Set(reachable)].filter((crs) => crs !== fromCrs && crs !== toCrs && !areLinkedTerminals(near, crs));
     return nearestHubs(terminal, usable, MAX_LINK_INTERCHANGES);
   };
   const outward = startLinks.length > 0 ? nearest(fromCrs, inboundByOrigin.keys()) : [];
@@ -724,7 +706,7 @@ function pickLinkInterchanges({ fromTrips, inboundByOrigin, fromCrs, toCrs, star
 
 /** True for a journey on the asked stations' own trains, which neither links to another terminal nor rides away to reach one. */
 function isOrdinary({ legs }: Journey, fromCrs: string, toCrs: string): boolean {
-  return !legs.some((leg) => isFixedLink(leg) && (leg.from === fromCrs || leg.to === toCrs || areLinked(fromCrs, leg.to) || areLinked(leg.from, toCrs)));
+  return !legs.some((leg) => isFixedLink(leg) && (leg.from === fromCrs || leg.to === toCrs || areLinkedTerminals(fromCrs, leg.to) || areLinkedTerminals(leg.from, toCrs)));
 }
 
 /** Leaves out a linked journey when a later ordinary one gets there nearly as soon. */
@@ -1135,10 +1117,10 @@ export function createStationTimetablePlanner(
     const fromTrips = activeOnly(fromRaw);
     const toTrips = activeOnly(toRaw);
     // Two linked terminals are a Tube ride apart, whatever the trains do.
-    const mayLink = !areLinked(fromCrs, toCrs);
+    const mayLink = !areLinkedTerminals(fromCrs, toCrs);
     const { cityEnds, readInterchanges = true } = input;
-    const startLinks = cityEnds?.from ? [] : linksFrom(fromCrs);
-    const endLinks = cityEnds?.to ? [] : linksFrom(toCrs);
+    const startLinks = cityEnds?.from ? [] : transferLinksFrom(fromCrs);
+    const endLinks = cityEnds?.to ? [] : transferLinksFrom(toCrs);
 
     const search = heraFn("RailCore.searchStationTimetable")(function* (departAfter: number, limit: number, wholeDay = false) {
       const inboundByOrigin = indexInboundByOrigin(toTrips, toCrs, departAfter);

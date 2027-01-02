@@ -60,7 +60,14 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
     // The cap shown has to be the cap signed.
     if (trip.farePence !== offer.maxPence) return null;
     return async (signer, stillHere) => {
-      const send = await signForClaim({ ...ticket, trip }, offer.leg, offer.serviceId, signer, stillHere);
+      const send = await signForClaim(
+        { ...ticket, trip },
+        offer.leg,
+        offer.serviceId,
+        signer,
+        stillHere,
+        { from: offer.from, to: offer.to },
+      );
       return async () => ({ kind: "claimed", claim: await send() });
     };
   }

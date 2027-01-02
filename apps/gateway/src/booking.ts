@@ -8,6 +8,7 @@ import {
   type DepartureBoard,
 } from "@open-gbr/darwin-ingest/contract";
 import {
+  areLinkedTerminals,
   type CouponType,
   CrsCode,
   type DelayRepayResult,
@@ -102,14 +103,25 @@ export type IssueTicketRequest = typeof IssueTicketRequest.Type;
 /** The delay is never part of the request: the gateway reads it from Darwin. */
 export const DelayRepayClaim = Schema.Struct({
   barcode233: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{233}$/u)),
-  /** The leg travelled, in the direction travelled. */
+  /** The sold leg on the ticket, in the direction travelled. */
   from: CrsCode,
   to: CrsCode,
+  /** Where the train actually departed, when diverted to a terminal linked to `from`. */
+  boardAt: Schema.optionalKey(CrsCode),
+  /** Where the train actually arrived, when diverted to a terminal linked to `to`. */
+  alightAt: Schema.optionalKey(CrsCode),
   leg: Schema.Literals(["outward", "return"]),
   serviceId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+/=-]{1,64}$/u)),
   mandate: Schema.optionalKey(Schema.Unknown),
 });
 export type DelayRepayClaim = typeof DelayRepayClaim.Type;
+
+export const ClaimCodes = HeraError.codes("open_gbr", {
+  station_not_linked: {
+    status: 400,
+    publicMessage: "That boarding or alighting station is not linked to the ticket's route",
+  },
+});
 
 export class DelayUnknownError extends HeraError.define("DelayUnknownError", {
   code: "conflict",
@@ -868,13 +880,33 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   );
 });
 
+/**
+ * Resolves the Darwin board origin and destination for a claim, refusing any boarding or alighting
+ * station that is neither the sold station nor joined to it by a fixed cross-terminal transfer link.
+ */
+function boardRouteOf(
+  claim: Pick<DelayRepayClaim, "from" | "to" | "boardAt" | "alightAt">,
+): Effect.Effect<{ readonly from: CrsCode; readonly to: CrsCode }, HeraError> {
+  const from = claim.boardAt ?? claim.from;
+  const to = claim.alightAt ?? claim.to;
+  if (
+    from === to ||
+    (from !== claim.from && !areLinkedTerminals(claim.from, from)) ||
+    (to !== claim.to && !areLinkedTerminals(claim.to, to))
+  ) {
+    return ClaimCodes.make("station_not_linked");
+  }
+  return Effect.succeed({ from, to });
+}
+
 /** The train a passenger names, as today's board shows it, if their ticket could be for it. */
 export const trainOnBoard = Hera.fn("Gateway.trainOnBoard")(function* (
   darwin: NonNullable<GatewayClients["darwin"]>,
   claim: Omit<DelayRepayClaim, "barcode233" | "mandate">,
   ticket: Pick<InspectedEticket, "startDateIso">,
 ) {
-  const board = yield* darwin.board({ crs: claim.from, to: claim.to, rows: CLAIM_BOARD_ROWS });
+  const route = yield* boardRouteOf(claim);
+  const board = yield* darwin.board({ crs: route.from, to: route.to, rows: CLAIM_BOARD_ROWS });
   // Real boards (live or published timetable) show today only. Fixture boards are invented, so any test ticket can try one.
   const generatedMs = Date.parse(board.generatedAt);
   if (Number.isNaN(generatedMs)) return yield* HeraError.serviceUnavailable("The departure board does not say when it is from");
@@ -904,7 +936,8 @@ export const lateService = Hera.fn("Gateway.lateService")(function* (...asked: P
  * Settles one passenger's Delay Repay claim through `TisEntrypoint.delayRepay()`.
  *
  * The signed barcode proves which ticket it is, the Mandate proves who is claiming, and Darwin says
- * how late the train is. The ledger then refuses a route that is not the ticket's.
+ * how late the train is. When trains were diverted to a linked terminal, `boardAt` and `alightAt`
+ * name the board stations while the ledger continues checking the sold `from` and `to` route.
  */
 export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
   door: BookingDoor,
@@ -915,6 +948,8 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
   if (tis === undefined || darwin === undefined) {
     return yield* HeraError.serviceUnavailable("Delay Repay claims are not configured");
   }
+  // Refuse an unlinked boarding/alighting station before touching Darwin or the ticketing ledger.
+  yield* boardRouteOf(claim);
   const ticket = yield* verifyEticketWithTis(door, { barcode233: claim.barcode233 });
   if (ticket.totalPence === undefined) {
     return yield* HeraError.badRequest("That ticket carries no fare to refund");

@@ -221,6 +221,34 @@ export interface ClaimReceipt {
   readonly cumulativePaidDisplay: string;
 }
 
+/**
+ * The sold route and actual boarding/alighting stations for one leg of a ticket.
+ * On an outward leg whose trains were diverted to a linked terminal, `trip.legs` names the
+ * stations the trains actually used while `trip.from` and `trip.to` remain the sold route.
+ */
+export function claimRoute(
+  trip: Pick<StoredTrip, "from" | "to" | "legs">,
+  leg: "outward" | "return",
+): {
+  readonly from: string;
+  readonly to: string;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
+} {
+  const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
+  if (leg !== "outward" || !trip.legs || trip.legs.length === 0) return { from, to };
+  const first = trip.legs[0]?.fromCrs;
+  const last = trip.legs.at(-1)?.toCrs;
+  const boardAt = first && first !== from ? first : undefined;
+  const alightAt = last && last !== to ? last : undefined;
+  return {
+    from,
+    to,
+    ...(boardAt === undefined ? {} : { boardAt }),
+    ...(alightAt === undefined ? {} : { alightAt }),
+  };
+}
+
 /** Signs a claim on one ticket, for up to its fare. What comes back sends that one proof. */
 export async function signForClaim(
   ticket: WalletTicket & { readonly trip: StoredTrip },
@@ -228,13 +256,28 @@ export async function signForClaim(
   serviceId: string,
   signer: SignerKind,
   stillHere: () => boolean,
+  boardRoute?: { readonly from: string; readonly to: string },
 ): Promise<() => Promise<ClaimReceipt>> {
   const { trip, utn, payloadHex, returnPayloadHex } = ticket;
   const barcode233 = leg === "return" && returnPayloadHex !== undefined ? returnPayloadHex : payloadHex;
-  const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
+  const route = claimRoute(trip, leg);
+  const { from, to } = route;
+  const boardAt = boardRoute ? (boardRoute.from !== from ? boardRoute.from : undefined) : route.boardAt;
+  const alightAt = boardRoute ? (boardRoute.to !== to ? boardRoute.to : undefined) : route.alightAt;
   const mandate = await signMandate(signer, claimScope(utn, trip.farePence), 1, undefined, stillHere);
   return async () =>
-    (await postApi<ClaimReceipt>("/api/tickets/delay-repay", { barcode233, from, to, leg, serviceId, mandate })).data;
+    (
+      await postApi<ClaimReceipt>("/api/tickets/delay-repay", {
+        barcode233,
+        from,
+        to,
+        ...(boardAt === undefined ? {} : { boardAt }),
+        ...(alightAt === undefined ? {} : { alightAt }),
+        leg,
+        serviceId,
+        mandate,
+      })
+    ).data;
 }
 
 export const claimDelayRepay = async (...claim: Parameters<typeof signForClaim>): Promise<ClaimReceipt> =>

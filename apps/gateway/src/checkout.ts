@@ -95,6 +95,8 @@ export const CheckoutRequest = Schema.Union([
     barcode233: DelayRepayClaim.fields.barcode233,
     from: CrsCode,
     to: CrsCode,
+    boardAt: DelayRepayClaim.fields.boardAt,
+    alightAt: DelayRepayClaim.fields.alightAt,
     leg: DelayRepayClaim.fields.leg,
     serviceId: DelayRepayClaim.fields.serviceId,
   }),
@@ -154,13 +156,17 @@ const priceTicket = Hera.fn("Gateway.priceTicket")(function* (
 /** Darwin says how late the train is and the ticket what was paid for it, which is the most a claim can pay back. */
 const priceClaim = Hera.fn("Gateway.priceClaim")(function* (
   clients: CheckoutDoor["clients"],
-  { kind, barcode233, from, to, leg, serviceId }: Asked<"delay_repay">,
+  { kind, barcode233, from, to, boardAt, alightAt, leg, serviceId }: Asked<"delay_repay">,
 ) {
   const { darwin } = clients;
   if (darwin === undefined) return yield* HeraError.serviceUnavailable("Delay Repay claims are not configured");
   const ticket = yield* verifyEticketWithTis({ clients }, { barcode233 });
   if (ticket.totalPence === undefined) return yield* HeraError.badRequest("That ticket carries no fare to refund");
-  const { service, delay } = yield* lateService(darwin, { from, to, leg, serviceId }, ticket);
+  const diverted = {
+    ...(boardAt === undefined ? {} : { boardAt }),
+    ...(alightAt === undefined ? {} : { alightAt }),
+  };
+  const { service, delay } = yield* lateService(darwin, { from, to, ...diverted, leg, serviceId }, ticket);
   return {
     maxPence: ticket.totalPence,
     order: {
@@ -169,6 +175,7 @@ const priceClaim = Hera.fn("Gateway.priceClaim")(function* (
       utn: ticket.utn,
       from,
       to,
+      ...diverted,
       leg,
       serviceId,
       departs: service.scheduledDeparture,
@@ -279,9 +286,22 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
   if (order.kind === "delay_repay") {
     const { kind, utn, barcode233, leg, serviceId } = order;
     const [from, to] = [yield* HeraSchema.decode(CrsCode, order.from), yield* HeraSchema.decode(CrsCode, order.to)];
-    const paid = yield* claimDelayRepay(booking, { barcode233, from, to, leg, serviceId, mandate }, options).pipe(
-      Effect.retry(UNLESS_REFUSED),
-    );
+    const boardAt = order.boardAt === undefined ? undefined : yield* HeraSchema.decode(CrsCode, order.boardAt);
+    const alightAt = order.alightAt === undefined ? undefined : yield* HeraSchema.decode(CrsCode, order.alightAt);
+    const paid = yield* claimDelayRepay(
+      booking,
+      {
+        barcode233,
+        from,
+        to,
+        ...(boardAt === undefined ? {} : { boardAt }),
+        ...(alightAt === undefined ? {} : { alightAt }),
+        leg,
+        serviceId,
+        mandate,
+      },
+      options,
+    ).pipe(Effect.retry(UNLESS_REFUSED));
     const { eligible, duplicate, refundDisplay, cumulativePaidDisplay } = paid;
     return { kind, utn, eligible, duplicate, refundDisplay, cumulativePaidDisplay } satisfies CheckoutReceipt;
   }

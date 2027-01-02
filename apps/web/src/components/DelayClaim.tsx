@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
 import { sameSession } from "../lib/account.ts";
-import { claimDelayRepay, type ClaimReceipt } from "../lib/booking.ts";
+import { claimDelayRepay, claimRoute, type ClaimReceipt } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { ticketSigner, useVaultSigner } from "../lib/use-vault-signer.ts";
@@ -36,7 +36,11 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
   const queryClient = useQueryClient();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const isReturn = trip.couponType === "return";
-  const { data, error, isPending } = useTicketBoard(trip, leg);
+  const route = claimRoute(trip, leg);
+  const { data, error, isPending } = useTicketBoard(trip, leg, {
+    from: route.boardAt ?? route.from,
+    to: route.alightAt ?? route.to,
+  });
   const [outcome, setOutcome] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<unknown>(null);
 

@@ -83,13 +83,15 @@ const CHECK_ORDER_STATUS: McpToolDefinition = {
 const CLAIM_DELAY_REPAY: McpToolDefinition = {
   name: "rail_claim_delay_repay",
   description:
-    "Claim Delay Repay on a ticket. Needs a passkey-signed Mandate (rail:delay_repay for that ticket's UTN, capped at its fare). The signed barcode proves the ticket, Darwin supplies the delay and the open-gbr-tis ledger pays out and refuses a wrong route; there is no delay input. Fails closed (403) on a missing, invalid, replayed, wrong-ticket or over-cap Mandate.",
+    "Claim Delay Repay on a ticket. Needs a passkey-signed Mandate (rail:delay_repay for that ticket's UTN, capped at its fare). The signed barcode proves the ticket, Darwin supplies the delay and the open-gbr-tis ledger pays out and refuses a wrong route; there is no delay input. When trains were diverted to a linked terminal, pass boardAt and/or alightAt alongside the sold from and to stations. Fails closed (400 station_not_linked) on an unlinked terminal and (403) on a missing, invalid, replayed, wrong-ticket or over-cap Mandate.",
   inputSchema: {
     type: "object",
     properties: {
       barcode233: { type: "string", pattern: "^[A-Z0-9]{233}$", description: "233-character RSPS3001 Type 06 barcode of the ticket" },
-      from: { ...CRS, description: "Origin CRS of the leg travelled, in the direction travelled" },
-      to: { ...CRS, description: "Destination CRS of the leg travelled" },
+      from: { ...CRS, description: "Origin CRS of the sold leg, in the direction travelled" },
+      to: { ...CRS, description: "Destination CRS of the sold leg" },
+      boardAt: { ...CRS, description: "Optional boarding CRS when the train departed from a terminal linked to `from`" },
+      alightAt: { ...CRS, description: "Optional alighting CRS when the train arrived at a terminal linked to `to`" },
       leg: { type: "string", enum: ["outward", "return"], description: "Which leg of the ticket was travelled" },
       serviceId: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,64}$", description: "Darwin serviceId from rail_live_departures" },
       mandate: { type: "object", description: "Passkey-signed @sibylline-labs/mandate mandate-proof@1 bundle" },

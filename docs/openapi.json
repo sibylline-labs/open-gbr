@@ -339,6 +339,12 @@
                       "to": {
                         "$ref": "#/components/schemas/CrsCode"
                       },
+                      "boardAt": {
+                        "$ref": "#/components/schemas/CrsCode"
+                      },
+                      "alightAt": {
+                        "$ref": "#/components/schemas/CrsCode"
+                      },
                       "leg": {
                         "type": "string",
                         "enum": [

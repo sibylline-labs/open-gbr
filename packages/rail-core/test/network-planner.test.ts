@@ -5,6 +5,7 @@ import {
   TUBE_TRANSFER_HOURS,
   UK_TRUNK_CORRIDORS,
   ZERO_PENCE,
+  areLinkedTerminals,
   buildNationalJourneys,
   findNationalRoute,
   getGbStation,
@@ -319,5 +320,22 @@ describe("nationwide UK multi-hop route, fare, and Condition 14 split planner", 
         expect(expanded.map((p) => p.railcard)).toEqual([null, null, null]);
       }
     }
+  });
+
+  // admits: algorithmic: bidirectional lookup over LONDON_TRANSFER_LINKS must match linked terminals in both directions and return false for unlinked or identical stations.
+  test("areLinkedTerminals matches linked London and regional terminals symmetrically and rejects unlinked or self pairs", () => {
+    for (const link of LONDON_TRANSFER_LINKS) {
+      expect(areLinkedTerminals(link.from, link.to)).toBe(true);
+      expect(areLinkedTerminals(link.to, link.from)).toBe(true);
+    }
+    expect(areLinkedTerminals("PAD", "EUS")).toBe(true);
+    expect(areLinkedTerminals("EUS", "PAD")).toBe(true);
+    expect(areLinkedTerminals("GLC", "GLQ")).toBe(true);
+    expect(areLinkedTerminals("BHM", "BMO")).toBe(true);
+    expect(areLinkedTerminals("MAN", "MCV")).toBe(true);
+    expect(areLinkedTerminals("PAD", "PAD")).toBe(false);
+    expect(areLinkedTerminals("PAD", "MAN")).toBe(false);
+    expect(areLinkedTerminals("BGN", "PLY")).toBe(false);
+    expect(areLinkedTerminals("PAD", "BGN")).toBe(false);
   });
 });
