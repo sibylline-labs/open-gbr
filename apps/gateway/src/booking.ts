@@ -34,8 +34,11 @@ import {
   type InspectedEticket,
   openEticket,
   lookUpCorridor,
+  operatorOf,
   type PricedTrain,
   type RailReadPorts,
+  searchTrains,
+  splitLegsOf,
   type SplitLegSummary,
 } from "@open-gbr/rail-tools";
 import {
@@ -80,7 +83,7 @@ export const IssueTicketRequest = Schema.Struct({
   scheme: Schema.optionalKey(Schema.Literals(["dr15", "dr30"])),
   ticketCode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Z0-9]{3}$/))),
   travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
-  /** Everyone `farePence` is for. One adult without them. */
+  /** Everyone `farePence` is for, with the Railcard they hold. One adult without them. */
   adults: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
   children: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
   mandate: Schema.optionalKey(Schema.Unknown),
@@ -232,37 +235,52 @@ export const londonAt = (epochMs: number): { readonly date: string; readonly tim
 
 const BAND_RULES: readonly TicketBand[] = ["advance", "offPeak", "anytime"];
 
+export const FareCodes = HeraError.codes("open_gbr", {
+  no_such_fare: { status: 404, publicMessage: "No train at that time sells that fare" },
+});
+
+/** What everyone travelling pays for a train's split. Priced for one adult alone when the train has no party price. */
+const partySplitPence = ({ splitTicket, groupPricing }: PricedTrain, people: number): number | null =>
+  groupPricing?.totalPence ?? (people === 1 ? splitTicket.splitPence : null);
+
 /**
- * Whose refund and change rules a sale follows, or `undefined` when this train sells no such fare at that price.
+ * The fare a sale is for, with whose refund and change rules it follows, or `undefined` when this train sells no such
+ * fare to that many people at that price.
  *
- * The caller names the ticket code and may name the price, so neither is taken alone: an Advance price under an Anytime
- * code is no fare, and has no band. A split is standard singles, sold under the code of one of its parts. Where several
- * fares fit, the strictest wins.
+ * The caller may name the ticket code and the price, so neither is taken alone: an Advance price under an Anytime code
+ * is no fare. A split is standard singles, sold under the code of one of its parts. Where several fares fit, the
+ * strictest wins.
  */
-export function bandOf(
-  { ticketOptions = [], splitTicket, groupPricing }: PricedTrain,
+export function soldFare(
+  train: PricedTrain,
   sale: {
+    /** What everyone travelling pays together. */
     readonly farePence: number;
+    readonly people: number;
     readonly kind: TicketOption["kind"];
     readonly ticketCode?: string;
     readonly travelClass?: TicketOption["travelClass"];
   },
-): TicketBand | undefined {
-  const bands = new Set<TicketBand>();
-  for (const option of ticketOptions) {
-    if (option.partyTotalPence !== sale.farePence || option.kind !== sale.kind) continue;
-    if (sale.ticketCode !== undefined && option.ticketCode !== sale.ticketCode) continue;
-    if (sale.travelClass !== undefined && option.travelClass !== sale.travelClass) continue;
-    bands.add(option.band);
-  }
-  const asSplit =
+): { readonly band: TicketBand; readonly ticketCode: string; readonly isSplit: boolean } | undefined {
+  const { ticketOptions = [], splitTicket } = train;
+  const options = ticketOptions.filter(
+    (option) =>
+      option.validForDeparture &&
+      option.partyTotalPence === sale.farePence &&
+      option.kind === sale.kind &&
+      (sale.ticketCode === undefined || option.ticketCode === sale.ticketCode) &&
+      (sale.travelClass === undefined || option.travelClass === sale.travelClass),
+  );
+  const isSplit =
     sale.kind === "single" &&
     sale.travelClass !== "first" &&
-    (sale.ticketCode === undefined || splitTicket.legs.some(({ ticket }) => ticket.code === sale.ticketCode));
-  if (asSplit && (splitTicket.splitPence === sale.farePence || groupPricing?.totalPence === sale.farePence)) {
-    for (const leg of splitTicket.legs) bands.add(ticketBand(leg.ticket));
-  }
-  return BAND_RULES.find((band) => bands.has(band));
+    partySplitPence(train, sale.people) === sale.farePence &&
+    splitTicket.legs.some(({ ticket }) => sale.ticketCode === undefined || ticket.code === sale.ticketCode);
+  const parts = isSplit ? splitTicket.legs : [];
+  const bands = new Set([...options.map(({ band }) => band), ...parts.map(({ ticket }) => ticketBand(ticket))]);
+  const band = BAND_RULES.find((rule) => bands.has(rule));
+  const ticketCode = sale.ticketCode ?? parts[0]?.ticket.code ?? options[0]?.ticketCode;
+  return band === undefined || ticketCode === undefined ? undefined : { band, ticketCode, isSplit };
 }
 
 /** Has the ticketing Worker check the signature. With no binding to it, the barcode is refused. */
@@ -560,90 +578,81 @@ const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
   } satisfies IssuedTicketResponse;
 });
 
-/** Prices one ticket, unless the caller has a fare for it already, and issues it. */
+/**
+ * The train and the fare a caller asks to buy, always at a price the journey service gives. With no price named, the
+ * cheapest split. A price with no time may be any of the trains found. Fails with `no_such_fare` when none sells it.
+ */
+const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["clients"], asked: IssueTicketRequest) {
+  const { from, to, date = DEFAULT_TRAVEL_DATE, departAfter, railcard, adults = 1, children = 0, couponType } = asked;
+  // No train sells a season ticket, and a single's price does not buy one.
+  if (couponType === "season") return yield* FareCodes.make("no_such_fare");
+  const people = adults + children;
+  const query = {
+    from,
+    to,
+    date,
+    adults,
+    children,
+    ...(departAfter === undefined ? {} : { departAfter }),
+    ...(railcard === undefined ? {} : { railcard }),
+  };
+  const { names, trains, price } =
+    asked.farePence === undefined
+      ? yield* Effect.map(lookUpCorridor(clients, query), ({ train, split }) => ({
+          names: { originName: split.fromName, destinationName: split.toName },
+          trains: [train],
+          price: people === 1 ? split.totalPence : partySplitPence(train, people),
+        }))
+      : // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
+        yield* Effect.map(searchTrains(clients, { ...query, ...(departAfter === undefined ? {} : { limit: 1 }) }), (found) => ({
+          names: { originName: found.from.name, destinationName: found.to.name },
+          trains: found.journeys,
+          price: asked.farePence ?? null,
+        }));
+  if (price === null) return yield* FareCodes.make("no_such_fare");
+  const sale = {
+    farePence: price,
+    people,
+    kind: couponType === "return" ? "return" : "single",
+    ...(asked.ticketCode === undefined ? {} : { ticketCode: asked.ticketCode }),
+    ...(asked.travelClass === undefined ? {} : { travelClass: asked.travelClass }),
+  } as const;
+  for (const train of trains) {
+    const fare = soldFare(train, sale);
+    if (fare === undefined) continue;
+    const farePence = yield* mintPence(price);
+    // The parts of a split are priced for one adult, so a party's is sold as one ticket at the price of them all.
+    const legs: readonly SplitLegSummary[] =
+      fare.isSplit && people === 1
+        ? yield* splitLegsOf(train)
+        : [{ from, to, farePence, fareDisplay: formatGbp(farePence), ticketType: fare.ticketCode, tocCode: operatorOf(train) }];
+    return { names, train, farePence, legs, band: fare.band };
+  }
+  return yield* FareCodes.make("no_such_fare");
+});
+
+/** Prices one ticket and issues it. A fare that no train sells is refused before the Mandate is looked at, let alone spent. */
 export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(function* (
   door: BookingDoor,
   rawInput: IssueTicketRequest,
   options: BookTicketOptions = {},
 ) {
-  const couponType: CouponType = rawInput.couponType ?? "single";
-  const scheme: DelayRepayScheme = rawInput.scheme ?? "dr15";
-  const travelDate = rawInput.date ?? DEFAULT_TRAVEL_DATE;
-
-  const corridorLookup = yield* lookUpCorridor(door.clients, {
-    from: rawInput.from,
-    to: rawInput.to,
-    date: travelDate,
-    ...(rawInput.departAfter === undefined ? {} : { departAfter: rawInput.departAfter }),
-    ...(rawInput.railcard === undefined ? {} : { railcard: rawInput.railcard }),
-    ...(rawInput.adults === undefined ? {} : { adults: rawInput.adults }),
-    ...(rawInput.children === undefined ? {} : { children: rawInput.children }),
-    // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
-    ...(rawInput.farePence !== undefined && rawInput.departAfter !== undefined ? { limit: 1 } : {}),
-  }).pipe(
-    Effect.map((trip) => ({ found: true as const, ...trip })),
-    Effect.catch((err) => Effect.succeed({ found: false as const, error: err })),
-  );
-
-  let farePence: Pence;
-  let legs: ReadonlyArray<SplitLegSummary>;
-  let departureTime: string | undefined;
-
-  if (rawInput.farePence !== undefined) {
-    farePence = yield* mintPence(rawInput.farePence);
-    if (corridorLookup.found && corridorLookup.split.totalPence === farePence) {
-      legs = corridorLookup.split.legs;
-      departureTime = corridorLookup.split.departureTime ?? undefined;
-    } else {
-      const tocCode = corridorLookup.found ? corridorLookup.split.operatorCode : "GW";
-      const ticketType =
-        rawInput.ticketCode ??
-        (corridorLookup.found ? (corridorLookup.split.legs[0]?.ticketType ?? "STD") : "STD");
-      legs = [
-        {
-          from: rawInput.from,
-          to: rawInput.to,
-          farePence,
-          fareDisplay: formatGbp(farePence),
-          ticketType,
-          tocCode,
-        },
-      ];
-      departureTime = corridorLookup.found ? (corridorLookup.split.departureTime ?? undefined) : undefined;
-    }
-  } else if (corridorLookup.found) {
-    farePence = corridorLookup.split.totalPence;
-    legs = corridorLookup.split.legs;
-    departureTime = corridorLookup.split.departureTime ?? undefined;
-  } else {
-    return yield* corridorLookup.error;
-  }
-  const band = corridorLookup.found
-    ? bandOf(corridorLookup.train, {
-        farePence,
-        kind: couponType === "return" ? "return" : "single",
-        ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
-        ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
-      })
-    : undefined;
-
+  const { names, train, farePence, legs, band } = yield* findFare(door.clients, rawInput);
   return yield* issueQuoted(
     door,
     {
       from: rawInput.from,
       to: rawInput.to,
-      travelDate,
+      travelDate: rawInput.date ?? DEFAULT_TRAVEL_DATE,
       farePence,
       legs,
-      couponType,
-      scheme,
-      ...(departureTime === undefined ? {} : { departureTime }),
-      ...(corridorLookup.found
-        ? { names: { originName: corridorLookup.split.fromName, destinationName: corridorLookup.split.toName } }
-        : {}),
+      couponType: rawInput.couponType ?? "single",
+      scheme: rawInput.scheme ?? "dr15",
+      departureTime: train.departure.time,
+      names,
       ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
       ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
-      ...(band === undefined ? {} : { ticketBand: band }),
+      ticketBand: band,
       party: { adults: rawInput.adults ?? 1, children: rawInput.children ?? 0, railcard: rawInput.railcard ?? null },
     },
     rawInput.mandate,

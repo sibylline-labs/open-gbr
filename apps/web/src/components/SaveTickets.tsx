@@ -28,8 +28,10 @@ export function SaveTickets({ locale }: { readonly locale: Locale }) {
   return (
     <Card className="mb-6">
       <div className="grid justify-items-start gap-4">
-        <h2 className="type-h3 text-ink">{t(locale, "wallet.saveHeading")}</h2>
-        {unsaved > 0 && <p className="text-row text-ink-2">{t(locale, "wallet.saveNote", { count: unsaved })}</p>}
+        <div>
+          <h2 className="type-h3 text-ink">{t(locale, "wallet.saveHeading")}</h2>
+          {unsaved > 0 && <p className="mt-1 text-row text-ink-2">{t(locale, "wallet.saveNote", { count: unsaved })}</p>}
+        </div>
         {state.refusal !== null && <Problem locale={locale} error={state.refusal} />}
         {state.done && unsaved === 0 && (
           <Status live tone="good">
