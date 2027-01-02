@@ -232,9 +232,22 @@ export const searchTrains = Hera.fn("RailTools.searchTrains")(function* (
   return payload;
 });
 
+/** Cheapest standard single the train actually allows a passenger to board with, or undefined if none. */
+function cheapestValidSingle(train: PricedTrain): TicketOption | undefined {
+  let best: TicketOption | undefined;
+  for (const option of train.ticketOptions ?? []) {
+    if (!option.validForDeparture || option.kind !== "single" || option.travelClass !== "standard") continue;
+    if (best === undefined || option.amountPence < best.amountPence) {
+      best = option;
+    }
+  }
+  return best;
+}
+
 /**
  * The train with the cheapest £0-fee Condition 14 split, from RSPS5045/5046/5047 timetables and Routeing Guide
- * validation. A train with no split price is passed over, whatever fares it sells.
+ * validation, or, when a train has no split price, its cheapest valid standard single from `ticketOptions`.
+ * Barred fares (`validForDeparture: false`) are never offered.
  */
 export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
   ports: Pick<RailReadPorts, "journey">,
@@ -243,14 +256,18 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
   const payload = yield* searchTrains(ports, input);
 
   let bestJourney: PricedTrain | undefined;
+  let bestFallback: TicketOption | undefined;
   let bestPrice = Number.POSITIVE_INFINITY;
   for (const candidate of payload.journeys) {
-    const price = input.throughOnly
+    const splitPrice = input.throughOnly
       ? candidate.splitTicket.throughPence
       : (candidate.splitTicket.splitPence ?? candidate.splitTicket.throughPence);
+    const fallback = splitPrice === null ? cheapestValidSingle(candidate) : undefined;
+    const price = splitPrice ?? fallback?.amountPence ?? null;
     if (price !== null && price < bestPrice) {
       bestPrice = price;
       bestJourney = candidate;
+      bestFallback = fallback;
     }
   }
 
@@ -265,19 +282,25 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
   const trains = bestJourney.legs.filter(({ toc }) => toc !== null);
   const trainToc = operatorOf(bestJourney);
   const split = bestJourney.splitTicket;
+  const useThroughLeg = input.throughOnly || bestFallback !== undefined;
   const bookingFeePence = yield* mintPence(split.bookingFeePence);
-  const throughPence = split.throughPence === null ? null : yield* mintPence(split.throughPence);
   const totalPence = yield* mintPence(bestPrice);
-  const savingsPence = input.throughOnly ? yield* mintPence(0) : yield* mintPence(split.savingsPence);
+  const throughPence =
+    bestFallback !== undefined
+      ? totalPence
+      : split.throughPence === null
+        ? null
+        : yield* mintPence(split.throughPence);
+  const savingsPence = useThroughLeg ? yield* mintPence(0) : yield* mintPence(split.savingsPence);
 
-  const legs: readonly SplitLegSummary[] = input.throughOnly
+  const legs: readonly SplitLegSummary[] = useThroughLeg
     ? [
         {
           from: from.crs,
           to: to.crs,
           farePence: totalPence,
           fareDisplay: formatGbp(totalPence),
-          ticketType: split.legs[0]?.ticket.code ?? "SVR",
+          ticketType: bestFallback?.ticketCode ?? split.legs[0]?.ticket.code ?? "SVR",
           tocCode: trainToc,
         },
       ]
@@ -298,8 +321,8 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
     boardAt: trains[0]?.from ?? from,
     alightAt: trains.at(-1)?.to ?? to,
     legs,
-    isSplit: !input.throughOnly && split.isSplit,
-    splitStations: input.throughOnly ? [] : split.splitStations,
+    isSplit: !useThroughLeg && split.isSplit,
+    splitStations: useThroughLeg ? [] : split.splitStations,
     totalPence,
     totalDisplay: formatGbp(totalPence),
     throughPence,
