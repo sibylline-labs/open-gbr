@@ -9,6 +9,7 @@ import {
   type HeraRpcResult,
   type OrgId,
 } from "@sibylline-labs/hera";
+import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
 import { requireAttestation } from "./attestation.ts";
@@ -88,34 +89,16 @@ export const recoveryDoor = defineDoor({
   accepts: ["srn:obj:tis/recovery#requested", "srn:obj:clients/operator#verified"],
 });
 
-/** Local workerd's jurisdiction error prefix (jurisdictions are a Cloudflare production runtime feature). */
-const LOCAL_WORKERD_VAR = "HERA_LOCAL_WORKERD";
-const LOCAL_WORKERD_ON = "1";
-const WORKERD_JURISDICTION_UNIMPLEMENTED = "Jurisdiction restrictions are not implemented";
-
 /**
  * Pins every `TisLedger` Durable Object namespace lookup to US jurisdiction (`NFR-RETAIN-1` /
- * `FinancialWorker` `requireWrapper: usNamespace`).
- *
- * Always invokes `.jurisdiction("us")` first. Falls back to the bare namespace ONLY when
- * local `workerd` throws its unimplemented-jurisdiction error AND `env.HERA_LOCAL_WORKERD === "1"`
- * (never declared in `cloudflare.config.ts`; injected strictly by the local workerd test runtime).
+ * `FinancialWorker` `requireWrapper: usNamespace`). Only local workerd, marked by `HERA_LOCAL_WORKERD`
+ * (never declared in `cloudflare.config.ts`), runs unpinned.
  */
-export function usNamespace<T extends Rpc.DurableObjectBranded | undefined>(
+export const usNamespace = <T extends Rpc.DurableObjectBranded | undefined>(
   namespace: DurableObjectNamespace<T>,
   env?: object,
-): DurableObjectNamespace<T> {
-  try {
-    return namespace.jurisdiction("us");
-  } catch (err) {
-    const unimplemented =
-      err instanceof Error && err.message.includes(WORKERD_JURISDICTION_UNIMPLEMENTED);
-    if (unimplemented && env !== undefined && Reflect.get(env, LOCAL_WORKERD_VAR) === LOCAL_WORKERD_ON) {
-      return namespace;
-    }
-    throw err;
-  }
-}
+): DurableObjectNamespace<T> =>
+  withJurisdiction(namespace, { jurisdiction: "us", env: (env ?? {}) as Readonly<Record<string, unknown>> });
 
 /** Resolves the verified org's `TisLedger` stub through `usNamespace(...)`. */
 export function getTisLedgerStub(env: TisEnv, orgId: OrgId): DurableObjectStub<TisLedger> {
