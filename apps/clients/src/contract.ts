@@ -345,7 +345,7 @@ export type CheckoutView =
   | {
       readonly kind: "closed";
       readonly reason: CheckoutClosed;
-      /** Where the browser goes with the reference. Only `settled` has one. */
+      /** Where the browser goes with the reference. Only `settled` and `refunded` have one. */
       readonly back: string | null;
     };
 

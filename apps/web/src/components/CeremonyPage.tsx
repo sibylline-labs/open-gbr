@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { CheckoutView } from "../../../clients/src/contract.ts";
 import type { CheckoutReceipt } from "../../../gateway/src/checkout.ts";
-import { accountQuery, addPasskey, sessionChanged, signersQuery, signOut } from "../lib/account.ts";
+import { accountQuery, addPasskey, sessionChanged, signersQuery, signOut, vaultWriter } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { approve, checkoutQuery, displayPence, type Purchase, recoverCheckout, returnPath } from "../lib/checkout.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -248,19 +248,23 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   const recovered = useRef<string | null>(null);
   useEffect(() => {
     if (!signedIn || intent === null || view?.kind !== "closed" || view.reason !== "used") return;
-    if (recovered.current === intent) return;
+    const attempt = `${account.userId}:${intent}`;
+    if (recovered.current === attempt) return;
     const pending = readPendingOrders().find((order) => order.intentId === intent);
     if (pending === undefined) return;
-    recovered.current = intent;
+    recovered.current = attempt;
+    const write = vaultWriter(queryClient, checkoutQuery(intent).queryKey);
     void recoverCheckout(passengerFor(account.userId), intent, pending.pickupSecret)
       .then((next) => {
-        if (next.kind === "closed" && (next.reason === "settled" || next.reason === "refunded")) {
-          queryClient.setQueryData(checkoutQuery(intent).queryKey, next);
-        }
+        if (next.kind === "closed" && (next.reason === "settled" || next.reason === "refunded") && write(next)) return;
+        if (recovered.current === attempt) recovered.current = null;
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (recovered.current === attempt) recovered.current = null;
+      });
   }, [signedIn, account, intent, view, passengerFor, queryClient]);
   const change = (ended: boolean) => {
+    recovered.current = null;
     setOver(ended);
     setRefusal(null);
     forgetReplaced();

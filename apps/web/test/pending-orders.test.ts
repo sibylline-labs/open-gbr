@@ -250,4 +250,119 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: localStorage holds the sole pickupSecret for a checkout intent, so signing out or a transient 503 must not discard it before recovery confirms a terminal state.
+  test(
+    "keeps a checkout intent's pending order when signed out or recovery fails, and forgets it once settled or past retention",
+    async () => {
+      const T = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      const intentId = "01JGBR0000000000000000000A";
+      const makeOrder = (savedAtIso: string) => [
+        {
+          reconcileKey: "sale:intent-keep-test:PAD-CDF:6020:single",
+          pickupSecret: "p".repeat(43),
+          savedAtIso,
+          trip: {
+            from: "PAD",
+            to: "CDF",
+            date: "2027-01-12",
+            departure: "09:18",
+            arrival: "11:07",
+            farePence: 6020,
+            ticketCode: "SVR",
+            ticketName: "SVR",
+            travelClass: "standard",
+            couponType: "single",
+            adults: 1,
+            children: 0,
+            passengerName: "",
+            seats: { quiet: false, table: false, window: false, power: false },
+            signer: "vault",
+          },
+          intentId,
+        },
+      ];
+      const seed = (savedAtIso: string) =>
+        page.evaluate(
+          ([key, kept]) => localStorage.setItem(key!, kept!),
+          [ORDERS, JSON.stringify(makeOrder(savedAtIso))],
+        );
+
+      await page.route("**/api/orders/*/status", (route) =>
+        route.fulfill({ json: { data: { reconcileKey: "sale:intent-keep-test:PAD-CDF:6020:single", status: "resolved_retry", updatedAt: "2027-01-12T09:00:00Z" } } }),
+      );
+      await page.route("**/api/orders/pickup", (route) =>
+        route.fulfill({
+          json: {
+            data: {
+              reconcileKey: "sale:intent-keep-test:PAD-CDF:6020:single",
+              status: "resolved_retry",
+              updatedAt: "2027-01-12T09:00:00Z",
+              ticket: { utn: "ZZINTENT001", barcode233: "A".repeat(233), totalPence: 6020 },
+            },
+          },
+        }),
+      );
+
+      let recoverCalls = 0;
+      let recoverMode: "fail" | "used" | "settled" = "fail";
+      await page.route(`**/api/checkout/intents/${intentId}/recover`, async (route) => {
+        recoverCalls += 1;
+        if (recoverMode === "fail") {
+          await route.fulfill({ status: 503, json: { code: "unavailable", title: "Unavailable", detail: "Try again" } });
+          return;
+        }
+        await route.fulfill({
+          json: {
+            data:
+              recoverMode === "used"
+                ? { kind: "closed", reason: "used", back: null }
+                : { kind: "closed", reason: "settled", back: `https://cheap-trains.example/bought?intent=${intentId}&utn=ZZINTENT001` },
+          },
+        });
+      });
+
+      // Signed out: keeps pickupSecret and never calls /recover.
+      await page.goto(`${site()}/`);
+      await seed(new Date().toISOString());
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await said(page, T["order.arrived"]);
+      await page.waitForTimeout(200);
+      expect(recoverCalls).toBe(0);
+      expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, ORDERS)).toBe(1);
+
+      // Signed in, transient 503: keeps pickupSecret and does not retry in a loop on this visit.
+      await addDevice(context, page);
+      await signUp(page);
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await said(page, T["order.arrived"]);
+      await page.waitForTimeout(200);
+      expect(recoverCalls).toBe(1);
+      expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, ORDERS)).toBe(1);
+
+      // Signed in, non-terminal response ("used"): keeps pickupSecret.
+      recoverMode = "used";
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await said(page, T["order.arrived"]);
+      await page.waitForTimeout(200);
+      expect(recoverCalls).toBe(2);
+      expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, ORDERS)).toBe(1);
+
+      // Signed in, terminal response ("settled"): forgets the order.
+      recoverMode = "settled";
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await page.waitForFunction((key) => localStorage.getItem(key) === "[]", ORDERS);
+      expect(recoverCalls).toBe(3);
+
+      // Past intent retention window (24h10m): forgets even when signed out.
+      await page.evaluate((origin) => fetch("/api/auth/sign-out", { method: "POST", headers: { origin } }), site());
+      await seed(new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString());
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await page.waitForFunction((key) => localStorage.getItem(key) === "[]", ORDERS);
+      expect(recoverCalls).toBe(3);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

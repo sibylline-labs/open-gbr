@@ -240,6 +240,13 @@ describe("approving a purchase", () => {
         },
       },
     });
+    // A page showing another passenger is refused before touching the ledger or settling.
+    expect(await recovered.recover({ pickupSecret: secret }, "01JGBR0000000000000000000Z")).toMatchObject({
+      status: 409,
+      body: { code: "passenger_changed" },
+    });
+    expect([collectCalls, settleCalls]).toEqual([[], []]);
+
     expect(await recovered.recover({ pickupSecret: secret })).toMatchObject({
       status: 200,
       body: { data: { kind: "closed", reason: "settled", back: `https://app.example/bought?intent=${INTENT}&utn=ZZRECOVERED` } },
@@ -287,6 +294,22 @@ describe("approving a purchase", () => {
     });
     expect(await refunded.view()).toMatchObject({ status: 200, body: { data: { kind: "closed", reason: "used", back: null } } });
     expect((await refunded.recover({ pickupSecret: secret })).status).toBe(429);
+    expect(statusCalls).toBe(0);
+
+    // Missing ORDER_LIMIT fails closed without touching the ledger.
+    const unconfigured = await site({
+      checkoutOrder: async () => ({ ok: true, value: { status: "spent", reconcileKey: storedKey } }),
+      settings: {
+        ORDER_LIMIT: undefined,
+        TIS: {
+          collectOrder: async () => {
+            statusCalls += 1;
+            return { ok: true, value: { reconcileKey: storedKey, status: "resolved_refund", updatedAt: new Date().toISOString(), ticket: null } };
+          },
+        },
+      },
+    });
+    expect((await unconfigured.recover({ pickupSecret: secret })).status).toBe(503);
     expect(statusCalls).toBe(0);
 
     const refundedAllowed = await site({
