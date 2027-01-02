@@ -18,10 +18,33 @@ import type {
   SignInMethods,
   TicketsImported,
 } from "../../../accounts/src/contract.ts";
+import { PASSENGER_HEADER } from "../../../accounts/src/passenger-header.ts";
 import type { ConnectedApp } from "../../../clients/src/contract.ts";
-import { ApiError, callApi, deleteApi, patchApi, postApi, putApi } from "./api.ts";
+import { ApiError, callApi, postApi } from "./api.ts";
 
 const ES256 = -7;
+
+/** Who a page is showing. Taken when they start something, and kept for every request it takes. */
+export interface Passenger {
+  readonly userId: Account["userId"];
+  /** The browser is signed in as someone else by now, so the page has to show them and say what was refused. */
+  readonly onReplaced: (refusal: unknown) => Promise<void>;
+}
+
+/** Sends a write in a passenger's name. The service refuses it when the session is no longer theirs. */
+async function writeAs<T>({ userId, onReplaced }: Passenger, method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+  try {
+    const { data } = await callApi<T>(path, {
+      method,
+      headers: { [PASSENGER_HEADER]: userId, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return data;
+  } catch (reason) {
+    if (reason instanceof ApiError && reason.code === "passenger_changed") await onReplaced(reason);
+    throw reason;
+  }
+}
 
 const ACCOUNT_KEY = ["account"] as const;
 const readAccount = async (init?: RequestInit) => (await callApi<{ readonly account: Account | null }>("/api/account", init)).data.account;
@@ -206,17 +229,17 @@ export async function verifyEmail(email: string, code: string, attempt: string):
   }
 }
 
-export async function addPasskey(name: string, label: string): Promise<void> {
-  const { data: creation } = await postApi<PasskeyCreation>("/api/account/passkeys/start", {});
+export async function addPasskey(passenger: Passenger, name: string, label: string): Promise<void> {
+  const creation = await writeAs<PasskeyCreation>(passenger, "POST", "/api/account/passkeys/start", {});
   const passkey = await makePasskey(creation, name);
-  await postApi("/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
+  await writeAs(passenger, "POST", "/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
 }
 
 /** Needs a sign-in from the last 15 minutes. Every other session ends. */
-export const removePasskey = async (id: string): Promise<Account> =>
-  (await deleteApi<Account>(`/api/account/passkeys/${id}`)).data;
-export const renamePasskey = async (id: string, label: string): Promise<Account> =>
-  (await patchApi<Account>(`/api/account/passkeys/${id}`, { label })).data;
+export const removePasskey = (passenger: Passenger, id: string) =>
+  writeAs<Account>(passenger, "DELETE", `/api/account/passkeys/${id}`);
+export const renamePasskey = (passenger: Passenger, id: string, label: string) =>
+  writeAs<Account>(passenger, "PATCH", `/api/account/passkeys/${id}`, { label });
 
 export const signOut = () => changingCookie(postApi("/api/auth/sign-out", {}));
 
@@ -227,8 +250,8 @@ export const vaultTicketsQuery = queryOptions({
 });
 
 /** Keeps tickets in the vault. One already there is left as it was, so a repeat adds nothing. */
-export const importTickets = async (tickets: readonly SavedTicket[]): Promise<TicketsImported> =>
-  (await postApi<TicketsImported>("/api/account/tickets/import", { tickets })).data;
+export const importTickets = (passenger: Passenger, tickets: readonly SavedTicket[]) =>
+  writeAs<TicketsImported>(passenger, "POST", "/api/account/tickets/import", { tickets });
 
 /** The passkeys on the account that can sign here. */
 export const fetchSigners = async (): Promise<readonly PasskeySigner[]> =>
@@ -260,27 +283,28 @@ export const connectedAppsQuery = queryOptions({
   queryKey: ["vault-apps"],
   queryFn: async () => (await callApi<{ readonly apps: readonly ConnectedApp[] }>("/api/account/apps")).data.apps,
 });
-export const revokeApp = (clientId: string) => deleteApi(`/api/account/apps/${clientId}`);
+export const revokeApp = (passenger: Passenger, clientId: string) => writeAs(passenger, "DELETE", `/api/account/apps/${clientId}`);
 
-export const saveRailcard = async (railcard: RailcardInput): Promise<readonly SavedRailcard[]> =>
-  (await putApi<readonly SavedRailcard[]>("/api/account/railcards", railcard)).data;
-export const removeRailcard = async (code: string): Promise<readonly SavedRailcard[]> =>
-  (await deleteApi<readonly SavedRailcard[]>(`/api/account/railcards/${code}`)).data;
-export const saveCommute = async (commute: CommuteInput): Promise<readonly SavedCommute[]> =>
-  (await putApi<readonly SavedCommute[]>("/api/account/commutes", commute)).data;
-export const removeCommute = async (id: string): Promise<readonly SavedCommute[]> =>
-  (await deleteApi<readonly SavedCommute[]>(`/api/account/commutes/${id}`)).data;
-export const saveAssistProfile = async (profile: AssistProfile): Promise<AssistProfile> =>
-  (await putApi<AssistProfile>("/api/account/assist-profile", profile)).data;
-export const saveDelayRepay = async (preference: DelayRepayPreference): Promise<DelayRepayPreference> =>
-  (await putApi<DelayRepayPreference>("/api/account/delay-repay", preference)).data;
-export const recordConsent = (change: ConsentChange) => postApi("/api/account/consents", change);
+export const saveRailcard = (passenger: Passenger, railcard: RailcardInput) =>
+  writeAs<readonly SavedRailcard[]>(passenger, "PUT", "/api/account/railcards", railcard);
+export const removeRailcard = (passenger: Passenger, code: string) =>
+  writeAs<readonly SavedRailcard[]>(passenger, "DELETE", `/api/account/railcards/${code}`);
+export const saveCommute = (passenger: Passenger, commute: CommuteInput) =>
+  writeAs<readonly SavedCommute[]>(passenger, "PUT", "/api/account/commutes", commute);
+export const removeCommute = (passenger: Passenger, id: string) =>
+  writeAs<readonly SavedCommute[]>(passenger, "DELETE", `/api/account/commutes/${id}`);
+export const saveAssistProfile = (passenger: Passenger, profile: AssistProfile) =>
+  writeAs<AssistProfile>(passenger, "PUT", "/api/account/assist-profile", profile);
+export const saveDelayRepay = (passenger: Passenger, preference: DelayRepayPreference) =>
+  writeAs<DelayRepayPreference>(passenger, "PUT", "/api/account/delay-repay", preference);
+export const recordConsent = (passenger: Passenger, change: ConsentChange) =>
+  writeAs(passenger, "POST", "/api/account/consents", change);
 
 /** Where the passenger's copy of everything the vault holds is downloaded from. */
 export const EXPORT_PATH = "/api/account/export";
 
 /** Needs a sign-in from the last 15 minutes. Every session ends, and the browser drops its cookie. */
-export const deleteAccount = () => changingCookie(deleteApi("/api/account"));
+export const deleteAccount = (passenger: Passenger) => changingCookie(writeAs(passenger, "DELETE", "/api/account"));
 
 /** The version of the text shown beside a consent, kept with the passenger's record of agreeing to it. */
 export const ASSIST_CONSENT_VERSION = "assist-profile-2027-01";

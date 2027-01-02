@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import type { RailcardCode, SavedRailcard } from "../../../accounts/src/contract.ts";
-import { railcardsQuery, removeRailcard, saveRailcard, vaultWriter } from "../lib/account.ts";
+import { type Passenger, railcardsQuery, removeRailcard, saveRailcard, vaultWriter } from "../lib/account.ts";
 import { RAILCARDS } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
@@ -21,7 +21,7 @@ import { Status } from "@/components/ui/status";
 const CODES = RAILCARDS.flatMap(({ id }) => (id === "none" ? [] : [id]));
 
 /** The Railcards a passenger holds, one of them the default that fills in a search. */
-export function SavedRailcards({ locale }: { readonly locale: Locale }) {
+export function SavedRailcards({ locale, passenger }: { readonly locale: Locale; readonly passenger: Passenger }) {
   const queryClient = useQueryClient();
   const { data: cards, error } = useQuery(railcardsQuery);
   const action = useAction();
@@ -39,7 +39,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
     const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () => {
       const kept = keep(
-        await saveRailcard({
+        await saveRailcard(passenger, {
           code,
           isDefault,
           ...(label.trim() === "" ? {} : { label: label.trim() }),
@@ -57,7 +57,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
     setSaved(false);
     const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
     void action.run(async () =>
-      keep(await saveRailcard({ code: card.code, ...(card.label === "" ? {} : { label: card.label }), isDefault: true, ...(card.expiresOn ? { expiresOn: card.expiresOn } : {}) })),
+      keep(await saveRailcard(passenger, { code: card.code, ...(card.label === "" ? {} : { label: card.label }), isDefault: true, ...(card.expiresOn ? { expiresOn: card.expiresOn } : {}) })),
     );
   };
 
@@ -105,7 +105,7 @@ export function SavedRailcards({ locale }: { readonly locale: Locale }) {
                       onClick={() => {
                         setSaved(false);
                         const keep = vaultWriter(queryClient, railcardsQuery.queryKey);
-                        void action.run(async () => keep(await removeRailcard(card.code)));
+                        void action.run(async () => keep(await removeRailcard(passenger, card.code)));
                       }}
                     >
                       <Trash2 aria-hidden="true" />

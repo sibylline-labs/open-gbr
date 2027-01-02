@@ -5,6 +5,7 @@ import type { Account, EmailStarted } from "../../../accounts/src/contract.ts";
 import {
   accountQuery,
   addPasskey,
+  type Passenger,
   sessionChanged,
   signInMethodsQuery,
   signInWithPasskey,
@@ -234,11 +235,12 @@ type Notice = "account.signedOut" | "refusal.unauthenticated" | "account.deleted
 interface SignedInProps {
   readonly locale: Locale;
   readonly account: Account;
+  readonly passenger: Passenger;
   /** The session is over: the passenger ended it, or it ended elsewhere. */
   readonly onOver: (notice: Notice) => Promise<unknown>;
 }
 
-function SignedIn({ locale, account, onOver }: SignedInProps) {
+function SignedIn({ locale, account, passenger, onOver }: SignedInProps) {
   const queryClient = useQueryClient();
   const adding = useAction();
   const leaving = useAction();
@@ -249,7 +251,7 @@ function SignedIn({ locale, account, onOver }: SignedInProps) {
     setAdded(false);
     void adding.run(async () => {
       try {
-        await addPasskey(account.email ?? "Open GBR", label.trim());
+        await addPasskey(passenger, account.email ?? "Open GBR", label.trim());
       } catch (reason) {
         if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
         await onOver("refusal.unauthenticated");
@@ -283,6 +285,7 @@ function SignedIn({ locale, account, onOver }: SignedInProps) {
         <Passkeys
           locale={locale}
           account={account}
+          passenger={passenger}
           onOver={() => onOver("refusal.unauthenticated")}
           onChange={() => setAdded(false)}
           onSignInAgain={() => void leave()}
@@ -326,13 +329,14 @@ function SignedIn({ locale, account, onOver }: SignedInProps) {
 
 /** Signing in and up, and what a passenger's account holds. Nothing else on the site needs it. */
 export function AccountPage() {
-  const { locale } = useApp();
+  const { locale, onReplaced, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error, refetch } = useQuery(accountQuery);
   const [notice, setNotice] = useState<Notice | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const shown = useRef<boolean>(undefined);
   const signedIn = account === undefined ? undefined : account !== null;
+  const passenger: Passenger | null = account ? { userId: account.userId, onReplaced } : null;
 
   // The button that was pressed goes away with its view and the focus with it, so the new view's heading takes it.
   useEffect(() => {
@@ -344,6 +348,7 @@ export function AccountPage() {
 
   const change = (next: Notice | null) => {
     setNotice(next);
+    forgetReplaced();
     return sessionChanged(queryClient);
   };
   return (
@@ -364,16 +369,17 @@ export function AccountPage() {
         )}
         {account === null && <SignedOut locale={locale} onSignedIn={() => change(null)} />}
         {account && <SaveTickets key={`tickets:${account.userId}`} locale={locale} />}
-        {account && <SignedIn key={`account:${account.userId}`} locale={locale} account={account} onOver={change} />}
-        {account && (
+        {account && passenger && <SignedIn key={`account:${account.userId}`} locale={locale} account={account} passenger={passenger} onOver={change} />}
+        {account && passenger && (
           <div key={`saved:${account.userId}`} className="mt-6 grid items-start gap-6 lg:grid-cols-2">
-            <SavedRailcards locale={locale} />
-            <SavedCommutes locale={locale} />
-            <SavedDelayRepay locale={locale} />
-            <SavedAssist locale={locale} />
-            <ConnectedApps locale={locale} />
+            <SavedRailcards locale={locale} passenger={passenger} />
+            <SavedCommutes locale={locale} passenger={passenger} />
+            <SavedDelayRepay locale={locale} passenger={passenger} />
+            <SavedAssist locale={locale} passenger={passenger} />
+            <ConnectedApps locale={locale} passenger={passenger} />
             <SavedData
               locale={locale}
+              passenger={passenger}
               onDeleted={() => change("account.deleted")}
               onSignInAgain={() => void signOut().then(() => change("account.signedOut"))}
             />

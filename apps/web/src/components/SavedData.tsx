@@ -1,7 +1,7 @@
 import { Download, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ApiError } from "../lib/api.ts";
-import { deleteAccount, EXPORT_PATH } from "../lib/account.ts";
+import { deleteAccount, EXPORT_PATH, type Passenger } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 
 export interface SavedDataProps {
   readonly locale: Locale;
+  readonly passenger: Passenger;
   /** The account is gone. */
   readonly onDeleted: () => Promise<unknown>;
   /** Ends the session, so that signing in again makes it a fresh one. */
@@ -17,7 +18,7 @@ export interface SavedDataProps {
 }
 
 /** A passenger's right to a copy of what is held about them, and to have it deleted. */
-export function SavedData({ locale, onDeleted, onSignInAgain }: SavedDataProps) {
+export function SavedData({ locale, passenger, onDeleted, onSignInAgain }: SavedDataProps) {
   const deleting = useAction();
   const [confirming, setConfirming] = useState(false);
   const stale = deleting.refusal instanceof ApiError && deleting.refusal.code === "reauth_required";
@@ -56,7 +57,7 @@ export function SavedData({ locale, onDeleted, onSignInAgain }: SavedDataProps) 
               </Problem>
             )}
             <div className="flex flex-wrap gap-3">
-              <Button variant="danger" disabled={deleting.busy} onClick={() => void deleting.run(async () => { await deleteAccount(); await onDeleted(); })}>
+              <Button variant="danger" disabled={deleting.busy} onClick={() => void deleting.run(async () => { await deleteAccount(passenger); await onDeleted(); })}>
                 <Trash2 aria-hidden="true" />
                 {t(locale, "saved.data.confirm")}
               </Button>
