@@ -1,5 +1,6 @@
 /** The site with its accounts and its registered apps, and a browser that is signed in to it. */
 import { expect } from "bun:test";
+import { PASSENGER_HEADER } from "../../../apps/accounts/src/passenger-header.ts";
 import { s256 } from "../../../apps/clients/test/support/keys.ts";
 import type { TopologyHandle, TopologyWorkerInput } from "../../../scripts/e2e/harness.ts";
 
@@ -19,6 +20,12 @@ export function siteWorkers({ vars = {}, secrets = {} }: { readonly vars?: Setti
   ];
 }
 
+/** What a page that shows the passenger behind `cookie` names in its account writes. */
+export function namedIn(cookie: string): Record<string, string> {
+  const userId = /=gbr_([0-9A-Z]{26})_/.exec(cookie)?.[1];
+  return userId === undefined ? {} : { [PASSENGER_HEADER]: userId };
+}
+
 /** A signed-in browser on the site. It follows no redirect. */
 export async function signedIn(topology: TopologyHandle, email: string) {
   let cookie = "";
@@ -27,7 +34,7 @@ export async function signedIn(topology: TopologyHandle, email: string) {
     const response = await fetch(`${origin}${path}`, {
       method,
       redirect: "manual",
-      headers: { origin, "content-type": "application/json", cookie },
+      headers: { origin, "content-type": "application/json", cookie, ...namedIn(cookie) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const [set] = response.headers.getSetCookie();

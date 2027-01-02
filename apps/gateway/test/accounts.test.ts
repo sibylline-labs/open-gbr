@@ -1,6 +1,7 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
 import type { AccountsBinding } from "../../accounts/src/contract.ts";
+import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import type { ClientsBinding } from "../../clients/src/contract.ts";
 
 // Loaded after the preload has registered its stub: static imports would resolve first.
@@ -44,7 +45,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
   const [accountsRoutes, developersRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door)];
   const route = (request: Request) =>
     (isDevelopersPath(new URL(request.url).pathname) ? developersRoutes : accountsRoutes)(request);
-  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; body?: unknown } = {}) =>
+  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; named?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {
         method: init.method ?? "POST",
@@ -52,6 +53,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
           "content-type": "application/json",
           ...(init.ip ? { "cf-connecting-ip": init.ip } : {}),
           ...(init.bearer ? { authorization: `Bearer ${init.bearer}` } : {}),
+          ...(init.named ? { [PASSENGER_HEADER]: init.named } : {}),
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       }),
@@ -169,7 +171,7 @@ describe("passenger sign-in routes", () => {
   });
 
   // admits: boundary-io: every profile route acts for a bearer, so each must refuse without one and forward only a decoded body and the claim.
-  test("serves the profile routes to a bearer only, and forwards only decoded input", async () => {
+  test("serves the profile routes to a bearer only and in no other passenger's name, and forwards only decoded input", async () => {
     const { ask, calls } = gateway({ allow: 50 });
     const routes = [
       ["/v1/account/export", "GET", undefined],
@@ -192,8 +194,14 @@ describe("passenger sign-in routes", () => {
       expect((await ask(path, { method, body })).status).toBe(401);
     }
     expect(calls).toEqual([]);
+    // A page that still shows the last passenger names them, and nothing is done for the one who is signed in by now.
     for (const [path, method, body] of routes) {
-      expect((await ask(path, { method, bearer: BEARER, body })).status).toBe(200);
+      const refused = await ask(path, { method, bearer: BEARER, named: "01JGBR0000000000000000000B", body });
+      expect([path, refused.status, ((await refused.json()) as { code: string }).code]).toEqual([path, 409, "passenger_changed"]);
+    }
+    expect(calls).toEqual([]);
+    for (const [path, method, body] of routes) {
+      expect((await ask(path, { method, bearer: BEARER, named: USER, body })).status).toBe(200);
     }
     expect(calls.map(([method]) => method)).toEqual([
       "exportAccount",

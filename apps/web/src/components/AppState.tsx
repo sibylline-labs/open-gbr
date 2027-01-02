@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { setSkin } from "@/lib/sibylline-skin";
 import { isSkinName } from "@/lib/sibylline-skin-names";
-import { accountQuery, importTickets, vaultTicketsQuery } from "../lib/account.ts";
+import { accountQuery, importTickets, type Passenger, sessionChanged, vaultTicketsQuery } from "../lib/account.ts";
 import type { Locale } from "../lib/i18n.ts";
 import {
   clearOfflineTickets,
@@ -40,6 +40,12 @@ export interface AppState {
   readonly tickets: readonly WalletTicket[] | null;
   /** Whether a passenger is signed in. `false` until that is known. */
   readonly signedIn: boolean;
+  /** Something was refused because the browser was signed in as someone else than the page showed. */
+  readonly replaced: boolean;
+  /** Shows who is signed in now, and says why the page changed. */
+  readonly onReplaced: () => Promise<void>;
+  /** What `replaced` says has been read, or is no longer so. */
+  readonly forgetReplaced: () => void;
   /** How many of this device's tickets the account does not hold yet. Zero while signed out. */
   readonly unsaved: number;
   /** Keeps this device's tickets in the account. Resolves when they are there, rejects with the refusal. */
@@ -72,6 +78,14 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const queryClient = useQueryClient();
   const { data: account } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
+  const [replaced, setReplaced] = useState(false);
+  const forgetReplaced = useCallback(() => setReplaced(false), []);
+  const onReplaced = useCallback(() => {
+    setReplaced(true);
+    return sessionChanged(queryClient);
+  }, [queryClient]);
+  const userId = account?.userId;
+  const passenger = useMemo<Passenger | null>(() => (userId === undefined ? null : { userId, onReplaced }), [userId, onReplaced]);
   const { data: saved, error: vaultError } = useQuery({ ...vaultTicketsQuery, enabled: signedIn });
   const vaultTickets = useMemo(
     () => (saved ?? []).flatMap((row) => fromSaved(row) ?? []),
@@ -83,12 +97,13 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   );
   const unsaved = batches.reduce((count, batch) => count + batch.length, 0);
   const saveToAccount = useCallback(async () => {
+    if (passenger === null) return;
     try {
-      for (const batch of batches) await importTickets(batch);
+      for (const batch of batches) await importTickets(passenger, batch);
     } finally {
       await queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey });
     }
-  }, [batches, queryClient]);
+  }, [batches, passenger, queryClient]);
 
   // A new device keeps the newest of the account's tickets for when there is no signal. Never while the device holds
   // one the account does not, since the device keeps only twelve.
@@ -136,6 +151,9 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       tickets: tickets === null ? null : mergeTickets(tickets, signedIn ? vaultTickets : []),
       signedIn,
+      replaced,
+      onReplaced,
+      forgetReplaced,
       unsaved,
       saveToAccount,
       vaultError: signedIn ? vaultError : null,
@@ -143,9 +161,9 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
         setTickets(await saveOfflineTicket(ticket));
         // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
         // wallet offers to save it.
-        const row = signedIn ? toSaved(ticket) : null;
-        if (row !== null) {
-          await importTickets([row]).then(
+        const row = passenger === null ? null : toSaved(ticket);
+        if (passenger !== null && row !== null) {
+          await importTickets(passenger, [row]).then(
             () => queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }),
             () => undefined,
           );
@@ -157,7 +175,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       isOffline,
     }),
-    [locale, tickets, isOffline, signedIn, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
+    [locale, tickets, isOffline, signedIn, passenger, replaced, onReplaced, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }
