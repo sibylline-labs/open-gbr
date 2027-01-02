@@ -18,7 +18,12 @@ import { HeraError, fn as heraFn } from "@sibylline-labs/hera/core";
 import { weekdayIndex, type IsoDate } from "./feeds/fixed-width.ts";
 import type { FixedLinkMode } from "./feeds/rsps5046.ts";
 import { isFixedLink, trainsOf, type Journey, type JourneyLeg } from "./planner.ts";
-import { greatCircleMiles, LONDON_TRANSFER_LINKS, type LondonTransferLink } from "./network/graph.ts";
+import {
+  greatCircleMiles,
+  LONDON_TRANSFER_LINKS,
+  transferLinkActiveAt,
+  type LondonTransferLink,
+} from "./network/graph.ts";
 import { getGbStation, getGbStations, type GbStation } from "./stations/index.ts";
 import { MAX_STATION_PAIRS, rankStationPairs, type StationPair } from "./station-pairs.ts";
 
@@ -271,7 +276,7 @@ function buildTransferMap(): ReadonlyMap<string, readonly LondonTransferLink[]> 
   };
   for (const link of LONDON_TRANSFER_LINKS) {
     push(link);
-    push({ from: link.to, to: link.from, mode: link.mode, minutes: link.minutes });
+    push({ ...link, from: link.to, to: link.from });
   }
   return map;
 }
@@ -434,6 +439,7 @@ function collectOneChangeJourneys(
   inboundByOrigin: ReadonlyMap<string, readonly InboundHop[]>,
   fromCrs: string,
   toCrs: string,
+  date: IsoDate,
   departAfter: number,
 ): Journey[] {
   const candidates: Journey[] = [];
@@ -480,6 +486,7 @@ function collectOneChangeJourneys(
           const nextHops = inboundByOrigin.get(link.to);
           if (!nextHops) continue;
           const xferDep = midCall.arr + mctFrom;
+          if (!transferLinkActiveAt(link, date, xferDep)) continue;
           const xferArr = xferDep + link.minutes;
           const mctTo = stationChangeMinutes(link.to);
           const hop = findBestConnectingHop(
@@ -545,6 +552,7 @@ function collectTwoChangeJourneys(
   inboundByOrigin: ReadonlyMap<string, readonly InboundHop[]>,
   fromCrs: string,
   toCrs: string,
+  date: IsoDate,
   departAfter: number,
 ): Journey[] {
   // Earliest outbound legs from `fromCrs` to `hubCrs`
@@ -572,7 +580,7 @@ function collectTwoChangeJourneys(
   const mctHub = stationChangeMinutes(hubCrs);
   const earliestHubReady = leg1List[0]!.arr + mctHub;
   const hubOnward = pruneJourneys(
-    collectOneChangeJourneys(hubTrips, inboundByOrigin, hubCrs, toCrs, earliestHubReady),
+    collectOneChangeJourneys(hubTrips, inboundByOrigin, hubCrs, toCrs, date, earliestHubReady),
     24,
   );
   if (hubOnward.length === 0) return [];
@@ -605,14 +613,16 @@ const linksFrom = (crs: string): readonly LondonTransferLink[] => TRANSFERS_BY_C
 const areLinked = (a: string, b: string): boolean => linksFrom(a).some(({ to }) => to === b);
 
 /** The link out of `fromCrs`, left as late as the first train allows. A change like any other, so it never outranks a direct train. */
-function startWithLink(link: LondonTransferLink, rest: Journey, departAfter: number): Journey | null {
+function startWithLink(link: LondonTransferLink, rest: Journey, date: IsoDate, departAfter: number): Journey | null {
   const departure = rest.departure - stationChangeMinutes(link.to) - link.minutes;
-  if (departure < departAfter) return null;
+  if (departure < departAfter || !transferLinkActiveAt(link, date, departure)) return null;
   return { departure, arrival: rest.arrival, changes: rest.changes + 1, legs: [transferLeg(link, departure), ...rest.legs] };
 }
 
-function endWithLink(rest: Journey, link: LondonTransferLink): Journey {
-  const leg = transferLeg(link, rest.arrival + stationChangeMinutes(link.from));
+function endWithLink(rest: Journey, link: LondonTransferLink, date: IsoDate): Journey | null {
+  const departure = rest.arrival + stationChangeMinutes(link.from);
+  if (!transferLinkActiveAt(link, date, departure)) return null;
+  const leg = transferLeg(link, departure);
   return { departure: rest.departure, arrival: leg.arrival, changes: rest.changes + 1, legs: [...rest.legs, leg] };
 }
 
@@ -625,6 +635,7 @@ interface LinkedSearch {
   /** Out of `fromCrs`, and out of `toCrs`. */
   readonly startLinks: readonly LondonTransferLink[];
   readonly endLinks: readonly LondonTransferLink[];
+  readonly date: IsoDate;
   readonly departAfter: number;
 }
 
@@ -632,17 +643,18 @@ interface LinkedSearch {
  * A direct train from a terminal linked to `fromCrs`, or to one linked to `toCrs`. Needs no other file: a
  * station's file holds every train that calls there, whichever terminal it uses.
  */
-function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, startLinks, endLinks, departAfter }: LinkedSearch): Journey[] {
+function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, startLinks, endLinks, date, departAfter }: LinkedSearch): Journey[] {
   const out: Journey[] = [];
   for (const link of startLinks) {
     for (const train of collectDirectJourneys(toTrips, link.to, toCrs, departAfter)) {
-      const journey = startWithLink(link, train, departAfter);
+      const journey = startWithLink(link, train, date, departAfter);
       if (journey) out.push(journey);
     }
   }
-  for (const { to: terminal, mode, minutes } of endLinks) {
-    for (const train of collectDirectJourneys(fromTrips, fromCrs, terminal, departAfter)) {
-      out.push(endWithLink(train, { from: terminal, to: toCrs, mode, minutes }));
+  for (const link of endLinks) {
+    for (const train of collectDirectJourneys(fromTrips, fromCrs, link.to, departAfter)) {
+      const journey = endWithLink(train, { ...link, from: link.to, to: toCrs }, date);
+      if (journey) out.push(journey);
     }
   }
   return out;
@@ -652,7 +664,7 @@ function collectLinkedJourneys({ fromTrips, toTrips, fromCrs, toCrs, startLinks,
 function collectLinkedJourneysVia(
   hubCrs: string,
   hubTrips: readonly DecodedTrip[],
-  { fromTrips, inboundByOrigin, fromCrs, toCrs, startLinks, endLinks, departAfter }: LinkedSearch,
+  { fromTrips, inboundByOrigin, fromCrs, toCrs, startLinks, endLinks, date, departAfter }: LinkedSearch,
 ): Journey[] {
   const out: Journey[] = [];
   const change = stationChangeMinutes(hubCrs);
@@ -664,17 +676,18 @@ function collectLinkedJourneysVia(
   for (const link of startLinks) {
     for (const first of collectDirectJourneys(hubTrips, link.to, hubCrs, departAfter)) {
       const both = join(first, inboundByOrigin.get(hubCrs));
-      const journey = both && startWithLink(link, both, departAfter);
+      const journey = both && startWithLink(link, both, date, departAfter);
       if (journey) out.push(journey);
     }
   }
   const toHub = endLinks.length > 0 ? collectDirectJourneys(fromTrips, fromCrs, hubCrs, departAfter) : [];
   if (toHub.length > 0) {
-    for (const { to: terminal, mode, minutes } of endLinks) {
-      const onward = indexInboundByOrigin(hubTrips, terminal, departAfter).get(hubCrs);
+    for (const link of endLinks) {
+      const onward = indexInboundByOrigin(hubTrips, link.to, departAfter).get(hubCrs);
       for (const first of toHub) {
         const both = join(first, onward);
-        if (both) out.push(endWithLink(both, { from: terminal, to: toCrs, mode, minutes }));
+        const journey = both && endWithLink(both, { ...link, from: link.to, to: toCrs }, date);
+        if (journey) out.push(journey);
       }
     }
   }
@@ -1129,10 +1142,20 @@ export function createStationTimetablePlanner(
 
     const search = heraFn("RailCore.searchStationTimetable")(function* (departAfter: number, limit: number, wholeDay = false) {
       const inboundByOrigin = indexInboundByOrigin(toTrips, toCrs, departAfter);
-      const linkedSearch: LinkedSearch = { fromTrips, toTrips, inboundByOrigin, fromCrs, toCrs, startLinks, endLinks, departAfter };
+      const linkedSearch: LinkedSearch = {
+        fromTrips,
+        toTrips,
+        inboundByOrigin,
+        fromCrs,
+        toCrs,
+        startLinks,
+        endLinks,
+        date: input.date,
+        departAfter,
+      };
       const onFoundTrains = [
         ...collectDirectJourneys(fromTrips, fromCrs, toCrs, departAfter),
-        ...collectOneChangeJourneys(fromTrips, inboundByOrigin, fromCrs, toCrs, departAfter),
+        ...collectOneChangeJourneys(fromTrips, inboundByOrigin, fromCrs, toCrs, input.date, departAfter),
       ];
       const ordinary = onFoundTrains.filter((journey) => isOrdinary(journey, fromCrs, toCrs));
       let allCandidates: Journey[] = [
@@ -1169,6 +1192,7 @@ export function createStationTimetablePlanner(
               inboundByOrigin,
               fromCrs,
               toCrs,
+              input.date,
               departAfter,
             );
             allCandidates = [...allCandidates, ...twoChange];

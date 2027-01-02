@@ -5,7 +5,7 @@
  * and same-region-biased local access connectors without `node:*`, `fetch`, `Date.now`,
  * or `Math.random`.
  */
-import type { IsoDate } from "../feeds/fixed-width.ts";
+import { addDays, weekdayIndex, type IsoDate } from "../feeds/fixed-width.ts";
 import type { FixedLinkMode } from "../feeds/rsps5046.ts";
 import type { Journey, JourneyLeg } from "../planner.ts";
 import { LONDON_TERMINALS } from "../routeing.ts";
@@ -30,12 +30,60 @@ export interface TrunkCorridor {
   readonly stops: readonly string[];
 }
 
+/** Daily operating window in minutes past midnight (Monday=0..Sunday=6 mask matching RSPS5046 `.ALF`). */
+export interface TransferLinkHours {
+  /** Seven `0`/`1` flags, Monday first (`0=Mon .. 6=Sun`). */
+  readonly daysRun: string;
+  /** Start of operating window in minutes past midnight (`0..1439`). */
+  readonly startMinutes: number;
+  /** End of operating window in minutes past midnight (`0..1440`); `< startMinutes` wraps past midnight. */
+  readonly endMinutes: number;
+}
+
+/**
+ * Standard London Underground operating hours for cross-terminal links:
+ * Mon–Sat 05:30–23:59 (matching `.ALF` seed conventions) and Sun 07:00–23:30.
+ */
+export const TUBE_TRANSFER_HOURS: readonly TransferLinkHours[] = [
+  { daysRun: "1111110", startMinutes: 330, endMinutes: 1439 },
+  { daysRun: "0000001", startMinutes: 420, endMinutes: 1410 },
+];
+
 /** Fixed cross-London transfer link between London Group terminals. */
 export interface LondonTransferLink {
   readonly from: string;
   readonly to: string;
   readonly mode: FixedLinkMode;
   readonly minutes: number;
+  /** Operating hours by day of week. Omitted means 24h (e.g. walking links). */
+  readonly hours?: readonly TransferLinkHours[];
+}
+
+/** True when a fixed transfer link operates at `timeMinutes` past midnight of `baseDate`. Unbounded links always operate (24h). */
+export function transferLinkActiveAt(
+  link: Pick<LondonTransferLink, "hours">,
+  baseDate: IsoDate,
+  timeMinutes: number,
+): boolean {
+  if (!link.hours) return true;
+  const dayOffset = Math.floor(timeMinutes / MINUTES_PER_DAY);
+  const date = dayOffset === 0 ? baseDate : addDays(baseDate, dayOffset);
+  const tod = ((timeMinutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  const dow = weekdayIndex(date);
+  const prevDow = (dow + 6) % 7;
+  for (const window of link.hours) {
+    if (window.startMinutes <= window.endMinutes) {
+      if (window.daysRun[dow] === "1" && tod >= window.startMinutes && tod <= window.endMinutes) {
+        return true;
+      }
+    } else if (
+      (window.daysRun[dow] === "1" && tod >= window.startMinutes) ||
+      (window.daysRun[prevDow] === "1" && tod <= window.endMinutes)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Authentic Great Britain trunk rail corridors across every major TOC & devolved network. */
@@ -664,51 +712,51 @@ export const LONDON_TRANSFER_LINKS: readonly LondonTransferLink[] = [
   { from: "KGX", to: "STP", mode: "WALK", minutes: 5 },
   { from: "KGX", to: "EUS", mode: "WALK", minutes: 8 },
   { from: "STP", to: "EUS", mode: "WALK", minutes: 9 },
-  { from: "PAD", to: "KGX", mode: "TUBE", minutes: 20 },
-  { from: "PAD", to: "STP", mode: "TUBE", minutes: 20 },
-  { from: "PAD", to: "EUS", mode: "TUBE", minutes: 18 },
-  { from: "PAD", to: "VIC", mode: "TUBE", minutes: 18 },
-  { from: "PAD", to: "WAT", mode: "TUBE", minutes: 20 },
-  { from: "PAD", to: "LST", mode: "TUBE", minutes: 18 },
-  { from: "PAD", to: "MYB", mode: "TUBE", minutes: 8 },
-  { from: "PAD", to: "LBG", mode: "TUBE", minutes: 22 },
-  { from: "PAD", to: "CHX", mode: "TUBE", minutes: 18 },
-  { from: "PAD", to: "ZFD", mode: "TUBE", minutes: 10 },
-  { from: "VIC", to: "EUS", mode: "TUBE", minutes: 12 },
-  { from: "VIC", to: "KGX", mode: "TUBE", minutes: 16 },
-  { from: "VIC", to: "STP", mode: "TUBE", minutes: 16 },
-  { from: "VIC", to: "WAT", mode: "TUBE", minutes: 14 },
-  { from: "VIC", to: "LST", mode: "TUBE", minutes: 20 },
-  { from: "VIC", to: "LBG", mode: "TUBE", minutes: 16 },
-  { from: "VIC", to: "MYB", mode: "TUBE", minutes: 16 },
-  { from: "VIC", to: "CHX", mode: "TUBE", minutes: 12 },
-  { from: "WAT", to: "EUS", mode: "TUBE", minutes: 15 },
-  { from: "WAT", to: "KGX", mode: "TUBE", minutes: 20 },
-  { from: "WAT", to: "STP", mode: "TUBE", minutes: 20 },
-  { from: "WAT", to: "LST", mode: "TUBE", minutes: 14 },
-  { from: "WAT", to: "LBG", mode: "TUBE", minutes: 8 },
-  { from: "WAT", to: "MYB", mode: "TUBE", minutes: 15 },
-  { from: "WAT", to: "CHX", mode: "TUBE", minutes: 8 },
+  { from: "PAD", to: "KGX", mode: "TUBE", minutes: 20, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "STP", mode: "TUBE", minutes: 20, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "EUS", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "VIC", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "WAT", mode: "TUBE", minutes: 20, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "LST", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "MYB", mode: "TUBE", minutes: 8, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "LBG", mode: "TUBE", minutes: 22, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "CHX", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "PAD", to: "ZFD", mode: "TUBE", minutes: 10, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "EUS", mode: "TUBE", minutes: 12, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "KGX", mode: "TUBE", minutes: 16, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "STP", mode: "TUBE", minutes: 16, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "WAT", mode: "TUBE", minutes: 14, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "LST", mode: "TUBE", minutes: 20, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "LBG", mode: "TUBE", minutes: 16, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "MYB", mode: "TUBE", minutes: 16, hours: TUBE_TRANSFER_HOURS },
+  { from: "VIC", to: "CHX", mode: "TUBE", minutes: 12, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "EUS", mode: "TUBE", minutes: 15, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "KGX", mode: "TUBE", minutes: 20, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "STP", mode: "TUBE", minutes: 20, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "LST", mode: "TUBE", minutes: 14, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "LBG", mode: "TUBE", minutes: 8, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "MYB", mode: "TUBE", minutes: 15, hours: TUBE_TRANSFER_HOURS },
+  { from: "WAT", to: "CHX", mode: "TUBE", minutes: 8, hours: TUBE_TRANSFER_HOURS },
   { from: "WAT", to: "WAE", mode: "WALK", minutes: 6 },
-  { from: "LST", to: "KGX", mode: "TUBE", minutes: 15 },
-  { from: "LST", to: "STP", mode: "TUBE", minutes: 15 },
-  { from: "LST", to: "EUS", mode: "TUBE", minutes: 16 },
-  { from: "LST", to: "LBG", mode: "TUBE", minutes: 12 },
+  { from: "LST", to: "KGX", mode: "TUBE", minutes: 15, hours: TUBE_TRANSFER_HOURS },
+  { from: "LST", to: "STP", mode: "TUBE", minutes: 15, hours: TUBE_TRANSFER_HOURS },
+  { from: "LST", to: "EUS", mode: "TUBE", minutes: 16, hours: TUBE_TRANSFER_HOURS },
+  { from: "LST", to: "LBG", mode: "TUBE", minutes: 12, hours: TUBE_TRANSFER_HOURS },
   { from: "LST", to: "FST", mode: "WALK", minutes: 8 },
-  { from: "LST", to: "ZFD", mode: "TUBE", minutes: 6 },
-  { from: "LBG", to: "KGX", mode: "TUBE", minutes: 18 },
-  { from: "LBG", to: "STP", mode: "TUBE", minutes: 18 },
-  { from: "LBG", to: "EUS", mode: "TUBE", minutes: 18 },
-  { from: "LBG", to: "CHX", mode: "TUBE", minutes: 10 },
+  { from: "LST", to: "ZFD", mode: "TUBE", minutes: 6, hours: TUBE_TRANSFER_HOURS },
+  { from: "LBG", to: "KGX", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "LBG", to: "STP", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "LBG", to: "EUS", mode: "TUBE", minutes: 18, hours: TUBE_TRANSFER_HOURS },
+  { from: "LBG", to: "CHX", mode: "TUBE", minutes: 10, hours: TUBE_TRANSFER_HOURS },
   { from: "LBG", to: "CST", mode: "WALK", minutes: 8 },
-  { from: "LBG", to: "BFR", mode: "TUBE", minutes: 8 },
-  { from: "MYB", to: "EUS", mode: "TUBE", minutes: 12 },
-  { from: "MYB", to: "KGX", mode: "TUBE", minutes: 15 },
-  { from: "MYB", to: "STP", mode: "TUBE", minutes: 15 },
-  { from: "CHX", to: "EUS", mode: "TUBE", minutes: 12 },
-  { from: "CHX", to: "KGX", mode: "TUBE", minutes: 14 },
-  { from: "ZFD", to: "STP", mode: "TUBE", minutes: 6 },
-  { from: "ZFD", to: "BFR", mode: "TUBE", minutes: 5 },
+  { from: "LBG", to: "BFR", mode: "TUBE", minutes: 8, hours: TUBE_TRANSFER_HOURS },
+  { from: "MYB", to: "EUS", mode: "TUBE", minutes: 12, hours: TUBE_TRANSFER_HOURS },
+  { from: "MYB", to: "KGX", mode: "TUBE", minutes: 15, hours: TUBE_TRANSFER_HOURS },
+  { from: "MYB", to: "STP", mode: "TUBE", minutes: 15, hours: TUBE_TRANSFER_HOURS },
+  { from: "CHX", to: "EUS", mode: "TUBE", minutes: 12, hours: TUBE_TRANSFER_HOURS },
+  { from: "CHX", to: "KGX", mode: "TUBE", minutes: 14, hours: TUBE_TRANSFER_HOURS },
+  { from: "ZFD", to: "STP", mode: "TUBE", minutes: 6, hours: TUBE_TRANSFER_HOURS },
+  { from: "ZFD", to: "BFR", mode: "TUBE", minutes: 5, hours: TUBE_TRANSFER_HOURS },
   // Glasgow Central <-> Queen Street city-centre transfer
   { from: "GLC", to: "GLQ", mode: "WALK", minutes: 10 },
   // Birmingham New Street <-> Moor Street / Snow Hill city-centre walk
@@ -761,6 +809,7 @@ interface GraphEdge {
   readonly minutes: number;
   readonly distanceTenths: number;
   readonly headwayMinutes: number;
+  readonly hours?: readonly TransferLinkHours[];
 }
 
 interface TrunkGraph {
@@ -823,6 +872,7 @@ function buildTrunkGraph(): TrunkGraph {
     hubSet.add(link.from);
     hubSet.add(link.to);
     const id = `XFER:${link.from}-${link.to}`;
+    const hoursProp = link.hours !== undefined ? { hours: link.hours } : {};
     pushEdge({
       from: link.from,
       to: link.to,
@@ -833,6 +883,7 @@ function buildTrunkGraph(): TrunkGraph {
       minutes: link.minutes,
       distanceTenths: 0,
       headwayMinutes: 5,
+      ...hoursProp,
     });
     pushEdge({
       from: link.to,
@@ -844,6 +895,7 @@ function buildTrunkGraph(): TrunkGraph {
       minutes: link.minutes,
       distanceTenths: 0,
       headwayMinutes: 5,
+      ...hoursProp,
     });
   }
 
@@ -1027,6 +1079,7 @@ export interface PlannedRouteSegment {
   readonly totalMinutes: number;
   readonly totalDistanceTenths: number;
   readonly headwayMinutes: number;
+  readonly hours?: readonly TransferLinkHours[];
 }
 
 export interface PlannedNationalRoute {
@@ -1189,6 +1242,7 @@ export function findNationalRoute(fromCrs: string, toCrs: string): PlannedNation
         totalMinutes: edge.minutes,
         totalDistanceTenths: edge.distanceTenths,
         headwayMinutes: edge.headwayMinutes,
+        ...(edge.hours !== undefined ? { hours: edge.hours } : {}),
       });
     }
   }
@@ -1242,12 +1296,13 @@ export function buildNationalJourneys(
   const boundedLimit = Math.max(1, Math.min(20, Math.trunc(limit)));
   const journeys: Journey[] = [];
 
-  for (let n = 0; n < boundedLimit; n++) {
+  for (let n = 0; journeys.length < boundedLimit; n++) {
     const dep = firstDep + n * headway;
     if (dep >= MINUTES_PER_DAY) break;
 
     const legs: JourneyLeg[] = [];
     let cursorTime = dep;
+    let linkClosed = false;
 
     for (let sIdx = 0; sIdx < route.segments.length; sIdx++) {
       const seg = route.segments[sIdx]!;
@@ -1268,6 +1323,10 @@ export function buildNationalJourneys(
       }
 
       const legDep = cursorTime;
+      if (seg.hours !== undefined && !transferLinkActiveAt(seg, date, legDep)) {
+        linkClosed = true;
+        break;
+      }
       const calls: {
         readonly crs: string;
         readonly arrival: number | null;
@@ -1315,6 +1374,8 @@ export function buildNationalJourneys(
         calls,
       });
     }
+
+    if (linkClosed) continue;
 
     const railLegs = legs.filter((l) => !l.mode || l.mode === "RAIL");
     journeys.push({
