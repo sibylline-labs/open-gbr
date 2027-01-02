@@ -93,6 +93,22 @@ export const vaultWriter = <T>(client: QueryClient, key: DataTag<QueryKey, T, Er
 };
 
 /**
+ * `vaultWriter` for a reply that also has to beat a read of the same thing still on its way, which would land after it and
+ * replace it. The read is stopped only while the reply's session is still the session, so a reply that outlived a sign-out
+ * never stops the next passenger's own read. Says whether the reply was kept.
+ */
+export const vaultReplacer = <T>(client: QueryClient, key: DataTag<QueryKey, T, Error>) => {
+  const held = sameSession(client);
+  return async (data: T): Promise<boolean> => {
+    if (!held()) return false;
+    await client.cancelQueries({ queryKey: key });
+    if (!held()) return false;
+    client.setQueryData(key, () => data);
+    return true;
+  };
+};
+
+/**
  * Taken when the first of two requests is sent, and asked before the second, which goes out under whatever session the
  * browser holds by then. It asks the service too, since a tab is not always told what another one did. With no passenger
  * known there is nobody to compare with, so the answer is no.

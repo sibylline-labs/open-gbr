@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ASSIST_NOTES_MAX, type AssistProfile } from "../../../accounts/src/contract.ts";
-import { assistProfileQuery, ASSIST_CONSENT_VERSION, type Passenger, recordConsent, saveAssistProfile, sessionCheck, vaultWriter } from "../lib/account.ts";
+import { assistProfileQuery, ASSIST_CONSENT_VERSION, type Passenger, recordConsent, saveAssistProfile, sessionCheck, vaultReplacer } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -39,8 +39,6 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
     setEdits({});
     setAgreedEdit(null);
   };
-  /** A read that is still on its way would land after this write and replace it, so it is stopped first. */
-  const stopReads = () => queryClient.cancelQueries({ queryKey: assistProfileQuery.queryKey });
   const save = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
@@ -48,18 +46,17 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
     // Until what is kept has been read, the form cannot say what the passenger left alone.
     if (!agreed || kept === undefined) return;
     const sent = draft;
-    const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
+    const write = vaultReplacer(queryClient, assistProfileQuery.queryKey);
     const stillSignedIn = sessionCheck(queryClient);
     void action.run(async () => {
       // Agreeing is recorded first: the vault refuses the needs without it.
-      if (kept === null || kept === undefined) {
+      if (kept === null) {
         await recordConsent(passenger, { purpose: "assist_profile", action: "granted", documentVersion: ASSIST_CONSENT_VERSION });
         // The next passenger may be signed in by now, and these needs would replace theirs.
         if (!(await stillSignedIn())) return;
       }
       const reply = await saveAssistProfile(passenger, sent);
-      await stopReads();
-      if (!write(reply)) return;
+      if (!(await write(reply))) return;
       // What was typed or ticked while it was being sent is still the passenger's to save.
       setEdits((now) => Object.fromEntries(Object.entries(now).filter(([key, value]) => sent[key as keyof AssistProfile] !== value)));
       setAgreedEdit((now) => (now === true ? null : now));
@@ -68,11 +65,10 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
   };
   const withdraw = () => {
     setOutcome(null);
-    const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
+    const write = vaultReplacer(queryClient, assistProfileQuery.queryKey);
     void action.run(async () => {
       await recordConsent(passenger, { purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
-      await stopReads();
-      if (!write(null)) return;
+      if (!(await write(null))) return;
       settle();
       setChecked(false);
       setOutcome("withdrawn");
@@ -111,7 +107,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
         />
         {checked && !agreed && <Status tone="bad">{t(locale, "saved.assist.consentNeeded")}</Status>}
         {action.refusal !== null && <Problem locale={locale} error={action.refusal} />}
-        {outcome !== null && (
+        {outcome !== null && (outcome === "withdrawn" || (Object.keys(edits).length === 0 && agreedEdit === null)) && (
           <Status live tone="good">
             {t(locale, outcome === "saved" ? "saved.assist.saved" : "saved.assist.withdrawn")}
           </Status>

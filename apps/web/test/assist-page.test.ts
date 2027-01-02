@@ -265,9 +265,75 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
       await form.getByLabel(text["saved.assist.notes"]).fill("Part 1 and more typed during the save");
       await form.getByRole("checkbox", { name: text["saved.assist.hearing"], exact: true }).click();
       await writes[0]!();
-      await form.getByText(text["saved.assist.saved"]).waitFor();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250))));
+      // It says nothing of being saved while what was typed after sending is not.
+      expect(await form.getByText(text["saved.assist.saved"]).count()).toBe(0);
       expect(await form.getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Part 1 and more typed during the save");
       await form.getByRole("checkbox", { name: text["saved.assist.hearing"], exact: true, checked: true }).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a background read that answers after a save or a withdrawal can only be staged in a browser, and what it brings back is health data.
+  test(
+    "a stale background read does not replace a save or bring back withdrawn needs",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      // Lets the test age what the page has read, so that coming back to the tab asks again.
+      await context.addInitScript(() => {
+        const real = Date.now.bind(Date);
+        Object.assign(window, { skew: 0 });
+        Date.now = () => real() + (window as unknown as { skew: number }).skew;
+      });
+      await signIn(page, locale, "stale-assist@example.com");
+      const saved = main(page).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      const delay = main(page).getByRole("region", { name: text["saved.delay.heading"], exact: true });
+      const notes = saved.getByLabel(text["saved.assist.notes"]);
+      await saved.getByRole("checkbox", { name: text["saved.assist.consent"], exact: true }).click();
+      await notes.fill("Old note");
+      await saved.getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await saved.getByText(text["saved.assist.saved"]).waitFor();
+      await delay.getByRole("button", { name: text["saved.delay.save"], exact: true }).click();
+      await delay.getByText(text["saved.delay.saved"]).waitFor();
+
+      // Holds each background read with the answer it had when it was asked, which is what a slow one carries.
+      const stale: Array<() => Promise<void>> = [];
+      await page.route(/\/api\/account\/(assist-profile|delay-repay)$/, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const reply = await route.fetch();
+        stale.push(() => route.fulfill({ response: reply }));
+      });
+      const askAgain = async (held: number) => {
+        await page.evaluate(() => {
+          (window as unknown as { skew: number }).skew += 3_600_000;
+          document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+        });
+        await until(() => stale.length >= held);
+      };
+
+      await askAgain(2);
+      await notes.fill("Newer note");
+      await saved.getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await saved.getByText(text["saved.assist.saved"]).waitFor();
+      await delay.getByRole("radio", { name: text["live.from30"], exact: true }).click();
+      await delay.getByRole("button", { name: text["saved.delay.save"], exact: true }).click();
+      await delay.getByText(text["saved.delay.saved"]).waitFor();
+      await Promise.all(stale.splice(0).map((release) => release()));
+      await page.waitForTimeout(250);
+      expect(await notes.inputValue()).toBe("Newer note");
+      expect(await delay.locator('[role="radio"][aria-checked="true"]').innerText()).toBe(text["live.from30"]);
+
+      await askAgain(2);
+      await saved.getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).click();
+      await saved.getByText(text["saved.assist.withdrawn"]).waitFor();
+      await Promise.all(stale.splice(0).map((release) => release()));
+      await page.waitForTimeout(250);
+      expect(await notes.inputValue()).toBe("");
+      expect(await saved.getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).count()).toBe(0);
       expect(noise).toEqual([]);
       await leave(context);
     },

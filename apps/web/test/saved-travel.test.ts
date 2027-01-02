@@ -327,6 +327,9 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
       expect(await region(page, EN["saved.assist.heading"]).getByLabel(EN["saved.assist.notes"]).inputValue()).toBe("");
       expect(await region(page, EN["saved.delay.heading"]).getByRole("radio", { name: EN["live.from30"], exact: true }).getAttribute("aria-checked")).toBe("false");
       await Promise.all(reads.map((release) => release()));
+      // The first passenger's late replies must not have stopped this passenger's own reads: both forms load and can be saved.
+      await region(page, EN["saved.assist.heading"]).getByRole("button", { name: EN["saved.assist.save"], exact: true }).click({ trial: true });
+      await region(page, EN["saved.delay.heading"]).getByRole("button", { name: EN["saved.delay.save"], exact: true }).click({ trial: true });
       await leave(context);
     },
     TIMEOUT_MS,
