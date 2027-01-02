@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Fingerprint, KeyRound, Ticket, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ApiError } from "../lib/api.ts";
 import { buyTickets, type SeatPreferences } from "../lib/booking.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { addDays, toPlannable, type JourneySearch } from "../lib/journey-search.ts";
@@ -101,12 +102,12 @@ function DemoTicketModal({
 /** The ways to approve the purchase. */
 function Buttons({
   locale,
-  buying,
+  disabled,
   hasVaultPasskey,
   onChoose,
 }: {
   readonly locale: Locale;
-  readonly buying: boolean;
+  readonly disabled: boolean;
   readonly hasVaultPasskey: boolean;
   readonly onChoose: (signer: SignerKind) => void;
 }) {
@@ -114,7 +115,7 @@ function Buttons({
     <>
       {hasVaultPasskey && (
         <>
-          <Button variant="primary" size="lg" disabled={buying} onClick={() => onChoose("vault")}>
+          <Button variant="primary" size="lg" disabled={disabled} onClick={() => onChoose("vault")}>
             <KeyRound aria-hidden="true" />
             {t(locale, "checkout.vault")}
           </Button>
@@ -124,14 +125,14 @@ function Buttons({
       <Button
         variant={hasVaultPasskey ? "secondary" : "primary"}
         size="lg"
-        disabled={buying}
+        disabled={disabled}
         onClick={() => onChoose("test")}
       >
         <Ticket aria-hidden="true" />
         {t(locale, "checkout.test")}
       </Button>
       <p className="text-ui text-ink-2">{t(locale, "checkout.testNote")}</p>
-      <Button size="lg" disabled={buying} onClick={() => onChoose("passkey")}>
+      <Button size="lg" disabled={disabled} onClick={() => onChoose("passkey")}>
         <Fingerprint aria-hidden="true" />
         {t(locale, "checkout.passkey")}
       </Button>
@@ -169,6 +170,8 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
         { from: plan.to, to: plan.from, day: plan.returnDate ?? plan.date, leaves: inward?.train.departure },
       ].flatMap(({ from, to, day, leaves }) => (leaves ? [{ from, to, date: addDays(day, leaves.dayOffset), departure: leaves.time }] : []));
   const held = pendingOrders.some((order) => trains.some((train) => isForTrain(order, train)));
+  // The refusal locks it too: a device with no room keeps no order to do so.
+  const locked = held || (refusal instanceof ApiError && refusal.code === "order_reconciling");
 
   const cancelModal = useCallback(() => setPendingSigner(null), []);
 
@@ -250,7 +253,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
                 {(!held || buying) && (
                   <Buttons
                     locale={locale}
-                    buying={buying}
+                    disabled={buying || locked}
                     hasVaultPasskey={hasVaultPasskey}
                     onChoose={setPendingSigner}
                   />
