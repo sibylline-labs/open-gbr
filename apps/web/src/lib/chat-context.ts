@@ -1,5 +1,6 @@
 /** What the concierge is told of the page a question is asked on, and the questions it offers there. */
 import type { RouteContext } from "../../../chat/src/contract.ts";
+import { isStationGroupId } from "@open-gbr/rail-core";
 import { t, type Locale } from "./i18n.ts";
 import { parseJourneySearch } from "./journey-search.ts";
 import { parseLiveSearch } from "./live-search.ts";
@@ -29,6 +30,13 @@ const PAGES: Readonly<Record<string, RouteContext["page"]>> = {
 
 const UTN = /^[A-Z0-9]{11}$/;
 
+/** A city search holds a group id. The concierge reads station codes only, and refuses a request that has anything else. */
+const stationsOnly = ({ from, to, ...rest }: RouteContext): RouteContext => ({
+  ...rest,
+  ...(from !== undefined && !isStationGroupId(from) ? { from } : {}),
+  ...(to !== undefined && !isStationGroupId(to) ? { to } : {}),
+});
+
 /** `tickets` is newest first. */
 export function routeContext(
   pathname: string,
@@ -37,7 +45,7 @@ export function routeContext(
 ): RouteContext {
   const page = PAGES[pathname] ?? "other";
   if (page === "tickets") {
-    const newest = tickets?.find(({ trip, utn }) => trip !== undefined && UTN.test(utn));
+    const newest = tickets?.find(({ trip, utn, ended }) => ended === undefined && trip !== undefined && UTN.test(utn));
     if (newest?.trip === undefined) return { page };
     const { from, to, date } = newest.trip;
     return { page, from, to, date, utn: newest.utn };
@@ -46,7 +54,7 @@ export function routeContext(
     const { station, to } = parseLiveSearch(search);
     return { page, ...(station ? { from: station } : {}), ...(to ? { to } : {}) };
   }
-  return page === "home" || page === "other" ? { page } : { page, ...parseSupportSearch(search) };
+  return page === "home" || page === "other" ? { page } : stationsOnly({ page, ...parseSupportSearch(search) });
 }
 
 /** Where someone starts who has not said where from. */

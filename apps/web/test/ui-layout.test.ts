@@ -216,7 +216,8 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
           });
           expect(seen).toMatchObject({ frame: [0, 0, 375, 420], overBanner: true });
           expect(seen.names.length).toBeGreaterThanOrEqual(4);
-          expect(seen.names[0]).toBe("London Paddington");
+          // Only a journey search can take a whole city.
+          expect(seen.names[0]).toBe(path === "/" ? "London" : "London Paddington");
           expect(await defects(page)).toEqual([]);
 
           await page.setViewportSize(PHONE.viewport);

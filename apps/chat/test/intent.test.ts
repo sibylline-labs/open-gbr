@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { readQuestion, type Reading } from "../src/intent.ts";
+import { readQuestion, type Reading, tripIn } from "../src/intent.ts";
 
-const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020 };
-const passenger = { railcards: ["YNG"], tickets: [ticket], assist: null };
+const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
+const passenger = { railcards: ["YNG"], tickets: [ticket], delayRepayScheme: "dr30", assist: null } as const;
 
 describe("a question read without a model", () => {
   // admits: algorithmic: station names run into the words around them, and the intents overlap ("ticket", "delay", "cheap").
@@ -26,6 +26,13 @@ describe("a question read without a model", () => {
     for (const [question, reading] of cases) expect([question, readQuestion(question, undefined, null)]).toEqual([question, reading]);
   });
 
+  // admits: algorithmic: each join costs a look through every station, so a message of nothing else must stop early.
+  test("stops looking for a journey after a few joins", () => {
+    const journey = "Cardiff to Reading";
+    expect(tripIn(`${"foo i ".repeat(3)}${journey}`, undefined)).toEqual({ from: "CDF", to: "RDG" });
+    expect(tripIn(`${"foo i ".repeat(300)}${journey}`, undefined)).toEqual({ from: null, to: null });
+  });
+
   // admits: algorithmic: what the page shows and what the vault holds fill in only what the question left out.
   test("takes the rest from the page and the passenger's own tickets", () => {
     const route = { page: "results", from: "EUS", to: "MAN", date: "2027-01-13" } as const;
@@ -36,7 +43,9 @@ describe("a question read without a model", () => {
     expect(readQuestion("next trains from Reading", route, null)).toEqual({ tool: "rail_live_departures", args: { crs: "RDG", rows: 5 } });
     expect(readQuestion("I want my money back, it was late", undefined, passenger)).toEqual({
       tool: "rail_check_delay_repay",
-      args: { crs: "PAD", to: "CDF", farePence: 6_020 },
+      args: { crs: "PAD", to: "CDF", farePence: 6_020, ticket: "single", scheme: "dr30" },
     });
+    const back = { ...passenger, tickets: [{ ...ticket, farePence: 6_021, isReturn: true }] };
+    expect(readQuestion("I want my money back, it was late", undefined, back)).toMatchObject({ args: { farePence: 3_011, ticket: "return" } });
   });
 });

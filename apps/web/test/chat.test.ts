@@ -34,6 +34,14 @@ describe("what the page asks the concierge", () => {
     expect(messagesFor([turn("q", "x".repeat(2_500))], "now")[1]!.content).toHaveLength(2_000);
   });
 
+  // admits: integration: the address of a city search and the tickets of the wallet hold what the concierge must not be told.
+  test("a city search and a refunded ticket are left out of what the concierge is told", () => {
+    const search = { from: "GRP:LONDON", to: "CDF", date: "2027-01-12" };
+    expect(routeContext("/results", search, [])).toEqual({ page: "results", to: "CDF", date: "2027-01-12" });
+    const refunded = { ...TICKET, ended: { how: "refunded" } } as WalletTicket;
+    expect(routeContext("/tickets", {}, [refunded])).toEqual({ page: "tickets" });
+  });
+
   for (const locale of ["en-GB", "cy-GB"] as const) {
     // admits: integration: the page writes the question and another Worker's rules read it, in two languages; one they cannot read answers "help".
     test(`every quick question in ${locale} is read as the look-up it promises`, () => {

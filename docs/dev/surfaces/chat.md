@@ -7,8 +7,8 @@ What to check on a change to the `chat` surface in `.claude/surfaces.yml`. Each 
 ## H1: Spend before reservation, or a limit that fails open
 
 **Shape:** a model round or tool batch runs before `reserve` answers, one of the three limits is read
-outside the transaction that counts, a failed or unsettled round is given back in full, or an unset,
-malformed or zero `CHAT_DAILY_BUDGET_PENCE` lets a turn through.
+outside the transaction that counts, a failed or unsettled round is given back in full, or a
+blank, malformed or zero `CHAT_DAILY_BUDGET_PENCE` lets a turn through (unset is 500).
 
 **Why it kills:** anyone on the internet can run up the operator's model bill without an account.
 
@@ -42,7 +42,7 @@ arguments and not from a tool result or the passenger's own ticket, or a price t
 **Why it kills:** a prompt injection becomes a believable request to sign for the wrong train or sum.
 
 **Fingerprint:** `apps/chat/src/proposal.ts` or `turn.ts` reading message text or tool arguments into
-`maxPence`, `scope` or `ticketUtn`, or dividing money.
+`maxPence`, `scope`, `ticketUtn` or an estimated refund, or dividing money.
 
 **Typical severity:** high.
 

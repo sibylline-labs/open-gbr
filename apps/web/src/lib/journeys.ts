@@ -7,6 +7,7 @@ import {
   type RailcardDiscountReason,
   type TicketBand,
   type TicketOption,
+  isStationGroupId,
   pence,
 } from "@open-gbr/rail-core";
 import { callApi } from "./api.ts";
@@ -30,8 +31,9 @@ export interface TrainCall extends StationRef {
 
 export interface TrainLeg {
   readonly trainUid: string;
-  readonly toc: string;
-  /** Present for a walk, a bus or the Underground. */
+  /** The operator, or `null` for a way between stations that no operator sells: the Underground, a walk, a tram. */
+  readonly toc: string | null;
+  /** Present for a walk, the Underground, or a bus that stands in for a train. */
   readonly mode?: string;
   readonly from: StationRef;
   readonly to: StationRef;
@@ -65,6 +67,42 @@ export interface Train {
   readonly ticketOptions?: readonly TicketOption[];
 }
 
+/** A leg someone rides on a rail ticket: a train, or the bus in its place. */
+export type RideLeg = TrainLeg & { readonly toc: string };
+export const isRide = (leg: TrainLeg): leg is RideLeg => leg.toc !== null;
+export const isReplacementBus = ({ mode, toc }: TrainLeg): boolean => mode === "BUS" && toc !== null;
+
+/**
+ * The stations at the two ends of a journey, and the way between each and the train when the train uses another
+ * station. A ticket is sold between `from` and `to`, whatever was typed into the search.
+ */
+export function journeyEnds({ legs }: Pick<Train, "legs">) {
+  const first = legs[0];
+  const last = legs.at(-1);
+  const rides = legs.filter(isRide);
+  const boards = rides[0];
+  const alights = rides.at(-1);
+  if (!first || !last || !boards || !alights) return null;
+  return {
+    from: first.from,
+    to: last.to,
+    boards,
+    alights,
+    ...(first === boards ? {} : { linkBefore: first }),
+    ...(last === alights ? {} : { linkAfter: last }),
+  };
+}
+
+/** Something about the stations or times found that a passenger should be told. */
+export interface ServiceAdvisory {
+  readonly code: "diverted" | "alternative_station" | "no_later_trains";
+  readonly direction: "outward" | "return";
+  readonly end: "origin" | "destination";
+  readonly asked: StationRef;
+  readonly used: readonly StationRef[];
+  readonly lastDeparture?: Moment;
+}
+
 export interface JourneyResults {
   readonly dataSource?: DataSourceProvenance;
   /** Present when the trains back come from a different source from the trains out. */
@@ -74,6 +112,7 @@ export interface JourneyResults {
   readonly date: string;
   readonly journeys: readonly Train[];
   readonly returnJourneys?: readonly Train[];
+  readonly advisories?: readonly ServiceAdvisory[];
 }
 
 export const SPLIT_FARE = "split";
@@ -149,16 +188,29 @@ export interface Selection {
   readonly fare: FareChoice;
 }
 
+/** True when a search leaves it to the trains which stations to use. */
+export const isCitySearch = ({ from, to }: Pick<PlannableSearch, "from" | "to">): boolean => isStationGroupId(from) || isStationGroupId(to);
+
+/**
+ * How the address names a train. Two terminals of one city can each have a train at the same minute, so after a search
+ * for a city the stations are part of it.
+ */
+export function trainKey(train: Train, search: Pick<PlannableSearch, "from" | "to">): string {
+  const ends = journeyEnds(train);
+  const { time } = train.departure;
+  return ends && isCitySearch(search) ? `${time}@${ends.from.crs}-${ends.to.crs}` : time;
+}
+
 /** What the address asks for, else the cheapest fare on the first train that has one. */
 export function selectFare(
   trains: readonly Train[],
-  trip: TripType,
-  time: string | undefined,
+  search: Pick<PlannableSearch, "from" | "to" | "type">,
+  key: string | undefined,
   fareId: string | undefined,
 ): Selection | null {
-  const named = trains.find((train) => train.departure.time === time);
+  const named = trains.find((train) => trainKey(train, search) === key);
   for (const train of named ? [named, ...trains] : trains) {
-    const choices = fareChoices(train, trip);
+    const choices = fareChoices(train, search.type);
     const fare = choices.find(({ id }) => train === named && id === fareId) ?? choices[0];
     if (fare) return { train, fare };
   }

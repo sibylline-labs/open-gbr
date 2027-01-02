@@ -10,9 +10,14 @@ import {
 } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
+import { requireAttestation } from "./attestation.ts";
 import type { Rsps3001DecodedBarcode } from "../../../packages/rail-core/src/index.ts";
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
+  type Attested,
+  type ChangeQuote,
+  type ChangeQuoteRequest,
+  type ChangeTicketRequest,
   type DarwinDelayEventClaimRequest,
   type DarwinDelayRepayBatchReceipt,
   type DelayRepayClaimReceipt,
@@ -23,13 +28,21 @@ import {
   type IssuedTicketPayload,
   type IssueTicketRequest,
   type LennonNightlyExport,
+  type RefundQuote,
+  type RefundQuoteRequest,
+  type RefundTicketRequest,
+  type TicketExchangeReceipt,
+  type TicketRecord,
+  type TicketRefundReceipt,
   type TisBinding,
   type TisDelayRepayBinding,
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
-import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TodPort } from "./ports.ts";
+import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
+import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket } from "./requests.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
+export * from "./attestation.ts";
 export * from "./contract.ts";
 export * from "./ports.ts";
 export * from "./lennon.ts";
@@ -48,6 +61,16 @@ export const delayRepayDoor = defineDoor({
     "srn:obj:tis/mandate#verified",
     "srn:obj:darwin/event#recorded",
   ],
+});
+
+export const changeDoor = defineDoor({
+  door: "srn:door:open-gbr-tis/change",
+  accepts: ["srn:obj:tis/exchange#requested", "srn:obj:tis/mandate#verified"],
+});
+
+export const refundDoor = defineDoor({
+  door: "srn:door:open-gbr-tis/refund",
+  accepts: ["srn:obj:tis/refund#requested", "srn:obj:tis/mandate#verified"],
 });
 
 /** Local workerd's jurisdiction error prefix (jurisdictions are a Cloudflare production runtime feature). */
@@ -127,6 +150,25 @@ const settleDelayRepay = (
       : unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(request)),
   );
 
+/** A good signature is not enough: the ledger says whether that ticket was refunded or changed since. */
+const verifyLiveTicket = (env: TisEnv, barcode233: string) =>
+  Effect.gen(function* () {
+    const decoded = yield* verifyEticketBarcode({ barcode233 });
+    const ledger = yield* ledgerOf(env);
+    if (yield* unwrapDoRpcResult(() => ledger.isTicketVoidRpc(decoded.utn))) return yield* new TicketVoidError();
+    return decoded;
+  });
+
+const recordOf = (env: TisEnv, barcode233: string): Effect.Effect<TicketRecord, HeraError> =>
+  Effect.gen(function* () {
+    const { utn, payload, startDateIso } = yield* verifyEticketBarcode({ barcode233 }).pipe(
+      Effect.mapError(() => HeraError.badRequest("That barcode is not a ticket this system signed")),
+    );
+    const ledger = yield* ledgerOf(env);
+    const facts = yield* unwrapDoRpcResult(() => ledger.ticketFactsRpc(utn));
+    return { ...facts, travelClass: payload.travelClass, travelDate: facts.travelDate ?? startDateIso };
+  });
+
 /** What a caller admitted at the `issue` door may ask for. */
 const issueOperations = (env: TisEnv) => ({
   issue: (request: IssueTicketRequest): Effect.Effect<IssuedTicketPayload, HeraError> =>
@@ -134,8 +176,14 @@ const issueOperations = (env: TisEnv) => ({
   delayRepay: (request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) => settleDelayRepay(env, request),
   exportNightlyLennon: (request: ExportNightlyLennonRequest): Effect.Effect<LennonNightlyExport, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.exportNightlyLennonRpc(request))),
-  fulfilEticket: fulfilIssuedEticket,
-  verifyEticket: (barcode233: string) => verifyEticketBarcode({ barcode233 }),
+  fulfilEticket: (request: FulfilEticketRpcRequest) =>
+    Effect.andThen(verifyLiveTicket(env, request.barcode233), fulfilIssuedEticket(request)),
+  verifyEticket: (barcode233: string) => verifyLiveTicket(env, barcode233),
+  ticketRecord: (barcode233: string) => recordOf(env, barcode233),
+  quoteChange: (request: ChangeQuoteRequest): Effect.Effect<ChangeQuote, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteChangeRpc(request))),
+  quoteRefund: (request: RefundQuoteRequest): Effect.Effect<RefundQuote, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteRefundRpc(request))),
 });
 
 const tis = Hera.createWorker<TisEnv>()(
@@ -144,6 +192,16 @@ const tis = Hera.createWorker<TisEnv>()(
     issue: ({ env }) => Effect.succeed(issueOperations(env)),
     delayRepay: ({ env }, request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) =>
       settleDelayRepay(env, request),
+    change: ({ env }, request: Attested<ChangeTicketRequest>): Effect.Effect<TicketExchangeReceipt, HeraError | TisMandateError> =>
+      Effect.andThen(
+        requireAttestation(env.TIS_ATTESTATION_KEY, "change", OPEN_GBR_DEFAULT_ORG_ID, request),
+        Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.changeTicketRpc(request))),
+      ),
+    refund: ({ env }, request: Attested<RefundTicketRequest>): Effect.Effect<TicketRefundReceipt, HeraError | TisMandateError> =>
+      Effect.andThen(
+        requireAttestation(env.TIS_ATTESTATION_KEY, "refund", OPEN_GBR_DEFAULT_ORG_ID, request),
+        Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
+      ),
   },
   {
     // `TisLedger` makes every rail call, in step with its own writes. Each factory names the port it calls.
@@ -177,7 +235,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "issue",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(request)),
+      input: IssueTicket,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.issue(input)),
     })(request, meta);
   }
 
@@ -199,7 +258,66 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(request)),
+      input: DelayRepayClaim,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.delayRepay(input)),
+    })(request, meta);
+  }
+
+  change(
+    orgId: OrgId,
+    request: Attested<ChangeTicketRequest>,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<TicketExchangeReceipt>> {
+    return Hera.rpcMethod({
+      name: "change",
+      service: service.name,
+      input: ChangeTicket,
+      handler: (input) => Effect.andThen(servesTenant(orgId), tis.dispatch("change", { env: this.env, org: null }, input)),
+    })(request, meta);
+  }
+
+  refund(
+    orgId: OrgId,
+    request: Attested<RefundTicketRequest>,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<TicketRefundReceipt>> {
+    return Hera.rpcMethod({
+      name: "refund",
+      service: service.name,
+      input: RefundTicket,
+      handler: (input) => Effect.andThen(servesTenant(orgId), tis.dispatch("refund", { env: this.env, org: null }, input)),
+    })(request, meta);
+  }
+
+  ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>> {
+    return Hera.rpcMethod({
+      name: "ticketRecord",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.ticketRecord(barcode233)),
+    })(barcode233, meta);
+  }
+
+  quoteChange(
+    orgId: OrgId,
+    request: ChangeQuoteRequest,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<ChangeQuote>> {
+    return Hera.rpcMethod({
+      name: "quoteChange",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.quoteChange(request)),
+    })(request, meta);
+  }
+
+  quoteRefund(
+    orgId: OrgId,
+    request: RefundQuoteRequest,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<RefundQuote>> {
+    return Hera.rpcMethod({
+      name: "quoteRefund",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.quoteRefund(request)),
     })(request, meta);
   }
 
@@ -211,7 +329,8 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     return Hera.rpcMethod({
       name: "exportNightlyLennon",
       service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(request)),
+      input: ExportNightlyLennon,
+      handler: (input) => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.exportNightlyLennon(input)),
     })(request, meta);
   }
 
@@ -264,8 +383,9 @@ export class TisDelayRepayEntrypoint
     return Hera.rpcMethod({
       name: "delayRepay",
       service: service.name,
-      handler: () =>
-        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, request)),
+      input: DelayRepayClaim,
+      handler: (input) =>
+        Effect.andThen(servesTenant(orgId), tis.dispatch("delayRepay", { env: this.env, org: null }, input)),
     })(request, meta);
   }
 }
@@ -289,7 +409,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           ok: true,
           service: service.name,
           mode: "test-unaccredited",
-          doors: [issueDoor.door, delayRepayDoor.door],
+          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door],
         },
         { status: 200 },
       );

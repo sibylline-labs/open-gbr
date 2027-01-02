@@ -30,6 +30,14 @@ export const tisClient = defineClient({
   to: "srn:door:open-gbr-tis/issue",
   in: ["srn:obj:tis/mandate#verified"],
 });
+export const changeClient = defineClient({
+  to: "srn:door:open-gbr-tis/change",
+  in: ["srn:obj:tis/mandate#verified"],
+});
+export const refundClient = defineClient({
+  to: "srn:door:open-gbr-tis/refund",
+  in: ["srn:obj:tis/mandate#verified"],
+});
 export const liveClient = defineClient({
   to: "srn:door:open-gbr-live-ingest/live",
   in: ["srn:obj:live/scope-query#raw"],
@@ -84,6 +92,11 @@ export const clients = {
   journey: (env: GatewayBindings) =>
     env.JOURNEY && Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
   tis: (env: GatewayBindings): HeraRpcClient<TisBinding> | undefined =>
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+  /** The two doors that take only requests this Worker has signed. */
+  ticketChange: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "change">> | undefined =>
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+  ticketRefund: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "refund">> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
   /** The binding itself: the live stream is a WebSocket, which cannot travel over RPC. */
   live: (env: GatewayBindings) => env.LIVE_INGEST,

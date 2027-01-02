@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, parseSearchWith, stringifySearchWith } from "@tanstack/react-router";
+import { followOtherTabs } from "./lib/account.ts";
 import { ApiError } from "./lib/api.ts";
 import { routeTree } from "./routeTree.gen.ts";
 
@@ -24,6 +25,7 @@ export function getRouter() {
       },
     },
   });
+  if (typeof window !== "undefined") followOtherTabs(queryClient);
   return createRouter({
     routeTree,
     parseSearch: parseSearchWith(readValue),

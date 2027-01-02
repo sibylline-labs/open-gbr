@@ -37,6 +37,8 @@ describe("moving a ticket between the wallet and the vault", () => {
     const row = toSaved(original)!;
     expect(row).toMatchObject({ utn: "ABCDEFGH123", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520 });
     expect(fromSaved(row)).toEqual(original);
+    const ended: WalletTicket = { ...original, ended: { how: "refunded", paidBackPence: pence(4020) } };
+    expect(fromSaved(toSaved(ended)!)).toEqual(ended);
   });
 
   // admits: algorithmic: a ticket the vault cannot hold must be left out, not sent to be refused with the rest of its batch.

@@ -19,7 +19,7 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 6. `open-gbr-clients` (`OTP_PEPPER` min 32 chars, `OAUTH_JWT_SIGNING_KEY`, optional `GITHUB_OAUTH_CLIENT_ID` & `GITHUB_OAUTH_CLIENT_SECRET`)
 7. `open-gbr-campaign` (`OTP_PEPPER`, min 32 chars)
 8. `open-gbr-chat` (optional `CHAT_LLM_API_KEY` & `CHAT_LLM_BASE_URL`)
-9. `open-gbr-gateway` (`SESSION_SIGNING_KEY`, optional `GOOGLE_WALLET_ISSUER_ID` & `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`)
+9. `open-gbr-gateway` (`SESSION_SIGNING_KEY`, the same `TIS_ATTESTATION_KEY` as `tis`, optional `GOOGLE_WALLET_ISSUER_ID` & `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`)
 10. `open-gbr-web` (binds `InternalGatewayEntrypoint`, owns the public site domain)
 
 ## Required & Optional Worker Secrets
@@ -27,6 +27,7 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 | Worker | Secret | Required | Format / Behaviour When Unset |
 |---|---|---|---|
 | `open-gbr-tis` | `TIS_ATTESTATION_KEY` | Yes | Random key auto-generated on first deploy if absent from env. |
+| `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | Signs refunds and changes for `tis`. The same value as on `open-gbr-tis`; the deploy script sets both together. |
 | `open-gbr-gateway` | `SESSION_SIGNING_KEY` | Yes | Random key auto-generated on first deploy; signs gateway attestations to `tis`. |
 | `open-gbr-gateway` | `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` | Optional | Without both, `POST /v1/tickets/google-wallet` returns `configured: false` and `saveUrl: null` with full unsigned pass JSON. |
 | `open-gbr-accounts` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes email sign-in codes. Blank disables email OTP (`503`) while passkeys continue working. |

@@ -69,8 +69,11 @@ const PassengerContext = HeraSchema.closedStruct({
       to: Crs,
       travelDate: IsoDate,
       farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+      isReturn: Schema.Boolean,
     }),
   ).check(Schema.isMaxLength(20)),
+  /** The Delay Repay threshold this passenger chose. */
+  delayRepayScheme: Schema.Literals(["dr15", "dr30"]),
   /** Null unless the passenger has agreed to us keeping it. Health data: it is never sent to a model. */
   assist: Schema.NullOr(
     HeraSchema.closedStruct({

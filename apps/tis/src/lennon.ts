@@ -202,6 +202,154 @@ export const buildDelayRepayJournal = heraFn("Lennon.buildDelayRepayJournal")(fu
   return { deltaPence: delta, lines, ...totals };
 });
 
+/** Splits `amountPence` across the TOCs in proportion to what each was credited when the ticket was sold. */
+function reverseRevenue(
+  amountPence: Pence,
+  allocations: readonly TocRevenueAllocation[],
+): readonly TocRevenueAllocation[] {
+  const shares = allocations.filter(({ pence }) => pence > 0).map(({ tocCode, pence }) => ({ tocCode, weight: pence }));
+  return allocateMultiTocRevenuePence(amountPence, shares).filter(({ pence }) => pence > 0);
+}
+
+/** A refund: every TOC gives back its share of the gross, the passenger gets the net, the retailer keeps the fee. */
+export const buildTicketRefundJournal = heraFn("Lennon.buildTicketRefundJournal")(function* (input: {
+  readonly utn: string;
+  readonly refundReconcileKey: string;
+  readonly allocations: readonly TocRevenueAllocation[];
+  readonly grossPence: Pence;
+  readonly adminFeePence: Pence;
+  readonly netPence: Pence;
+}) {
+  const { utn, refundReconcileKey: key } = input;
+  const lines: LennonJournalLine[] = reverseRevenue(input.grossPence, input.allocations).map(({ tocCode, pence }) => ({
+    postingId: `${key}:debit:${tocCode}`,
+    account: `toc:${tocCode}:revenue`,
+    tocCode,
+    side: "debit",
+    amountPence: pence,
+    utn,
+    entryKind: "ticket_refund",
+  }));
+  lines.push({
+    postingId: `${key}:credit:passenger`,
+    account: "passenger:cash",
+    tocCode: "ZZ",
+    side: "credit",
+    amountPence: input.netPence,
+    utn,
+    entryKind: "ticket_refund",
+  });
+  if (input.adminFeePence > 0) {
+    lines.push({
+      postingId: `${key}:credit:admin-fee`,
+      account: "retailer:admin-fee",
+      tocCode: "ZZ",
+      side: "credit",
+      amountPence: input.adminFeePence,
+      utn,
+      entryKind: "refund_admin_fee",
+    });
+  }
+  yield* assertDoubleEntryBalanced(lines);
+  return lines;
+});
+
+/**
+ * A change: the old fare moves to the new ticket's TOCs, the passenger pays any difference and the fee.
+ * When the new ticket is cheaper, only its fare moves, and the old ticket's TOCs keep the rest.
+ */
+export const buildTicketExchangeJournal = heraFn("Lennon.buildTicketExchangeJournal")(function* (input: {
+  readonly exchangeReconcileKey: string;
+  readonly oldUtn: string;
+  readonly oldFarePence: Pence;
+  readonly oldAllocations: readonly TocRevenueAllocation[];
+  readonly newUtn: string;
+  readonly newFarePence: Pence;
+  readonly newAllocations: readonly TocRevenueAllocation[];
+  readonly adminFeePence: Pence;
+  readonly totalDuePence: Pence;
+}) {
+  const key = input.exchangeReconcileKey;
+  const entryKind = "ticket_exchange";
+  const moved = input.newFarePence < input.oldFarePence ? input.newFarePence : input.oldFarePence;
+  const lines: LennonJournalLine[] = reverseRevenue(moved, input.oldAllocations).map(({ tocCode, pence }) => ({
+    postingId: `${key}:debit:${tocCode}`,
+    account: `toc:${tocCode}:revenue`,
+    tocCode,
+    side: "debit",
+    amountPence: pence,
+    utn: input.oldUtn,
+    entryKind,
+  }));
+  if (input.totalDuePence > 0) {
+    lines.push({
+      postingId: `${key}:debit:passenger`,
+      account: "passenger:cash",
+      tocCode: "ZZ",
+      side: "debit",
+      amountPence: input.totalDuePence,
+      utn: input.newUtn,
+      entryKind,
+    });
+  }
+  for (const { tocCode, pence } of input.newAllocations) {
+    if (pence <= 0) continue;
+    lines.push({
+      postingId: `${key}:credit:${tocCode}`,
+      account: `toc:${tocCode}:revenue`,
+      tocCode,
+      side: "credit",
+      amountPence: pence,
+      utn: input.newUtn,
+      entryKind,
+    });
+  }
+  if (input.adminFeePence > 0) {
+    lines.push({
+      postingId: `${key}:credit:admin-fee`,
+      account: "retailer:admin-fee",
+      tocCode: "ZZ",
+      side: "credit",
+      amountPence: input.adminFeePence,
+      utn: input.newUtn,
+      entryKind,
+    });
+  }
+  yield* assertDoubleEntryBalanced(lines);
+  return lines;
+});
+
+/** What each TOC is owed, in TOC order. */
+export const summariseTocSettlement = heraFn("Lennon.summariseTocSettlement")(function* (
+  lines: readonly LennonJournalLine[],
+) {
+  const tocStats = new Map<string, { revenue: number; delayRepay: number; refunded: number; exchanged: number }>();
+  for (const line of lines) {
+    if (!line.account.startsWith("toc:")) continue;
+    const cur = tocStats.get(line.tocCode) ?? { revenue: 0, delayRepay: 0, refunded: 0, exchanged: 0 };
+    if (line.entryKind === "ticket_sale" && line.side === "credit") cur.revenue += line.amountPence;
+    else if (line.entryKind === "delay_repay" && line.side === "debit") cur.delayRepay += line.amountPence;
+    else if (line.entryKind === "ticket_refund" && line.side === "debit") cur.refunded += line.amountPence;
+    else if (line.entryKind === "ticket_exchange") {
+      cur.exchanged += line.side === "credit" ? line.amountPence : -line.amountPence;
+    }
+    tocStats.set(line.tocCode, cur);
+  }
+
+  const tocSummaries: TocSettlementSummary[] = [];
+  for (const [tocCode, stat] of [...tocStats.entries()].toSorted(([a], [b]) => (a < b ? -1 : 1))) {
+    tocSummaries.push({
+      tocCode,
+      revenueCreditPence: yield* mintPence(stat.revenue),
+      delayRepayDebitPence: yield* mintPence(stat.delayRepay),
+      ...(stat.refunded === 0 ? {} : { refundDebitPence: yield* mintPence(stat.refunded) }),
+      ...(stat.exchanged === 0 ? {} : { exchangeNetPence: stat.exchanged }),
+      netSettlementPence: stat.revenue - stat.delayRepay - stat.refunded + stat.exchanged,
+    });
+  }
+  return tocSummaries;
+});
+
 /**
  * Computes per-TOC net settlement totals and renders pipe-delimited LENNON nightly export records
  * with exact integer-pence control totals.
@@ -215,30 +363,7 @@ export const formatLennonNightlyExport = heraFn("Lennon.formatLennonNightlyExpor
 }) {
   const { totalDebitPence, totalCreditPence } = yield* assertDoubleEntryBalanced(input.lines);
 
-  const tocStats = new Map<string, { revenue: number; delayRepay: number }>();
-  for (const line of input.lines) {
-    if (line.account.startsWith("toc:")) {
-      const cur = tocStats.get(line.tocCode) ?? { revenue: 0, delayRepay: 0 };
-      if (line.entryKind === "ticket_sale" && line.side === "credit") {
-        cur.revenue += line.amountPence;
-      } else if (line.entryKind === "delay_repay" && line.side === "debit") {
-        cur.delayRepay += line.amountPence;
-      }
-      tocStats.set(line.tocCode, cur);
-    }
-  }
-
-  const tocSummaries: TocSettlementSummary[] = [];
-  for (const [tocCode, stat] of [...tocStats.entries()].toSorted(([a], [b]) => (a < b ? -1 : 1))) {
-    const rev = yield* mintPence(stat.revenue);
-    const dr = yield* mintPence(stat.delayRepay);
-    tocSummaries.push({
-      tocCode,
-      revenueCreditPence: rev,
-      delayRepayDebitPence: dr,
-      netSettlementPence: rev - dr,
-    });
-  }
+  const tocSummaries = yield* summariseTocSettlement(input.lines);
 
   const records: string[] = [
     `HDR|LENNON|V1|${input.businessDate}|${input.batchId}|${input.externalRef}|${input.reconcileKey}`,
@@ -249,8 +374,11 @@ export const formatLennonNightlyExport = heraFn("Lennon.formatLennonNightlyExpor
     );
   }
   for (const summary of tocSummaries) {
+    // A TOC with no refund or change keeps the record it always had.
+    const refunded = summary.refundDebitPence === undefined ? "" : `|REFUND_P=${summary.refundDebitPence}`;
+    const exchanged = summary.exchangeNetPence === undefined ? "" : `|EXCHANGE_NET_P=${summary.exchangeNetPence}`;
     records.push(
-      `TOC|${summary.tocCode}|REVENUE_P=${summary.revenueCreditPence}|DELAY_REPAY_P=${summary.delayRepayDebitPence}|NET_P=${summary.netSettlementPence}`,
+      `TOC|${summary.tocCode}|REVENUE_P=${summary.revenueCreditPence}|DELAY_REPAY_P=${summary.delayRepayDebitPence}|NET_P=${summary.netSettlementPence}${refunded}${exchanged}`,
     );
   }
   records.push(

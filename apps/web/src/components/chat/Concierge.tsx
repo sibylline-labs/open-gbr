@@ -31,17 +31,18 @@ interface TurnViewProps {
 /** What still helps with no signal: all of it is already in the page. */
 function OfflineHelp({ locale }: { readonly locale: Locale }) {
   const { tickets } = useApp();
+  const usable = tickets?.filter(({ ended }) => ended === undefined) ?? [];
   return (
     <div className="grid gap-4">
       <ChatCard title={t(locale, "chat.offline.heading")}>
         <p>{t(locale, "chat.offline.lead")}</p>
       </ChatCard>
       <ChatCard title={t(locale, "chat.offline.tickets")}>
-        {tickets === null || tickets.length === 0 ? (
+        {usable.length === 0 ? (
           <p>{t(locale, "chat.offline.noTickets")}</p>
         ) : (
           <ul className="grid list-none divide-y divide-hairline p-0">
-            {tickets.map(({ utn, trip, corridorLabel }) => (
+            {usable.map(({ utn, trip, corridorLabel }) => (
               <li key={utn} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <span className="text-ink">
                   <span className="block font-mono tabular-nums">{utn}</span>

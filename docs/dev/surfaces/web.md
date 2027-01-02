@@ -22,7 +22,7 @@ overwrite a concurrent sign-in or sign-out.
 
 ## W2: Cross-site state change allowed (missing Origin check)
 
-**Shape:** a `POST`, `PUT`, or `DELETE` handler on `/api/auth/*`, `/api/account*`,
+**Shape:** a `POST`, `PUT`, `PATCH`, or `DELETE` handler on `/api/auth/*`, `/api/account*`,
 `/api/developers*`, `/api/oauth/*`, or `/api/checkout/*` proceeds when
 `request.headers.get("origin") !== url.origin`.
 

@@ -1,5 +1,5 @@
 /**
- * The nine rail tools that only read. The gateway serves them on `/mcp` beside the two a passenger signs for, and the chat
+ * The nine rail tools that only read. The gateway serves them on `/mcp` beside those that quote or change a passenger's ticket, and the chat
  * Worker can name no others.
  */
 export interface ToolDefinition<Name extends string = string> {
@@ -25,6 +25,8 @@ export const isReadOnlyToolName = (name: string): name is ReadOnlyToolName =>
   (READ_ONLY_TOOL_NAMES as readonly string[]).includes(name);
 
 export const CRS = { type: "string", pattern: "^[A-Z]{3}$" } as const;
+/** A station code, or the id of a city. */
+const PLACE = { type: "string", pattern: "^([A-Z]{3}|GRP:[A-Z]+)$" } as const;
 export const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
 export const CLOCK = { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" } as const;
 
@@ -45,12 +47,12 @@ export const READ_ONLY_TOOLS: ReadonlyArray<ToolDefinition<ReadOnlyToolName>> = 
   {
     name: "rail_search_split_tickets",
     description:
-      "Search UK rail corridors via open-gbr-journey (RSPS5045/5046/5047) and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence, for any party size, Railcards, and single, return or open return tickets.",
+      "Search UK rail corridors via open-gbr-journey (RSPS5045/5046/5047) and compute the cheapest Condition 19 (NRCoT) £0-fee split-ticket itinerary in exact integer pence, for any party size, Railcards, and single, return or open return tickets. `boardAt` and `alightAt` name the stations the trains use, which differ from the ones asked for when a terminal is shut, and `advisories` say why. Either end may be a city, such as GRP:LONDON: its stations are compared, and the reply names the real stations of the cheapest journey in `from`, `to` and `crsRoute`, ready to book.",
     inputSchema: {
       type: "object",
       properties: {
-        from: { ...CRS, description: "Origin 3-letter CRS code (e.g. PAD, KGX, EUS)" },
-        to: { ...CRS, description: "Destination 3-letter CRS code (e.g. CDF, BRI, EDB)" },
+        from: { ...PLACE, description: "Origin 3-letter CRS code (e.g. PAD, KGX, EUS), or a city id from rail_search_stations (e.g. GRP:LONDON)" },
+        to: { ...PLACE, description: "Destination 3-letter CRS code (e.g. CDF, BRI, EDB), or a city id (e.g. GRP:BIRMINGHAM)" },
         date: { ...DATE, description: "Optional travel date (YYYY-MM-DD)" },
         departAfter: { ...CLOCK, description: "Optional earliest departure time (HH:MM)" },
         limit: { type: "integer", minimum: 1, maximum: 20, description: "Optional maximum journeys to evaluate (1-20)" },
@@ -114,7 +116,7 @@ export const READ_ONLY_TOOLS: ReadonlyArray<ToolDefinition<ReadOnlyToolName>> = 
   {
     name: "rail_search_stations",
     description:
-      "Autocomplete and look up GB National Rail stations by name, CRS code or alias via open-gbr-journey. Returns CRS, name and location for each match.",
+      "Autocomplete and look up GB National Rail stations by name, CRS code or alias via open-gbr-journey. Returns CRS, name and location for each match. A city with several stations comes first, with `kind` set to `group`, its stations in `memberCrs`, and an id in `crs` that the search and fare tools take.",
     inputSchema: {
       type: "object",
       properties: {
@@ -127,12 +129,12 @@ export const READ_ONLY_TOOLS: ReadonlyArray<ToolDefinition<ReadOnlyToolName>> = 
   {
     name: "rail_get_fares",
     description:
-      "Full fare table for one origin to destination pair via open-gbr-journey: every ticket with Railcard-discounted pence, the struck-through original pence, minimum-fare rules and restriction codes. Exact integer pence.",
+      "Full fare table for one origin to destination pair, or for the quickest pairs of stations of a city, via open-gbr-journey: every ticket with Railcard-discounted pence, the struck-through original pence, minimum-fare rules and restriction codes. Exact integer pence.",
     inputSchema: {
       type: "object",
       properties: {
-        from: { ...CRS, description: "Origin 3-letter CRS code" },
-        to: { ...CRS, description: "Destination 3-letter CRS code" },
+        from: { ...PLACE, description: "Origin 3-letter CRS code, or a city id (e.g. GRP:LONDON)" },
+        to: { ...PLACE, description: "Destination 3-letter CRS code, or a city id" },
         date: { ...DATE, description: "Optional travel date (YYYY-MM-DD)" },
         departAt: { ...CLOCK, description: "Optional departure time (HH:MM) used for peak and Railcard rules" },
         railcards: PASSENGER_PROPERTIES.railcards,

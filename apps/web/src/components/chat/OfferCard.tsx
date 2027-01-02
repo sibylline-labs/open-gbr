@@ -65,7 +65,7 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
       return async () => ({ kind: "bought", ticket: await send() });
     };
   }
-  const ticket = tickets?.find(({ utn }) => utn === offer.ticketUtn);
+  const ticket = tickets?.find(({ utn, ended }) => utn === offer.ticketUtn && ended === undefined);
   const trip = ticket?.trip;
   // The cap shown has to be the cap signed.
   if (ticket === undefined || trip === undefined || trip.farePence !== offer.maxPence) return null;

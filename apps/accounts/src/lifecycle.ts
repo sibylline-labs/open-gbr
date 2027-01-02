@@ -11,7 +11,7 @@ export const CEREMONIES = HeraStateMachine.define({
   transitions: { open: ["used"] },
 });
 
-/** One emailed code. It leaves `pending` once: used, replaced or timed out, or guessed at too often. */
+/** One emailed code. It leaves `pending` once: used, timed out, or guessed at too often. */
 export const CODES = HeraStateMachine.define({
   table: "email_codes",
   pk: "id",

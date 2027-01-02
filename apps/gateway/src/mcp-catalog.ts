@@ -67,12 +67,77 @@ const CLAIM_DELAY_REPAY: McpToolDefinition = {
 
 const [SEARCH_SPLIT, LIVE_DEPARTURES, ...OTHER_READS] = READ_ONLY_TOOLS;
 
+const ON_TICKET = {
+  barcode233: { type: "string", pattern: "^[A-Z0-9]{233}$", description: "233-character RSPS3001 Type 06 barcode of the ticket" },
+  serviceId: {
+    type: "string",
+    pattern: "^[A-Za-z0-9_+/=-]{1,64}$",
+    description: "The passenger's own train from rail_live_departures, when it is cancelled or late. Darwin decides whether it is",
+  },
+} as const;
+const REFUND_PROPERTIES = {
+  ...ON_TICKET,
+  outwardUsed: { type: "boolean", description: "True when the outward half of a return was travelled. Only the return half is then refunded" },
+} as const;
+const CHANGE_PROPERTIES = {
+  ...ON_TICKET,
+  date: { ...DATE, description: "Travel date of the new train (YYYY-MM-DD)" },
+  departs: { ...CLOCK, description: "Departure time of the new train (HH:MM), from rail_search_split_tickets" },
+  ticketCode: { type: "string", pattern: "^[A-Z0-9]{3}$", description: "Ticket code of the new fare, from rail_get_fares" },
+  travelClass: { type: "string", enum: ["standard", "first"], description: "Class of the new ticket (default: standard)" },
+} as const;
+const MANDATE = { type: "object", description: "Passkey-signed @sibylline-labs/mandate mandate-proof@1 bundle" } as const;
+
 export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   SEARCH_SPLIT!,
   LIVE_DEPARTURES!,
   BOOK_WITH_MANDATE,
   ...OTHER_READS,
   CLAIM_DELAY_REPAY,
+  {
+    name: "rail_quote_refund",
+    description:
+      "What refunding a ticket would pay, in exact integer pence: the fare, Delay Repay already paid, the used half, the fee and the net refund. Moves nothing and needs no Mandate. There is no circumstance or amount input: Darwin says whether the train was cancelled or 15 or more minutes late, which waives the fee and the Advance rule.",
+    inputSchema: {
+      type: "object",
+      properties: REFUND_PROPERTIES,
+      required: ["barcode233"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "rail_refund_ticket",
+    description:
+      "Refund a ticket and end it for good. Needs a passkey-signed Mandate (rail:ticket_refund for that ticket's UTN, capped at the maxPence of rail_quote_refund). Delay Repay plus the refund never passes the fare. Fails closed (403) on a missing, invalid, expired, wrong-ticket or over-cap Mandate. The same Mandate again returns the same receipt.",
+    inputSchema: {
+      type: "object",
+      properties: { ...REFUND_PROPERTIES, mandate: MANDATE },
+      required: ["barcode233"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "rail_quote_change",
+    description:
+      "What moving a ticket to another train on the same route would cost, in exact integer pence: the fare difference and the fee. Moves nothing, holds no seat and needs no Mandate. The gateway sets the new fare, for the passengers and Railcard the ticket was sold to; neither is an input.",
+    inputSchema: {
+      type: "object",
+      properties: CHANGE_PROPERTIES,
+      required: ["barcode233", "date", "departs", "ticketCode"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "rail_change_ticket",
+    description:
+      "Swap a ticket for one on another train on the same route. Needs a passkey-signed Mandate (rail:ticket_change for that ticket's UTN and route, capped at the maxPence of rail_quote_change). The old ticket stays good until the new seat is held and the new barcode signed. Fails closed (403) on a missing, invalid, expired, wrong-ticket, wrong-route or over-cap Mandate. The same Mandate again returns the same new ticket.",
+    inputSchema: {
+      type: "object",
+      properties: { ...CHANGE_PROPERTIES, mandate: MANDATE },
+      required: ["barcode233", "date", "departs", "ticketCode"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const MCP_RESOURCES: ReadonlyArray<McpResourceDefinition> = [

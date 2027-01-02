@@ -41,7 +41,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
 | `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
-| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/chat/pragma.ts` | `DomainWorker` archetype: `ChatBudgetDO` in the EU, `CHAT_LLM_API_KEY`, one binding-only door (`concierge`), and clients for `journey`, `darwin-ingest`, `live-ingest` and the model. No client reaches `tis`. See [Concierge](#concierge-appschat) |
@@ -67,11 +67,11 @@ Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `op
 
 ```text
 $ bunx pragma inspect open-gbr-tis
-service open-gbr-tis (apps/tis/pragma.ts:19)
+service open-gbr-tis (apps/tis/pragma.ts:31)
 archetype FinancialWorker · tenant OrgTenant
-owns objects=[RailTicket, TisSettlement] dos=[TisLedger:us]
+owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
-doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money)
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
 ```
 
@@ -101,8 +101,10 @@ flowchart LR
     srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (binding · open)"/]:::door
     srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
     srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
+    srn_door_open_gbr_tis_change[/"open-gbr-tis/change (binding)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
     srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
+    srn_door_open_gbr_tis_refund[/"open-gbr-tis/refund (binding)"/]:::door
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
   end
   subgraph svcs["svc"]
@@ -231,7 +233,8 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Two ways in.** A passkey can create an account and sign in to it with no email address. A 6-digit emailed code does both too.
 * **Spent before opened.** A code or challenge is marked used before a session is written, so a copied proof opens at most one session.
 * **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
-* **Same answer for every address.** Asking for a code never says whether the address has an account. Five codes an hour go to one address.
+* **Same answer for every address.** Asking for a code never says whether the address has an account.
+* **One network cannot use up another's codes.** An address gets 5 codes an hour for each network that asks, and 20 in all, so its mailbox cannot be flooded. A code is found by the `attempt` its start answered, or else by the network that asked for it. A stranger's requests and wrong guesses on another network never touch it. A network is stored as a keyed hash, for the hour its codes are.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
 * **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN with `INSERT OR IGNORE`, so sending the same tickets again adds nothing. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet shows both lists.
 * **Passkey signers.** `passkeySigners` returns the public key (a P-256 JWK), id and label of each passkey made for the configured site, and never a counter. The page asks the device to sign a Mandate with one of them. The gateway holds every Mandate to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` (set once, in `apps/accounts/passkey-site.ts`) in place of trusting the proof's own domain. A blank value, as on a local Worker, pins nothing.
@@ -240,6 +243,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Assist is health data.** `saveAssistProfile` is refused with `consent_required` unless `assist_profile` consent is the latest consent event, and recording its withdrawal deletes the profile in the same transaction.
 * **Export.** `exportAccount` reads the account, consents, Railcards, commutes, assist profile, Delay Repay preference and tickets in one transaction, for the passenger to keep. It holds no passkey key and no session hash.
 * **Consent is append-only.** SQLite triggers abort any `UPDATE`, `DELETE` or `REPLACE` on `consent_events`.
+* **A lost device can be shut out.** `removePasskey` needs a sign-in from the last 15 minutes. One transaction counts what else signs in, deletes the passkey and ends every session but the one that asked: a session does not say what opened it, and a lost device may hold one opened by email. An account always keeps an email address or one passkey for this site. Letting go of the passkey's `IdentityDO` is owed from the same transaction, as an alarm job that repeats until it has an answer. One release runs at a time, and the passkey cannot be added again until it has landed.
 * **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has. The vault holds nothing the ledger needs: the anonymised LENNON entries in `open-gbr-tis` are never touched.
 * **Nothing half made stays.** An identity and the vault behind it are written one after the other. A minute later each checks the other, so a call that died in between leaves nothing behind.
 
@@ -408,10 +412,10 @@ sequenceDiagram
 ```
 
 * **It cannot buy.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to the nine read-only tools, so a tenth does not compile. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
-* **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare.
+* **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare, and its estimate uses that ticket and the passenger's own scheme.
 * **Who is asking comes from the vault.** The gateway reads the account again on every request. The body cannot name a passenger: unknown fields are dropped in the web Worker and again in the gateway. An ended session is a guest; an account that cannot be read refuses the turn, so an outage never lifts a limit.
 * **Spend is reserved before it happens.** Before each model round and each batch of tools, one transaction checks three limits and counts against all of them: a conversation (20 turns, 40,000 tokens, 16 tool calls), an account (100,000 tokens a day) and the whole site (`CHAT_DAILY_BUDGET_PENCE`, 500 by default). What a round did not use is given back. A reply that is lost stays charged.
-* **Kill switch.** `CHAT_DAILY_BUDGET_PENCE=0` refuses every turn with `429`. A value that is not a whole number of pence also refuses.
+* **Kill switch.** `CHAT_DAILY_BUDGET_PENCE=0` refuses every turn with `429`. A blank, or a value that is not a whole number of pence, also refuses. Unset is 500.
 * **No key, no guess.** Without `CHAT_LLM_API_KEY` and `CHAT_LLM_BASE_URL` a turn answers `503 chat_model_unconfigured`. `CHAT_MODE=deterministic` answers common questions from the tools with no model and no key, which is how `cf dev` runs.
 * **Little is shared, and nothing is kept.** The model sees the conversation, the page's route, and the passenger's Railcards and the journeys, dates and fares of their latest tickets. Ticket numbers, barcodes and accessibility needs stay out of its prompt. The budget ledger holds hashes and counts, and the log holds no message.
 
@@ -456,6 +460,23 @@ flowchart LR
 * **Bounded.** 2,000 viewers in all, 10 from one address, and 256 MB of unread frames. Beyond any of these a new stream is refused with `429` and `X-Live-Fallback: poll`, and the client reads the cached snapshot every 3 seconds.
 * **Replaced on deploy.** Cloudflare leaves a running container on its old image. The container carries the Worker version that started it, and the next version replaces it.
 * **Kill switch.** `LIVE_INGEST_ENABLED` must be exactly `true`. Anything else stops the container within a minute, which ends every feed, and refuses reads with `live_ingest_disabled`.
+
+---
+
+## Refunds and Changes (`apps/gateway` & `apps/tis`)
+
+`TisEntrypoint.refund` gives money back on a ticket. `TisEntrypoint.change` swaps it for another on the same route. Both are RPC-only money doors for `open-gbr-gateway`, each needing a verified Mandate for that one ticket (`rail:ticket_refund`, `rail:ticket_change`). `quoteRefund` and `quoteChange` give the same answer without moving anything. The gateway serves all four at `POST /v1/tickets/{refund,change}` and `/quote`, to the site and to `/mcp` and never to the public API ([shapes and codes](API.md#refunds-and-changes-v1ticketsrefund--v1ticketschange)). The fare rules are in [`packages/rail-core/src/aftercare.ts`](../packages/rail-core/src/aftercare.ts).
+
+* **Worked out, not told.** The gateway reads the sale from the ledger (`ticketRecord`), the new fare and the price of a used outward half from the journey planner, and lateness from Darwin. The request schemas are closed, so a caller who sends a price or a reason is refused.
+* **Mandate first.** The gateway quotes, checks the Mandate against that quote, and only then signs the request for the ledger. One Mandate is one payment: its root digest is the reconcile key, so a repeat gets the first receipt.
+* **Signed by the gateway.** Both doors refuse a request without an HMAC under `TIS_ATTESTATION_KEY` over the door, the tenant and every field, so both Workers hold that key with the same value and `scripts/deploy.ts` sets the two together (`attestTicketRequest` in [`apps/tis/src/attestation.ts`](../apps/tis/src/attestation.ts)). They check it before the ledger is opened, after the request has been decoded: one that does not match the door's shape is refused with 400. A key shorter than 16 characters counts as no key.
+* **Never more than the fare.** Delay Repay paid plus the refund never passes what the ticket cost. Each payout reads that total again in the transaction that pays.
+* **One ending.** An `issued` ticket becomes `refunded`, `partially_refunded` or `exchanged`, for good. None of those takes Delay Repay, a refund or a change. A ticket that has had any payout cannot be changed.
+* **The old ticket lasts until the new one is real.** A change holds the new seat and signs the new barcode first. A full train or a signing outage leaves the passenger with the ticket they had.
+* **One ticket each.** A seat hold, a UTN and a reconcile key belong to one ticket for good, for sales as well as changes. A second request for a hold or key in use gets `409` with `request_in_progress`, and may be sent again. A sale or change that fails gives back its seat and collection reference.
+* **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
+* **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
+* **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
 
 ---
 

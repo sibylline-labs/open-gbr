@@ -5,6 +5,15 @@ import { pence } from "../../../packages/rail-core/src/index.ts";
 import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import { allocateSplitTicketRevenue, buildTicketSaleJournal } from "../src/lennon.ts";
 import { makeTwinBackedTisPortsLayer } from "../src/ports.ts";
+import type {
+  Attested,
+  ChangeTicketRequest,
+  DarwinDelayEventClaimRequest,
+  DelayRepayClaimRequest,
+  ExportNightlyLennonRequest,
+  IssueTicketRequest,
+  RefundTicketRequest,
+} from "../src/contract.ts";
 import type { TisEnv, VerifiedSpendMandate } from "../src/tis-ledger.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
@@ -26,6 +35,65 @@ function makeMandate(overrides?: Partial<VerifiedSpendMandate>): VerifiedSpendMa
     ...overrides,
   };
 }
+
+const sale: IssueTicketRequest = {
+  quote: {
+    reconcileKey: "sale-shape-01",
+    sequence9: "000000001",
+    couponType: "single",
+    validDate: "2027-01-08",
+    fulfilmentMethod: "eticket",
+    retailerId: "open-gbr-gateway",
+    isReturnTicket: false,
+    delayRepayScheme: "dr15",
+    legs: [{ originCrs: "PAD", destinationCrs: "CDF", farePence: 100, ticketType: "ADV", tocShares: [{ tocCode: "GW", weight: 1 }] }],
+  },
+  mandate: makeMandate(),
+};
+const claim: DelayRepayClaimRequest = {
+  claimReconcileKey: "claim-shape-01",
+  utn: "ZZ000000001",
+  legIndex: 0,
+  delayMinutes: 30,
+  delayedToc: "GW",
+  mandate: makeMandate(),
+};
+const batch: ExportNightlyLennonRequest = {
+  batchId: "batch-shape-01",
+  reconcileKey: "export-shape-01",
+  businessDate: "2027-01-08",
+  mandate: makeMandate(),
+};
+
+const seatReservation = { holdId: "rars2:000000001", trainKey: "GW:2027-01-08:09:18:PAD-CDF", seats: 1 };
+const darwinClaim: DarwinDelayEventClaimRequest = {
+  kind: "darwin_event",
+  eventId: "fixture/shape-01",
+  boardingCrs: "PAD",
+  alightingCrs: "CDF",
+  delayMinutes: 30,
+  delayedToc: "GW",
+  serviceId: "svc-1",
+  scheduledDeparture: "09:18",
+  observedAt: "2027-01-08T11:46:00Z",
+  source: "fixture",
+};
+const ticketMandate = { mandateId: "mnd_test_01", maxPence: 25_000, ticketUtn: "ZZ000000001" };
+const change: Attested<ChangeTicketRequest> = {
+  utn: "ZZ000000001",
+  circumstance: "passenger_choice",
+  departed: false,
+  quote: sale.quote,
+  mandate: { ...ticketMandate, allowedOriginCrs: "PAD", allowedDestinationCrs: "CDF" },
+  attestation: "unsigned",
+};
+const refund: Attested<RefundTicketRequest> = {
+  utn: "ZZ000000001",
+  circumstance: "passenger_choice",
+  refundReconcileKey: "refund-shape-01",
+  mandate: ticketMandate,
+  attestation: "unsigned",
+};
 
 describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
   // admits: algorithmic: verifies exact integer-pence conservation on multi-TOC split tickets with non-divisible prime/odd fares.
@@ -627,12 +695,53 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     const issue = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
     const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
     const replies = await Promise.all([
-      issue.issue(stranger, {} as never),
-      issue.delayRepay(stranger, {} as never),
-      issue.exportNightlyLennon(stranger, {} as never),
-      repay.delayRepay(stranger, {} as never),
+      issue.issue(stranger, sale),
+      issue.delayRepay(stranger, claim),
+      issue.exportNightlyLennon(stranger, batch),
+      issue.ticketRecord(stranger, ""),
+      issue.quoteChange(stranger, {} as never),
+      issue.quoteRefund(stranger, {} as never),
+      repay.delayRepay(stranger, claim),
     ]);
-    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual([403, 403, 403, 403]);
+    expect(replies.map((reply) => !reply.ok && reply.status)).toEqual(Array(7).fill(403));
+    expect(opened).toBe(0);
+  });
+
+  // admits: boundary-io: a caller's extra key must be refused at every level of a money request, never dropped before the ledger.
+  test("refuses an undeclared key in a money request, and opens no ledger for it", async () => {
+    let opened = 0;
+    const TisLedgerNs = { jurisdiction: () => void opened++ } as unknown as TisEnv["TisLedger"];
+    const env: TisEnv = { TIS_ATTESTATION_KEY: "test-attestation-key", TisLedger: TisLedgerNs };
+    const issue = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
+    const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+    const extra = { discountPence: 1 };
+    const org = OPEN_GBR_DEFAULT_ORG_ID;
+    const leg = sale.quote.legs[0]!;
+    const quoted = (quote: object) => issue.issue(org, { ...sale, quote: { ...sale.quote, ...quote } });
+    // One call per closed struct, so reopening any one of them turns its own row into something other than 400.
+    const calls = {
+      sale: () => issue.issue(org, { ...sale, ...extra }),
+      quote: () => quoted(extra),
+      leg: () => quoted({ legs: [{ ...leg, ...extra }] }),
+      tocShare: () => quoted({ legs: [{ ...leg, tocShares: [{ ...leg.tocShares[0]!, ...extra }] }] }),
+      seatReservation: () => quoted({ seatReservation: { ...seatReservation, ...extra } }),
+      party: () => quoted({ party: { adults: 1, children: 0, railcard: null, ...extra } }),
+      saleMandate: () => issue.issue(org, { ...sale, mandate: { ...sale.mandate, ...extra } }),
+      passengerClaim: () => issue.delayRepay(org, { ...claim, ...extra }),
+      darwinClaim: () => repay.delayRepay(org, { ...darwinClaim, ...extra }),
+      export: () => issue.exportNightlyLennon(org, { ...batch, ...extra }),
+      change: () => issue.change(org, { ...change, ...extra }),
+      changeMandate: () => issue.change(org, { ...change, mandate: { ...change.mandate, ...extra } }),
+      refund: () => issue.refund(org, { ...refund, ...extra }),
+      refundMandate: () => issue.refund(org, { ...refund, mandate: { ...refund.mandate, ...extra } }),
+    };
+    const statuses = await Promise.all(
+      Object.entries(calls).map(async ([name, call]) => {
+        const reply = await call();
+        return [name, reply.ok ? 200 : reply.status];
+      }),
+    );
+    expect(Object.fromEntries(statuses)).toEqual(Object.fromEntries(Object.keys(calls).map((name) => [name, 400])));
     expect(opened).toBe(0);
   });
 

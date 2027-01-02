@@ -3,7 +3,7 @@ import type { MandateOfflineProof } from "@sibylline-labs/mandate";
 import { type CouponType, pence } from "@open-gbr/rail-core";
 import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
-import type { Selection } from "./journeys.ts";
+import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import { operatorName } from "./operators.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
@@ -30,12 +30,27 @@ interface IssuedTicket {
   readonly eticket: { readonly utn: string; readonly barcode233: string; readonly watermarkBanner: string };
 }
 
-function toTrip(request: CheckoutRequest, chosen: Selection, direction: "outward" | "return"): StoredTrip {
+/** The trains (and rail-replacement buses) of a journey as a ticket lists them, without the walks or Tube transfers between. */
+export const toLegs = ({ legs }: Train): NonNullable<StoredTrip["legs"]> =>
+  legs
+    .filter(isRide)
+    .map((leg) => ({
+      departureTime: leg.departure.time,
+      tocName: isReplacementBus(leg) ? `${operatorName(leg.toc)} (rail replacement bus)` : operatorName(leg.toc),
+      fromName: stationName(leg.from.crs, "en-GB"),
+      toName: stationName(leg.to.crs, "en-GB"),
+      fromCrs: leg.from.crs,
+      toCrs: leg.to.crs,
+      arrivalTime: leg.arrival.time,
+    }));
+
+export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, chosen: Selection, direction: "outward" | "return"): StoredTrip {
   const { search } = request;
   const outward = direction === "outward";
-  const from = outward ? search.from : search.to;
-  const to = outward ? search.to : search.from;
   const { train, fare } = chosen;
+  const ends = journeyEnds(train);
+  const from = ends?.from.crs ?? (outward ? search.from : search.to);
+  const to = ends?.to.crs ?? (outward ? search.to : search.from);
   const day = outward ? search.date : (search.returnDate ?? search.date);
   return {
     from,
@@ -49,17 +64,7 @@ function toTrip(request: CheckoutRequest, chosen: Selection, direction: "outward
     travelClass: fare.travelClass,
     couponType: search.type === "open_return" ? "return" : "single",
     ...(fare.restrictionCode ? { restrictionCode: fare.restrictionCode } : {}),
-    legs: train.legs
-      .filter(({ mode }) => mode === undefined)
-      .map((leg) => ({
-        departureTime: leg.departure.time,
-        tocName: operatorName(leg.toc),
-        fromName: stationName(leg.from.crs, "en-GB"),
-        toName: stationName(leg.to.crs, "en-GB"),
-        fromCrs: leg.from.crs,
-        toCrs: leg.to.crs,
-        arrivalTime: leg.arrival.time,
-      })),
+    legs: toLegs(train),
     adults: search.adults,
     children: search.children,
     ...(search.railcard && search.railcard !== "none" ? { railcard: search.railcard } : {}),
@@ -79,6 +84,8 @@ async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof): Prom
     ticketCode: trip.ticketCode,
     travelClass: trip.travelClass,
     couponType: trip.couponType satisfies CouponType,
+    adults: trip.adults,
+    children: trip.children,
     ...(trip.railcard ? { railcard: trip.railcard } : {}),
     mandate,
   });

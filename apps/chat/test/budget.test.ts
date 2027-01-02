@@ -49,7 +49,7 @@ describe("the concierge's budget", () => {
   test("is switched off by 0, is 500 when unset, and refuses a cap it cannot read", async () => {
     const turn = { ...hold, turns: 1 } as const;
     expect(await makeBudget({ CHAT_DAILY_BUDGET_PENCE: "0" }).object.reserve(turn)).toMatchObject(spent("global"));
-    for (const wrong of ["5.5", "-1", "£5", "99999999999"]) {
+    for (const wrong of ["", "  ", "5.5", "-1", "£5", "99999999999"]) {
       expect(await makeBudget({ CHAT_DAILY_BUDGET_PENCE: wrong }).object.reserve(turn)).toMatchObject({ status: 503 });
     }
     const { object } = makeBudget();

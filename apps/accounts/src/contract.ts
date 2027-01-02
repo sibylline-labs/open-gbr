@@ -19,6 +19,8 @@ const SECRET = "[A-Za-z0-9_-]{43}";
 
 const text = (pattern: RegExp, max: number) =>
   Schema.String.check(Schema.isPattern(pattern), Schema.isMaxLength(max));
+/** A name on one line: no control character, and something to see. */
+const name = (max: number) => text(/^[^\p{Cc}]*[^\s\p{Cc}][^\p{Cc}]*$/u, max);
 const base64Url = (max: number) => text(/^[A-Za-z0-9_-]+$/, max);
 
 export const UserId = HeraSchema.brandedId("UserId", new RegExp(`^${ULID}$`, "u"));
@@ -38,24 +40,40 @@ export const Presented = HeraSchema.closedStruct({ userId: UserId, credentialHas
 export type Presented = typeof Presented.Type;
 
 export const EmailStart = HeraSchema.closedStruct({ email: EmailAddress });
-export const EmailVerify = HeraSchema.closedStruct({ email: EmailAddress, code: text(/^\d{6}$/, 6) });
+/** Names one emailed code. Only whoever asked for the code is told it. */
+const Attempt = text(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 36);
+const verification = { email: EmailAddress, code: text(/^\d{6}$/, 6), attempt: Schema.optionalKey(Attempt) };
+/** With no `attempt`, the code is the last one sent for the caller's network. */
+export const EmailVerify = HeraSchema.closedStruct(verification);
+
+/**
+ * The network a caller is on, which the gateway works out and no caller can choose: the public bodies above have no such
+ * field. Callers sent on with none count as one network.
+ */
+const network = Schema.optionalKey(text(/^\S+$/, 64));
+export const EmailStartFrom = HeraSchema.closedStruct({ email: EmailAddress, network });
+export const EmailVerifyFrom = HeraSchema.closedStruct({ ...verification, network });
 
 /** A single-use WebAuthn challenge: 256 random bits. */
 export const Challenge = text(new RegExp(`^${SECRET}$`), 43);
 
+/** A passkey's WebAuthn credential id. */
+export const CredentialId = base64Url(1024);
+/** What the passenger calls a passkey. */
+export const PasskeyLabel = name(64);
+
 export const PasskeyRegistration = HeraSchema.closedStruct({
   challenge: Challenge,
-  id: base64Url(1024),
+  id: CredentialId,
   clientDataJSON: base64Url(4096),
   attestationObject: base64Url(8192),
-  /** What the passenger calls this passkey. */
-  label: Schema.optionalKey(text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 64)),
+  label: Schema.optionalKey(PasskeyLabel),
 });
 export type PasskeyRegistration = typeof PasskeyRegistration.Type;
 
 export const PasskeyAssertion = HeraSchema.closedStruct({
   challenge: Challenge,
-  id: base64Url(1024),
+  id: CredentialId,
   clientDataJSON: base64Url(4096),
   authenticatorData: base64Url(4096),
   signature: base64Url(1024),
@@ -66,6 +84,10 @@ export const PasskeyEnrolment = HeraSchema.closedStruct({
   presented: Presented,
   registration: PasskeyRegistration,
 });
+
+export const PasskeyRemoval = HeraSchema.closedStruct({ presented: Presented, id: CredentialId });
+export const PasskeyName = HeraSchema.closedStruct({ label: PasskeyLabel });
+export const PasskeyRename = HeraSchema.closedStruct({ presented: Presented, id: CredentialId, label: PasskeyLabel });
 
 /** `assist_profile` covers accessibility needs, which are health data and need their own consent. */
 export const ConsentPurpose = Schema.Literals(["terms", "privacy", "marketing", "assist_profile"]);
@@ -93,7 +115,7 @@ export const COMMUTES_PER_USER = 10;
 export const ASSIST_NOTES_MAX = 500;
 
 const CRS = text(/^[A-Z]{3}$/, 3);
-const NAME = text(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u, 40);
+const NAME = name(40);
 const RECORD_ID = text(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 36);
 
 /** A Railcard as the passenger saved it. One per code: saving a code again replaces it. */
@@ -220,6 +242,8 @@ export interface SignInMethods {
 
 export interface EmailStarted {
   readonly sent: true;
+  /** Sent back with the code, it finds the code from any network. */
+  readonly attempt: string;
   /** The code itself, on a local Worker with `ACCOUNTS_ALLOW_DEV_OTP=true` and no sender. Never on a public one. */
   readonly devCode?: string;
 }
@@ -281,6 +305,8 @@ export const AccountsCodes = HeraError.codes("open_gbr", {
   commute_refused: { status: 422, publicMessage: "That commute cannot be saved" },
   reauth_required: { status: 403, publicMessage: "Sign in again to do this" },
   already_linked: { status: 409, publicMessage: "This passkey cannot be added" },
+  last_way_in: { status: 409, publicMessage: "An account must keep an email address or one passkey" },
+  passkey_not_found: { status: 404, publicMessage: "That passkey is not on this account" },
   too_many_tickets: { status: 409, publicMessage: "This account holds as many tickets as it can" },
   ticket_refused: { status: 422, publicMessage: "That ticket cannot be saved" },
   unavailable: { status: 503, publicMessage: "Accounts are unavailable. Try again later" },
@@ -302,14 +328,20 @@ type BareRpc<Output> = (meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Outpu
 /** `srn:door:open-gbr-accounts/passenger`. Past sign-in, every call carries the credential it acts for. */
 export interface AccountsBinding {
   signInMethods: BareRpc<SignInMethods>;
-  startEmail: Rpc<typeof EmailStart.Encoded, EmailStarted>;
-  verifyEmail: Rpc<typeof EmailVerify.Encoded, SignedIn>;
+  startEmail: Rpc<typeof EmailStartFrom.Encoded, EmailStarted>;
+  verifyEmail: Rpc<typeof EmailVerifyFrom.Encoded, SignedIn>;
   startPasskeyRegister: BareRpc<PasskeyCreation>;
   finishPasskeyRegister: Rpc<typeof PasskeyRegistration.Encoded, SignedIn>;
   startPasskeySignIn: BareRpc<PasskeyRequest>;
   verifyPasskeySignIn: Rpc<typeof PasskeyAssertion.Encoded, SignedIn>;
   startPasskeyEnrolment: Rpc<typeof Presented.Encoded, PasskeyCreation>;
   finishPasskeyEnrolment: Rpc<typeof PasskeyEnrolment.Encoded, { readonly enrolled: true }>;
+  /**
+   * Needs a recent sign-in. Ends every session but this one, and frees the passkey. Refused with `last_way_in` when
+   * nothing else signs in to the account. A passkey the account does not hold changes nothing.
+   */
+  removePasskey: Rpc<typeof PasskeyRemoval.Encoded, Account>;
+  renamePasskey: Rpc<typeof PasskeyRename.Encoded, Account>;
   signOut: Rpc<typeof Presented.Encoded, { readonly signedOut: true }>;
   account: Rpc<typeof Presented.Encoded, Account>;
   consentedAccount: Rpc<typeof Consented.Encoded, ConsentedAccount>;

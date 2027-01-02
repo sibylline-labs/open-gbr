@@ -65,6 +65,11 @@ export function makeRealTisHarness(options?: {
     exportNightlyLennon(orgId, request, meta) {
       return realEntrypoint.exportNightlyLennon(orgId, request, meta);
     },
+    change: (...args) => realEntrypoint.change(...args),
+    refund: (...args) => realEntrypoint.refund(...args),
+    ticketRecord: (...args) => realEntrypoint.ticketRecord(...args),
+    quoteChange: (...args) => realEntrypoint.quoteChange(...args),
+    quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
     fulfilEticket(request, meta) {
       fulfilCalls.push(request);
       if (options?.failFulfil) return Promise.reject(new Error("Network connection lost."));

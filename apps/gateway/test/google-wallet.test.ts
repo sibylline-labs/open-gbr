@@ -9,7 +9,7 @@ import {
   TEST_ISSUING_SYSTEM_ID,
 } from "@open-gbr/rail-core";
 
-const { TisEntrypoint } = await import("../../tis/src/index.ts");
+const { makeRealTisHarness } = await import("./support/tis.ts");
 const { createGatewayFetch } = await import("../src/index.ts");
 
 const { barcode, utn } = await Effect.runPromise(
@@ -30,7 +30,7 @@ const TICKET = {
   couponType: "single",
   purchaseDate: "2026-12-30",
 };
-const TIS = Reflect.construct(TisEntrypoint, [{}, {}]);
+const TIS = makeRealTisHarness().tis;
 
 async function ask(body: unknown, env: Readonly<Record<string, unknown>> = {}) {
   const response = await createGatewayFetch()(

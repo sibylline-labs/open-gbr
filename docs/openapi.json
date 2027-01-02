@@ -511,7 +511,14 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/CrsCode"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CrsCode"
+                },
+                {
+                  "$ref": "#/components/schemas/StationGroupId"
+                }
+              ]
             }
           },
           {
@@ -519,7 +526,14 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/CrsCode"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CrsCode"
+                },
+                {
+                  "$ref": "#/components/schemas/StationGroupId"
+                }
+              ]
             }
           },
           {
@@ -760,7 +774,14 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/CrsCode"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CrsCode"
+                },
+                {
+                  "$ref": "#/components/schemas/StationGroupId"
+                }
+              ]
             }
           },
           {
@@ -768,7 +789,14 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/CrsCode"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CrsCode"
+                },
+                {
+                  "$ref": "#/components/schemas/StationGroupId"
+                }
+              ]
             }
           },
           {
@@ -998,6 +1026,13 @@
                           "items": {
                             "$ref": "#/components/schemas/Journey"
                           }
+                        },
+                        "advisories": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ServiceAdvisory"
+                          },
+                          "description": "What to tell a passenger about the stations or times found. Absent when there is nothing to say"
                         },
                         "fares": {
                           "type": "array",
@@ -3890,6 +3925,12 @@
       "Fare": {
         "type": "object",
         "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Place_1"
+          },
+          "to": {
+            "$ref": "#/components/schemas/Place_2"
+          },
           "amountPence": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -4381,11 +4422,32 @@
         ],
         "additionalProperties": true
       },
+      "Moment_1": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "dayOffset": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "1 when the time is on the morning after"
+          }
+        },
+        "required": [
+          "time",
+          "dayOffset"
+        ],
+        "additionalProperties": true,
+        "description": "With no_later_trains: when the day's last journey sets out"
+      },
       "Place": {
         "type": "object",
         "properties": {
           "crs": {
-            "type": "string"
+            "type": "string",
+            "description": "A station code, or the group id when a search was for a city"
           },
           "name": {
             "type": "string"
@@ -4396,6 +4458,42 @@
           "name"
         ],
         "additionalProperties": true
+      },
+      "Place_1": {
+        "type": "object",
+        "properties": {
+          "crs": {
+            "type": "string",
+            "description": "A station code, or the group id when a search was for a city"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crs",
+          "name"
+        ],
+        "additionalProperties": true,
+        "description": "When the search was for a city: the station this fare is from"
+      },
+      "Place_2": {
+        "type": "object",
+        "properties": {
+          "crs": {
+            "type": "string",
+            "description": "A station code, or the group id when a search was for a city"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crs",
+          "name"
+        ],
+        "additionalProperties": true,
+        "description": "When the search was for a city: the station this fare is to"
       },
       "Problem": {
         "type": "object",
@@ -4564,6 +4662,56 @@
         "required": [
           "code",
           "description"
+        ],
+        "additionalProperties": true
+      },
+      "ServiceAdvisory": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "diverted",
+              "alternative_station",
+              "no_later_trains"
+            ],
+            "description": "diverted: the station asked for has direct trains on most dates with this day of the week, has none on this one, and these trains use another station. alternative_station: these trains use another station, and that is not out of the ordinary. no_later_trains: nothing runs after the time asked for"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outward",
+              "return"
+            ]
+          },
+          "end": {
+            "type": "string",
+            "enum": [
+              "origin",
+              "destination"
+            ],
+            "description": "Which end of the journey it is about"
+          },
+          "asked": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "used": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "description": "The stations the trains use. A journey includes the way between them and the one asked for"
+          },
+          "lastDeparture": {
+            "$ref": "#/components/schemas/Moment_1"
+          }
+        },
+        "required": [
+          "code",
+          "direction",
+          "end",
+          "asked",
+          "used"
         ],
         "additionalProperties": true
       },
@@ -4825,6 +4973,28 @@
       "Station": {
         "type": "object",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group"
+            ],
+            "description": "Present on a city. Its `crs` is a group id, which fares and journey searches take as `from` or `to`"
+          },
+          "memberCrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "On a city: the codes of its stations, the principal one first"
+          },
+          "description": {
+            "type": "string",
+            "description": "On a city: the names of its stations"
+          },
+          "nameCy": {
+            "type": "string",
+            "description": "On a city: its name in Welsh"
+          },
           "crs": {
             "type": "string"
           },
@@ -4877,6 +5047,27 @@
           "changeMinutes"
         ],
         "additionalProperties": true
+      },
+      "StationGroupId": {
+        "type": "string",
+        "enum": [
+          "GRP:LONDON",
+          "GRP:BIRMINGHAM",
+          "GRP:MANCHESTER",
+          "GRP:GLASGOW",
+          "GRP:BRISTOL",
+          "GRP:EDINBURGH",
+          "GRP:LIVERPOOL",
+          "GRP:CARDIFF",
+          "GRP:EXETER",
+          "GRP:WAKEFIELD",
+          "GRP:BRADFORD",
+          "GRP:READING",
+          "GRP:SOUTHEND",
+          "GRP:WIGAN",
+          "GRP:DORCHESTER"
+        ],
+        "description": "Every main station of a city, such as GRP:LONDON. GET /v1/stations finds them"
       },
       "Ticket": {
         "type": "object",

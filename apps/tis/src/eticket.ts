@@ -25,11 +25,17 @@ import {
   type RspSigningPort as RailCoreRspSigningPort,
   type Rsps3001Type06Payload,
 } from "../../../packages/rail-core/src/index.ts";
-import type { RailTwinSuite, RspSignedBarcode } from "../../../packages/rail-twins/src/index.ts";
+import {
+  createRspSigningTwin,
+  type RailTwinSuite,
+  type RspSignedBarcode,
+  type RspSigningTwin,
+} from "../../../packages/rail-twins/src/index.ts";
 import {
   makeTwinBackedTisPortsLayer,
   RspSigningPort,
   RspSigningPortError,
+  twinHotlist,
   type TisPorts,
 } from "./ports.ts";
 
@@ -97,6 +103,7 @@ function resolveStationMeta(crs: string): StationMeta {
  */
 export function makeTestSignerRspSigningLayer(
   signer: RspTestSigner = new RspTestSigner(),
+  hotlist: Pick<RspSigningTwin, "hotlistBarcode" | "isHotlisted"> = createRspSigningTwin(),
 ): Layer.Layer<RspSigningPort> {
   return Layer.succeed(
     RspSigningPort,
@@ -177,6 +184,7 @@ export function makeTestSignerRspSigningLayer(
             unaccreditedTestWatermark: TEST_UNACCREDITED_WATERMARK_SHORT,
           } satisfies RspSignedBarcode;
         }),
+      ...twinHotlist(hotlist),
     }),
   );
 }
@@ -190,7 +198,7 @@ export function makeTestSignerTisPortsLayer(
   signer: RspTestSigner = new RspTestSigner(),
 ): Layer.Layer<TisPorts> {
   return makeTwinBackedTisPortsLayer(twins, {
-    rspSigningLayer: makeTestSignerRspSigningLayer(signer),
+    rspSigningLayer: makeTestSignerRspSigningLayer(signer, twins.rspSigning),
   });
 }
 

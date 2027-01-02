@@ -70,7 +70,10 @@ export function startWebTopology({
         vars: pinned
           ? { PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: `http://localhost:${port}` }
           : { PASSKEY_RP_ID: "", PASSKEY_ORIGIN: "" },
-        secrets: { SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b" },
+        secrets: {
+          SESSION_SIGNING_KEY: "open-gbr-ui-session-signing-key-32b",
+          TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b",
+        },
       },
       { appDir: "apps/journey" },
       { appDir: "apps/darwin-ingest" },
@@ -224,6 +227,33 @@ export async function defectsByWidth(page: Page): Promise<Record<string, Record<
   }
   await page.setViewportSize({ width: 375, height: 812 });
   return found;
+}
+
+/** A device that can make passkeys and says yes to every request. */
+export async function addDevice(context: BrowserContext, page: Page) {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  const plug = async () =>
+    (
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      })
+    ).authenticatorId;
+  let current = await plug();
+  return {
+    /** Puts it down and picks up another, which has none of its passkeys. */
+    swap: async () => {
+      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: current });
+      current = await plug();
+    },
+  };
 }
 
 /** Reads the 6-digit code that a development server shows beside the field. */

@@ -7,7 +7,7 @@
       "dependencies": {
         "@sibylline-labs/hera": "0.7.2",
         "@sibylline-labs/mandate": "0.4.0",
-        "@sibylline-labs/pragma": "2.0.0-alpha14",
+        "@sibylline-labs/pragma": "2.0.0-alpha15",
         "effect": "4.2.2",
       },
       "devDependencies": {
@@ -98,7 +98,7 @@
         "@open-gbr/threat-sim": "workspace:*",
         "@sibylline-labs/hera": "0.7.2",
         "@sibylline-labs/mandate": "0.4.0",
-        "@sibylline-labs/pragma": "2.0.0-alpha14",
+        "@sibylline-labs/pragma": "2.0.0-alpha15",
         "@tanstack/react-query": "5.108.9",
         "@tanstack/react-router": "1.170.41",
         "@tanstack/react-start": "1.168.60",
@@ -502,7 +502,7 @@
 
     "@sibylline-labs/mandate": ["@sibylline-labs/mandate@0.4.0", "", { "peerDependencies": { "@sibylline-labs/mandate": "^0.4.0" }, "bin": { "mandate": "dist/cli/bin.js" } }, "sha512-8RtTKooVsB7jLUbLOHyQf67Wrtknmg48fKNQgcq0uLtfM0lhP5lVK7BAQaRVManhQsD5sV41wkYafpnkcchi7w=="],
 
-    "@sibylline-labs/pragma": ["@sibylline-labs/pragma@2.0.0-alpha14", "", { "dependencies": { "effect": "4.2.1", "yaml": "2.9.1", "zod": "^3.23.0" }, "bin": { "pragma": "bin/pragma.ts", "pragma-v1": "bin/pragma.ts" } }, "sha512-Y6DnKi4pCphMjVrIQcVNopQFnIDuCbHKuCZJ1IS+dcVvjn67WpxXj+Dkk7Z0/fFxwLocLmAlaP0NuFbEeh7kdA=="],
+    "@sibylline-labs/pragma": ["@sibylline-labs/pragma@2.0.0-alpha15", "", { "dependencies": { "effect": "4.2.1", "yaml": "2.9.1", "zod": "^3.23.0" }, "bin": { "pragma": "bin/pragma.ts", "pragma-v1": "bin/pragma.ts" } }, "sha512-HK63jAceKz4FAj827h/51tqiMKrwqu43j7SEinx1oBTTqXUoi9/HH6OAiktOwQowCW4PWIzbIulMYWjRCKYpSQ=="],
 
     "@sibylline-labs/ui": ["@sibylline-labs/ui@0.6.0", "", { "dependencies": { "@ui-sdk/core": "0.1.0-beta.26", "@ui-sdk/react": "0.1.0-beta.26", "class-variance-authority": "0.7.1", "clsx": "2.1.1", "lucide-react": "1.38.0", "tailwind-merge": "3.7.3" }, "peerDependencies": { "@tanstack/react-table": "^9.3.0", "playwright-core": ">=1.50.0", "react": ">=19", "react-dom": ">=19", "tailwindcss": "^4.1.0" }, "optionalPeers": ["@tanstack/react-table", "playwright-core", "tailwindcss"] }, "sha512-NGO43cVHb5z+7ZNPkdwJEfB7sUAI+By5/DFrZt7QTDqTIHwuR/hAlK7DBSJIjppImzdF4ocyLADZc6lD3Sow6Q=="],
 

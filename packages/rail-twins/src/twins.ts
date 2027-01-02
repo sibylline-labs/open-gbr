@@ -170,7 +170,8 @@ export function createRars2Twin(options?: {
       const existing = holds.get(input.holdId);
       const used = usedByTrain.get(input.trainKey) ?? 0;
 
-      if (existing) {
+      // A released hold is gone: reserving its id again takes seats afresh.
+      if (existing?.active) {
         return {
           ok: true,
           value: {
@@ -418,7 +419,8 @@ export function createTodTwin(options?: {
         return { ok: false, code: "tod_unavailable", retryable: true, message: "ToD CTR host temporarily unavailable" };
       }
       const existing = records.get(input.reconcileKey);
-      if (existing) {
+      // A cancelled reference is gone: asking for it again issues it afresh.
+      if (existing?.status === "issued") {
         return { ok: true, value: { ...existing, duplicate: true } };
       }
       const record: TodRecord = {
@@ -503,8 +505,13 @@ export interface RspSignedBarcode {
   readonly unaccreditedTestWatermark: typeof TEST_RSP_WATERMARK;
 }
 
+export type HotlistReason = "refunded" | "exchanged";
+
 export interface RspSigningTwin {
   signType06(input: RspSignInput): TwinResult<RspSignedBarcode>;
+  /** Stops a UTN ever scanning again. Repeating it changes nothing and keeps the first reason. */
+  hotlistBarcode(utn: string, reason: HotlistReason): TwinResult<{ readonly utn: string; readonly duplicate: boolean }>;
+  isHotlisted(utn: string): boolean;
   setFault(fault: Partial<Omit<TwinFaultState, "nextOneShotFault">>): void;
   failNextCall(code: TwinFaultCode): void;
   resetFaults(): void;
@@ -531,6 +538,7 @@ export function createRspSigningTwin(options?: {
   readonly faults?: Partial<Omit<TwinFaultState, "nextOneShotFault">>;
 }): RspSigningTwin {
   const keyId = options?.keyId ?? "zz-test-key-01";
+  const hotlist = new Map<string, HotlistReason>();
   const faultState = makeFaultState(options?.faults);
 
   return {
@@ -564,6 +572,22 @@ export function createRspSigningTwin(options?: {
       };
     },
 
+    hotlistBarcode(utn, reason) {
+      if (faultState.transientUnavailable || consumeOneShotFault(faultState, "transient_unavailable")) {
+        return { ok: false, code: "rsp_signing_unavailable", retryable: true, message: "RSP hotlist service temporarily unavailable" };
+      }
+      const duplicate = hotlist.has(utn);
+      if (!duplicate) hotlist.set(utn, reason);
+      if (faultState.timeoutAfterMutation || consumeOneShotFault(faultState, "timeout_after_mutation")) {
+        return { ok: false, code: "timeout_after_mutation", retryable: true, message: "RSP timed out after hotlisting the barcode" };
+      }
+      return { ok: true, value: { utn, duplicate } };
+    },
+
+    isHotlisted(utn) {
+      return hotlist.has(utn);
+    },
+
     setFault(patch) {
       Object.assign(faultState, patch);
     },
@@ -588,6 +612,15 @@ export function createRspSigningTwin(options?: {
 
 export type LedgerSide = "debit" | "credit";
 
+export const LENNON_ENTRY_KINDS = [
+  "ticket_sale",
+  "delay_repay",
+  "ticket_refund",
+  "refund_admin_fee",
+  "ticket_exchange",
+] as const;
+export type LennonEntryKind = (typeof LENNON_ENTRY_KINDS)[number];
+
 export interface LennonJournalLine {
   readonly postingId: string;
   readonly account: string;
@@ -595,7 +628,7 @@ export interface LennonJournalLine {
   readonly side: LedgerSide;
   readonly amountPence: number;
   readonly utn: string;
-  readonly entryKind: "ticket_sale" | "delay_repay";
+  readonly entryKind: LennonEntryKind;
 }
 
 export interface LennonBatchSubmitInput {

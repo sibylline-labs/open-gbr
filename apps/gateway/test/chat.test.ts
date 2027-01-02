@@ -8,15 +8,17 @@ const { clients } = await import("../src/clients.ts");
 
 const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 const USER = "01JGBR00000000000000000000";
-const SECRETS = ["lovelace@example.com", "barcode-of-the-ticket", "a note to the guard", USER];
+const SECRETS = ["lovelace@example.com", "barcode-of-the-ticket", "a note to the guard", "a name on the ticket", USER];
 const TURN = { sessionId: "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11", messages: [{ role: "user", content: "Trains to Cardiff?" }] };
 
 const railcard = (code: string, expiresOn: string | null, isDefault = false) => ({ code, label: "", expiresOn, isDefault });
+const NOTES = JSON.stringify({ trip: { couponType: "single", passengerName: "a name on the ticket" } });
 const VAULT: Readonly<Record<string, unknown>> = {
   account: { userId: USER, email: SECRETS[0], passkeys: [] },
   railcards: [railcard("SRN", "2020-01-01"), railcard("2TR", null), railcard("YNG", "2999-01-01", true)],
-  tickets: [{ utn: "ZZ123456789", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 6_020, barcode233: SECRETS[1] }],
+  tickets: [{ utn: "ZZ123456789", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 6_020, barcode233: SECRETS[1], meta: NOTES }],
   assistProfile: { wheelchair: true, rampNeeded: false, visualAid: false, hearingAid: false, notes: SECRETS[2] },
+  delayRepay: { scheme: "dr30", autoClaim: false, payout: "rail_voucher" },
 };
 
 /** The route over a vault that answers, or fails one call with `refusal`, and a chat Worker that keeps what it is sent. */
@@ -64,7 +66,8 @@ describe("the concierge's route", () => {
       accountKey: expect.stringMatching(/^[0-9a-f]{64}$/),
       passenger: {
         railcards: ["YNG", "2TR"],
-        tickets: [{ utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020 }],
+        tickets: [{ utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020, isReturn: false }],
+        delayRepayScheme: "dr30",
         assist: { wheelchair: true, rampNeeded: false, visualAid: false, hearingAid: false },
       },
       messages: TURN.messages,
@@ -72,6 +75,13 @@ describe("the concierge's route", () => {
     expect(body.accountKey).not.toBe(claimed.accountKey);
     expect(requestId).toMatch(/^req_/);
     for (const secret of SECRETS) expect(JSON.stringify(body)).not.toContain(secret);
+
+    // A return, and notes that say nothing, are both paid by the leg, which never promises too much.
+    for (const meta of [NOTES.replace("single", "return"), "{}", "not JSON"]) {
+      const held = gateway({ refusal: { tickets: { ok: true, value: [{ ...(VAULT["tickets"] as object[])[0], meta }] } } });
+      await held.ask(TURN, BEARER);
+      expect(held.sent[0]!.body.passenger.tickets).toMatchObject([{ isReturn: true }]);
+    }
 
     // A guest who names a passenger's conversation does not share its budget.
     await door.ask({ ...TURN, ...claimed });
@@ -84,7 +94,7 @@ describe("the concierge's route", () => {
     const ended = gateway({ refusal: { account: failure(401, "unauthenticated") } });
     expect((await ended.ask(TURN, BEARER)).status).toBe(200);
     expect(ended.sent[0]!.body).toMatchObject({ accountKey: null, passenger: null });
-    for (const method of ["account", "railcards", "tickets", "assistProfile"]) {
+    for (const method of ["account", "railcards", "tickets", "assistProfile", "delayRepay"]) {
       const down = gateway({ refusal: { [method]: failure(503, "unavailable") } });
       expect((await down.ask(TURN, BEARER)).status).toBe(503);
       expect(down.sent).toEqual([]);

@@ -46,11 +46,12 @@ export const postApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> =>
     body: JSON.stringify(body),
   });
 
-const withBody = <T>(method: "PUT" | "DELETE", path: string, body?: unknown): Promise<ApiReply<T>> =>
+const withBody = <T>(method: "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<ApiReply<T>> =>
   callApi<T>(path, {
     method,
     ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   });
 
 export const putApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> => withBody<T>("PUT", path, body);
+export const patchApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> => withBody<T>("PATCH", path, body);
 export const deleteApi = <T>(path: string): Promise<ApiReply<T>> => withBody<T>("DELETE", path);

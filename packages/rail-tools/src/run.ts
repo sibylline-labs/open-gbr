@@ -19,7 +19,7 @@ import {
 } from "@open-gbr/rail-core";
 import type { ReadOnlyToolName } from "./catalog.ts";
 import type { RailReadPorts } from "./ports.ts";
-import { DEFAULT_TRAVEL_DATE, queryCorridorSplit, type SplitSearchResult } from "./split.ts";
+import { DEFAULT_TRAVEL_DATE, queryCorridorSplit, type SplitSearchResult, StationOrGroup } from "./split.ts";
 import { getJourneyJson, getLiveJson } from "./upstream.ts";
 
 const DEFAULT_DEPARTURE_ROWS = 10;
@@ -35,8 +35,8 @@ const PassengerFields = {
 } as const;
 
 const SearchSplitArgs = Schema.Struct({
-  from: CrsCode,
-  to: CrsCode,
+  from: StationOrGroup,
+  to: StationOrGroup,
   date: Schema.optionalKey(TravelDate),
   departAfter: Schema.optionalKey(ClockTime),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
@@ -59,8 +59,8 @@ const SearchStationsArgs = Schema.Struct({
 });
 
 const GetFaresArgs = Schema.Struct({
-  from: CrsCode,
-  to: CrsCode,
+  from: StationOrGroup,
+  to: StationOrGroup,
   date: Schema.optionalKey(TravelDate),
   departAt: Schema.optionalKey(ClockTime),
   ...PassengerFields,

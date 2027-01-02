@@ -21,7 +21,7 @@
     "@open-gbr/threat-sim": "workspace:*",
     "@sibylline-labs/hera": "0.7.2",
     "@sibylline-labs/mandate": "0.4.0",
-    "@sibylline-labs/pragma": "2.0.0-alpha14",
+    "@sibylline-labs/pragma": "2.0.0-alpha15",
     "@tanstack/react-query": "5.108.9",
     "@tanstack/react-router": "1.170.41",
     "@tanstack/react-start": "1.168.60",
