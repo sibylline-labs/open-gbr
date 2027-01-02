@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
-import { activated, eventually, signedIn, siteWorkers } from "./support/site.ts";
+import { activated, eventually, MISDIRECTED, signedIn, siteWorkers, userIdOf } from "./support/site.ts";
 
 const ORIGIN = "https://app.example";
 const OCTO = { id: 583231, login: "octocat", created_at: "2011-01-25T18:44:36Z" };
@@ -58,6 +58,11 @@ describe("builders in workerd, without GitHub", () => {
 
     const stranger = await signedIn(topology, "bob@example.com");
     expect(await stranger(`/api/developers/apps/${clientId}`, undefined, "DELETE")).toMatchObject({ status: 404 });
+    // A page that still shows the stranger, in a browser where the builder has signed in since.
+    const shown = await userIdOf(stranger);
+    expect(await ask("/api/developers/apps", spa, "POST", shown)).toMatchObject(MISDIRECTED);
+    expect(await ask(`/api/developers/apps/${clientId}`, undefined, "DELETE", shown)).toMatchObject(MISDIRECTED);
+    expect((await ask("/api/developers")).body.data.apps).toMatchObject([{ clientId, status: "active" }]);
 
     const moved = await ask(`/api/developers/apps/${clientId}`, { ...spa, contactEmail: "new@app.example" }, "PUT");
     expect(moved.body.data.status).toBe("pending_contact");

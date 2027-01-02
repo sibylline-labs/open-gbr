@@ -45,12 +45,3 @@ export const postApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-
-const withBody = <T>(method: "PUT" | "DELETE", path: string, body?: unknown): Promise<ApiReply<T>> =>
-  callApi<T>(path, {
-    method,
-    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  });
-
-export const putApi = <T>(path: string, body: unknown): Promise<ApiReply<T>> => withBody<T>("PUT", path, body);
-export const deleteApi = <T>(path: string): Promise<ApiReply<T>> => withBody<T>("DELETE", path);

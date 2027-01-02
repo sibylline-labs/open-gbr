@@ -51,6 +51,8 @@ Every route requires an active passenger session (internal door only):
 | `POST /v1/developers/github/finish` | `{ code, state }` | `{ login, createdAt }`. |
 | `DELETE /v1/developers/github` | — | `{ unlinked: true }`. |
 
+Every `POST`, `PUT` and `DELETE` under `/api/developers` names its passenger in `x-open-gbr-passenger` too, and is refused in the same way. So are the answer to an app that asks for access (`POST /api/oauth/decision`) and the approval of a purchase (`POST /api/checkout/intents/{id}/ceremony`).
+
 ## Refusal Codes (RFC 7807 `problem+json`)
 
 - **Accounts:** `passenger_required` (`400`), `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403`), `cross_site_request` (`403`), `passkey_not_found` (`404`), `passenger_changed` (`409`), `already_linked` (`409`), `last_way_in` (`409`), `consent_required` (`409`), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`), `rate_limited` (`429`, `Retry-After`), `unavailable` (`503`).

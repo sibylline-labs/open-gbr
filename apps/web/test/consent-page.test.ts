@@ -2,9 +2,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey, s256 } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, shownCode, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, saysReplaced, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -53,8 +54,9 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
 
   /** Registers an app over the site's own routes, with the page's session. */
   const register = async (page: Page, name: string): Promise<string> => {
+    const shown = namedIn(await cookiesOf(page));
     const post = async (path: string, data: object) =>
-      ((await (await page.request.post(`${site}${path}`, { data, headers: { origin: site } })).json()) as { data: any }).data;
+      ((await (await page.request.post(`${site}${path}`, { data, headers: { origin: site, ...shown } })).json()) as { data: any }).data;
     const { clientId } = await post("/api/developers/apps", { mode: "spa", name, contactEmail: "ops@app.example", origins: [APP], redirectUris: [`${APP}/signed-in`] });
     const contact = `/api/developers/apps/${clientId}/contact`;
     await post(`${contact}/verify`, { code: (await post(`${contact}/start`, {})).devCode });
@@ -131,6 +133,32 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
       await context.clearCookies();
       await button(page, cy["consent.allow"]).click();
       await said(page, cy["refusal.unauthenticated"]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: whom the page shows and whose cookie it sends part only in a browser, and an app let in for the wrong passenger reads their tickets.
+  test(
+    "an answer from a page that still shows the last passenger is refused, and the page then shows who is signed in",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/developers`, { waitUntil: "networkidle" });
+      await signIn(page, "leaver-consent@example.com", "en-GB");
+      await said(page, en["developers.none"]);
+      const clientId = await register(page, "Cheap Trains");
+      await authorize(page, clientId);
+      await said(page, t("en-GB", "consent.signedInAs", { email: "leaver-consent@example.com" }));
+
+      await signInUnseen(page, "arrival-consent@example.com");
+      await button(page, en["consent.allow"]).click();
+      await saysReplaced(page, "arrival-consent@example.com");
+      expect(new URL(page.url()).origin).toBe(site);
+
+      // The next answer is the new passenger's own.
+      await button(page, en["consent.deny"]).click();
+      expect(Object.fromEntries(await arrival(page))).toMatchObject({ error: "access_denied", state: "s1" });
       await leave(context);
     },
     TIMEOUT_MS,

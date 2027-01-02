@@ -8,7 +8,7 @@ import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
-import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
 function cachedChromiumShell(): string | undefined {
@@ -260,4 +260,31 @@ export async function addDevice(context: BrowserContext, page: Page) {
 export async function shownCode(page: Page, locale: Locale): Promise<string> {
   const note = page.getByRole("main").getByText(DICTIONARIES[locale]["account.codeNoteDev"].split("{code}")[0]!);
   return /\d{6}/.exec(await note.innerText())![0];
+}
+
+/** The cookies a page's own requests carry, scripts' eyes or not. */
+export const cookiesOf = async (page: Page): Promise<string> =>
+  (await page.context().cookies()).map(({ name, value }) => `${name}=${value}`).join("; ");
+
+/** Signs someone else in to the same browser, as another tab would, without the page being told. */
+export async function signInUnseen(page: Page, email: string): Promise<void> {
+  const origin = new URL(page.url()).origin;
+  const post = async (path: string, data: object) => {
+    const reply = await page.request.post(`${origin}${path}`, { data, headers: { origin } });
+    expect(reply.ok()).toBe(true);
+    return (await reply.json()) as { readonly data?: { readonly devCode: string } };
+  };
+  await post("/api/auth/sign-out", {});
+  const { data } = await post("/api/auth/email/start", { email });
+  await post("/api/auth/email/verify", { email, code: data!.devCode });
+}
+
+/** The page says once, at its top, that it showed somebody else, and then shows who is signed in. */
+export async function saysReplaced(page: Page, email: string): Promise<void> {
+  const main = page.getByRole("main");
+  const refusal = main.getByText(DICTIONARIES["en-GB"]["refusal.passenger_changed"], { exact: true });
+  await refusal.waitFor();
+  await main.getByText(t("en-GB", "consent.signedInAs", { email }), { exact: true }).waitFor();
+  expect([await refusal.count(), await page.evaluate(() => window.scrollY)]).toEqual([1, 0]);
+  expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
 }
