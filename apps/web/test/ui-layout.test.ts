@@ -474,6 +474,117 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: real CSS layout, sticky masthead clearance, SVG marker resolution, dark-panel wrapping, tap scroll-into-view, and receipt toggle sync exist only in Chrome against the built Workers.
+  test(
+    "the architecture graph shows every service and keeps details and receipt labels in sync on phone and desktop",
+    async () => {
+      for (const spec of [
+        { name: "phone", mode: "mobile", options: { ...PHONE, reducedMotion: "reduce" as const } },
+        { name: "desktop", mode: "desktop", options: { viewport: VIEWPORTS[2], reducedMotion: "reduce" as const } },
+      ]) {
+        const context = await browser!.newContext({ ...spec.options, storageState: wallet });
+        await dismissBackfill(context);
+        const page = await watched(context);
+        const noise = listen(page);
+        const response = await page.goto(`${topology.url}/architecture`, { waitUntil: "networkidle" });
+        expect(response?.status(), spec.name).toBe(200);
+        await page.evaluate(() => document.fonts.ready);
+
+        // Every service box fits inside the visible SVG with zero horizontal scrolling, plain door/client labels, and valid markers.
+        const initial = await page.evaluate((mode) => {
+          const svg = document.querySelector(`svg[data-pragma-svg="${mode}"]`) as SVGSVGElement | null;
+          if (!svg) return null;
+          const svgRect = svg.getBoundingClientRect();
+          const holder = svg.parentElement!;
+          const nodes = [...svg.querySelectorAll("[data-service-node]")];
+          const allInside = nodes.every((node) => {
+            const box = node.getBoundingClientRect();
+            return (
+              box.left >= svgRect.left - 1 &&
+              box.right <= svgRect.right + 1 &&
+              box.top >= svgRect.top - 1 &&
+              box.bottom <= svgRect.bottom + 1
+            );
+          });
+          const hasShorthand = nodes.some((node) => /\b\d+d\s*\/\s*\d+c\b/.test(node.textContent ?? ""));
+          const markers = new Set([...svg.querySelectorAll("defs marker")].map((m) => m.id));
+          const edges = [...svg.querySelectorAll("path[data-edge]")];
+          const allMarkersValid = edges.every((path) => {
+            const ref = path.getAttribute("marker-end") ?? "";
+            const match = /^url\(#(.+)\)$/.exec(ref);
+            return match !== null && markers.has(match[1]!);
+          });
+          const pre = document.querySelector('[data-testid="pragma-inspect"] pre')!;
+          return {
+            nodesCount: nodes.length,
+            allInside,
+            hasShorthand,
+            horizontalScroll: holder.scrollWidth > holder.clientWidth + 1,
+            edgesCount: edges.length,
+            allMarkersValid,
+            preHorizontalOverflow: pre.scrollWidth > pre.clientWidth + 1,
+          };
+        }, spec.mode);
+
+        expect(initial, spec.name).toEqual({
+          nodesCount: 10,
+          allInside: true,
+          hasShorthand: false,
+          horizontalScroll: false,
+          edgesCount: 14,
+          allMarkersValid: true,
+          preHorizontalOverflow: false,
+        });
+
+        // Tapping/clicking both upper and lower services brings the updated detail panel cleanly into view with wrapped lines.
+        for (const serviceId of ["open-gbr-tis", "open-gbr-campaign"] as const) {
+          const target = page.locator(`svg[data-pragma-svg="${spec.mode}"] [data-service-node="${serviceId}"]`);
+          await target.click();
+          await settled(page);
+          expect(await target.getAttribute("aria-pressed"), `${spec.name} ${serviceId}`).toBe("true");
+          const inspect = await page.evaluate((id) => {
+            const mastheadBottom = document.querySelector(".site-masthead")?.getBoundingClientRect().bottom ?? 0;
+            const panel = document.querySelector('[data-testid="pragma-inspect"]')!;
+            const rect = panel.getBoundingClientRect();
+            const pre = panel.querySelector("pre")!;
+            return {
+              hasService: (pre.textContent ?? "").includes(`service ${id}`),
+              inView: rect.top >= mastheadBottom && rect.bottom <= window.innerHeight + 1,
+              preHorizontalOverflow: pre.scrollWidth > pre.clientWidth + 1,
+            };
+          }, serviceId);
+          expect(inspect, `${spec.name} ${serviceId}`).toEqual({
+            hasService: true,
+            inView: true,
+            preHorizontalOverflow: false,
+          });
+        }
+
+        // Injecting a boundary violation renders the dashed red bypass edge visibly inside the same SVG.
+        await page.getByRole("radio", { name: EN["pragma.mutBffTis"] }).click();
+        await settled(page);
+        const violated = page.locator(`svg[data-pragma-svg="${spec.mode}"] path[data-edge="open-gbr-web->open-gbr-tis"][data-violated="true"]`);
+        expect(await violated.count(), `${spec.name} bypass edge`).toBe(1);
+
+        // Cost receipt breakdown toggle keeps its label synced with its open/closed state.
+        const receipt = page.getByRole("region", { name: EN["receipt.eyebrow"] });
+        const hideButton = receipt.getByRole("button", { name: EN["receipt.hide"], exact: true });
+        expect(await hideButton.getAttribute("aria-expanded"), `${spec.name} receipt initial`).toBe("true");
+        await hideButton.click();
+        await settled(page);
+        const showButton = receipt.getByRole("button", { name: EN["receipt.show"], exact: true });
+        expect(await showButton.getAttribute("aria-expanded"), `${spec.name} receipt collapsed`).toBe("false");
+        await showButton.click();
+        await settled(page);
+        expect(await hideButton.getAttribute("aria-expanded"), `${spec.name} receipt reopened`).toBe("true");
+
+        expect(noise, spec.name).toEqual([]);
+        await leave(context);
+      }
+    },
+    TIMEOUT_MS * 2,
+  );
+
   // admits: integration: the headline counts and the list below them come from one verdict, and must still agree after each mutation.
   test(
     "the architecture status counts every finding it lists",
