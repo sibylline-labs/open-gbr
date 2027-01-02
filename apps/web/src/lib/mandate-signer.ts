@@ -130,7 +130,8 @@ async function createPasskey(): Promise<StoredPasskey> {
       },
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams: [{ type: "public-key", alg: ES256 }],
-      authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+      // Device passkeys are kept by id in localStorage and always named in allowCredentials, so they must not collide with discoverable account sign-in.
+      authenticatorSelection: { userVerification: "required", residentKey: "discouraged" },
     },
   })) as PublicKeyCredential | null;
   const spki = (credential?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey();
@@ -186,18 +187,24 @@ async function signWithPasskey(challenge: string): Promise<Signed> {
 }
 
 const vaultUnused = (): ApiError => new ApiError(0, "passkey_unused", "No passkey was used");
+const sessionChanged = (): ApiError =>
+  new ApiError(0, "session_changed", "Your sign-in changed before this was sent, so nothing happened");
 
 /**
  * Signs with a passkey from the passenger's account. Only a passkey made for this site's own domain is asked for, and
- * the assertion must come from one of them: the gateway holds the proof to the same domain and origin. The device is not
- * asked once `stillHere` says that the session is over, since whoever holds it now is somebody else.
+ * the assertion must come from one of them: the gateway holds the proof to the same domain and origin. Nothing goes
+ * further once `stillHere` says that the session is over, since whoever holds it now is somebody else.
  */
 async function signWithVault(challenge: string, stillHere: () => boolean): Promise<Signed> {
+  if (!stillHere()) throw sessionChanged();
   const rpId = window.location.hostname;
-  const here = (await fetchSigners()).filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
+  const signers = await fetchSigners();
+  if (!stillHere()) throw sessionChanged();
+  const here = signers.filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
   if (here.length === 0) throw new ApiError(0, "no_vault_passkey", "No passkey on this account works on this site");
-  if (!stillHere()) throw vaultUnused();
-  return assertWith(challenge, here, vaultUnused);
+  const signed = await assertWith(challenge, here, vaultUnused);
+  if (!stillHere()) throw sessionChanged();
+  return signed;
 }
 
 export async function signMandate(

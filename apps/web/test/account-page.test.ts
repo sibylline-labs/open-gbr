@@ -4,7 +4,7 @@ import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, holdRequest, launchBrowser, leave, listen, listenForActs, SESSION_OVER, signInElsewhere, startWebTopology, waitForQuiet, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -336,6 +336,68 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       const acts = await listenForActs(page);
       await held.release();
       expect({ acts, typed: await label.inputValue() }).toEqual({ acts: [], typed: "My phone" });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the BroadcastChannel session bump, unmounted sign-out view and WebAuthn prompt meet only in a browser over the built Workers.
+  test.each([
+    ["sign in", "/api/auth/passkey/start", EN["account.signInPasskey"], "start"],
+    ["sign up", "/api/auth/passkey/register/start", EN["account.create"], "start"],
+    ["sign in", "get", EN["account.signInPasskey"], "prompt"],
+    ["sign up", "create", EN["account.create"], "prompt"],
+  ] as const)(
+    "a %s whose passenger signs in elsewhere at its %s sends nothing more to the new session",
+    async (kind, target, button, step) => {
+      const { context, page } = await open();
+      await addDevice(context, page);
+      if (kind === "sign in" && step === "prompt") {
+        // Give the device an account passkey to assert so the prompt resolves and hits the post-prompt guard.
+        await press(page, EN["account.create"]);
+        await heading(page, EN["account.signedIn"]).waitFor();
+        await press(page, EN["account.signOut"]);
+        await heading(page, EN["account.signIn"]).waitFor();
+      }
+      const held = step === "prompt" ? await holdDevice(page, target as "get" | "create") : await holdReply(page, `**${target}`, "POST");
+      await press(page, button);
+      await held.asked;
+
+      await signInElsewhere(page);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      const acts = await listenForActs(page);
+      await held.release();
+      expect(acts).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a finish or verify that already replaced the cookie must refresh this tab even when another tab changed the session while it was in flight.
+  test.each([
+    ["sign up", "/api/auth/passkey/register/finish", EN["account.create"], "bob-signup@example.com"],
+    ["sign in", "/api/auth/passkey/verify", EN["account.signInPasskey"], "bob-signin@example.com"],
+  ] as const)(
+    "an in-flight %s completion that replaces the cookie refreshes this tab even after another tab signed in",
+    async (kind, path, button, otherEmail) => {
+      const { context, page } = await open();
+      await addDevice(context, page);
+      if (kind === "sign in") {
+        await press(page, EN["account.create"]);
+        await heading(page, EN["account.signedIn"]).waitFor();
+        await press(page, EN["account.signOut"]);
+        await heading(page, EN["account.signIn"]).waitFor();
+      }
+      const held = await holdRequest(page, `**${path}`, "POST");
+      await press(page, button);
+      await held.asked;
+
+      await signInElsewhere(page, { email: otherEmail });
+      await main(page).getByText(otherEmail).waitFor();
+      await held.release();
+      await waitForQuiet(page);
+      // The server replaced the cookie with the passkey account, so the page must not stay showing the email account.
+      expect(await main(page).getByText(otherEmail).count()).toBe(0);
       await leave(context);
     },
     TIMEOUT_MS,

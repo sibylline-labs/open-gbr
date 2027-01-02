@@ -7,7 +7,7 @@ tier: quickstart
 
 Requires Bun `>= 1.4` and a cloned `open-gbr` repository (`bun install --frozen-lockfile`). Zero API keys or Cloudflare accounts are needed.
 
-**End state:** You have queried stations, checked the 16-25 Railcard 5p-floor and £12.00 morning minimum rule, and computed a £20.40 Condition 19 split-ticket saving on London Paddington to Cardiff Central with £0.00 booking fee.
+**End state:** You have queried stations, checked the 16-25 Railcard 5p-floor and £12.00 morning minimum rule, and computed a £20.40 Condition 14 split-ticket saving on London Paddington to Cardiff Central with £0.00 booking fee.
 
 :::steps
 #### Step 1: Boot the local journey Worker
@@ -66,7 +66,7 @@ curl -s "http://localhost:8788/v1/fares?from=PAD&to=CDF&date=2027-01-12&railcard
 }
 ```
 
-#### Step 4: Find the cheapest £0-fee Condition 19 split ticket [agent]
+#### Step 4: Find the cheapest £0-fee Condition 14 split ticket [agent]
 
 ```bash
 curl -s "http://localhost:8788/v1/journeys/search?from=PAD&to=CDF&date=2027-01-12&departAfter=08:00&limit=1"

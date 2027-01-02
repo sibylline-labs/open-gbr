@@ -1,6 +1,6 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
-import { type DataTag, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
+import { type DataTag, type QueryClient, type QueryKey, notifyManager, queryOptions } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import type {
   Account,
@@ -88,7 +88,10 @@ const handoverOf = (client: QueryClient): number => handovers.get(client) ?? 0;
 const dropVault = (client: QueryClient): void => {
   sessions.set(client, sessionOf(client) + 1);
   client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
-  for (const listener of listenersOf(client)) listener();
+  // Notify through Query's scheduler so useSameSession flushes with accountQuery instead of rendering a torn session.
+  notifyManager.schedule(() => {
+    for (const listener of listenersOf(client)) listener();
+  });
 };
 
 /** `null` when nobody is signed in. Read again on every return to the page, since another tab may have signed out. */
@@ -267,18 +270,26 @@ async function makePasskey(creation: PasskeyCreation, name: string) {
   };
 }
 
-export async function signUpWithPasskey(name: string): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: another tab has changed it by then. */
+export async function signUpWithPasskey(name: string, stillHere: () => boolean): Promise<boolean> {
   const { data: creation } = await postApi<PasskeyCreation>("/api/auth/passkey/register/start", {});
-  await changingCookie(postApi("/api/auth/passkey/register/finish", await makePasskey(creation, name)));
+  if (!stillHere()) return false;
+  const passkey = await makePasskey(creation, name);
+  if (!stillHere()) return false;
+  await changingCookie(postApi("/api/auth/passkey/register/finish", passkey));
+  return true;
 }
 
-export async function signInWithPasskey(): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: another tab has changed it by then. */
+export async function signInWithPasskey(stillHere: () => boolean): Promise<boolean> {
   const { data: request } = await postApi<PasskeyRequest>("/api/auth/passkey/start", {});
+  if (!stillHere()) return false;
   const credential = await askDevice(() =>
     navigator.credentials.get({
       publicKey: { rpId: request.rpId, challenge: decode(request.challenge), userVerification: "required" },
     }),
   );
+  if (!stillHere()) return false;
   const response = credential.response as AuthenticatorAssertionResponse;
   await changingCookie(
     postApi("/api/auth/passkey/verify", {
@@ -289,6 +300,7 @@ export async function signInWithPasskey(): Promise<void> {
       signature: encode(response.signature),
     }),
   );
+  return true;
 }
 
 export const startEmail = async (email: string): Promise<EmailStarted> =>

@@ -9,8 +9,8 @@ import { printScope } from "@sibylline-labs/mandate";
 import { assessDelayRepay } from "@open-gbr/darwin-ingest/contract";
 import { formatGbp, isPence } from "@open-gbr/rail-core";
 import { Option, Schema } from "effect";
-import type { MandateActionProposal, PassengerContext } from "./contract.ts";
-import { asksToBuy, asksToClaim, legFare } from "./intent.ts";
+import type { ChatMessage, MandateActionProposal, PassengerContext } from "./contract.ts";
+import { asksToBuy, asksToChange, asksToClaim, asksToRefund, changeThreadOf, legFare } from "./intent.ts";
 import type { ToolAnswer } from "./tools.ts";
 
 const MOST_CLAIMS = 3;
@@ -99,18 +99,117 @@ function toClaim(answer: ToolAnswer<"rail_check_delay_repay">, passenger: Passen
   return offers;
 }
 
+function toRefund(answer: ToolAnswer<"rail_quote_refund">, passenger: PassengerContext): readonly MandateActionProposal[] {
+  if (!answer.ok) return [];
+  const quote = answer.data;
+  const ticket = passenger.tickets.find(({ utn }) => utn === quote.utn);
+  if (ticket === undefined || !isPence(ticket.farePence) || ticket.from !== quote.from || ticket.to !== quote.to) return [];
+  if (quote.maxPence !== quote.netPence || quote.maxPence > ticket.farePence) return [];
+  return [
+    {
+      kind: "rail:ticket_refund",
+      submitTo: "/api/tickets/refund",
+      maxPence: quote.maxPence,
+      maxDisplay: formatGbp(quote.maxPence),
+      scope: printScope({
+        domain: "rail",
+        action: "ticket_refund",
+        params: [
+          ["max_pence", String(quote.maxPence)],
+          ["ticket_utn", ticket.utn],
+        ],
+      }),
+      from: ticket.from,
+      to: ticket.to,
+      ticketUtn: ticket.utn,
+      circumstance: quote.circumstance,
+      outwardUsed: quote.outwardUsed,
+      serviceId: quote.serviceId,
+      farePence: quote.farePence,
+      alreadyPaidPence: quote.alreadyPaidPence,
+      usedOutwardPence: quote.usedOutwardPence,
+      adminFeePence: quote.adminFeePence,
+      netRefundPence: quote.netPence,
+      netRefundDisplay: quote.netDisplay,
+    },
+  ];
+}
+
+function toChange(answer: ToolAnswer<"rail_quote_change">, passenger: PassengerContext): readonly MandateActionProposal[] {
+  if (!answer.ok) return [];
+  const quote = answer.data;
+  const ticket = passenger.tickets.find(({ utn }) => utn === quote.utn);
+  if (ticket === undefined || ticket.from !== quote.from || ticket.to !== quote.to) return [];
+  const crsRoute = `${ticket.from}-${ticket.to}`;
+  if (quote.crsRoute !== crsRoute || quote.maxPence !== quote.totalDuePence) return [];
+  return [
+    {
+      kind: "rail:ticket_change",
+      submitTo: "/api/tickets/change",
+      maxPence: quote.maxPence,
+      maxDisplay: formatGbp(quote.maxPence),
+      scope: printScope({
+        domain: "rail",
+        action: "ticket_change",
+        params: [
+          ["crs_route", crsRoute],
+          ["max_pence", String(quote.maxPence)],
+          ["ticket_utn", ticket.utn],
+        ],
+      }),
+      from: ticket.from,
+      to: ticket.to,
+      ticketUtn: ticket.utn,
+      crsRoute,
+      date: quote.date,
+      departs: quote.departs,
+      arrives: quote.arrives,
+      ticketCode: quote.ticketCode,
+      ticketName: quote.ticketName,
+      travelClass: quote.travelClass,
+      ...(quote.restrictionCode === undefined ? {} : { restrictionCode: quote.restrictionCode }),
+      ...(quote.legs === undefined ? {} : { legs: quote.legs }),
+      circumstance: quote.circumstance,
+      serviceId: quote.serviceId,
+      oldFarePence: quote.oldFarePence,
+      newFarePence: quote.newFarePence,
+      fareDifferencePence: quote.fareDifferencePence,
+      adminFeePence: quote.adminFeePence,
+      totalDuePence: quote.totalDuePence,
+      totalDueDisplay: quote.totalDueDisplay,
+    },
+  ];
+}
+
+const isChangeConversation = (question: string, messages?: readonly ChatMessage[]): boolean => {
+  if (asksToChange(question)) return true;
+  if (messages === undefined || messages.length < 2) return false;
+  const userTexts = messages
+    .filter(({ role }) => role === "user")
+    .map(({ content }) => content)
+    .toReversed();
+  return changeThreadOf(userTexts).length > 0;
+};
+
 /** What the passenger may sign after one tool has answered. `question` is their own last message. */
 export function proposalsFrom(
   question: string,
   args: unknown,
   answer: ToolAnswer,
   passenger: PassengerContext | null,
+  messages?: readonly ChatMessage[],
 ): readonly MandateActionProposal[] {
   if (answer.tool === "rail_search_split_tickets" && asksToBuy(question)) {
     return toBuy(answer as ToolAnswer<"rail_search_split_tickets">, args);
   }
   if (answer.tool === "rail_check_delay_repay" && passenger !== null && asksToClaim(question)) {
     return toClaim(answer as ToolAnswer<"rail_check_delay_repay">, passenger);
+  }
+  if (answer.tool === "rail_quote_refund" && passenger !== null && asksToRefund(question)) {
+    return toRefund(answer as ToolAnswer<"rail_quote_refund">, passenger);
+  }
+  if (answer.tool === "rail_quote_change" && passenger !== null && isChangeConversation(question, messages)) {
+    return toChange(answer as ToolAnswer<"rail_quote_change">, passenger);
   }
   return [];
 }

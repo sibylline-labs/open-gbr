@@ -291,7 +291,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         tisNs.idFromName(`org:${OPEN_GBR_DEFAULT_ORG_ID}`),
       ) as unknown as TisLedgerRpcHandle;
 
-      // 1. web -> gateway -> journey: search Cardiff/Paddington corridor & assert £0-fee Condition 19 split (£149.50 -> £129.10).
+      // 1. web -> gateway -> journey: search Cardiff/Paddington corridor & assert £0-fee Condition 14 split (£149.50 -> £129.10).
       const presetRes = await web.fetch(
         `/api/journeys?corridor=cdf-pad&band=anytime&date=${TRAVEL_DATE}`,
       );

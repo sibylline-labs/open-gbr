@@ -9,6 +9,7 @@ import { foundBy, type FoundResult, type Item } from "../../lib/chat.ts";
 import { DICTIONARIES, t, type Locale, type TranslationKey } from "../../lib/i18n.ts";
 import { stationName } from "../../lib/stations.ts";
 import { longDate } from "../JourneySummary.tsx";
+import { AssistStatusCard, ChangeQuoteCard, OrderStatusCard, RefundQuoteCard } from "./AftercareCards.tsx";
 import { PolicyAnswer } from "./Policy.tsx";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -202,6 +203,14 @@ export function Lookup({ locale, item }: { readonly locale: Locale; readonly ite
   if (result === null) return null;
   if (!result.ok) return <p className="text-row text-ink-2">{t(locale, "chat.lookupFailed", { tool: name })}</p>;
   if (tool === POLICY_TOOL && result.data !== null) return <PolicyAnswer locale={locale} answer={result.data as PolicyResult} />;
+  const assist = foundBy(result, "rail_get_assist_status");
+  if (assist !== null) return <AssistStatusCard locale={locale} result={assist} />;
+  const order = foundBy(result, "rail_check_order_status");
+  if (order !== null) return <OrderStatusCard locale={locale} result={order} />;
+  const refundQuote = foundBy(result, "rail_quote_refund");
+  if (refundQuote !== null) return <RefundQuoteCard locale={locale} quote={refundQuote} />;
+  const changeQuote = foundBy(result, "rail_quote_change");
+  if (changeQuote !== null) return <ChangeQuoteCard locale={locale} quote={changeQuote} />;
   const badge = <ProvenanceBadge locale={locale} provenance={result.provenance} />;
   const found = Found({ locale, result });
   return found === null ? (

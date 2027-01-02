@@ -9,7 +9,7 @@ import {
   evaluatePermittedRoute,
   evaluateRailcardDiscount,
   evaluateRestriction,
-  findCheapestCondition19Split,
+  findCheapestCondition14Split,
   findFares,
   optimizeJourneySplit,
   parseEasements,
@@ -914,8 +914,8 @@ describe("National Routeing Guide permitted routes", () => {
   });
 });
 
-describe("NRCoT Condition 19 split-ticketing optimizer", () => {
-  // admits: algorithmic: NRCoT Condition 19 forbids splitting at non-stop pass-through or pick-up/set-down-only stations.
+describe("NRCoT Condition 14 split-ticketing optimizer", () => {
+  // admits: algorithmic: NRCoT Condition 14 forbids splitting at non-stop pass-through or pick-up/set-down-only stations.
   test("excludes non-stop and pick-up/set-down-only stations and guarantees £0 booking fee", async () => {
     const quotes = [
       { from: "KGX", to: "EDB", farePence: pence(20480), ticketType: "SOS" },
@@ -927,7 +927,7 @@ describe("NRCoT Condition 19 split-ticketing optimizer", () => {
 
     // Train passes PBO non-stop and only picks up at YRK -> neither can be split -> stays through at 20480p.
     const nonStopResult = await Effect.runPromise(
-      findCheapestCondition19Split({
+      findCheapestCondition14Split({
         stops: [
           { crs: "KGX", stops: true, canBoard: true, canAlight: false },
           { crs: "PBO", stops: false },
@@ -947,7 +947,7 @@ describe("NRCoT Condition 19 split-ticketing optimizer", () => {
 
     // When train publicly calls at PBO, split at PBO saves 1280p with £0 booking fee.
     const stoppingResult = await Effect.runPromise(
-      findCheapestCondition19Split({
+      findCheapestCondition14Split({
         stops: [
           { crs: "KGX", stops: true },
           { crs: "PBO", stops: true },
@@ -964,7 +964,7 @@ describe("NRCoT Condition 19 split-ticketing optimizer", () => {
     expect(stoppingResult!.splitStations).toEqual(["PBO"]);
   });
 
-  // admits: integration: combines seed dataset, timetable planner, 2-char restrictions, railcards, routeing, and Condition 19 DP across real corridors.
+  // admits: integration: combines seed dataset, timetable planner, 2-char restrictions, railcards, routeing, and Condition 14 DP across real corridors.
   test("optimizes splits on seed corridors with restriction evaluation, non-stop exclusion, and Railcard discounts", async () => {
     const dataset = await Effect.runPromise(buildRailDataset(seedFeeds()));
 

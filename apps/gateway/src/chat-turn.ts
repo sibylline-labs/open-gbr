@@ -13,17 +13,19 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { fn as heraFn, sha256Hex } from "@sibylline-labs/hera/core";
 import { HeraError } from "@sibylline-labs/hera/errors";
-import { AccountsCodes, type Presented } from "../../accounts/src/contract.ts";
-import type { ChatRequest, ChatTurnInput, PassengerContext } from "../../chat/src/contract.ts";
+import { AccountsCodes, type Presented, type SavedTicket } from "../../accounts/src/contract.ts";
+import type { AftercareSnapshot, ChatRequest, ChatTurnInput, PassengerContext } from "../../chat/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { presentedSession } from "./session.ts";
 
 /** The latest few. More would only fill a model's prompt. */
 const MOST_TICKETS = 12;
 
-interface KnownPassenger {
+export interface KnownPassenger {
   readonly userId: string;
   readonly context: PassengerContext;
+  /** Live tickets kept inside the gateway alone, so read-only Aftercare calls can verify barcodes without sending them to chat. */
+  readonly savedTickets: readonly SavedTicket[];
 }
 
 /** The one thing wanted of the notes a browser keeps with a ticket. */
@@ -42,29 +44,30 @@ const readPassenger = heraFn("Gateway.readPassenger")(function* (
     { concurrency: "unbounded" },
   );
   const today = new Date(yield* Clock.currentTimeMillis).toISOString().slice(0, 10);
+  const live = tickets
+    .filter(({ ended }) => ended === undefined)
+    .toSorted((a, b) => b.travelDate.localeCompare(a.travelDate))
+    .slice(0, MOST_TICKETS);
   const context: PassengerContext = {
     railcards: railcards
       .filter(({ expiresOn }) => expiresOn === null || expiresOn >= today)
       .toSorted((a, b) => Number(b.isDefault) - Number(a.isDefault))
       .map(({ code }) => code),
-    tickets: tickets
-      .toSorted((a, b) => b.travelDate.localeCompare(a.travelDate))
-      .slice(0, MOST_TICKETS)
-      .map(({ utn, originCrs, destCrs, travelDate, farePence, meta }) => ({
-        utn,
-        from: originCrs,
-        to: destCrs,
-        travelDate,
-        farePence,
-        isReturn: isReturn(meta),
-      })),
+    tickets: live.map(({ utn, originCrs, destCrs, travelDate, farePence, meta }) => ({
+      utn,
+      from: originCrs,
+      to: destCrs,
+      travelDate,
+      farePence,
+      isReturn: isReturn(meta),
+    })),
     delayRepayScheme: delayRepay?.scheme ?? "dr15",
     assist:
       assist === null
         ? null
         : { wheelchair: assist.wheelchair, rampNeeded: assist.rampNeeded, visualAid: assist.visualAid, hearingAid: assist.hearingAid },
   };
-  return { userId, context } satisfies KnownPassenger;
+  return { userId, context, savedTickets: live } satisfies KnownPassenger;
 });
 
 /** The passenger whose session this is, or null for a guest. */
@@ -80,11 +83,16 @@ export const passengerOf = (clients: Pick<GatewayClients, "accounts">, request: 
 
 const hashed = (text: string) => Effect.promise(() => sha256Hex(text));
 
-export const turnFor = heraFn("Gateway.chatTurn")(function* (body: ChatRequest, passenger: KnownPassenger | null) {
+export const turnFor = heraFn("Gateway.chatTurn")(function* (
+  body: ChatRequest,
+  passenger: KnownPassenger | null,
+  aftercare?: AftercareSnapshot,
+) {
   return {
     sessionKey: yield* hashed(`chat-session:${passenger?.userId ?? "guest"}:${body.sessionId}`),
     accountKey: passenger === null ? null : yield* hashed(`chat-account:${passenger.userId}`),
     passenger: passenger?.context ?? null,
+    ...(aftercare === undefined ? {} : { aftercare }),
     messages: body.messages,
     ...(body.locale === undefined ? {} : { locale: body.locale }),
     ...(body.route === undefined ? {} : { route: body.route }),

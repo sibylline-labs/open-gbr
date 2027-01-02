@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { printScope } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { freePort, startTopology, type OutboundHandler, type TopologyHandle } from "../../scripts/e2e/harness.ts";
@@ -217,5 +218,192 @@ describe("the concierge in workerd", () => {
     const spent = await off.ask(WORDS);
     expect([spent.status, Number(spent.headers.get("retry-after")) > 0]).toEqual([429, true]);
     expect(await spent.json()).toMatchObject({ code: "chat_budget_exhausted" });
+  }, 120_000);
+
+  // admits: integration: Passenger Assist status, Slide 11 order status, and Mandate-signed change and refund proposals cross seven Workers while keeping open-gbr-chat free of TIS bindings and Mandate bytes.
+  test("answers Aftercare lookups via gateway and signs refund and change proposals out of band", async () => {
+    const { ask, send, signUp, origin } = await site({ vars: { CHAT_MODE: "deterministic" } });
+    await signUp();
+
+    const futureDate = (() => {
+      const days = 7 + ((6 - new Date(Date.now() + 7 * 86_400_000).getUTCDay() + 7) % 7);
+      return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    })();
+    const searchRes = await fetch(new URL(`/api/journeys/search?from=PAD&to=CDF&date=${futureDate}&departAfter=10:00`, origin));
+    const searchData = (await searchRes.json()) as {
+      journeys: {
+        departure: { time: string };
+        arrival: { time: string };
+        ticketOptions: { band: string; kind: string; travelClass: string; validForDeparture: boolean; ticketCode: string; partyTotalPence: number; description: string }[];
+      }[];
+    };
+    const train = searchData.journeys[0]!;
+    const offPeak = train.ticketOptions.find((opt) => opt.band === "offPeak" && opt.kind === "single" && opt.travelClass === "standard" && opt.validForDeparture)!;
+
+    const passkey = await createSoftAuthenticator({ rpId: "localhost", origin });
+    const signScope = async (requestId: string, scope: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      return passkey.signRootProof({
+        request_id: requestId,
+        iat: now - 10,
+        exp: now + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [scope],
+        principal: { _tag: "member", member_id: "passenger_e2e_aftercare" },
+      });
+    };
+
+    const issueScope = printScope({
+      domain: "rail",
+      action: "ticket_issue",
+      params: [
+        ["crs_route", "PAD-CDF"],
+        ["max_pence", String(offPeak.partyTotalPence)],
+      ],
+    });
+    const issueRes = await send("/api/tickets/issue", {
+      from: "PAD",
+      to: "CDF",
+      date: futureDate,
+      departAfter: train.departure.time,
+      farePence: offPeak.partyTotalPence,
+      ticketCode: offPeak.ticketCode,
+      travelClass: "standard",
+      couponType: "single",
+      mandate: await signScope("req_e2e_aftercare_issue_01", issueScope),
+    });
+    expect(issueRes.status).toBe(200);
+    const issued = (await issueRes.json()) as {
+      reconcileKey: string;
+      eticket: { utn: string; barcode233: string; totalPence: number; watermarkBanner: string };
+      fareDisplay: string;
+    };
+
+    const importTicket = async (utn: string, barcode233: string, travelDate: string, farePence: number, departure: string, arrival: string, ticketCode: string) => {
+      const res = await send("/api/account/tickets/import", {
+        tickets: [
+          {
+            utn,
+            barcode233,
+            originCrs: "PAD",
+            destCrs: "CDF",
+            travelDate,
+            farePence,
+            meta: JSON.stringify({
+              corridorLabel: "PAD -> CDF",
+              fareDisplay: issued.fareDisplay,
+              watermark: issued.eticket.watermarkBanner,
+              savedAtIso: new Date().toISOString(),
+              trip: {
+                from: "PAD",
+                to: "CDF",
+                date: travelDate,
+                departure,
+                arrival,
+                farePence,
+                ticketCode,
+                ticketName: offPeak.description,
+                travelClass: "standard",
+                couponType: "single",
+                adults: 1,
+                children: 0,
+                passengerName: "",
+                seats: { quiet: false, table: false, window: false, power: false },
+                signer: "test",
+              },
+            }),
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+    };
+    await importTicket(issued.eticket.utn, issued.eticket.barcode233, futureDate, issued.eticket.totalPence, train.departure.time, train.arrival.time, offPeak.ticketCode);
+
+    // 1. Passenger Assist status lookup (strips notes & needs before crossing into open-gbr-chat).
+    const assistNote = "secret assist note e2e do not leak";
+    const assistCreate = await fetch(new URL("/api/assist", origin), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rail-ticket": issued.eticket.barcode233 },
+      body: JSON.stringify({
+        leg: "outward",
+        date: futureDate,
+        trains: [{ from: "PAD", to: "CDF", operator: "GW", departs: train.departure.time }],
+        needs: { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false },
+        notes: assistNote,
+      }),
+    });
+    expect(assistCreate.status).toBe(200);
+
+    const assistText = await (await ask("Check my Passenger Assist status", { route: { page: "tickets", from: "PAD", to: "CDF", date: futureDate, utn: issued.eticket.utn } })).text();
+    expect(framesIn(assistText).find(({ type }) => type === "tool_result")).toMatchObject({
+      tool: "rail_get_assist_status",
+      ok: true,
+      data: { utn: issued.eticket.utn, requests: [{ status: "submitted" }] },
+    });
+    expect(assistText).not.toContain(assistNote);
+    expect(assistText).not.toContain(issued.eticket.barcode233);
+    await Bun.sleep(2_200);
+    const confirmedText = await (await ask("Check my Passenger Assist status", { route: { page: "tickets", from: "PAD", to: "CDF", date: futureDate, utn: issued.eticket.utn } })).text();
+    expect(framesIn(confirmedText).find(({ type }) => type === "tool_result")).toMatchObject({
+      tool: "rail_get_assist_status",
+      ok: true,
+      data: { utn: issued.eticket.utn, requests: [{ status: "confirmed" }] },
+    });
+
+    // 2. Slide 11 order status lookup (counted against ORDER_LIMIT, returns status only without UTN/barcode).
+    const orderText = await (await ask("I paid, where is my ticket?", { route: { page: "tickets", orderKey: issued.reconcileKey } })).text();
+    const orderResult = framesIn(orderText).find(({ type }) => type === "tool_result");
+    expect(orderResult).toMatchObject({
+      tool: "rail_check_order_status",
+      ok: true,
+      data: { reconcileKey: issued.reconcileKey, status: "issued" },
+    });
+    expect(JSON.stringify(orderResult)).not.toContain(issued.eticket.utn);
+    expect(JSON.stringify(orderResult)).not.toContain(issued.eticket.barcode233);
+
+    // 3. Booking change quote & out-of-band rail:ticket_change Mandate sign-off.
+    const changeText = await (await ask("Change my ticket to another train", { route: { page: "tickets", from: "PAD", to: "CDF", date: futureDate, utn: issued.eticket.utn } })).text();
+    const changeOffer = offerIn(changeText);
+    expect(changeOffer).toMatchObject({
+      kind: "rail:ticket_change",
+      submitTo: "/api/tickets/change",
+      ticketUtn: issued.eticket.utn,
+      crsRoute: "PAD-CDF",
+    });
+    const changedRes = await send(changeOffer.submitTo, {
+      barcode233: issued.eticket.barcode233,
+      date: changeOffer.date,
+      departs: changeOffer.departs,
+      ticketCode: changeOffer.ticketCode,
+      travelClass: changeOffer.travelClass,
+      mandate: await signScope("req_e2e_aftercare_change_01", changeOffer.scope),
+    });
+    expect(changedRes.status).toBe(200);
+    const changed = (await changedRes.json()) as {
+      ticket: { utn: string; barcode233: string; farePence: number; date: string; departs: string; ticketCode: string };
+    };
+    expect(changed.ticket.utn).not.toBe(issued.eticket.utn);
+
+    // 4. Import the replacement ticket, quote a refund in chat, and sign rail:ticket_refund out of band.
+    await importTicket(changed.ticket.utn, changed.ticket.barcode233, changed.ticket.date, changed.ticket.farePence, changed.ticket.departs, changeOffer.arrives, changed.ticket.ticketCode);
+    const refundText = await (await ask("Refund my ticket", { route: { page: "tickets", from: "PAD", to: "CDF", date: changed.ticket.date, utn: changed.ticket.utn } })).text();
+    const refundOffer = offerIn(refundText);
+    expect(refundOffer).toMatchObject({
+      kind: "rail:ticket_refund",
+      submitTo: "/api/tickets/refund",
+      ticketUtn: changed.ticket.utn,
+    });
+    expect(refundOffer.maxPence).toBeGreaterThan(0);
+    const refundedRes = await send(refundOffer.submitTo, {
+      barcode233: changed.ticket.barcode233,
+      mandate: await signScope("req_e2e_aftercare_refund_01", refundOffer.scope),
+    });
+    expect(refundedRes.status).toBe(200);
+    expect(await refundedRes.json()).toMatchObject({ ok: true, utn: changed.ticket.utn, status: "refunded" });
+
+    await topology!.waitForTail((events) => isLogged(JSON.stringify(events)));
+    const tail = JSON.stringify(topology!.tailEvents());
+    for (const secret of [assistNote, issued.eticket.barcode233, changed.ticket.barcode233]) expect(tail).not.toContain(secret);
   }, 120_000);
 });

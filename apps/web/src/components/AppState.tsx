@@ -88,6 +88,8 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const signedIn = account !== undefined && account !== null;
   const [replaced, setReplaced] = useState<unknown>(null);
   const forgetReplaced = useCallback(() => setReplaced(null), []);
+  // A sign-out in another tab ends the session without calling `forgetReplaced()`, so the refusal no longer holds.
+  if (account === null && replaced !== null) setReplaced(null);
   const passengerFor = useCallback(
     (shown: Passenger["userId"]): Passenger => {
       const unchanged = sameHandover(queryClient);

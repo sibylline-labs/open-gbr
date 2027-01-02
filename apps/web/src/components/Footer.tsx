@@ -49,7 +49,7 @@ export function Footer({ locale }: FooterProps) {
                 <li>RSPS5046 · GB Timetables</li>
                 <li>RSPS3001 v03-00 · Type 06 Aztec</li>
                 <li>Darwin LDBWS · Live Departures</li>
-                <li>NRCoT Cond. 19 · Split-Ticketing</li>
+                <li>NRCoT Cond. 14 · Split-Ticketing</li>
               </ul>
             </div>
           </div>

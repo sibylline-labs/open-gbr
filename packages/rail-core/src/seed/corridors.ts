@@ -120,7 +120,7 @@ export const FLOWS = [
   ["1072", "2771", "00000", "IWC", "FOS 28000, SOR 38600, SOS 19300, SVR 11350 9I, SVS 7940 9I"],
   ["1072", "2774", "00000", "IWC", "FOS 25800, SOR 36600, SOS 18300, SVR 11080 9I, SVS 7750 9I"],
   ["1072", "2968", "00000", "IWC", "FOS 28000, SOR 38600, SOS 19300, SVR 11400 9I, SVS 7980 9I"],
-  // Intermediate corridor flows for NRCoT Condition 19 split-ticketing (BPW -> CDF stays absent).
+  // Intermediate corridor flows for NRCoT Condition 14 split-ticketing (BPW -> CDF stays absent).
   ["3333", "3899", "00000", "GWR", "SDS 4120, SVS 2990 WV, SSS 2410 YV"],
   ["8263", "7745", "00000", "XCC", "SDS 2650, CDS 2140 JD"],
   ["6133", "9328", "00000", "IEC", "SOS 11500"],

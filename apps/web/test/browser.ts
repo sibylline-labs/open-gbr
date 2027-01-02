@@ -292,6 +292,67 @@ export async function signOutElsewhere(page: Page): Promise<void> {
   await page.bringToFront();
 }
 
+/** Waits until the page starts no new request and keeps none open for `idleMs`. */
+export async function waitForQuiet(page: Page, idleMs = 400, maxMs = 5_000): Promise<void> {
+  const inflight = new Set<Request>();
+  let lastActivity = Date.now();
+  const start = (req: Request) => {
+    inflight.add(req);
+    lastActivity = Date.now();
+  };
+  const done = (req: Request) => {
+    inflight.delete(req);
+    lastActivity = Date.now();
+  };
+  page.on("request", start);
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  const deadline = Date.now() + maxMs;
+  try {
+    while (Date.now() < deadline) {
+      if (inflight.size === 0 && Date.now() - lastActivity >= idleMs) return;
+      await page.waitForTimeout(50);
+    }
+  } finally {
+    page.off("request", start);
+    page.off("requestfinished", done);
+    page.off("requestfailed", done);
+  }
+}
+
+/** Signs a new passenger in on another tab (signing out first when asked), and waits for this tab to hear it and settle. */
+export async function signInElsewhere(page: Page, { signOutFirst = false, email }: { signOutFirst?: boolean; email?: string } = {}): Promise<void> {
+  const words = DICTIONARIES["en-GB"];
+  const context = page.context();
+  const other = await context.newPage();
+  await other.goto(`${new URL(page.url()).origin}/account`, { waitUntil: "networkidle" });
+  if (signOutFirst) {
+    await other.getByRole("main").getByRole("button", { name: words["account.signOut"], exact: true }).click();
+    await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
+  }
+  const heard = page.waitForResponse(async (reply) => {
+    if (new URL(reply.url()).pathname !== "/api/account" || reply.request().method() !== "GET" || !reply.ok()) return false;
+    const body = (await reply.json().catch(() => null)) as { readonly account?: unknown } | null;
+    return body?.account !== null && body?.account !== undefined;
+  });
+  if (email !== undefined) {
+    await other.getByLabel(words["account.email"]).fill(email);
+    await other.getByRole("main").getByRole("button", { name: words["account.sendCode"], exact: true }).click();
+    const code = await shownCode(other, "en-GB");
+    await other.getByLabel(words["account.code"]).fill(code);
+    await other.getByRole("main").getByRole("button", { name: words["account.useCode"], exact: true }).click();
+  } else {
+    await addDevice(context, other);
+    await other.getByRole("main").getByRole("button", { name: words["account.create"], exact: true }).click();
+  }
+  await other.getByRole("main").getByRole("heading", { name: words["account.signedIn"], exact: true }).waitFor();
+  await other.close();
+  await page.bringToFront();
+  await heard;
+  await page.waitForLoadState("networkidle");
+  await waitForQuiet(page);
+}
+
 /**
  * Signs the passenger out in another tab, then signs the next one up on the page. That takes a passkey, so the page needs
  * a device: the gateway sends one network ten codes a minute, and the tests share one.

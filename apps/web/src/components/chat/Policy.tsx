@@ -135,9 +135,11 @@ function summaryOfTurns(turns: readonly Turn[], deals: Concierge["deals"], local
 function ticketOf(turns: readonly Turn[], deals: Concierge["deals"]): string | undefined {
   for (const item of turns.flatMap(({ items }) => items).toReversed()) {
     if (item.kind !== "offer") continue;
-    if (item.offer.kind === "rail:delay_repay") return item.offer.ticketUtn;
     const deal = deals[item.id];
-    if (deal?.state === "settled" && deal.receipt.kind === "bought") return deal.receipt.ticket.utn;
+    if (deal?.state === "settled" && (deal.receipt.kind === "bought" || deal.receipt.kind === "changed")) {
+      return deal.receipt.ticket.utn;
+    }
+    if (item.offer.kind !== "rail:ticket_issue") return item.offer.ticketUtn;
   }
   return undefined;
 }
@@ -155,7 +157,7 @@ export function HandOver({ locale, inView }: { readonly locale: Locale; readonly
     ...(darwin === undefined ? {} : { darwin }),
   });
   return (
-    <Disclosure summary={t(locale, "chat.person.heading")} className="border-b-0">
+    <Disclosure summary={t(locale, "chat.person.heading")} className="border-y-0">
       <Escalation locale={locale} packet={packet} />
     </Disclosure>
   );
