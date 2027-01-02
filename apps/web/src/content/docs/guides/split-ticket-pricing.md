@@ -1,17 +1,17 @@
 ---
 title: Split-Ticket Pricing
-description: Search journeys across all 2,632 GB stations, evaluate multi-passenger Railcard discounts with full exclusion receipts, and compute £0-fee NRCoT Condition 19 split-tickets.
+description: Search journeys across all 2,632 GB stations, evaluate multi-passenger Railcard discounts with full exclusion receipts, and compute £0-fee NRCoT Condition 14 split-tickets.
 pillar: Fares & Ticketing
 tier: guide
 ---
 
-Commercial rail retailers routinely charge a percentage of split-ticket savings plus booking fees, while hiding why a Railcard failed to discount a specific fare. Open GBR computes NRCoT Condition 19 splits with **£0.00 booking fee**, preserves exact integer pence (`Pence`), and returns explicit receipts for every restriction code and Railcard exclusion.
+Commercial rail retailers routinely charge a percentage of split-ticket savings plus booking fees, while hiding why a Railcard failed to discount a specific fare. Open GBR computes NRCoT Condition 14 splits with **£0.00 booking fee**, preserves exact integer pence (`Pence`), and returns explicit receipts for every restriction code and Railcard exclusion.
 
 ```mermaid
 flowchart LR
   Req["GET /v1/journeys/search"] --> Plan["Plan Timetable Legs (2,632 stations)"]
   Plan --> Route["Check RSPS5047 Routeing + Restrictions"]
-  Route --> Opt["Evaluate Calling-Point Splits (Cond. 19)"]
+  Route --> Opt["Evaluate Calling-Point Splits (Cond. 14)"]
   Opt --> Rc["Apply Railcard Rules (5p Floor + £12 Min)"]
   Rc --> Reply["Through vs Split + Group Pricing + Exclusions"]
 ```

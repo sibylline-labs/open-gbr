@@ -289,6 +289,66 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
     TIMEOUT_MS,
   );
 
+  // admits: integration: the 1-tick window between dropVault's session listener firing and accountQuery flushing through notifyManager, and the x-open-gbr-passenger header sent on Confirm, meet only in a browser.
+  test(
+    "confirming immediately after a visibilitychange passenger switch never uploads for the previous passenger",
+    async () => {
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => {
+        const real = window.setTimeout.bind(window);
+        window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
+          real(fn, (globalThis as { clampTimers?: boolean }).clampTimers && (delay === 0 || delay === undefined) ? 500 : delay, ...args)) as typeof window.setTimeout;
+      });
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      const first = "usr_01J00000000000000000000001";
+      let passenger = first;
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: { userId: passenger, email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => {
+        const { pathname } = new URL(route.request().url());
+        return route.fulfill({ json: { data: pathname.endsWith("/assist-profile") || pathname.endsWith("/delay-repay") ? null : [] } });
+      });
+      const uploads: (string | undefined)[] = [];
+      await context.route("**/api/account/tickets/import", (route) => {
+        uploads.push(route.request().headers()[PASSENGER_HEADER]);
+        return route.fulfill({ json: { data: { added: 1, total: uploads.length } } });
+      });
+
+      await page.goto(`${site()}/checkout?${SEARCH}&type=single`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      const confirm = page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] });
+      await confirm.waitFor();
+
+      // Switch the account behind the page and trigger a non-BroadcastChannel visibilitychange while zero-delay timers are held.
+      passenger = "usr_01J00000000000000000000002";
+      const read = page.waitForResponse("**/api/account");
+      await page.evaluate(() => {
+        (globalThis as { clampTimers?: boolean }).clampTimers = true;
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await read;
+      // Let microtasks drain and any synchronous store subscriber commit while notifyManager's timer is still held.
+      await page.waitForTimeout(30);
+      await confirm.click();
+
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").first().waitFor();
+      await page.evaluate(() => {
+        (globalThis as { clampTimers?: boolean }).clampTimers = false;
+      });
+      expect(uploads).not.toContain(first);
+      expect(uploads).toEqual([]);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a late Google Wallet saveUrl reply navigates the next person's tab via window.location.assign only in a real browser, while a device ticket in an unchanged session still proceeds.
   test(
     "a late Google Wallet reply released after signing out leaves the tab on /tickets, and a fresh click still opens Google Wallet",

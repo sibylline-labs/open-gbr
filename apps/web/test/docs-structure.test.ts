@@ -108,7 +108,7 @@ describe("Open GBR site docs structural audit & agent discovery", () => {
       mockCtx,
     );
     expect(guideMd.status).toBe(200);
-    expect(await guideMd.text()).toContain("NRCoT Condition 19");
+    expect(await guideMd.text()).toContain("NRCoT Condition 14");
 
     const missingMd = await worker.fetch(new Request("https://opengbr.sibylline.group/docs/nonexistent.md"), env, mockCtx);
     expect(missingMd.status).toBe(404);

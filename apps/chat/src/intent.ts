@@ -1,19 +1,101 @@
 /** Reads a passenger's question without a model: what they want, and between which stations. English first, and common Welsh. */
 import { type GbStation, getGbStation, pence, type Pence, searchGbStations } from "@open-gbr/rail-core";
-import type { PassengerContext, RouteContext } from "./contract.ts";
+import { Option, Schema } from "effect";
+import { OrderKey, type PassengerContext, type RouteContext } from "./contract.ts";
 import type { ChatToolName } from "./tool-names.ts";
 
 export const asksToBuy = (question: string): boolean =>
   /\b(buy|book|purchase|order|get me|prynu|archebu|bwcio)\b/iu.test(question);
 export const asksToClaim = (question: string): boolean =>
   /\b(claim|delay repay|compensation|refund|money back|hawlio|iawndal|ad-?daliad)\b/iu.test(question);
+export const asksToRefund = (question: string): boolean =>
+  /\b(refund|hand back|return (?:my |the |this )?ticket|cancel (?:my |the |this )?(?:ticket|booking)|ad-?daliad|canslo (?:fy )?(?:nh|t)ocyn)\b/iu.test(
+    question,
+  );
+export const asksToChange = (question: string): boolean =>
+  /\b(change|swap|move|rebook|exchange|later train|earlier train|newid|symud)\b/iu.test(question);
 
 const BARCODE = /\b[A-Z0-9]{233}\b/u;
+const BARCODE_ALL = /\b[A-Z0-9]{233}\b/gu;
+const ORDER_KEY_TOKEN = /(?<![A-Za-z0-9:_-])(?:sale|change):[A-Za-z0-9:_-]+(?![A-Za-z0-9:_-])/gu;
+const UTN_RE = /\b(?=[A-Z0-9]*\d)[A-Z0-9]{11}\b/u;
+const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/u;
+const CLOCK_TIME = /\b([01]?\d|2[0-3]):([0-5]\d)\b/u;
+const DELAY_CLAIM_HINT = /\b(claim|delay repay|compensation|delay\w*|late|hawlio|iawndal|hwyr|gohirio)\b/iu;
+const OUTWARD_USED = /\b(outward used|used (?:the )?outward|return half|way back|hanner yn [oô]l)\b/iu;
+const CHANGE_FOLLOWUP_CUE =
+  /\b([01]?\d|2[0-3]):([0-5]\d)\b|\b\d{4}-\d{2}-\d{2}\b|\b(tomorrow|today|yfory|heddiw|first class|standard class|dosbarth cyntaf|dosbarth safonol|earlier|later|next one|instead|what about|how about)\b/iu;
+const OTHER_TOPIC_RE =
+  /\b(refund|cancel|hand back|money back|delay repay|claim|assist\w*|wheelchair|ramp|order|pending|reconcil\w*|departures?|next trains?|live trains?|signals?|station|crs|buy|book|purchase|split|cheap\w*|fares?|prices?|policy|rights|penalty|railcard|ad-?daliad|canslo|hawlio|cymorth|archeb|prynu)\b/iu;
+
+const isValidOrderKey = (candidate: string): boolean => Option.isSome(Schema.decodeUnknownOption(OrderKey)(candidate));
+
+/** Extracts unique `OrderKey`-valid (`16..256` char) `sale:`/`change:` keys from user text. */
+export function orderKeysInText(text: string): readonly string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(ORDER_KEY_TOKEN)) {
+    const candidate = match[0];
+    if (isValidOrderKey(candidate) && !found.includes(candidate)) found.push(candidate);
+  }
+  return found;
+}
+
+/** Extracts an explicit 11-character UTN from user text, ignoring 233-char barcodes and order keys. */
+export function utnIn(text: string): string | undefined {
+  const cleaned = text.replace(BARCODE_ALL, " ").replace(ORDER_KEY_TOKEN, " ");
+  return UTN_RE.exec(cleaned)?.[0];
+}
+
+const isChangeFollowUpTurn = (text: string): boolean =>
+  !BARCODE.test(text) &&
+  orderKeysInText(text).length === 0 &&
+  !OTHER_TOPIC_RE.test(text) &&
+  CHANGE_FOLLOWUP_CUE.test(text);
+
+/**
+ * Given user messages newest-first, returns the active contiguous booking-change thread
+ * (from the current turn back to the opening change turn), or `[]` when the current turn is not a change request/follow-up.
+ */
+export function changeThreadOf(
+  userTexts: readonly string[],
+  startsChange: (text: string) => boolean = asksToChange,
+): readonly string[] {
+  if (userTexts.length === 0) return [];
+  const startIdx = userTexts.findIndex((text) => startsChange(text));
+  if (startIdx === -1) return [];
+  if (startIdx === 0) {
+    const thread = [userTexts[0]!];
+    for (let i = 1; i < userTexts.length; i += 1) {
+      const earlier = userTexts[i]!;
+      if (startsChange(earlier)) {
+        thread.push(earlier);
+        continue;
+      }
+      if (isChangeFollowUpTurn(earlier)) {
+        const hasOlderStart = userTexts.slice(i + 1).some((msg) => startsChange(msg));
+        if (hasOlderStart) {
+          thread.push(earlier);
+          continue;
+        }
+      }
+      break;
+    }
+    return thread;
+  }
+  for (let i = 0; i < startIdx; i += 1) {
+    if (!isChangeFollowUpTurn(userTexts[i]!)) return [];
+  }
+  return userTexts.slice(0, startIdx + 1);
+}
 const WORDS = {
   signals: /\b(signals?|signalling|berths?|signalau)\b/iu,
   area: /\barea\s+([A-Z0-9]{2})\b/iu,
   where: /\b(live trains?|train map|trains? (?:running )?near|where are the trains)\b/iu,
   train: /\btrain\s+([0-9][A-Z][0-9]{2})\b/iu,
+  assistStatus:
+    /\b(assist(?:ance)?\s+status|status\s+of\s+(?:my\s+)?(?:passenger\s+)?assist(?:ance)?|has\s+(?:my\s+)?(?:passenger\s+)?assist(?:ance)?|check\s+(?:my\s+)?(?:passenger\s+)?assist(?:ance)?|(?:passenger\s+)?assist(?:ance)?\s+(?:request|confirmed|confirmation)|statws\s+(?:fy\s+)?(?:ng)?h?ymorth)\b/iu,
+  order:
+    /\b(where(?:'s|\u2019s| is) my ticket|i paid|order status|pending order|check (?:my )?order|reconcil\w*|missing ticket|statws (?:fy )?archeb|ble mae fy nhocyn)\b/iu,
   assist: /\b(assistance|assist|wheelchair|ramp|accessib\w*|cymorth|cadair olwyn)\b/iu,
   board: /\b(departures?|next trains?|trains? (?:from|to|at)|leav(?:e|es|ing)|delay(?:s|ed)?|late|on time|cancel\w*|platform|trenau?|nesaf|hwyr|gohirio)\b/iu,
   split: /\b(split|cheap\w*|save|best price|rhataf|hollti)\b/iu,
@@ -80,7 +162,7 @@ export function tripIn(question: string, route: RouteContext | undefined): Trip 
 
 export type Reading =
   | { readonly tool: ChatToolName; readonly args: Readonly<Record<string, unknown>> }
-  | { readonly say: "help" | "assist" | "whichStations" | "whichTicket" };
+  | { readonly say: "help" | "assist" | "whichStations" | "whichTicket" | "whichOrder" };
 
 const use = (tool: ChatToolName, args: Readonly<Record<string, unknown>>): Reading => ({ tool, args });
 
@@ -124,23 +206,84 @@ function policyIn(question: string): Readonly<Record<string, string>> | null {
   return null;
 }
 
+function ticketFor(
+  question: string,
+  passenger: PassengerContext | null,
+  route: RouteContext | undefined,
+  askedTrip: Trip,
+  strict: boolean,
+) {
+  const held = passenger?.tickets ?? [];
+  if (held.length === 0) return undefined;
+  const askedUtn = utnIn(question);
+  if (askedUtn !== undefined) {
+    const byUtn = held.find(({ utn }) => utn === askedUtn);
+    if (byUtn !== undefined || strict) return byUtn;
+  }
+  if (askedTrip.from !== null && askedTrip.to !== null && askedTrip.from !== askedTrip.to) {
+    const byAskedCorridor = held.find((saved) => saved.from === askedTrip.from && saved.to === askedTrip.to);
+    if (byAskedCorridor !== undefined || strict) return byAskedCorridor;
+  }
+  if (askedTrip.from !== null || askedTrip.to !== null) {
+    const single = askedTrip.from ?? askedTrip.to;
+    const matches = held.filter((saved) => saved.from === single || saved.to === single);
+    if (matches.length === 1) return matches[0];
+  }
+  return (
+    (route?.utn === undefined ? undefined : held.find(({ utn }) => utn === route.utn)) ??
+    (route?.from !== undefined && route?.to !== undefined
+      ? held.find((saved) => saved.from === route.from && saved.to === route.to)
+      : undefined) ??
+    (held.length === 1 ? held[0] : undefined)
+  );
+}
+
 export function readQuestion(
   question: string,
   route: RouteContext | undefined,
   passenger: PassengerContext | null,
 ): Reading {
   const barcode = BARCODE.exec(question)?.[0];
-  if (barcode !== undefined) return use("rail_inspect_eticket", { barcode });
+  if (barcode !== undefined) {
+    if (WORDS.assistStatus.test(question) || WORDS.assist.test(question)) return use("rail_get_assist_status", {});
+    return use("rail_inspect_eticket", { barcode });
+  }
+  const orderKey = orderKeysInText(question)[0];
+  if (orderKey !== undefined || WORDS.order.test(question)) {
+    const key = orderKey ?? route?.orderKey;
+    return key !== undefined ? use("rail_check_order_status", { reconcileKey: key }) : { say: "whichOrder" };
+  }
+  const askedTrip = tripIn(question, undefined);
   const { from, to } = tripIn(question, route);
+  const aftercareTicket = ticketFor(question, passenger, route, askedTrip, true);
+  if (WORDS.assistStatus.test(question)) {
+    return aftercareTicket !== undefined ? use("rail_get_assist_status", { utn: aftercareTicket.utn }) : { say: "whichTicket" };
+  }
   const rule = policyIn(question);
-  if (rule !== null && !asksToBuy(question)) return use("rail_lookup_policy", rule);
+  if (rule !== null && !asksToBuy(question) && !asksToChange(question)) return use("rail_lookup_policy", rule);
+
+  if (asksToChange(question)) {
+    if (aftercareTicket === undefined) return { say: "whichTicket" };
+    const dateMatch = ISO_DATE.exec(question)?.[1];
+    const clockMatch = CLOCK_TIME.exec(question);
+    const departs = clockMatch === null ? undefined : `${clockMatch[1]!.padStart(2, "0")}:${clockMatch[2]!}`;
+    return use("rail_quote_change", {
+      utn: aftercareTicket.utn,
+      ...(dateMatch === undefined ? {} : { date: dateMatch }),
+      ...(departs === undefined ? {} : { departs }),
+    });
+  }
+
+  if (asksToRefund(question) && !DELAY_CLAIM_HINT.test(question)) {
+    if (aftercareTicket === undefined) return { say: "whichTicket" };
+    return use("rail_quote_refund", {
+      utn: aftercareTicket.utn,
+      ...(OUTWARD_USED.test(question) ? { outwardUsed: true } : {}),
+    });
+  }
 
   if (asksToClaim(question)) {
-    const held = passenger?.tickets ?? [];
-    const ticket =
-      held.find(({ utn }) => utn === route?.utn) ??
-      held.find((saved) => saved.from === from && saved.to === to) ??
-      (held.length === 1 ? held[0] : undefined);
+    const ticket = ticketFor(question, passenger, route, askedTrip, false);
     if (ticket === undefined) return { say: "whichTicket" };
     return use("rail_check_delay_repay", {
       crs: ticket.from,

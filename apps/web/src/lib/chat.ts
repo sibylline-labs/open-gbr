@@ -5,9 +5,10 @@
  *  - A question holds words, a language and the page it was asked on. There is no field a signature could travel in.
  *  - The conversation is kept in this page's memory alone, and only the latest of it is sent.
  */
-import type { ReadOnlyToolResults, SplitSearchResult } from "@open-gbr/rail-tools";
+import type { SplitSearchResult } from "@open-gbr/rail-tools";
 import type * as Contract from "../../../chat/src/contract.ts";
 import type { ChatEvent, ChatMessage, ChatRequest, MandateActionProposal } from "../../../chat/src/contract.ts";
+import type { ChatToolResults } from "../../../chat/src/tools.ts";
 import { ApiError, refusalIn } from "./api.ts";
 
 /** The contract's own limits, held to it by type: its module is the Worker's, and only its types come to the page. */
@@ -24,8 +25,8 @@ export type Mode = Extract<ChatEvent, { type: "open" }>["mode"];
 export type Question = Required<Pick<ChatRequest, "sessionId" | "messages" | "locale" | "route">>;
 
 /** What a tool found, or null when it was another tool, or the answer was too large to send. */
-export const foundBy = <N extends keyof ReadOnlyToolResults>(result: FoundResult, tool: N): ReadOnlyToolResults[N] | null =>
-  result.tool === tool ? (result.data as ReadOnlyToolResults[N] | null) : null;
+export const foundBy = <N extends keyof ChatToolResults>(result: FoundResult, tool: N): ChatToolResults[N] | null =>
+  result.tool === tool ? (result.data as ChatToolResults[N] | null) : null;
 
 export type Item =
   /** `result` is null while the tool runs. */

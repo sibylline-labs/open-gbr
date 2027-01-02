@@ -219,7 +219,7 @@ function makeSyntheticNationalScaleFeeds(): RailFeeds {
 }
 
 describe("partitioned RDM snapshot builder & Worker-safe loader", () => {
-  // admits: integration: partitioned shard build and lazy reassembly must match full in-memory RailDataset across stations, fares, reversible flows, .NFO, AA portions, .ALF transfers, and Condition 19 splits.
+  // admits: integration: partitioned shard build and lazy reassembly must match full in-memory RailDataset across stations, fares, reversible flows, .NFO, AA portions, .ALF transfers, and Condition 14 splits.
   test("matches monolithic RailDataset across stations, fares, reversible flows, .NFO, AA, .ALF, and splits", async () => {
     const feeds = makeRichCorridorFeeds();
     const monolithic = await Effect.runPromise(buildRailDataset(feeds));

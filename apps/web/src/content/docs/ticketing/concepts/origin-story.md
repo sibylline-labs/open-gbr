@@ -5,7 +5,7 @@ pillar: Fares & Ticketing
 tier: origin-story
 ---
 
-When DfT Operator Limited published tender `DFTO 069/25` with an estimated maximum ceiling of £670m ex-VAT (£804m inc-VAT) to replace 14 train-operator websites with one retail stack, the instinctive industry defence was predictable: *"UK rail fares are uniquely hard — Routeing Guide easements, Railcard morning minimums, Condition 19 split-ticketing, RSPS3001 barcodes, and LENNON settlement justify enterprise-scale bespoke software."*
+When DfT Operator Limited published tender `DFTO 069/25` with an estimated maximum ceiling of £670m ex-VAT (£804m inc-VAT) to replace 14 train-operator websites with one retail stack, the instinctive industry defence was predictable: *"UK rail fares are uniquely hard — Routeing Guide easements, Railcard morning minimums, Condition 14 split-ticketing, RSPS3001 barcodes, and LENNON settlement justify enterprise-scale bespoke software."*
 
 Britain's rail fares genuinely **are** baroque. Privatisation in the 1990s left a combinatorial web of `RSPS5045` fare clusters, `RSPS5047` map chains (`M1+M2`), negative and positive easements, London `+` Maltese Cross transfers, 2-character restriction codes, Railcard 5p-floor rounding, and the famous 16-25 Railcard £12.00 morning minimum that vanishes in July and August.
 
@@ -14,7 +14,7 @@ Britain's rail fares genuinely **are** baroque. Privatisation in the 1990s left 
 The conventional industry response embeds those rules inside proprietary, closed-source middleware sold per-operator under decade-long managed contracts. That creates three structural failures:
 
 1. **Floating-point and rounding opacity** — When fare calculations and settlement splits are scattered across mutable service layers using floating-point pounds, fractional pennies silently leak across millions of tickets.
-2. **Perverse split-ticket incentives** — Passengers overpay on through-fares or pay third-party retailers a cut of their own NRCoT Condition 19 savings because the official channel refuses to run a split search.
+2. **Perverse split-ticket incentives** — Passengers overpay on through-fares or pay third-party retailers a cut of their own NRCoT Condition 14 savings because the official channel refuses to run a split search.
 3. **Unverifiable financial boundaries** — When web frontends, fare search, and ticketing settlement share a monolith or database, a single bug in search or an AI checkout flow can oversell seats or double-pay Delay Repay.
 
 ## The Structural Design Choice

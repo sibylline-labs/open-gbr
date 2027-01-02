@@ -3,11 +3,12 @@ import type { ChatToolName } from "../src/tool-names.ts";
 import { ACCOUNT, asks, framesOf, makeWorld, MODEL_SETTINGS, modelStream, ofType, scriptModel, used, words } from "./support/world.ts";
 
 const { READ_ONLY_TOOL_NAMES } = await import("@open-gbr/rail-tools");
-const { encodeRsps3001Type06, RSPS3001_POSITIVE_TEST_VECTORS, RspTestSigner } = await import("@open-gbr/rail-core");
+const { AFTERCARE_TOOL_NAMES, runAftercareTool } = await import("../src/aftercare-tools.ts");
+const { encodeRsps3001Type06, pence, RSPS3001_POSITIVE_TEST_VECTORS, RspTestSigner } = await import("@open-gbr/rail-core");
 const { Effect } = await import("effect");
 const { sourceOf } = await import("../src/tools.ts");
 const { proposalsFrom } = await import("../src/proposal.ts");
-const { buildDelayRepayScope, buildRailTicketScope } = await import("../../gateway/src/mandate.ts");
+const { buildDelayRepayScope, buildRailTicketScope, buildTicketChangeScope, buildTicketRefundScope } = await import("../../gateway/src/mandate.ts");
 
 const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
 const assist = { wheelchair: true, rampNeeded: false, visualAid: false, hearingAid: false };
@@ -148,7 +149,11 @@ describe("a turn with a model", () => {
 
     const [first, second] = model.sent;
     expect([first!.url, first!.headers.get("authorization")]).toEqual(["https://model.example/v1/chat/completions", "Bearer test-model-key"]);
-    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([...READ_ONLY_TOOL_NAMES, "rail_lookup_policy"]);
+    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([
+      ...READ_ONLY_TOOL_NAMES,
+      "rail_lookup_policy",
+      ...AFTERCARE_TOOL_NAMES,
+    ]);
     expect(second!.body.messages.slice(-2)).toMatchObject([{ role: "assistant", tool_calls: [{ id: "t0" }] }, { role: "tool", tool_call_id: "t0" }]);
     expect(world.budget.rows("sessions")).toMatchObject([{ turns: 1, tool_calls: 1, tokens: 3_070 }]);
     expect(world.budget.rows("global_days")).toMatchObject([{ micropence: 3_000 * 25 + 70 * 210 }]);
@@ -337,9 +342,403 @@ describe("what a claim is worth", () => {
     expect(estimate(20, {})).toEqual([[1_505, 6_020]] as never);
     expect(estimate(20, {}, "dr30")).toEqual([]);
   });
+  // admits: integration: tool dispatch, proposal integer-pence caps, PRIVATE redaction, and budget counting interact across Aftercare turn lifecycle.
+  test("runs all four read-only Aftercare tools from gateway snapshot, emits verified refund/change proposals, and hides private fields from the model", async () => {
+    const orderKey = "sale:0123456789abcdef0123456789abcdef";
+    const requestId = "11111111-2222-4333-8444-555555555555";
+    const aftercare = {
+      assist: [
+        {
+          ok: true as const,
+          utn: ticket.utn,
+          requests: [
+            {
+              requestId,
+              utn: ticket.utn,
+              leg: "outward" as const,
+              date: "2027-01-12",
+              status: "pending_timeout" as const,
+              trains: [{ from: "PAD", to: "CDF", operator: "GW", departs: "10:00", acknowledged: false }],
+              answerBy: "2027-01-12T08:00:00Z",
+              turnUpAndGo: "You can still turn up and go.",
+            },
+          ],
+        },
+      ],
+      orders: [{ ok: true as const, reconcileKey: orderKey, status: "reconciling" as const, updatedAt: "2027-01-12T08:15:00Z" }],
+      refundQuotes: [
+        {
+          ok: true as const,
+          utn: ticket.utn,
+          from: "PAD",
+          to: "CDF",
+          circumstance: "passenger_choice" as const,
+          outwardUsed: false,
+          serviceId: null,
+          farePence: 6_020,
+          alreadyPaidPence: 0,
+          usedOutwardPence: 0,
+          grossPence: 6_020,
+          adminFeePence: 500,
+          netPence: 5_520,
+          maxPence: 5_520,
+        },
+      ],
+      changeQuotes: [
+        {
+          ok: true as const,
+          utn: ticket.utn,
+          from: "PAD",
+          to: "CDF",
+          crsRoute: "PAD-CDF",
+          date: "2027-01-13",
+          departs: "12:00",
+          arrives: "14:00",
+          ticketCode: "SOS",
+          ticketName: "Off-Peak Single",
+          travelClass: "standard" as const,
+          circumstance: "passenger_choice" as const,
+          serviceId: null,
+          oldFarePence: 6_020,
+          newFarePence: 6_520,
+          fareDifferencePence: 500,
+          adminFeePence: 500,
+          totalDuePence: 1_000,
+          maxPence: 1_000,
+        },
+      ],
+    };
+
+    const assistFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: "Check my Passenger Assist status", accountKey: ACCOUNT, passenger, aftercare }),
+    );
+    expect(ofType(assistFrames, "tool_result")).toMatchObject([
+      { tool: "rail_get_assist_status", ok: true, data: { utn: ticket.utn, requests: [{ status: "pending_timeout" }] } },
+    ]);
+
+    const orderFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: `Check order ${orderKey}`, aftercare }),
+    );
+    expect(ofType(orderFrames, "tool_result")).toMatchObject([
+      { tool: "rail_check_order_status", ok: true, data: { reconcileKey: orderKey, status: "reconciling" } },
+    ]);
+
+    const refundFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: "Refund my ticket", accountKey: ACCOUNT, passenger, aftercare }),
+    );
+    const [refundOffer] = ofType(refundFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(refundOffer).toMatchObject({
+      kind: "rail:ticket_refund",
+      submitTo: "/api/tickets/refund",
+      ticketUtn: ticket.utn,
+      maxPence: 5_520,
+      netRefundPence: 5_520,
+    });
+    expect(refundOffer!.scope).toBe(buildTicketRefundScope({ utn: ticket.utn, maxPence: refundOffer!.maxPence }));
+
+    const changeFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: "Change my ticket to 12:00 on 2027-01-13", accountKey: ACCOUNT, passenger, aftercare }),
+    );
+    const [changeOffer] = ofType(changeFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(changeOffer).toMatchObject({
+      kind: "rail:ticket_change",
+      submitTo: "/api/tickets/change",
+      ticketUtn: ticket.utn,
+      crsRoute: "PAD-CDF",
+      maxPence: 1_000,
+      departs: "12:00",
+    });
+    expect(changeOffer!.scope).toBe(buildTicketChangeScope({ utn: ticket.utn, crsRoute: "PAD-CDF", maxPence: changeOffer!.maxPence }));
+
+    // In model mode, ticket numbers, requestIds and reconcileKeys must stay out of tool messages sent to the model.
+    model = scriptModel(
+      () => modelStream(asks("rail_get_assist_status", {}), asks("rail_check_order_status", {}, 1)),
+      () => modelStream(words("Both checked.")),
+    );
+    await framesOf(await makeWorld(MODEL_SETTINGS).send({ ask: "Check my assist status and order", accountKey: ACCOUNT, passenger, aftercare }));
+    const told = JSON.stringify(model.sent[1]!.body.messages.filter(({ role }: any) => role === "tool"));
+    for (const secret of [ticket.utn, requestId, orderKey]) expect(told).not.toContain(secret);
+    expect(told).toContain("pending_timeout");
+    expect(told).toContain("reconciling");
+  });
+
+  // admits: algorithmic: multi-field selector matching across AftercareSnapshot rows must fail closed rather than falling back to rows[0].
+  test("fails closed on unmatched explicit Aftercare identifiers, outwardUsed, date, ticketCode, earlier departs, and invalid args", async () => {
+    const orderKeyA = "sale:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const orderKeyB = "sale:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const snap = {
+      assist: [{ ok: true as const, utn: "ZZ111111111", requests: [] }],
+      orders: [{ ok: true as const, reconcileKey: orderKeyA, status: "issued" as const }],
+      refundQuotes: [
+        {
+          ok: true as const,
+          utn: "ZZ111111111",
+          from: "PAD",
+          to: "CDF",
+          circumstance: "passenger_choice" as const,
+          outwardUsed: false,
+          serviceId: null,
+          farePence: 6_020,
+          alreadyPaidPence: 0,
+          usedOutwardPence: 0,
+          grossPence: 6_020,
+          adminFeePence: 500,
+          netPence: 5_520,
+          maxPence: 5_520,
+        },
+      ],
+      changeQuotes: [
+        {
+          ok: true as const,
+          utn: "ZZ111111111",
+          from: "PAD",
+          to: "CDF",
+          crsRoute: "PAD-CDF",
+          date: "2027-01-13",
+          departs: "10:30",
+          arrives: "12:18",
+          ticketCode: "SOS",
+          ticketName: "Off-Peak Single",
+          travelClass: "standard" as const,
+          circumstance: "passenger_choice" as const,
+          serviceId: null,
+          oldFarePence: 6_020,
+          newFarePence: 6_520,
+          fareDifferencePence: 500,
+          adminFeePence: 500,
+          totalDuePence: 1_000,
+          maxPence: 1_000,
+        },
+        {
+          ok: true as const,
+          utn: "ZZ111111111",
+          from: "PAD",
+          to: "CDF",
+          crsRoute: "PAD-CDF",
+          date: "2027-01-13",
+          departs: "12:08",
+          arrives: "13:55",
+          ticketCode: "SOS",
+          ticketName: "Off-Peak Single",
+          travelClass: "standard" as const,
+          circumstance: "passenger_choice" as const,
+          serviceId: null,
+          oldFarePence: 6_020,
+          newFarePence: 6_520,
+          fareDifferencePence: 500,
+          adminFeePence: 500,
+          totalDuePence: 1_000,
+          maxPence: 1_000,
+        },
+      ],
+    };
+
+    expect(await Effect.runPromise(runAftercareTool("rail_get_assist_status", { utn: "ZZ222222222" }, snap))).toMatchObject({
+      ok: false,
+      code: "assist_unavailable",
+    });
+    expect(await Effect.runPromise(runAftercareTool("rail_check_order_status", { reconcileKey: orderKeyB }, snap))).toMatchObject({
+      ok: false,
+      code: "order_not_found",
+    });
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_refund", { utn: "ZZ222222222" }, snap))).toMatchObject({
+      ok: false,
+      code: "refund_quote_unavailable",
+    });
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_refund", { utn: "ZZ111111111", outwardUsed: true }, snap))).toMatchObject({
+      ok: false,
+      code: "refund_quote_unavailable",
+    });
+    expect(
+      await Effect.runPromise(runAftercareTool("rail_quote_change", { utn: "ZZ222222222", date: "2027-01-20", departs: "18:00" }, snap)),
+    ).toMatchObject({ ok: false, code: "change_quote_unavailable" });
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_change", { utn: "ZZ111111111", date: "2027-01-20" }, snap))).toMatchObject({
+      ok: false,
+      code: "change_quote_unavailable",
+    });
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_change", { utn: "ZZ111111111", ticketCode: "ADV" }, snap))).toMatchObject({
+      ok: false,
+      code: "change_quote_unavailable",
+    });
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_change", { utn: "ZZ111111111", departs: "18:00" }, snap))).toMatchObject({
+      ok: false,
+      code: "change_quote_unavailable",
+    });
+    // Next train at or after requested departure (12:00 -> 12:08) still matches, never an earlier one (10:30).
+    expect(
+      await Effect.runPromise(runAftercareTool("rail_quote_change", { utn: "ZZ111111111", date: "2027-01-13", departs: "12:00" }, snap)),
+    ).toMatchObject({ ok: true, data: { utn: "ZZ111111111", departs: "12:08" } });
+    // Malformed tool arguments fail closed instead of falling back to rows[0].
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_refund", { outwardUsed: "yes" }, snap))).toMatchObject({
+      ok: false,
+      code: "invalid_arguments",
+    });
+    expect(await Effect.runPromise(runAftercareTool("rail_check_order_status", { reconcileKey: 123 }, snap))).toMatchObject({
+      ok: false,
+      code: "invalid_arguments",
+    });
+    // Ambiguous multi-ticket snapshots fail closed when no utn is given.
+    const twoRefunds = {
+      refundQuotes: [...snap.refundQuotes, { ...snap.refundQuotes[0]!, utn: "ZZ222222222" }],
+    };
+    expect(await Effect.runPromise(runAftercareTool("rail_quote_refund", {}, twoRefunds))).toMatchObject({
+      ok: false,
+      code: "refund_quote_unavailable",
+    });
+  });
+
+  // admits: algorithmic: numeric cap bounds (maxPence > farePence, maxPence !== netPence/totalDuePence) and route parity in toRefund/toChange cannot be enforced by static types.
+  test("refuses refund and change proposals whose cap exceeds fare or mismatches net/totalDue or route, and supports multi-turn change follow-ups", () => {
+    const baseRefund = {
+      ok: true as const,
+      tool: "rail_quote_refund" as const,
+      provenance: "live" as const,
+      data: {
+        utn: ticket.utn,
+        from: "PAD",
+        to: "CDF",
+        circumstance: "passenger_choice" as const,
+        outwardUsed: false,
+        serviceId: null,
+        farePence: pence(6_020),
+        alreadyPaidPence: pence(0),
+        usedOutwardPence: pence(0),
+        grossPence: pence(6_020),
+        adminFeePence: pence(500),
+        netPence: pence(5_520),
+        netDisplay: "£55.20",
+        maxPence: pence(5_520),
+      },
+    };
+    expect(proposalsFrom("Refund my ticket", {}, baseRefund, passenger)).toHaveLength(1);
+    // Over-cap (maxPence === netPence > ticket.farePence) must be refused.
+    expect(
+      proposalsFrom(
+        "Refund my ticket",
+        {},
+        { ...baseRefund, data: { ...baseRefund.data, netPence: pence(9_999), maxPence: pence(9_999) } },
+        passenger,
+      ),
+    ).toEqual([]);
+    // Mismatched cap (maxPence !== netPence, even <= ticket.farePence) must be refused.
+    expect(
+      proposalsFrom("Refund my ticket", {}, { ...baseRefund, data: { ...baseRefund.data, maxPence: pence(6_000) } }, passenger),
+    ).toEqual([]);
+    // Mismatched route or unknown UTN must be refused.
+    expect(
+      proposalsFrom("Refund my ticket", {}, { ...baseRefund, data: { ...baseRefund.data, from: "EDB", to: "KGX" } }, passenger),
+    ).toEqual([]);
+    expect(
+      proposalsFrom("Refund my ticket", {}, { ...baseRefund, data: { ...baseRefund.data, utn: "ZZ999999999" } }, passenger),
+    ).toEqual([]);
+
+    const legs = [{ from: "PAD", to: "CDF", operator: "GW", departs: "15:18", arrives: "17:06" }] as const;
+    const baseChange = {
+      ok: true as const,
+      tool: "rail_quote_change" as const,
+      provenance: "live" as const,
+      data: {
+        utn: ticket.utn,
+        from: "PAD",
+        to: "CDF",
+        crsRoute: "PAD-CDF",
+        date: "2027-01-13",
+        departs: "15:18",
+        arrives: "17:06",
+        ticketCode: "SOS",
+        ticketName: "Off-Peak Single",
+        travelClass: "standard" as const,
+        restrictionCode: "B1",
+        legs,
+        circumstance: "passenger_choice" as const,
+        serviceId: null,
+        oldFarePence: pence(6_020),
+        newFarePence: pence(6_520),
+        fareDifferencePence: pence(500),
+        adminFeePence: pence(500),
+        totalDuePence: pence(1_000),
+        totalDueDisplay: "£10.00",
+        maxPence: pence(1_000),
+      },
+    };
+    const [okChange] = proposalsFrom("Change my ticket", {}, baseChange, passenger);
+    expect(okChange).toMatchObject({ kind: "rail:ticket_change", restrictionCode: "B1", legs });
+    // Mismatched cap or mismatched route must be refused.
+    expect(
+      proposalsFrom("Change my ticket", {}, { ...baseChange, data: { ...baseChange.data, maxPence: pence(1_500) } }, passenger),
+    ).toEqual([]);
+    expect(
+      proposalsFrom("Change my ticket", {}, { ...baseChange, data: { ...baseChange.data, crsRoute: "EDB-KGX" } }, passenger),
+    ).toEqual([]);
+    // Multi-turn change follow-up ("What about 15:00 instead?") emits proposal only when prior user turn asked to change.
+    expect(
+      proposalsFrom("What about 15:00 instead?", {}, baseChange, passenger, [
+        { role: "user", content: "Change my ticket" },
+        { role: "assistant", content: "Which time would you prefer?" },
+        { role: "user", content: "What about 15:00 instead?" },
+      ]),
+    ).toHaveLength(1);
+    expect(
+      proposalsFrom("What about 15:00 instead?", {}, baseChange, passenger, [
+        { role: "user", content: "Find trains from PAD to CDF" },
+        { role: "assistant", content: "Trains leave hourly." },
+        { role: "user", content: "What about 15:00 instead?" },
+      ]),
+    ).toEqual([]);
+  });
+
+  // admits: boundary-io: Cloudflare AI Gateway BYOK requires cf-aig-authorization (not authorization) and Gemini thinking models reject tool-result follow-ups missing thought_signature.
+  test("uses cf-aig-authorization for Cloudflare AI Gateway and echoes thought_signature on tool follow-ups", async () => {
+    const sig = "EsUICsII_thought_signature_example";
+    model = scriptModel(
+      () =>
+        modelStream(
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      id: "call_pad",
+                      function: { name: "rail_live_departures", arguments: JSON.stringify({ crs: "PAD", rows: 5 }) },
+                      extra_content: { google: { thought_signature: sig } },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          used(100, 20),
+        ),
+      () => modelStream(words("Next train at 11:45."), used(200, 10)),
+    );
+    const frames = await framesOf(
+      await makeWorld({
+        ...MODEL_SETTINGS,
+        CHAT_LLM_BASE_URL: "https://gateway.ai.cloudflare.com/v1/acc/default/compat",
+        CHAT_LLM_MODEL: "google-ai-studio/gemini-helium",
+      }).send({ ask: "Next trains from Paddington" }),
+    );
+    expect(ofType(frames, "done")).toMatchObject([{ finish: "complete" }]);
+    expect(model.sent[0]!.headers.get("cf-aig-authorization")).toBe(`Bearer ${MODEL_SETTINGS.CHAT_LLM_API_KEY}`);
+    expect(model.sent[0]!.headers.get("authorization")).toBeNull();
+    const followUpMessages = (model.sent[1]!.body.messages as Array<Record<string, unknown>>) ?? [];
+    const assistantCall = followUpMessages.find((m) => m.role === "assistant" && Array.isArray(m.tool_calls));
+    expect((assistantCall?.tool_calls as Array<Record<string, unknown>>)?.[0]).toMatchObject({
+      id: "call_pad",
+      extra_content: { google: { thought_signature: sig } },
+    });
+    expect(model.sent[0]!.body.reasoning_effort).toBe("low");
+  });
 });
 
 // The dispatcher's type is a closed set. This line stops compiling if a tool that changes something joins it.
 // @ts-expect-error a mutating tool is not one the concierge may run
 const mutating: ChatToolName = "rail_book_with_mandate";
+// @ts-expect-error a mutating refund tool is not one the concierge may run
+const mutatingRefund: ChatToolName = "rail_refund_ticket";
+// @ts-expect-error a mutating change tool is not one the concierge may run
+const mutatingChange: ChatToolName = "rail_change_ticket";
 void mutating;
+void mutatingRefund;
+void mutatingChange;

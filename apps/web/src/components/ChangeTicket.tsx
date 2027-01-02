@@ -1,11 +1,13 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
+import { sameSession } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { type ChangeQuote, changeTicket, quoteChange } from "../lib/aftercare.ts";
 import { t } from "../lib/i18n.ts";
 import { londonNow, type PlannableSearch, type TripType } from "../lib/journey-search.ts";
 import { type FareChoice, fareChoices, type Selection, SPLIT_FARE, type Train, useJourneys } from "../lib/journeys.ts";
-import { useVaultSigner } from "../lib/use-vault-signer.ts";
+import { ticketSigner, useVaultSigner } from "../lib/use-vault-signer.ts";
 import { type AftercareProps, DisruptedTrain, QuoteLines, useAftercare } from "./AftercareParts.tsx";
 import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
@@ -23,6 +25,7 @@ const faresOf = (train: Train, type: TripType): readonly FareChoice[] => fareCho
 export function ChangeTicket({ locale, ticket, end, held = false }: AftercareProps) {
   const { trip } = ticket;
   const { saveTicket, signedIn } = useApp();
+  const queryClient = useQueryClient();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const type: TripType = trip.couponType === "return" ? "open_return" : "single";
   const [date, setDate] = useState(trip.date);
@@ -67,12 +70,12 @@ export function ChangeTicket({ locale, ticket, end, held = false }: AftercarePro
 
   const sign = (agreed: ChangeQuote, selection: Selection) =>
     run(async () => {
-      const signer = hasVaultPasskey ? "vault" : trip.signer;
+      const signer = ticketSigner(hasVaultPasskey, trip.signer);
       await changeTicket(ticket, { date: search!.date, selection, serviceId }, agreed, signer, async (next) => {
         // The new one first: if anything stops here, the passenger has the ticket that is good.
         await saveTicket(next);
         await end({ how: "changed", replacedBy: next.utn });
-      });
+      }, sameSession(queryClient));
     });
 
   return (

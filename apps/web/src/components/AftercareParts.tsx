@@ -7,6 +7,7 @@ import { type TicketLeg, useTicketBoard } from "./use-ticket-board.ts";
 import { useAction } from "./use-action.ts";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
+import { cn } from "@/lib/sibylline-cn";
 
 export interface AftercareProps {
   readonly locale: Locale;
@@ -74,8 +75,14 @@ export function DisruptedTrain({ locale, ticket: { trip }, leg, serviceId, onCha
 }
 
 /** A quote, line by line. The last line is what the passenger signs for. */
-export const QuoteLines = ({ lines }: { readonly lines: readonly (readonly [label: string, amount: Pence, minus?: "minus"])[] }) => (
-  <dl className="grid max-w-copy divide-y divide-hairline border-y border-hairline">
+export const QuoteLines = ({
+  lines,
+  className,
+}: {
+  readonly lines: readonly (readonly [label: string, amount: Pence, minus?: "minus"])[];
+  readonly className?: string;
+}) => (
+  <dl className={cn("grid max-w-copy divide-y divide-hairline border-y border-hairline", className)}>
     {lines.map(([label, amount, minus], at) => (
       <div
         key={label}

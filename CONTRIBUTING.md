@@ -117,7 +117,7 @@ If you have built a UK rail interface mockup, journey planner, or alternate skin
 
 * **Wire into the live backend via PR (fastest today):**
   * Open a PR to [`sibylline-labs/open-gbr`](https://github.com/sibylline-labs/open-gbr) adding your skin (under `apps/web`, see [Change the Passenger UI](#change-the-passenger-ui-appsweb)) or standalone frontend, **or** open an [issue](https://github.com/sibylline-labs/open-gbr/issues) with your repo URL, contact details, and origin.
-  * Once reviewed, we wire it straight into our live backend: 2,632 GB stations, `RSPS5045` fares, £0-fee Condition 19 split-tickets, live Network Rail trains and signalling, Delay Repay, `RSPS3001` Aztec / Apple Wallet / Google Wallet test eTickets, and `/mcp`.
+  * Once reviewed, we wire it straight into our live backend: 2,632 GB stations, `RSPS5045` fares, £0-fee Condition 14 split-tickets, live Network Rail trains and signalling, Delay Repay, `RSPS3001` Aztec / Apple Wallet / Google Wallet test eTickets, and `/mcp`.
 * **Point your local prototype right now:**
   * Run `bun install --frozen-lockfile && bun run dev` to boot the local journey, fares, and split-ticket API on `http://localhost:8788/v1/*` with zero API keys or Cloudflare account.
   * See **[`docs/API.md`](docs/API.md)** for route schemas, response shapes, and `curl` examples (plus live train feeds when you add free credentials).
@@ -179,7 +179,7 @@ Looking for a focused, self-contained first PR? Pick one of these starter tasks 
 
 ### Broader Domain Lanes
 
-* **Fares & Routeing (`packages/rail-core`, `apps/journey`):** `RSPS5045` flat-file parsers, 2-char restriction codes, Railcard minimum fares, Routeing Guide map-chain evaluator, NRCoT Condition 19 split-ticketing edge cases.
+* **Fares & Routeing (`packages/rail-core`, `apps/journey`):** `RSPS5045` flat-file parsers, 2-char restriction codes, Railcard minimum fares, Routeing Guide map-chain evaluator, NRCoT Condition 14 split-ticketing edge cases.
 * **Live Trains & Delay Repay (`apps/darwin-ingest`, `packages/live-rail`):** Network Rail train describer and TRUST feeds, signalling bit tables for more areas, learned berth diagrams, Rail Data Marketplace Darwin `LDBWS` / `RSPS5053` PubSub ingestion, TOC-specific Delay Repay thresholds (15/30/60/120 min), cancellation & missed-connection attribution.
 * **Barcode & Wallet Fulfilment (`packages/rail-core`, `apps/tis`):** FOIA `RSPS3001` v03-00 Type 06 bitfield golden vectors, ISO/IEC 24778 Aztec SVG/PNG renderer, `RSPS3030` PDF 1.4, Apple Wallet `.pkpass` & Google Wallet pass generator.
 * **Rail Twins, DST & Threat Sim (`packages/rail-twins`, `packages/threat-sim`):** Fault-injected `Rars2Twin`, `RcsTwin`, `TodTwin`, and `LennonTwin` schedules with 1,000-seed `@sibylline-labs/hera/testing/dst` invariants and negative-mutant kill proofs.

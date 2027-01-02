@@ -40,7 +40,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
 | `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `TIS_ATTESTATION_KEY` (the value `tis` holds), `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
-| `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
+| `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 14 split-ticketing |
 | `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), the operator's `recovery` door, and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`, `passengerAssist`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
@@ -396,7 +396,7 @@ sequenceDiagram
 
 ## Concierge (`apps/chat`)
 
-Answers a passenger's question with the nine read-only tools `/mcp` also serves, plus `rail_lookup_policy` for the rules of travel, and streams the answer as server-sent events. The request and every event are typed in [`contract.ts`](../apps/chat/src/contract.ts).
+Answers a passenger's question with the nine read-only tools `/mcp` also serves, plus `rail_lookup_policy` for the rules of travel and four gateway-resolved read-only Aftercare lookups (`rail_get_assist_status`, `rail_check_order_status`, `rail_quote_refund`, `rail_quote_change`), and streams the answer as server-sent events. The request and every event are typed in [`contract.ts`](../apps/chat/src/contract.ts).
 
 ```mermaid
 sequenceDiagram
@@ -417,7 +417,7 @@ sequenceDiagram
   C-->>P: text, tool results and offers, as they come
 ```
 
-* **It cannot buy.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to `CHAT_TOOLS`, which all read, so another does not compile. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
+* **It cannot buy, refund or change.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to `CHAT_TOOLS`, which all read, so another does not compile. Read-only Aftercare lookups (`rail_get_assist_status`, `rail_check_order_status`, `rail_quote_refund`, `rail_quote_change`) are resolved inside `open-gbr-gateway` (counting orders against `ORDER_LIMIT` and stripping barcodes, health needs and notes) before calling `open-gbr-chat`. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope (`rail:ticket_issue`, `rail:delay_repay`, `rail:ticket_refund`, or `rail:ticket_change`) and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
 * **Rules are cited or not answered.** `rail_lookup_policy` runs the clause index in `packages/rail-core`. A model or a typed question chooses a topic and a few closed words; restriction codes, calling times, delays, money and order status are never taken from them. What cannot be settled abstains, with a summary a passenger can hand to station staff. It carries no passenger words.
 * **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare, and its estimate uses that ticket and the passenger's own scheme.
 * **Who is asking comes from the vault.** The gateway reads the account again on every request. The body cannot name a passenger: unknown fields are dropped in the web Worker and again in the gateway. An ended session is a guest; an account that cannot be read refuses the turn, so an outage never lifts a limit.
@@ -428,7 +428,7 @@ sequenceDiagram
 
 **On the page** (`apps/web/src/components/chat/`), Help in the header and `/support` show one conversation, held in the page's memory. It ends when the page does, or when the passenger signs out.
 
-* **The passenger signs what they see.** The card builds the Mandate scope from the route, ticket and cap it shows, and does not read the offer's own `scope` or `submitTo`. The signature goes straight to `/api/tickets/issue` or `/api/tickets/delay-repay`. A question has no field that could carry one.
+* **The passenger signs what they see.** The card builds the Mandate scope from the route, ticket and cap it shows, and does not read the offer's own `scope` or `submitTo`. The signature goes straight to `/api/tickets/issue`, `/api/tickets/delay-repay`, `/api/tickets/refund`, or `/api/tickets/change`. A question has no field that could carry one, and Slide 11 ticket collection runs directly against `/api/orders/pickup` using the device's own `pickupSecret`.
 * **A lost reply does not buy twice.** With no answer to a signed request, the page sends the same signature again. The ledger sells one ticket for one proof.
 * **Each look-up says where it came from**, and a train whose delay is not known is called unknown, never "nothing owed".
 * **With no signal**, Help shows the ticket numbers on the device and six of the travel conditions. Its code loads with every page, so it still opens in a tunnel.

@@ -4,6 +4,7 @@ import { isStationGroupId } from "@open-gbr/rail-core";
 import { t, type Locale } from "./i18n.ts";
 import { parseJourneySearch } from "./journey-search.ts";
 import { parseLiveSearch } from "./live-search.ts";
+import type { PendingOrder } from "./orders.ts";
 import type { WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
@@ -29,6 +30,7 @@ const PAGES: Readonly<Record<string, RouteContext["page"]>> = {
 };
 
 const UTN = /^[A-Z0-9]{11}$/;
+const ORDER_KEY = /^[A-Za-z0-9:_-]{16,256}$/;
 
 /** A city search holds a group id. The concierge reads station codes only, and refuses a request that has anything else. */
 const stationsOnly = ({ from, to, ...rest }: RouteContext): RouteContext => ({
@@ -37,24 +39,29 @@ const stationsOnly = ({ from, to, ...rest }: RouteContext): RouteContext => ({
   ...(to !== undefined && !isStationGroupId(to) ? { to } : {}),
 });
 
-/** `tickets` is newest first. */
+/** `tickets` and `pendingOrders` are newest first. Only an order's reconcileKey is ever passed, never its pickupSecret. */
 export function routeContext(
   pathname: string,
   search: Record<string, unknown>,
   tickets: readonly WalletTicket[] | null,
+  pendingOrders: readonly Pick<PendingOrder, "reconcileKey">[] = [],
 ): RouteContext {
   const page = PAGES[pathname] ?? "other";
+  const key = pendingOrders.find(({ reconcileKey }) => ORDER_KEY.test(reconcileKey))?.reconcileKey;
+  const pending = key === undefined ? {} : { orderKey: key };
   if (page === "tickets") {
     const newest = tickets?.find(({ trip, utn, ended }) => ended === undefined && trip !== undefined && UTN.test(utn));
-    if (newest?.trip === undefined) return { page };
+    if (newest?.trip === undefined) return { page, ...pending };
     const { from, to, date } = newest.trip;
-    return { page, from, to, date, utn: newest.utn };
+    return { page, from, to, date, utn: newest.utn, ...pending };
   }
   if (page === "live") {
     const { station, to } = parseLiveSearch(search);
-    return { page, ...(station ? { from: station } : {}), ...(to ? { to } : {}) };
+    return { page, ...(station ? { from: station } : {}), ...(to ? { to } : {}), ...pending };
   }
-  return page === "home" || page === "other" ? { page } : stationsOnly({ page, ...parseSupportSearch(search) });
+  return page === "home" || page === "other"
+    ? { page, ...pending }
+    : stationsOnly({ page, ...parseSupportSearch(search), ...pending });
 }
 
 /** Where someone starts who has not said where from. */
@@ -77,18 +84,27 @@ export function quickQuestions(route: RouteContext, signedIn: boolean, locale: L
   const late = { text: t(locale, "chat.askLate", names), route: trip };
   const next = { text: t(locale, "chat.askNext", names), route: { ...page, from } };
   const assist = { text: t(locale, "chat.askAssist"), route };
+  const order = route.orderKey !== undefined ? [{ text: t(locale, "chat.askOrder"), route }] : [];
   switch (route.page) {
     case "results":
     case "checkout":
       return isTrip ? [split, { text: t(locale, "chat.askBuy", names), route: trip }, late] : [split, next, assist];
     case "tickets":
       return [
-        ...(signedIn && route.utn !== undefined ? [{ text: t(locale, "chat.askClaim"), route }] : []),
-        isTrip ? late : next,
-        assist,
+        ...order,
+        ...(signedIn && route.utn !== undefined
+          ? [
+              { text: t(locale, "chat.askClaim"), route },
+              { text: t(locale, "chat.askAssistStatus"), route },
+              { text: t(locale, "chat.askRefund"), route },
+              { text: t(locale, "chat.askChange"), route },
+            ]
+          : [isTrip ? late : next, assist]),
       ];
     case "live":
       return [next, ...(isTrip ? [late] : []), assist];
+    case "support":
+      return [...order, split, next, assist];
     default:
       return [split, next, assist];
   }

@@ -1,6 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Fingerprint, KeyRound, Ticket, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { sameSession } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { buyTickets, type SeatPreferences } from "../lib/booking.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -144,6 +146,7 @@ function Buttons({
 /** Buys what the address names, at the price the planner gives now. The address never carries a price. */
 export function Checkout({ search }: { readonly search: JourneySearch }) {
   const { locale, saveTicket, signedIn } = useApp();
+  const queryClient = useQueryClient();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const nameOf = (crs: string) => stationName(crs, locale);
   const navigate = useNavigate();
@@ -154,7 +157,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
   const [refusal, setRefusal] = useState<unknown>(null);
   const [buying, setBuying] = useState(false);
   const pendingOrders = usePendingOrders();
-  const [pendingSigner, setPendingSigner] = useState<SignerKind | null>(null);
+  const [pendingSigner, setPendingSigner] = useState<{ readonly signer: SignerKind; readonly stillHere: () => boolean } | null>(null);
 
   const outward = plan && selectFare(data?.data.journeys ?? [], plan, plan.out, plan.fare);
   const inward =
@@ -185,12 +188,12 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
     );
   }
 
-  const buy = async (signer: SignerKind) => {
+  const buy = async ({ signer, stillHere }: { readonly signer: SignerKind; readonly stillHere: () => boolean }) => {
     if (!outward) return;
     setRefusal(null);
     setBuying(true);
     try {
-      await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket);
+      await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket, stillHere);
       setPendingSigner(null);
       await navigate({ to: "/tickets" });
     } catch (reason) {
@@ -255,7 +258,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
                     locale={locale}
                     disabled={buying || locked}
                     hasVaultPasskey={hasVaultPasskey}
-                    onChoose={setPendingSigner}
+                    onChoose={(signer) => setPendingSigner({ signer, stillHere: sameSession(queryClient) })}
                   />
                 )}
               </JourneySummary>
