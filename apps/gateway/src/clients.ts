@@ -5,7 +5,7 @@ import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { type AccountsBinding, AccountsCodes } from "../../accounts/src/contract.ts";
 import { type CampaignBinding, CampaignCodes } from "../../campaign/src/contract.ts";
 import { type ClientsBinding, ClientsCodes } from "../../clients/src/contract.ts";
-import { OrderCodes, type TisBinding } from "../../tis/src/contract.ts";
+import { AssistCodes, OrderCodes, type TisBinding } from "../../tis/src/contract.ts";
 import type { ChatBinding } from "./chat.ts";
 import type { JourneyBinding } from "./journey.ts";
 import type { LiveIngestBinding } from "./live.ts";
@@ -96,7 +96,7 @@ export const clients = {
   journey: (env: GatewayBindings) =>
     env.JOURNEY && Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
   tis: (env: GatewayBindings): HeraRpcClient<TisBinding> | undefined =>
-    env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes, AssistCodes] }),
   /** The two doors that take only requests this Worker has signed. */
   ticketChange: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "change">> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),

@@ -53,7 +53,7 @@ archetype FinancialWorker · tenant OrgTenant
 owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange +1] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
 doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money), recovery(binding callers=open-gbr-gateway)
-clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
+clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], passengerAssist->srn:res:rdg/service/passenger-assist[https], lennonExport->srn:res:rsp/service/lennon[https]
 
 $ bunx pragma graph . --format mermaid
 # Renders the live Mermaid architecture graph embedded in docs/ARCHITECTURE.md

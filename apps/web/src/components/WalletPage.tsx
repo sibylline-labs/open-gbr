@@ -16,6 +16,7 @@ import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
 import { PendingOrders } from "./PendingOrders.tsx";
+import { PassengerAssist } from "./PassengerAssist.tsx";
 import { Problem } from "./Problem.tsx";
 import { RefundTicket } from "./RefundTicket.tsx";
 import { SaveTickets } from "./SaveTickets.tsx";
@@ -199,6 +200,7 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
           {trip && ended === undefined && (
             <div>
               <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />
+              <PassengerAssist locale={locale} ticket={{ ...ticket, trip }} />
               <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} held={changing} />
               <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} held={changing} />
             </div>

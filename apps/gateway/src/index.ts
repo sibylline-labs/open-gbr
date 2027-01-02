@@ -5,6 +5,7 @@ import service from "../pragma.ts";
 import { authenticateToken } from "./access.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { type AftercareEnv, isAftercarePath, makeAftercareRoutes } from "./aftercare.ts";
+import { isAssistPath, makeAssistRoutes } from "./assist.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
 import { type CampaignGatewayEnv, isCampaignPath, makeCampaignRoutes } from "./campaign.ts";
 import { type ChatGatewayEnv, isChatPath, makeChatRoutes } from "./chat.ts";
@@ -132,6 +133,7 @@ function route(
   if (isAftercarePath(pathname)) return makeAftercareRoutes(door, pinned(env, options))(request, requestId);
   if (isOrderPath(pathname)) return makeOrderRoutes(door)(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
+  if (isAssistPath(pathname)) return makeAssistRoutes(door)(request, requestId);
   if (isCheckoutPath(pathname)) return makeCheckoutRoutes(door, pinned(env, options))(request, requestId);
   if (pathname === "/mcp") return makeMcpHandler(door, pinned(env, options))(request, requestId);
   return Response.json(

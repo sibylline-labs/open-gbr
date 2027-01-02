@@ -152,7 +152,10 @@ surfaces:
       T7. Delay Repay plus refunds never exceed a ticket's fare; a refunded or changed ticket takes
       no further payout and fails `verifyEticket`; a change keeps the old ticket valid until the
       new one commits.
-      T8. An order ends once, in one ticket or one refund. It is watched from the transaction that
+      T8. Passenger Assist opens only to a live ticket's signed barcode; what the passenger needs
+      stays in its row, leaves with a cancel, a refund or a change, and names nobody; silence past
+      the deadline reads `pending_timeout`, and an answer counts only for the revision it was given to.
+      T9. An order ends once, in one ticket or one refund. It is watched from the transaction that
       writes its key, a repeat of an open one never buys again, and only an attested operator
       decision settles one in review. `tis_recovery_audit` is append-only. A ticket is collected only
       with the secret whose hash came with the order.

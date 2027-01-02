@@ -48,7 +48,7 @@ export default defineService("open-gbr-tis", {
     issue: defineDoor({
       door: "srn:door:open-gbr-tis/issue",
       entrypoint: "TisEntrypoint",
-      methods: ["issue", "delayRepay", "exportNightlyLennon", "fulfilEticket", "verifyEticket", "ticketRecord", "quoteChange", "quoteRefund"],
+      methods: ["issue", "delayRepay", "exportNightlyLennon", "fulfilEticket", "verifyEticket", "ticketRecord", "quoteChange", "quoteRefund", "requestAssist", "readAssist", "amendAssist", "cancelAssist"],
       accepts: ["srn:obj:tis/ticket#quoted", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,
@@ -112,6 +112,11 @@ export default defineService("open-gbr-tis", {
     rspSigning: defineClient({
       to: "srn:res:rsp/service/signing",
       via: "https",
+    }),
+    passengerAssist: defineClient({
+      to: "srn:res:rdg/service/passenger-assist",
+      via: "https",
+      maxRetries: 0,
     }),
     lennonExport: defineClient({
       to: "srn:res:rsp/service/lennon",

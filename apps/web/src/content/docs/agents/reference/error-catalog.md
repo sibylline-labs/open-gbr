@@ -26,6 +26,9 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | `409` | `order_reconciling` | `/v1/tickets/{issue,change}`, MCP | The railway has not confirmed the ticket yet. Do not pay again: read `GET /v1/orders/{reconcileKey}/status` or call `rail_check_order_status`. Sending the same order again gives the same answer and never a second ticket. |
 | `409` | `order_refunded` | `/v1/tickets/{issue,change}`, MCP | This order was refunded and will never have a ticket. Start a new order to buy again. |
 | `404` | `order_not_found` | `/v1/orders/{reconcileKey}/status`, `/v1/orders/pickup`, MCP | No order has this key, or the `pickupSecret` is not the order's. |
+| `404` | `assist_ticket_unknown` / `assist_not_found` | `/v1/assist*`, MCP | The ticket was not sold here or is not in this passenger's account, or it has no such request. |
+| `409` | `assist_exists` / `assist_closed` / `assist_departed` / `assist_limit` | `/v1/assist*`, MCP | The leg already has a live request (change or cancel it), the request went unanswered or was cancelled (cancel it and ask again), the train has left, or the ticket has had its 20 requests. |
+| `422` | `assist_wrong_journey` / `assist_nothing_needed` | `/v1/assist*`, MCP | `date` and `trains` must be the ticket's own journey, and at least one need or a note must be given. |
 | `413` | `payload_too_large` | `/mcp`, write routes | Request body exceeded `64 KiB` (`16 KiB` on `/oauth/token`). |
 | `503` | `gateway_unbound` | Web BFF local dev | Local `apps/web` running without `GATEWAY` binding; boot with `cf` / workerd topology for writes and live feeds. |
 | `503` | `google_wallet_unavailable` | `/v1/tickets/google-wallet` | `GOOGLE_WALLET_ISSUER_ID` or `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` is malformed. |

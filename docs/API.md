@@ -25,13 +25,14 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `POST /v1/orders/pickup` | `open-gbr-tis` | The ticket of an order, for its buyer. See [Collecting the ticket](#collecting-the-ticket) |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
 | `POST /v1/tickets/{refund,change}` & `/quote` under each | `open-gbr-tis` → `open-gbr-darwin-ingest` / `open-gbr-journey` → `verifyMandate` → `open-gbr-tis` | Gives money back on a ticket, or swaps it for another train on its route. See [Refunds and Changes](#refunds-and-changes-v1ticketsrefund--v1ticketschange) |
+| `/v1/assist*` | `open-gbr-tis`, and `open-gbr-accounts` for a signed-in passenger | Help at the station on a ticket: ask, follow, change and cancel. See [Passenger Assist](#passenger-assist-v1assist) |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
 | `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
 | `POST /v1/chat/stream` | `open-gbr-chat` (`ChatEntrypoint`) | The AI concierge, as server-sent events. See [Concierge](#concierge-v1chatstream) |
-| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 16 tools and 3 resources |
+| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 18 tools and 3 resources |
 
 ---
 
@@ -72,6 +73,24 @@ The answer is the order's status with `ticket`: `{ utn, barcode233, totalPence }
 A ticket change is an order too. Its `reconcileKey` is `change:` and the digest of the Mandate's request, so its buyer can work out both values before sending it. If the change answers `409 order_reconciling`, do not sign another: send the same Mandate again, or collect the new ticket here once the status is `issued`.
 
 One network may ask 120 times a minute about orders, over both routes and `/mcp`. After that the answer is `429`. Without its limiter the gateway answers `503`. The routes are for the site and `/mcp`, and are not on the API host for other apps.
+
+---
+
+## Passenger Assist (`/v1/assist`)
+
+Every call names its ticket in the `x-rail-ticket` header, never in the address: the 233-character barcode, or the 11-character ticket number with `Authorization: Bearer` from a passenger whose account holds that ticket. The site serves the same paths under `/api/`, by barcode. These routes are on the internal door only.
+
+| Method & Path | Body | Returns |
+|---|---|---|
+| `POST /v1/assist` | `{ leg, date, trains, needs, notes }` | the request. The same body again answers with the same request |
+| `GET /v1/assist` | | every request made on the ticket, newest first |
+| `GET /v1/assist/{requestId}` | | one of them |
+| `POST /v1/assist/{requestId}/amend` | `{ date, trains, needs, notes }`, which replace what was asked | the request, as `amended` |
+| `POST /v1/assist/{requestId}/cancel` | `{}` | the request, as `cancelled`, with its needs and note cleared |
+
+* **What to send.** `leg` is `outward` or `return`. `date` is the day of the first train, which for the outward leg is the ticket's own. `trains` lists 1 to 8 trains in order as `{ from, to, operator, departs }`, from the ticket's origin to its destination. Where the ticket names a London terminal, the first or last train may use another one. `operator` is the two-letter company code, and `ZZ` means it is not known, so nobody answers. `needs` is `{ wheelchair, rampNeeded, visualAid, hearingAid }`. `notes` is at most 280 characters, and may be empty. Do not put a name, phone number or email address in it.
+* **What comes back.** `{ requestId, utn, leg, status, date, trains, needs, notes, answerBy }`. Each train also has `acknowledged`. `status` is `submitted`, `confirmed`, `amended`, `pending_timeout` or `cancelled`. After `answerBy`, silence reads as `pending_timeout`, and the reply adds `turnUpAndGo`: what the passenger may still do.
+* **Refusals**: a `date` no calendar holds, a key not listed here, or both a barcode and a ticket number (400). `assist_ticket_unknown` and `assist_not_found` (404), `assist_exists` (one live request a leg), `assist_closed` (an unanswered or cancelled request cannot be changed), `assist_departed` and `assist_limit` (409), `assist_wrong_journey` and `assist_nothing_needed` (422). A refunded or changed ticket answers `conflict` (409).
 
 ---
 
@@ -385,7 +404,7 @@ Each has a `/quote` that says what it would pay or cost and moves nothing. The s
 
 ---
 
-## Streamable HTTP MCP Server (`/mcp` — 16 Tools, 3 Resources + Mandate)
+## Streamable HTTP MCP Server (`/mcp` — 18 Tools, 3 Resources + Mandate)
 
 Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. Every tool validates its arguments with an Effect `Schema` (a bad argument is JSON-RPC `-32602`) and works in exact integer pence.
 
@@ -407,6 +426,8 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_refund_ticket` | the same, and `mandate` | Same refund as `POST /v1/tickets/refund`, under a `rail:ticket_refund` Mandate |
 | `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | What `POST /v1/tickets/change/quote` answers. Moves nothing and holds no seat |
 | `rail_change_ticket` | the same, and `mandate` | Same change as `POST /v1/tickets/change`, under a `rail:ticket_change` Mandate |
+| `rail_request_assist` | `barcode233` or `utn`, `leg`, `date`, `trains`, `needs`, `notes` | Same request as `POST /v1/assist`. `utn` needs `Authorization: Bearer` from the passenger who holds the ticket |
+| `rail_get_assist_status` | `barcode233` or `utn`, `requestId?` | `{ requests }`, newest first. An unanswered one carries `turnUpAndGo`, to pass on to the passenger |
 
 Resources (`resources/list`, `resources/read`, all `application/json`):
 

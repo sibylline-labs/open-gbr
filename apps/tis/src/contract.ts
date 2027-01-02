@@ -2,9 +2,13 @@
  * Shared RPC contract & canonical Mandate verbs for `open-gbr-tis`.
  *
  * Zero `cloudflare:workers` imports so callers (`apps/gateway`, `apps/darwin-ingest`,
- * and pure unit tests) can import types and constants directly.
+ * the page and pure unit tests) can import types and constants directly.
  */
-import { HeraError, HeraSchema, type HeraRpcInvokeMeta, type HeraRpcResult, type OrgId } from "@sibylline-labs/hera";
+import * as Schema from "effect/Schema";
+import type { OrgId } from "@sibylline-labs/hera";
+import { HeraError } from "@sibylline-labs/hera/errors";
+import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera/rpc";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import type {
   AftercareCircumstance,
   CouponType,
@@ -21,13 +25,17 @@ import type {
   TicketBand,
   TicketChangeQuote,
 } from "../../../packages/rail-core/src/index.ts";
+import { toIsoDate } from "../../../packages/rail-core/src/index.ts";
 import type {
+  AssistTrain,
   FulfilmentMethod,
   LennonJournalLine,
   RspSignedBarcode,
   TocRevenueAllocation,
   TocWeightShare,
 } from "../../../packages/rail-twins/src/index.ts";
+
+export { UNKNOWN_OPERATOR } from "../../../packages/rail-twins/src/passenger-assist-twin.ts";
 
 /** Canonical 2-segment Mandate v1 verb for UK rail ticket issuance. */
 export const RAIL_TICKET_ISSUE_DOMAIN = "rail" as const;
@@ -458,6 +466,67 @@ export interface FulfilledEticketBundle {
   readonly watermark: typeof TEST_UNACCREDITED_WATERMARK_BANNER | null;
 }
 
+/** The most a passenger can write for station staff. */
+export const ASSIST_NOTE_MAX = 280;
+const ASSIST_TRAINS_MAX = 8;
+
+/** The help a passenger asks for on one leg of a ticket. It names nobody: no field takes a name, an email or a phone number. */
+const assistAmendFields = {
+  /** The day of the first train, `YYYY-MM-DD`. */
+  date: Schema.String.check(
+    Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u),
+    Schema.makeFilter((value: string) => toIsoDate(value) !== null, { expected: "a day the calendar holds" }),
+  ),
+  /** Every train on the leg, in order. Each one's company has to answer. */
+  trains: Schema.Array(
+    HeraSchema.closedStruct({
+      from: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/u)),
+      to: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/u)),
+      operator: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{2}$/u)),
+      departs: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/u)),
+    }),
+  ).check(Schema.isBetweenLength(1, ASSIST_TRAINS_MAX)),
+  needs: HeraSchema.closedStruct({
+    wheelchair: Schema.Boolean,
+    rampNeeded: Schema.Boolean,
+    visualAid: Schema.Boolean,
+    hearingAid: Schema.Boolean,
+  }),
+  notes: Schema.String.check(Schema.isPattern(/^[^\p{Cc}]*$/u), Schema.isMaxLength(ASSIST_NOTE_MAX)),
+};
+export const AssistAmend = HeraSchema.closedStruct(assistAmendFields);
+export type AssistAmend = typeof AssistAmend.Type;
+/** For a schema that carries an ask beside something else. */
+export const assistAskFields = { leg: Schema.Literals(["outward", "return"]), ...assistAmendFields };
+export const AssistAsk = HeraSchema.closedStruct(assistAskFields);
+export type AssistAsk = typeof AssistAsk.Type;
+
+export const AssistRequestId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u));
+
+export type AssistStatus = "submitted" | "confirmed" | "amended" | "pending_timeout" | "cancelled";
+
+/** One request as its passenger sees it. After a cancel its needs are blank. */
+export interface AssistRequest extends AssistAmend {
+  readonly requestId: string;
+  readonly utn: string;
+  readonly leg: AssistAsk["leg"];
+  readonly status: AssistStatus;
+  readonly trains: readonly (AssistTrain & { readonly acknowledged: boolean })[];
+  /** When silence starts to count as no answer. */
+  readonly answerBy: string;
+}
+
+export const AssistCodes = HeraError.codes("open_gbr_tis", {
+  assist_exists: { status: 409, publicMessage: "There is already a request for this journey. Change or cancel that one" },
+  assist_closed: { status: 409, publicMessage: "This request can no longer be changed. Cancel it and ask again" },
+  assist_not_found: { status: 404, publicMessage: "This ticket has no such request" },
+  assist_ticket_unknown: { status: 404, publicMessage: "That ticket was not sold here" },
+  assist_wrong_journey: { status: 422, publicMessage: "Those trains or that day are not this ticket's journey" },
+  assist_nothing_needed: { status: 422, publicMessage: "Say what help is needed" },
+  assist_departed: { status: 409, publicMessage: "That train has already left" },
+  assist_limit: { status: 409, publicMessage: "This ticket has had as many requests or changes as it can" },
+});
+
 /** Least-privilege RPC surface bound by `open-gbr-darwin-ingest` (`TisDelayRepayEntrypoint`). */
 export interface TisDelayRepayBinding {
   delayRepay(
@@ -493,6 +562,12 @@ export interface TisBinding {
   ): Promise<HeraRpcResult<TicketRefundReceipt>>;
   /** Checks the barcode's signature and reads its ticket. Unlike `verifyEticket`, it answers for a dead one too. */
   ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>>;
+  /** Passenger Assist. The barcode is the proof: each call checks that it is signed and still good. */
+  requestAssist(orgId: OrgId, barcode233: string, ask: AssistAsk, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>>;
+  /** Every request made for the ticket, newest first. */
+  readAssist(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<readonly AssistRequest[]>>;
+  amendAssist(orgId: OrgId, barcode233: string, requestId: string, ask: AssistAmend, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>>;
+  cancelAssist(orgId: OrgId, barcode233: string, requestId: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>>;
   quoteChange(orgId: OrgId, request: ChangeQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<ChangeQuote>>;
   quoteRefund(orgId: OrgId, request: RefundQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RefundQuote>>;
   /** Where a sale or a change stands, for whoever holds its key. */

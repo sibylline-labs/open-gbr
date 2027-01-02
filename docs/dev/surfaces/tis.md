@@ -120,7 +120,25 @@ on the old ticket before the commit in `apps/tis/src/aftercare.ts`.
 **Check mode:** deterministic. `apps/tis/test/aftercare.test.ts` and
 `packages/rail-twins/src/aftercare-dst.ts`.
 
-## T8: An order sold twice, lost, or settled by no one
+## T8: Passenger Assist keeps health data, opens without the ticket, or hides silence
+
+**Shape:** what a passenger needs is copied out of its row (an operation payload, an outbox event, a log
+line), outlives a cancel, a refund or a change, or gains a name, email or phone field; an assist call
+reaches the ledger by ticket number without a checked barcode; or a request reads `confirmed` on an
+answer to an older revision, or stays `submitted` past its deadline.
+
+**Why it kills:** leaks special-category data tied to a journey, lets a stranger read or cancel someone's
+help, or leaves a disabled passenger on a platform believing staff are coming.
+
+**Fingerprint:** `apps/tis/src/assist.ts` putting more than `requestId` in the payload of
+`enqueueOperation`, a status written outside `ASSISTS`, `settle` without its revision check, a dead-ticket
+path without `endAssistFor`, or an assist RPC in `apps/tis/src/index.ts` that skips `ticketInHand`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/tis/test/assist.test.ts` and `apps/gateway/test/assist.test.ts`.
+
+## T9: An order sold twice, lost, or settled by no one
 
 **Shape:** a repeat of an open order reaches the rail as a new sale; an attempt commits a ticket on a
 refunded order; an order is left open with no alarm; `resolveOrder` runs without the gateway's

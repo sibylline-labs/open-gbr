@@ -33,7 +33,11 @@ import {
   type TicketFacts,
   VoidTicket,
 } from "./aftercare.ts";
+import { amendAssist, AssistMessage, cancelAssist, readAssist, requestAssist, tellAssistDesk } from "./assist.ts";
 import type {
+  AssistAmend,
+  AssistAsk,
+  AssistRequest,
   ChangeQuote,
   ChangeQuoteRequest,
   ChangeTicketRequest,
@@ -433,6 +437,33 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
       "ALTER TABLE tis_tickets ADD COLUMN party_railcard TEXT",
     ],
   },
+  {
+    // What a passenger needs is health data, tied to a ticket and to nobody's name. A cancelled row holds none of it.
+    version: 4,
+    name: "004_tis_assist",
+    sql: [
+      `CREATE TABLE tis_assist_requests (
+        request_id TEXT PRIMARY KEY,
+        utn TEXT NOT NULL,
+        leg TEXT NOT NULL CHECK (leg IN ('outward', 'return')),
+        status TEXT NOT NULL CHECK (status IN ('submitted', 'confirmed', 'amended', 'pending_timeout', 'cancelled')),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        travel_date TEXT NOT NULL,
+        wheelchair INTEGER NOT NULL CHECK (wheelchair IN (0, 1)),
+        ramp_needed INTEGER NOT NULL CHECK (ramp_needed IN (0, 1)),
+        visual_aid INTEGER NOT NULL CHECK (visual_aid IN (0, 1)),
+        hearing_aid INTEGER NOT NULL CHECK (hearing_aid IN (0, 1)),
+        notes TEXT NOT NULL CHECK (length(notes) <= 280),
+        legs_json TEXT NOT NULL,
+        sla_deadline_ms INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK (status <> 'cancelled' OR (notes = '' AND wheelchair + ramp_needed + visual_aid + hearing_aid = 0))
+      )`,
+      "CREATE UNIQUE INDEX tis_assist_one_live_per_leg ON tis_assist_requests (utn, leg) WHERE status <> 'cancelled'",
+      "CREATE INDEX tis_assist_by_ticket ON tis_assist_requests (utn)",
+    ],
+  },
   RECOVERY_MIGRATION,
 ];
 
@@ -462,12 +493,18 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   service: "open-gbr-tis",
   migrations: TIS_LEDGER_MIGRATIONS,
 }) {
-  /** A dead ticket's rail calls. The alarm retries them until they are done. */
+  /** Rail calls a commit still owes. The alarm retries them until they are done. */
   static operations = {
     settleVoidTicket: HeraOperation.define({
       payload: VoidTicket,
       result: Schema.Null,
       run: (ticket, _ctx, self: TisLedger) => settleVoidTicket(ticket).pipe(Effect.provide(self.resolvePortsLayer())),
+    }),
+    tellAssistDesk: HeraOperation.define({
+      payload: AssistMessage,
+      result: Schema.Null,
+      run: (message, _ctx, self: TisLedger) =>
+        tellAssistDesk(self.db, message).pipe(Effect.provide(self.resolvePortsLayer())),
     }),
   };
 
@@ -730,6 +767,22 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   /** Whether a barcode with a good signature belongs to a ticket that was refunded or changed. */
   isTicketVoidRpc(utn: string): Promise<HeraRpcResult<boolean>> {
     return this.answer(isTicketVoid(this.db, utn).pipe(Effect.provide(this.resolvePortsLayer())));
+  }
+
+  requestAssistRpc(utn: string, ask: AssistAsk): Promise<HeraRpcResult<AssistRequest>> {
+    return this.answer(requestAssist(this.db, utn, ask));
+  }
+
+  readAssistRpc(utn: string, portsLayer?: Layer.Layer<TisPorts>): Promise<HeraRpcResult<readonly AssistRequest[]>> {
+    return this.answer(readAssist(this.db, utn).pipe(Effect.provide(this.resolvePortsLayer(portsLayer))));
+  }
+
+  amendAssistRpc(utn: string, requestId: string, ask: AssistAmend): Promise<HeraRpcResult<AssistRequest>> {
+    return this.answer(amendAssist(this.db, utn, requestId, ask));
+  }
+
+  cancelAssistRpc(utn: string, requestId: string): Promise<HeraRpcResult<AssistRequest>> {
+    return this.answer(cancelAssist(this.db, utn, requestId));
   }
 
   private answer<T, E>(effect: Effect.Effect<T, E>): Promise<HeraRpcResult<T>> {

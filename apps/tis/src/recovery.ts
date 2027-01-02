@@ -53,8 +53,8 @@ const MAX_KEY_LENGTH = 256;
 const SLUG = /^[a-z0-9_]{1,64}$/;
 
 export const RECOVERY_MIGRATION: HeraMigration = {
-  version: 4,
-  name: "004_tis_recovery",
+  version: 5,
+  name: "005_tis_recovery",
   sql: [
     `CREATE TABLE tis_recovery_cases (
       reconcile_key TEXT PRIMARY KEY,

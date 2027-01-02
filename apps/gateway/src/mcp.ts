@@ -10,6 +10,7 @@ import {
   type RailReadPorts,
   runReadOnlyTool,
 } from "@open-gbr/rail-tools";
+import { AssistRead, AssistTicketAsk, readAssistFor, requestAssistFor, type AssistDoor } from "./assist.ts";
 import {
   bookTicketWithMandate,
   type BookTicketOptions,
@@ -223,10 +224,10 @@ function runToolEffect<A, E>(
 
 /**
  * Streamable HTTP MCP server mounted at `/mcp` (`POST`, `GET` 405, `DELETE` 204).
- * Wires all 16 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
+ * Wires all 18 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  door: AftercareDoor & { readonly env: OrderLimitEnv } & { readonly clients: Pick<GatewayClients, "live"> },
+  door: AftercareDoor & AssistDoor & { readonly env: OrderLimitEnv } & { readonly clients: Pick<GatewayClients, "live"> },
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const ports: RailReadPorts = { ...door.clients, openBarcode: openBarcodeWithTis(door.clients) };
@@ -275,6 +276,18 @@ export function makeMcpHandler(
         return answer(Effect.flatMap(decodeArgs(ChangeQuoteRequest, args), (asked) => quoteTicketChange(door, asked)));
       case "rail_change_ticket":
         return placing((placed) => Effect.flatMap(decodeArgs(ChangeTicketRequest, args), (asked) => changeTicket(door, asked, placed)));
+      case "rail_request_assist":
+        return answer(
+          Effect.flatMap(decodeArgs(AssistTicketAsk, args), ({ barcode233, utn, ...ask }) =>
+            requestAssistFor(door, request, { barcode233, utn }, ask),
+          ),
+        );
+      case "rail_get_assist_status":
+        return answer(
+          Effect.flatMap(decodeArgs(AssistRead, args), ({ requestId, ...ticket }) =>
+            Effect.map(readAssistFor(door, request, ticket, requestId), (requests) => ({ requests })),
+          ),
+        );
       default:
         return Effect.succeed(mcpResponse(request, jsonRpcError(id, -32602, "Unknown MCP tool"), 200, sessionId));
     }
