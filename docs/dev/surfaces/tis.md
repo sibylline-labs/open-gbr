@@ -157,3 +157,20 @@ repeat answered without `requireSameBuyer`, or a dropped trigger in `RECOVERY_MI
 
 **Check mode:** deterministic. `packages/rail-twins/src/recovery-dst.ts` (1,000 seeds + 6 negative mutants), `apps/tis/test/recovery.test.ts` and
 `tests/e2e/recovery.e2e.test.ts`.
+
+## T10: Passenger Assist health data outlives the post-journey retention window
+
+**Shape:** what a passenger needed in `tis_assist_requests` outlives the post-journey retention window
+(`ASSIST_RETENTION_DAYS`, 28 days after the journey day ends in Europe/London) on any status, or a
+cleared/expired row is re-booked by `readAssist` or `tellAssistDesk`.
+
+**Why it kills:** retains special-category health data indefinitely after travel has finished instead of
+clearing flags and free-text notes on schedule.
+
+**Fingerprint:** in `apps/tis/src/assist.ts` or `apps/tis/src/tis-ledger.ts`, `requestAssist` /
+`amendAssist` failing to schedule `clearAssist`, `readAssist` / `tellAssistDesk` re-booking a cleared or
+expired row, or `TisLedger.jobs` missing `clearAssist`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/tis/test/assist.test.ts`.
