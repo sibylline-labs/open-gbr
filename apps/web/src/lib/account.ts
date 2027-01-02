@@ -270,18 +270,26 @@ async function makePasskey(creation: PasskeyCreation, name: string) {
   };
 }
 
-export async function signUpWithPasskey(name: string): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: another tab has changed it by then. */
+export async function signUpWithPasskey(name: string, stillHere: () => boolean): Promise<boolean> {
   const { data: creation } = await postApi<PasskeyCreation>("/api/auth/passkey/register/start", {});
-  await changingCookie(postApi("/api/auth/passkey/register/finish", await makePasskey(creation, name)));
+  if (!stillHere()) return false;
+  const passkey = await makePasskey(creation, name);
+  if (!stillHere()) return false;
+  await changingCookie(postApi("/api/auth/passkey/register/finish", passkey));
+  return true;
 }
 
-export async function signInWithPasskey(): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: another tab has changed it by then. */
+export async function signInWithPasskey(stillHere: () => boolean): Promise<boolean> {
   const { data: request } = await postApi<PasskeyRequest>("/api/auth/passkey/start", {});
+  if (!stillHere()) return false;
   const credential = await askDevice(() =>
     navigator.credentials.get({
       publicKey: { rpId: request.rpId, challenge: decode(request.challenge), userVerification: "required" },
     }),
   );
+  if (!stillHere()) return false;
   const response = credential.response as AuthenticatorAssertionResponse;
   await changingCookie(
     postApi("/api/auth/passkey/verify", {
@@ -292,6 +300,7 @@ export async function signInWithPasskey(): Promise<void> {
       signature: encode(response.signature),
     }),
   );
+  return true;
 }
 
 export const startEmail = async (email: string): Promise<EmailStarted> =>

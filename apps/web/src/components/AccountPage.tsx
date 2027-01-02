@@ -190,15 +190,16 @@ export function SignedOut({
   readonly onAttempt?: () => void;
   readonly onSignedIn: () => Promise<unknown>;
 }) {
+  const queryClient = useQueryClient();
   const { data: methods, error } = useQuery(signInMethodsQuery);
   const signIn = useAction();
   const byEmail = useAction();
   const signUp = useAction();
   const [codeSent, setCodeSent] = useState(false);
   const busy = signIn.busy || byEmail.busy || signUp.busy;
-  const then = (action: () => Promise<unknown>) => async () => {
-    await action();
-    await onSignedIn();
+  const then = (action: (stillHere: () => boolean) => Promise<boolean>) => async () => {
+    const stillHere = sameSession(queryClient);
+    if (await action(stillHere)) await onSignedIn();
   };
   if (error) return <Problem locale={locale} error={error} />;
   if (methods === undefined) return <Status tone="busy">{t(locale, "account.checking")}</Status>;
@@ -249,7 +250,7 @@ export function SignedOut({
             disabled={busy}
             onClick={() => {
               onAttempt?.();
-              void signUp.run(then(() => signUpWithPasskey("Open GBR")));
+              void signUp.run(then((stillHere) => signUpWithPasskey("Open GBR", stillHere)));
             }}
           >
             <UserPlus aria-hidden="true" />

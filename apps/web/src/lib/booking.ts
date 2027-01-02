@@ -122,8 +122,11 @@ const placeTicket = async (
   );
 
 /** Signs for one trip at its own fare. What comes back sends that one proof, as often as it is called: one proof sells one ticket. */
-export async function signForTrip(trip: StoredTrip): Promise<(keep: (ticket: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
-  const mandate = await signMandate(trip.signer, issueScope([`${trip.from}-${trip.to}`], trip.farePence), 1);
+export async function signForTrip(
+  trip: StoredTrip,
+  stillHere: () => boolean,
+): Promise<(keep: (ticket: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
+  const mandate = await signMandate(trip.signer, issueScope([`${trip.from}-${trip.to}`], trip.farePence), 1, undefined, stillHere);
   return (keep) => placeTicket(trip, mandate, keep);
 }
 
@@ -131,6 +134,7 @@ export async function signForTrip(trip: StoredTrip): Promise<(keep: (ticket: Wal
 export async function buyTickets(
   request: CheckoutRequest,
   onIssued: (ticket: WalletTicket) => Promise<void>,
+  stillHere: () => boolean,
 ): Promise<void> {
   const trips = [
     toTrip(request, request.outward, "outward"),
@@ -138,7 +142,7 @@ export async function buyTickets(
   ];
   const cap = pence(Math.max(...trips.map((trip) => trip.farePence)));
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
-  const mandate = await signMandate(request.signer, scope, trips.length);
+  const mandate = await signMandate(request.signer, scope, trips.length, undefined, stillHere);
 
   for (const [at, trip] of trips.entries()) await placeTicket(trip, mandate, onIssued, trips[at + 1]);
 }
@@ -155,11 +159,12 @@ export async function signForClaim(
   ticket: WalletTicket & { readonly trip: StoredTrip },
   leg: "outward" | "return",
   serviceId: string,
-  signer: SignerKind = ticket.trip.signer,
+  signer: SignerKind,
+  stillHere: () => boolean,
 ): Promise<() => Promise<ClaimReceipt>> {
   const { trip, utn, payloadHex } = ticket;
   const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
-  const mandate = await signMandate(signer, claimScope(utn, trip.farePence), 1);
+  const mandate = await signMandate(signer, claimScope(utn, trip.farePence), 1, undefined, stillHere);
   return async () =>
     (await postApi<ClaimReceipt>("/api/tickets/delay-repay", { barcode233: payloadHex, from, to, leg, serviceId, mandate })).data;
 }
