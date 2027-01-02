@@ -178,15 +178,16 @@ function EmailSignIn({ locale, action: { busy: working, refusal, run, clear }, b
 
 /** Every way to sign in or up here. */
 export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; readonly onSignedIn: () => Promise<unknown> }) {
+  const queryClient = useQueryClient();
   const { data: methods, error } = useQuery(signInMethodsQuery);
   const signIn = useAction();
   const byEmail = useAction();
   const signUp = useAction();
   const [codeSent, setCodeSent] = useState(false);
   const busy = signIn.busy || byEmail.busy || signUp.busy;
-  const then = (action: () => Promise<unknown>) => async () => {
-    await action();
-    await onSignedIn();
+  const then = (action: (stillHere: () => boolean) => Promise<boolean>) => async () => {
+    const stillHere = sameSession(queryClient);
+    if ((await action(stillHere)) && stillHere()) await onSignedIn();
   };
   if (error) return <Problem locale={locale} error={error} />;
   if (methods === undefined) return <Status tone="busy">{t(locale, "account.checking")}</Status>;
@@ -221,7 +222,7 @@ export function SignedOut({ locale, onSignedIn }: { readonly locale: Locale; rea
           <h2 className="type-h3 text-ink">{t(locale, "account.new")}</h2>
           <p className="text-row text-ink-2">{t(locale, "account.newNote")}</p>
           {signUp.refusal !== null && <Problem locale={locale} error={signUp.refusal} />}
-          <Button size="lg" disabled={busy} onClick={() => signUp.run(then(() => signUpWithPasskey("Open GBR")))}>
+          <Button size="lg" disabled={busy} onClick={() => signUp.run(then((stillHere) => signUpWithPasskey("Open GBR", stillHere)))}>
             <UserPlus aria-hidden="true" />
             {t(locale, "account.create")}
           </Button>

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page, Route } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale, t } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, listenForActs, signInElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
 const PHONE = { width: 375, height: 812 } as const;
@@ -535,4 +535,46 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: ConciergeProvider ending on session switch, vault signer lookup and WebAuthn prompt meet only in a browser over the built Workers.
+  test.each(["buy", "claim"] as const)(
+    "a held signers reply during a concierge %s offer after another tab switches passenger opens no prompt",
+    async (kind) => {
+      const { page, context } = await visit(RESULTS);
+      await addDevice(context, page);
+      await page.goto(`${site()}/account`, { waitUntil: "networkidle" });
+      await page.getByRole("main").getByRole("button", { name: EN["account.create"], exact: true }).click();
+      await page.getByRole("main").getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
+
+      await page.goto(`${site()}${RESULTS}`, { waitUntil: "networkidle" });
+      let held: Awaited<ReturnType<typeof holdReply>>;
+      if (kind === "buy") {
+        await openHelp(page);
+        await drawer(page).getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
+        const offer = drawer(page).locator('[data-offer="rail:ticket_issue"]');
+        await offer.getByRole("radio", { name: EN["chat.sign.signer.vault"] }).waitFor();
+        held = await holdReply(page, "**/api/account/signers", "GET");
+        await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
+      } else {
+        await buy(page);
+        await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+        await openHelp(page);
+        await drawer(page).getByRole("button", { name: EN["chat.askClaim"] }).click();
+        await drawer(page).getByRole("group", { name: EN["chat.tool.rail_check_delay_repay"] }).getByText(EN["chat.delay.unknown"]).first().waitFor();
+        const offer = drawer(page).locator('[data-offer="rail:delay_repay"]').first();
+        await offer.getByRole("radio", { name: EN["chat.sign.signer.vault"] }).waitFor();
+        held = await holdReply(page, "**/api/account/signers", "GET");
+        await offer.getByRole("button", { name: EN["chat.sign.claimButton"] }).click();
+      }
+      await held.asked;
+
+      await signInElsewhere(page, { signOutFirst: true });
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await held.release();
+      expect(acts).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

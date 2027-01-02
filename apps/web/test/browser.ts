@@ -290,6 +290,23 @@ export async function signOutElsewhere(page: Page): Promise<void> {
   await page.bringToFront();
 }
 
+/** Signs a new passenger in on another tab (signing out first when asked), which tells this one. */
+export async function signInElsewhere(page: Page, { signOutFirst = false } = {}): Promise<void> {
+  const words = DICTIONARIES["en-GB"];
+  const context = page.context();
+  const other = await context.newPage();
+  await other.goto(`${new URL(page.url()).origin}/account`, { waitUntil: "networkidle" });
+  if (signOutFirst) {
+    await other.getByRole("main").getByRole("button", { name: words["account.signOut"], exact: true }).click();
+    await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
+  }
+  await addDevice(context, other);
+  await other.getByRole("main").getByRole("button", { name: words["account.create"], exact: true }).click();
+  await other.getByRole("main").getByRole("heading", { name: words["account.signedIn"], exact: true }).waitFor();
+  await other.close();
+  await page.bringToFront();
+}
+
 /**
  * Signs the passenger out in another tab, then signs the next one up on the page. That takes a passkey, so the page needs
  * a device: the gateway sends one network ten codes a minute, and the tests share one.

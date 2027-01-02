@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, signInElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -295,6 +295,30 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       const acts = await listenForActs(page);
       await held.release();
       expect({ acts, typed: await label.inputValue() }).toEqual({ acts: [], typed: "My phone" });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the BroadcastChannel session bump, unmounted sign-out view and WebAuthn prompt meet only in a browser over the built Workers.
+  test.each([
+    ["sign in", "/api/auth/passkey/start", EN["account.signInPasskey"]],
+    ["sign up", "/api/auth/passkey/register/start", EN["account.create"]],
+  ] as const)(
+    "a %s start reply that arrives after another tab signed in opens no prompt",
+    async (_kind, path, button) => {
+      const { context, page } = await open();
+      await addDevice(context, page);
+      const held = await holdReply(page, `**${path}`, "POST");
+      await press(page, button);
+      await held.asked;
+
+      await signInElsewhere(page);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await held.release();
+      expect(acts).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

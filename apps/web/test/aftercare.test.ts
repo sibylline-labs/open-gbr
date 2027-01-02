@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, listenForActs, signInElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
 /** `UI_DESK=1` runs the journey at a desk's width, for filming. */
@@ -109,4 +109,75 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: the BroadcastChannel session bump, vault signer lookup, refusal layout and WebAuthn prompt meet only in a browser over the built Workers.
+  test.each(["checkout", "refund", "change", "claim"] as const)(
+    "a held signers reply during %s after another tab switches passenger opens no prompt and says why",
+    async (flow) => {
+      const T = DICTIONARIES["en-GB"];
+      const origin = `http://localhost:${new URL(topology.url).port}`;
+      const context = await browser!.newContext(SCREEN);
+      await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), "en-GB");
+      context.setDefaultTimeout(15_000);
+      const page = await watched(context);
+
+      await page.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await addDevice(context, page);
+      await main(page).getByRole("button", { name: T["account.create"], exact: true }).click();
+      await main(page).getByRole("heading", { name: T["account.signedIn"], exact: true }).waitFor();
+
+      await page.goto(`${origin}/results?from=PAD&to=CDF&date=${inDays(SATURDAY)}&time=10:00&adults=1&children=0&type=single`, { waitUntil: "networkidle" });
+      const offPeak = T["results.chooseFare"].replace("{band}", T["fare.offPeak"]).replace("{travelClass}", T["fare.standard"]);
+      await main(page).getByRole("button", { name: new RegExp(`^${until(offPeak.replace("{amount}", "{"))}£`) }).click();
+      await page.waitForURL(/[?&]fare=/);
+      await main(page).getByRole("link", { name: T["results.continue"] }).click();
+      await main(page).getByRole("button", { name: T["checkout.vault"] }).click();
+
+      let held: Awaited<ReturnType<typeof holdReply>>;
+      let scope = main(page);
+      if (flow === "checkout") {
+        held = await holdReply(page, "**/api/account/signers", "GET");
+        await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
+      } else {
+        await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
+        await page.waitForURL("**/tickets");
+        const ticket = main(page).getByRole("article").first();
+        await ticket.waitFor();
+        scope = ticket;
+        if (flow === "refund") {
+          await ticket.getByRole("button", { name: T["refund.heading"], exact: true }).click();
+          await ticket.getByRole("button", { name: T["refund.check"], exact: true }).click();
+          await ticket.getByText(T["refund.youGet"], { exact: true }).waitFor();
+          held = await holdReply(page, "**/api/account/signers", "GET");
+          await ticket.getByRole("button", { name: new RegExp(`^${until(T["refund.button"])}£`) }).click();
+        } else if (flow === "change") {
+          await ticket.getByRole("button", { name: T["change.heading"], exact: true }).click();
+          await ticket.getByLabel(T["change.date"]).fill(inDays(SATURDAY + 1));
+          await ticket.getByRole("button", { name: T["change.find"], exact: true }).click();
+          await ticket.getByRole("button", { name: T["change.check"], exact: true }).click();
+          await ticket.getByText(T["change.youPay"], { exact: true }).waitFor();
+          held = await holdReply(page, "**/api/account/signers", "GET");
+          await ticket.getByRole("button", { name: new RegExp(`^${until(T["change.button"])}£`) }).click();
+        } else {
+          await ticket.getByRole("button", { name: T["claim.heading"], exact: true }).click();
+          const claimBtn = ticket.getByRole("button", { name: /^Claim £/ }).first();
+          await claimBtn.waitFor();
+          held = await holdReply(page, "**/api/account/signers", "GET");
+          await claimBtn.click();
+        }
+      }
+      await held.asked;
+
+      await signInElsewhere(page, { signOutFirst: true });
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await held.release();
+      await scope.getByRole("alert").filter({ hasText: T["refusal.session_changed"] }).waitFor();
+      expect(acts).toEqual([]);
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

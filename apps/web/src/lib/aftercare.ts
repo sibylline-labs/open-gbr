@@ -71,8 +71,9 @@ export async function refundTicket(
   ask: RefundAsk,
   { maxPence }: RefundQuote,
   signer: SignerKind,
+  stillHere: () => boolean,
 ): Promise<{ readonly netRefundPence: Pence }> {
-  const mandate = await signMandate(signer, refundScope(utn, maxPence), 1);
+  const mandate = await signMandate(signer, refundScope(utn, maxPence), 1, undefined, stillHere);
   return postSigned("/api/tickets/refund", { barcode233: payloadHex, ...ask, mandate });
 }
 
@@ -113,10 +114,11 @@ export async function changeTicket(
   { maxPence, newFarePence }: ChangeQuote,
   signer: SignerKind,
   keep: (next: WalletTicket) => Promise<void>,
+  stillHere: () => boolean,
 ): Promise<void> {
   const { utn, trip, corridorLabel } = ticket;
   const { train, fare } = ask.selection;
-  const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1);
+  const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1, undefined, stillHere);
   const { restrictionCode: _old, ...kept } = trip;
   const changed = (farePence: Pence): StoredTrip => ({
     ...kept,

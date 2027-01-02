@@ -1,5 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
+import { sameSession } from "../lib/account.ts";
 import { quoteRefund, type RefundAsk, type RefundQuote, refundTicket } from "../lib/aftercare.ts";
 import { t } from "../lib/i18n.ts";
 import { useVaultSigner } from "../lib/use-vault-signer.ts";
@@ -14,6 +16,7 @@ import { Status } from "@/components/ui/status";
 /** Shows what a ticket is worth handed back, and hands it back against one signature. */
 export function RefundTicket({ locale, ticket, end, held = false }: AftercareProps) {
   const { signedIn } = useApp();
+  const queryClient = useQueryClient();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const [ask, setAsk] = useState<RefundAsk>({});
   const [quote, setQuote] = useState<RefundQuote | null>(null);
@@ -26,7 +29,7 @@ export function RefundTicket({ locale, ticket, end, held = false }: AftercarePro
   };
   const sign = (agreed: RefundQuote) =>
     run(async () => {
-      const receipt = await refundTicket(ticket, ask, agreed, hasVaultPasskey ? "vault" : ticket.trip.signer);
+      const receipt = await refundTicket(ticket, ask, agreed, hasVaultPasskey ? "vault" : ticket.trip.signer, sameSession(queryClient));
       await end({ how: "refunded", paidBackPence: receipt.netRefundPence });
     });
 

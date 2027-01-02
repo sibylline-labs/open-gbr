@@ -5,10 +5,12 @@
  *  - What is signed is built from what this card shows. The offer's own `scope` and `submitTo` are not read.
  *  - With no matching quote or wallet ticket there is nothing to sign with, so there is no button.
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { PenLine } from "lucide-react";
 import { useRef, useState } from "react";
 import { formatGbp, normalizeRailcardCode } from "@open-gbr/rail-core";
+import { sameSession } from "../../lib/account.ts";
 import { signForClaim, signForTrip } from "../../lib/booking.ts";
 import type { Item } from "../../lib/chat.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
@@ -28,7 +30,7 @@ import { Status } from "@/components/ui/status";
 
 type OfferItem = Extract<Item, { kind: "offer" }>;
 type BuyOffer = Extract<OfferItem["offer"], { kind: "rail:ticket_issue" }>;
-type Sign = (signer: SignerKind) => Promise<Send>;
+type Sign = (signer: SignerKind, stillHere: () => boolean) => Promise<Send>;
 
 /** The trip as the wallet keeps it, or null when its train is not known. */
 function tripOf(offer: BuyOffer, quote: OfferItem["quote"]): Omit<StoredTrip, "signer"> | null {
@@ -44,8 +46,8 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
   if (offer.kind === "rail:ticket_issue") {
     const trip = tripOf(offer, quote);
     if (trip === null) return null;
-    return async (signer) => {
-      const send = await signForTrip({ ...trip, signer });
+    return async (signer, stillHere) => {
+      const send = await signForTrip({ ...trip, signer }, stillHere);
       return async (keep) => ({ kind: "bought", ticket: await send(keep) });
     };
   }
@@ -53,8 +55,8 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
   const trip = ticket?.trip;
   // The cap shown has to be the cap signed.
   if (ticket === undefined || trip === undefined || trip.farePence !== offer.maxPence) return null;
-  return async (signer) => {
-    const send = await signForClaim({ ...ticket, trip }, offer.leg, offer.serviceId, signer);
+  return async (signer, stillHere) => {
+    const send = await signForClaim({ ...ticket, trip }, offer.leg, offer.serviceId, signer, stillHere);
     return async () => ({ kind: "claimed", claim: await send() });
   };
 }
@@ -73,6 +75,7 @@ function Settled({ locale, receipt }: { readonly locale: Locale; readonly receip
 export function OfferCard({ locale, item }: { readonly locale: Locale; readonly item: OfferItem }) {
   const { offer, quote, id } = item;
   const { tickets, signedIn, isOffline } = useApp();
+  const queryClient = useQueryClient();
   const { deals, settle } = useConcierge();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const [chosen, setChosen] = useState<SignerKind | null>(null);
@@ -157,7 +160,8 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
               disabled={isOffline || deal?.state === "signing"}
               onClick={() => {
                 card.current?.focus({ preventScroll: true });
-                return settle(id, () => sign(signer));
+                const stillHere = sameSession(queryClient);
+                return settle(id, () => sign(signer, stillHere));
               }}
             >
               <PenLine aria-hidden="true" />

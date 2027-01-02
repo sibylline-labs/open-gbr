@@ -1,6 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Fingerprint, KeyRound, Ticket, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { sameSession } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { buyTickets, type SeatPreferences } from "../lib/booking.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -144,6 +146,7 @@ function Buttons({
 /** Buys what the address names, at the price the planner gives now. The address never carries a price. */
 export function Checkout({ search }: { readonly search: JourneySearch }) {
   const { locale, saveTicket, signedIn } = useApp();
+  const queryClient = useQueryClient();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const nameOf = (crs: string) => stationName(crs, locale);
   const navigate = useNavigate();
@@ -190,7 +193,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
     setRefusal(null);
     setBuying(true);
     try {
-      await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket);
+      await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket, sameSession(queryClient));
       setPendingSigner(null);
       await navigate({ to: "/tickets" });
     } catch (reason) {
