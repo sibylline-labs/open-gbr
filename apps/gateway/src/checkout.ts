@@ -28,7 +28,7 @@ import type { Presented, SavedTicket, UserId } from "../../accounts/src/contract
 import { type CheckoutOrder, type ClientId, IntentId, RedirectUri } from "../../clients/src/contract.ts";
 import type { IssuedTicketPayload } from "../../tis/src/contract.ts";
 import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
-import { type AccountsEnv, count, presentedSession } from "./accounts.ts";
+import { type AccountsEnv, count, namedSession, presentedSession } from "./accounts.ts";
 import {
   bandOf,
   type BookingDoor,
@@ -55,6 +55,9 @@ const MAX_BODY_BYTES = 65_536;
 const AGAIN = Schedule.exponential("100 millis");
 /** For a call that does its work once however often it is made, and whose reply may be all that was lost. */
 const UNLESS_REFUSED = { times: 2, schedule: AGAIN, while: ({ httpStatus }: { readonly httpStatus: number }) => httpStatus >= 500 };
+
+/** The ledger tries an unclear order again after 5 seconds, and the same sale sent after that answers with its ticket. */
+const ONCE_RECOVERED = { times: 3, schedule: Schedule.spaced("2500 millis"), while: ({ code }: { readonly code: string }) => code === "order_reconciling" };
 
 /** Where an app asks. The page's own routes are below it, and only the web Worker reaches those. */
 export const CHECKOUT_PATH = "/v1/checkout/intents";
@@ -293,7 +296,7 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
     },
     mandate,
     options,
-  ).pipe(Effect.retry(UNLESS_REFUSED));
+  ).pipe(Effect.retry(UNLESS_REFUSED), Effect.retry(ONCE_RECOVERED));
   const ticket = ticketRow(order, maxPence, issued, new Date());
   const saved = yield* clients.accounts.importTickets({ presented: session, import: { tickets: [ticket] } }).pipe(
     Effect.retry(UNLESS_REFUSED),
@@ -366,7 +369,7 @@ export function makeCheckoutRoutes(door: CeremonyDoor, options: CeremonyOptions)
         handler: ({ request, body: { mandate }, params: { id: intentId } }) =>
           Effect.gen(function* () {
             yield* count(request, env.SIGN_IN_LIMIT, "ceremony");
-            const session = yield* presentedSession(request);
+            const session = yield* namedSession(request);
             return yield* approve(door, { session, intentId, mandate, options });
           }),
       }),

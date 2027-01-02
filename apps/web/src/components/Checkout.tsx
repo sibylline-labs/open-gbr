@@ -3,9 +3,10 @@ import { AlertTriangle, Fingerprint, KeyRound, Ticket, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { buyTickets, type SeatPreferences } from "../lib/booking.ts";
 import { t, type Locale } from "../lib/i18n.ts";
-import { toPlannable, type JourneySearch } from "../lib/journey-search.ts";
+import { addDays, toPlannable, type JourneySearch } from "../lib/journey-search.ts";
 import { selectFare, useJourneys } from "../lib/journeys.ts";
 import type { SignerKind } from "../lib/mandate-signer.ts";
+import { isForTrain, OrderOpenError, usePendingOrders } from "../lib/orders.ts";
 import { useVaultSigner } from "../lib/use-vault-signer.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
@@ -97,6 +98,48 @@ function DemoTicketModal({
   );
 }
 
+/** The ways to approve the purchase. */
+function Buttons({
+  locale,
+  buying,
+  hasVaultPasskey,
+  onChoose,
+}: {
+  readonly locale: Locale;
+  readonly buying: boolean;
+  readonly hasVaultPasskey: boolean;
+  readonly onChoose: (signer: SignerKind) => void;
+}) {
+  return (
+    <>
+      {hasVaultPasskey && (
+        <>
+          <Button variant="primary" size="lg" disabled={buying} onClick={() => onChoose("vault")}>
+            <KeyRound aria-hidden="true" />
+            {t(locale, "checkout.vault")}
+          </Button>
+          <p className="text-ui text-ink-2">{t(locale, "checkout.vaultNote")}</p>
+        </>
+      )}
+      <Button
+        variant={hasVaultPasskey ? "secondary" : "primary"}
+        size="lg"
+        disabled={buying}
+        onClick={() => onChoose("test")}
+      >
+        <Ticket aria-hidden="true" />
+        {t(locale, "checkout.test")}
+      </Button>
+      <p className="text-ui text-ink-2">{t(locale, "checkout.testNote")}</p>
+      <Button size="lg" disabled={buying} onClick={() => onChoose("passkey")}>
+        <Fingerprint aria-hidden="true" />
+        {t(locale, "checkout.passkey")}
+      </Button>
+      <p className="text-ui text-ink-2">{t(locale, "checkout.passkeyNote")}</p>
+    </>
+  );
+}
+
 /** Buys what the address names, at the price the planner gives now. The address never carries a price. */
 export function Checkout({ search }: { readonly search: JourneySearch }) {
   const { locale, saveTicket, signedIn } = useApp();
@@ -109,6 +152,7 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
   const [seats, setSeats] = useState(NO_PREFERENCE);
   const [refusal, setRefusal] = useState<unknown>(null);
   const [buying, setBuying] = useState(false);
+  const pendingOrders = usePendingOrders();
   const [pendingSigner, setPendingSigner] = useState<SignerKind | null>(null);
 
   const outward = plan && selectFare(data?.data.journeys ?? [], plan, plan.out, plan.fare);
@@ -117,6 +161,14 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
       ? selectFare(data?.data.returnJourneys ?? [], plan, plan.back, plan.backFare)
       : null;
   const ready = plan && outward && (plan.type !== "return" || inward);
+
+  const trains = !plan
+    ? []
+    : [
+        { from: plan.from, to: plan.to, day: plan.date, leaves: outward?.train.departure },
+        { from: plan.to, to: plan.from, day: plan.returnDate ?? plan.date, leaves: inward?.train.departure },
+      ].flatMap(({ from, to, day, leaves }) => (leaves ? [{ from, to, date: addDays(day, leaves.dayOffset), departure: leaves.time }] : []));
+  const held = pendingOrders.some((order) => trains.some((train) => isForTrain(order, train)));
 
   const cancelModal = useCallback(() => setPendingSigner(null), []);
 
@@ -140,7 +192,9 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
       await navigate({ to: "/tickets" });
     } catch (reason) {
       setPendingSigner(null);
-      setRefusal(reason);
+      // The tickets page follows the order from here, and this page would only offer to pay again.
+      if (reason instanceof OrderOpenError) await navigate({ to: "/tickets" });
+      else setRefusal(reason);
     } finally {
       setBuying(false);
     }
@@ -185,30 +239,22 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
             <div className="mt-4">
               <JourneySummary locale={locale} search={plan} outward={outward} inward={inward} nameOf={nameOf}>
                 {refusal !== null && <Problem locale={locale} error={refusal} />}
-                {hasVaultPasskey && (
+                {held && !buying && (
                   <>
-                    <Button variant="primary" size="lg" disabled={buying} onClick={() => setPendingSigner("vault")}>
-                      <KeyRound aria-hidden="true" />
-                      {t(locale, "checkout.vault")}
-                    </Button>
-                    <p className="text-ui text-ink-2">{t(locale, "checkout.vaultNote")}</p>
+                    <Status tone="ask">{t(locale, "order.held")}</Status>
+                    <Link to="/tickets" className={buttonVariants({ variant: "primary", size: "lg" })}>
+                      {t(locale, "order.heldLink")}
+                    </Link>
                   </>
                 )}
-                <Button
-                  variant={hasVaultPasskey ? "secondary" : "primary"}
-                  size="lg"
-                  disabled={buying}
-                  onClick={() => setPendingSigner("test")}
-                >
-                  <Ticket aria-hidden="true" />
-                  {t(locale, "checkout.test")}
-                </Button>
-                <p className="text-ui text-ink-2">{t(locale, "checkout.testNote")}</p>
-                <Button size="lg" disabled={buying} onClick={() => setPendingSigner("passkey")}>
-                  <Fingerprint aria-hidden="true" />
-                  {t(locale, "checkout.passkey")}
-                </Button>
-                <p className="text-ui text-ink-2">{t(locale, "checkout.passkeyNote")}</p>
+                {(!held || buying) && (
+                  <Buttons
+                    locale={locale}
+                    buying={buying}
+                    hasVaultPasskey={hasVaultPasskey}
+                    onChoose={setPendingSigner}
+                  />
+                )}
               </JourneySummary>
             </div>
           </Card>

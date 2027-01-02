@@ -12,7 +12,7 @@ import { Disclosure } from "@/components/ui/disclosure";
 import { Status } from "@/components/ui/status";
 
 /** Shows what a ticket is worth handed back, and hands it back against one signature. */
-export function RefundTicket({ locale, ticket, end }: AftercareProps) {
+export function RefundTicket({ locale, ticket, end, held = false }: AftercareProps) {
   const { signedIn } = useApp();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const [ask, setAsk] = useState<RefundAsk>({});
@@ -70,11 +70,12 @@ export function RefundTicket({ locale, ticket, end }: AftercareProps) {
             </div>
             {quote.circumstance === "disruption" && <p className="max-w-copy">{t(locale, "aftercare.noFee")}</p>}
             <p className="max-w-copy">{t(locale, "refund.warning")}</p>
-            <Button variant="primary" disabled={busy} onClick={() => void sign(quote)}>
+            <Button variant="primary" disabled={busy || held} onClick={() => void sign(quote)}>
               {t(locale, "refund.button", { amount: formatGbp(quote.netPence) })}
             </Button>
           </div>
         )}
+        {held && !busy && <p role="status">{t(locale, "aftercare.held")}</p>}
         {busy && (
           <Status live tone="busy">
             {t(locale, "aftercare.busy")}

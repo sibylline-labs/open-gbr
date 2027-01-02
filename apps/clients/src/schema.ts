@@ -1,5 +1,5 @@
 /** The tables of the registry's, the grants' and the purchases' objects. Each kind of object (see `namer.ts`) uses its own, and the rest stay empty. */
-import { APPS, CHECKOUTS } from "./lifecycle.ts";
+import { CHECKOUTS } from "./lifecycle.ts";
 
 const single = "id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1)";
 const listed = (states: readonly string[]) => states.map((state) => `'${state}'`).join(", ");
@@ -12,7 +12,7 @@ export const REGISTRY_MIGRATIONS = [
       // client: a retired app keeps its status and nothing else.
       `CREATE TABLE app (
         ${single},
-        status TEXT NOT NULL CHECK (status IN (${listed(APPS.states)})),
+        status TEXT NOT NULL CHECK (status IN ('pending_contact', 'active', 'suspended', 'deleted_retired')),
         owner_user_id TEXT,
         details_json TEXT,
         contact_verified_at INTEGER,

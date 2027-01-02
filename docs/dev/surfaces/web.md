@@ -99,3 +99,42 @@ name, `apps/web/src/lib/account.ts` sending an account write other than through 
 
 **Check mode:** deterministic. `apps/web/test/account.test.ts`, `apps/gateway/test/accounts.test.ts`
 and `tests/e2e/topology.e2e.test.ts`.
+
+## W7: App consent, developer or purchase write not tied to the passenger on the page
+
+**Shape:** a non-GET route on `/api/developers*`, `/api/oauth/decision` or
+`/api/checkout/intents/*/ceremony` is sent on without `x-open-gbr-passenger`, a route that changes
+something is marked `reads`, or the gateway calls a Worker before it compares the name with the
+bearer's user.
+
+**Why it kills:** another tab can change the cookie after the page was drawn, so an app is let in to
+the next passenger's account, or is registered to the wrong builder, by somebody who was shown
+another account.
+
+**Fingerprint:** `apps/web/src/server/account.ts` exempting a route from `writes` or filling in a
+missing name; `apps/web/src/lib/consent.ts`, `developers.ts` or `checkout.ts` sending a write other
+than through `writeAs`; or `apps/gateway/src/oauth.ts`, `developers.ts` or `checkout.ts` taking a
+write's session from `presentedSession` and not `namedSession`. GitHub's redirect to
+`/api/developers/github/callback` names nobody, and is held by its one-use `state`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/web/test/account.test.ts`, `apps/gateway/test/accounts.test.ts`,
+`apps/gateway/test/checkout.test.ts`, and the oauth, developers and checkout suites in `tests/e2e/`.
+
+## W8: Known-browser token exposed or sent too widely
+
+**Shape:** `__Host-open-gbr-known` drops `HttpOnly`, `Secure`, `SameSite=Lax` or `Path=/`, adds a
+`Domain` attribute, is set by anything but a sign-in, reaches a response body, or is sent on by any route
+but `/api/auth/email/start`.
+
+**Why it kills:** whoever reads the token learns that the address was signed in to from this browser, and
+can use up the codes kept for its passenger.
+
+**Fingerprint:** `apps/web/src/server/account.ts` writing an upstream `known` that `KNOWN_RE` has not
+matched, setting `x-open-gbr-known` outside `EMAIL_START`, or keeping the cookie after the account is
+deleted.
+
+**Typical severity:** medium.
+
+**Check mode:** deterministic. `apps/web/test/` and `tests/e2e/accounts.e2e.test.ts`.

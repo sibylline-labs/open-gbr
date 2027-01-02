@@ -16,8 +16,8 @@ All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) an
 | `POST /v1/auth/passkey/register/finish` | Registration payload | Creates account + session (`{ signedIn: true }` on `/api/*`). |
 | `POST /v1/auth/passkey/start` | None | `{ challenge, rpId }` for discoverable passkey sign-in. |
 | `POST /v1/auth/passkey/verify` | Signed assertion | Opens a 30-day session (rolling on use, at most once/day). |
-| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }` unconditionally (5 codes/hour for an address from one network, 20 in all). |
-| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | Opens a session (creates an account if new). Without `attempt`, only the network that asked can use the code. |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }` unconditionally (5 codes/hour for an address from one network, 20 in all). Sent with the `known` of an earlier sign-in as `X-Open-GBR-Known`, it can use 5 more kept for such browsers. On `/api/*` the cookie `__Host-open-gbr-known` stands in for that header. |
+| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | Opens a session (creates an account if new). Without `attempt`, only the network that asked can use the code, and one of the 5 kept for a `known` browser cannot be used at all. Also answers `known`, good for 90 days, which `/api/*` puts in that cookie instead. |
 | `POST /v1/auth/sign-out` | Session | `{ signedOut: true }`; revokes session in vault and clears cookie. |
 | `GET /v1/account` | Session | `{ userId, email, passkeys }` (`{ account: null }` on `/api/account` when signed out). |
 | `POST /v1/account/passkeys/start` & `/finish` | Session (`<= 15m` reauth) | Enrols an additional WebAuthn passkey (`{ enrolled: true }`). |
@@ -50,6 +50,8 @@ Every route requires an active passenger session (internal door only):
 | `POST /v1/developers/github/start` | — | `{ authorizeUrl }` for optional GitHub builder linking. |
 | `POST /v1/developers/github/finish` | `{ code, state }` | `{ login, createdAt }`. |
 | `DELETE /v1/developers/github` | — | `{ unlinked: true }`. |
+
+Every `POST`, `PUT` and `DELETE` under `/api/developers` names its passenger in `x-open-gbr-passenger` too, and is refused in the same way. So are the answer to an app that asks for access (`POST /api/oauth/decision`) and the approval of a purchase (`POST /api/checkout/intents/{id}/ceremony`).
 
 ## Refusal Codes (RFC 7807 `problem+json`)
 

@@ -16,8 +16,8 @@ type Method = (...args: unknown[]) => unknown;
 type Live = { alarm(): Promise<void> };
 type ObjectClass = new (ctx: DurableObjectState, env: AccountsEnv) => object;
 
-/** Runs before a call reaches an object. Throwing is an object that did not answer. */
-type Hook = (object: string, method: string) => void | Promise<void>;
+/** Runs before a call reaches an object. Throwing is an object that did not answer, and a result is one that answered this. */
+type Hook = (object: string, method: string, input: unknown) => unknown;
 const quiet: Hook = () => undefined;
 
 export function makeWorld(settings: Partial<AccountsEnv> = {}) {
@@ -64,7 +64,8 @@ export function makeWorld(settings: Partial<AccountsEnv> = {}) {
             get: (_target, method) => {
               if (typeof method !== "string" || method === "then") return undefined;
               return async (...args: unknown[]) => {
-                await hook(name, method);
+                const answer = await hook(name, method, args[0]);
+                if (answer !== undefined) return answer;
                 const object = open(Class, name).live();
                 return (Reflect.get(object, method) as Method).apply(object, args);
               };

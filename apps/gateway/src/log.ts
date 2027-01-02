@@ -6,5 +6,5 @@ import { createHeraLogger } from "@sibylline-labs/hera/logger";
  */
 export const log = createHeraLogger({
   service: "open-gbr-gateway",
-  events: ["gateway.checkout_issued", "gateway.checkout_opened", "gateway.checkout_unsaved", "gateway.governed_call"],
+  events: ["gateway.checkout_issued", "gateway.checkout_opened", "gateway.checkout_unsaved", "gateway.governed_call", "gateway.order_resolved"],
 });

@@ -8,6 +8,7 @@ import type { ClientsBinding } from "../../clients/src/contract.ts";
 const { clientNetwork, makeAccountsRoutes } = await import("../src/accounts.ts");
 const { clients } = await import("../src/clients.ts");
 const { isDevelopersPath, makeDevelopersRoutes } = await import("../src/developers.ts");
+const { isConsentPath, makeConsentRoutes } = await import("../src/oauth.ts");
 
 const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
 
@@ -28,12 +29,13 @@ const PASSKEY = {
   attestationObject: "o2NmbXRkbm9uZQ",
 };
 const DOWN = { ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" };
+const UNREAD = { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" };
 
 /**
  * The routes over a limiter that admits `allow` calls to each key, and Workers that note what they are sent. `down` says
- * which calls get no answer.
+ * which calls get no answer, and `before` is an accounts Worker from before `known`, which refuses a field it does not know.
  */
-function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false } = {}) {
+function gateway({ allow = 1, limited = true, down = (_method: string, _calls: number): boolean => false, before = false } = {}) {
   const calls: unknown[][] = [];
   const keys: string[] = [];
   const limiter = {
@@ -47,6 +49,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
       get: (_target, method) => async (...args: unknown[]) => {
         calls.push([method, ...args]);
         if (down(String(method), calls.filter(([seen]) => seen === method).length)) return DOWN;
+        if (before && Object.hasOwn(args[0] as object, "known")) return UNREAD;
         return { ok: true, value: method === "account" ? { userId: USER } : { sent: true } };
       },
     });
@@ -57,10 +60,12 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
       registry: clients.registry({ CLIENTS: worker<ClientsBinding>() }),
     },
   };
-  const [accountsRoutes, developersRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door)];
-  const route = (request: Request) =>
-    (isDevelopersPath(new URL(request.url).pathname) ? developersRoutes : accountsRoutes)(request);
-  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; named?: string; body?: unknown } = {}) =>
+  const [accountsRoutes, developersRoutes, consentRoutes] = [makeAccountsRoutes(door), makeDevelopersRoutes(door), makeConsentRoutes(door)];
+  const route = (request: Request) => {
+    const { pathname } = new URL(request.url);
+    return (isDevelopersPath(pathname) ? developersRoutes : isConsentPath(pathname) ? consentRoutes : accountsRoutes)(request);
+  };
+  const ask = (path: string, init: { method?: string; ip?: string; bearer?: string; known?: string; named?: string; body?: unknown } = {}) =>
     route(
       new Request(`https://gateway${path}`, {
         method: init.method ?? "POST",
@@ -68,6 +73,7 @@ function gateway({ allow = 1, limited = true, down = (_method: string, _calls: n
           "content-type": "application/json",
           ...(init.ip ? { "cf-connecting-ip": init.ip } : {}),
           ...(init.bearer ? { authorization: `Bearer ${init.bearer}` } : {}),
+          ...(init.known ? { "x-open-gbr-known": init.known } : {}),
           ...(init.named ? { [PASSENGER_HEADER]: init.named } : {}),
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
@@ -136,6 +142,30 @@ describe("passenger sign-in routes", () => {
     expect(calls).toHaveLength(2);
   });
 
+  // admits: boundary-io: the header is the caller's text, and a stale or broken one must not cost a passenger their sign-in.
+  test("passes on what makes a browser known if it is well formed, and refuses nobody for it", async () => {
+    const { ask, calls } = gateway({ allow: 9 });
+    const known = `1799999999999.${"a".repeat(64)}`;
+    for (const sent of [known, "nonsense", `${known}0`]) {
+      expect((await ask("/v1/auth/email/start", { body: { email: "ada@example.com" }, known: sent })).status).toBe(200);
+    }
+    expect(calls.map(([, input]) => (input as { known?: string }).known)).toEqual([known, undefined, undefined]);
+  });
+
+  // admits: integration: Workers are deployed and rolled back one by one, and the cookie outlives both by 90 days.
+  test("still gets a known browser its code from an accounts Worker that does not know the field", async () => {
+    const known = `1799999999999.${"a".repeat(64)}`;
+    const body = { email: "ada@example.com" };
+    const { ask, calls, keys } = gateway({ before: true });
+    expect((await ask("/v1/auth/email/start", { ip: "203.0.113.9", body, known })).status).toBe(200);
+    expect(calls.map(([, input]) => input)).toEqual([{ ...body, network: "203.0.113.9", known }, { ...body, network: "203.0.113.9" }]);
+    expect(keys).toHaveLength(1);
+
+    const down = gateway({ down: () => true });
+    expect((await down.ask("/v1/auth/email/start", { body, known })).status).toBe(503);
+    expect(down.calls).toHaveLength(1);
+  });
+
   // admits: boundary-io: the header is the caller's text, and only a well-formed bearer's hash may go further.
   test("sends on the hash of a bearer and never the bearer, and refuses anything else", async () => {
     const { ask, calls } = gateway();
@@ -168,12 +198,21 @@ describe("passenger sign-in routes", () => {
     expect((await ask("/v1/account/tickets", { method: "GET", bearer: BEARER })).status).toBe(200);
     expect((await ask("/v1/account/signers", { method: "GET", bearer: BEARER })).status).toBe(200);
     expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [TICKET] } })).status).toBe(200);
-    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets"]);
+    const endedTicket = { ...TICKET, ended: { how: "changed", replacedBy: "ZZZZZZZZZ99" } };
+    expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: { tickets: [endedTicket] } })).status).toBe(200);
+    expect(calls.map(([method]) => method)).toEqual(["tickets", "passkeySigners", "importTickets", "importTickets"]);
     expect(calls[2]![1]).toMatchObject({ import: { tickets: [TICKET] }, presented: { userId: "01JGBR00000000000000000000" } });
-    for (const bad of [{ tickets: [{ ...TICKET, farePence: 45.5 }] }, { tickets: [{ ...TICKET, utn: "x" }] }, { tickets: [TICKET], extra: 1 }]) {
+    expect(calls[3]![1]).toMatchObject({ import: { tickets: [endedTicket] }, presented: { userId: "01JGBR00000000000000000000" } });
+    for (const bad of [
+      { tickets: [{ ...TICKET, farePence: 45.5 }] },
+      { tickets: [{ ...TICKET, utn: "x" }] },
+      { tickets: [{ ...TICKET, ended: { how: "refunded", paidBackPence: -5 } }] },
+      { tickets: [{ ...TICKET, ended: { how: "changed", replacedBy: "short" } }] },
+      { tickets: [TICKET], extra: 1 },
+    ]) {
       expect((await ask("/v1/account/tickets/import", { bearer: BEARER, body: bad })).status).toBe(400);
     }
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   // admits: boundary-io: every profile route acts for a bearer, so each must refuse without one and forward only a decoded body and the claim.
@@ -283,8 +322,8 @@ describe("passenger sign-in routes", () => {
     }
   });
 
-  // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
-  test("counts revokes, removals and renames by network, whichever app or passkey they name", async () => {
+  // admits: boundary-io: a path that names an app, passkey, Railcard or commute would give each its own allowance.
+  test("counts revokes, removals and renames by network, whatever they name", async () => {
     const { ask, calls } = gateway();
     const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
     expect((await revoke(USER)).status).toBe(200);
@@ -296,6 +335,14 @@ describe("passenger sign-in routes", () => {
     const renames = gateway();
     const rename = (id: string, from = renames) => from.ask(`/v1/account/passkeys/${id}`, { method: "PATCH", bearer: BEARER, ip: "203.0.113.9", body: { label: "Old phone" } });
     expect([(await rename("AAAA")).status, (await rename("BBBB")).status]).toEqual([200, 429]);
+    for (const [collection, first, second] of [
+      ["railcards", "YNG", "DIS"],
+      ["commutes", "0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", "7c1e8a2b-5d4f-4e19-8b30-9a6c2f0d4e55"],
+    ]) {
+      const removals = gateway();
+      const remove = (name: string) => removals.ask(`/v1/account/${collection}/${name}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+      expect([(await remove(first!)).status, (await remove(second!)).status]).toEqual([200, 429]);
+    }
     const unlimited = gateway({ limited: false });
     expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
     expect((await rename("AAAA", unlimited)).status).toBe(503);
@@ -313,12 +360,25 @@ describe("passenger sign-in routes", () => {
   });
 });
 
+describe("the answer to an app that asks", () => {
+  // admits: integration: a consent given for another passenger lets an app act for somebody who never agreed to it.
+  test("is taken for the session's own passenger, and in no other's name", async () => {
+    const { ask, calls } = gateway({ allow: 9 });
+    const answer = { bearer: BEARER, body: { request: "r", allow: true } };
+    const refused = await ask("/v1/oauth/decision", { ...answer, named: "01JGBR0000000000000000000B" });
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([409, "passenger_changed"]);
+    expect(calls).toEqual([]);
+    expect((await ask("/v1/oauth/decision", { ...answer, named: USER })).status).toBe(200);
+    expect(calls.at(-1)!.slice(0, 2)).toMatchObject(["decideConsent", { passenger: USER, request: "r", allow: true }]);
+  });
+});
+
 describe("developer routes", () => {
   const APP = "01JGBR0000000000000000000A";
   const app = { mode: "spa", name: "A", contactEmail: "ops@app.example", origins: ["https://app.example"], redirectUris: ["https://app.example/cb"] };
 
   // admits: integration: the builder is whoever the accounts Worker says, and a route that took one from its caller would hand over any app.
-  test("act for the session's own user, and for nobody without one", async () => {
+  test("act for the session's own user, for nobody without one and in no other passenger's name", async () => {
     const { ask, calls } = gateway({ allow: 99 });
     const routes = [
       ["/v1/developers", "GET", undefined, "builderPortal", {}],
@@ -331,10 +391,14 @@ describe("developer routes", () => {
       [`/v1/developers/apps/${APP}/contact/start`, "POST", undefined, "startContact", { clientId: APP }],
       [`/v1/developers/apps/${APP}/contact/verify`, "POST", { code: "123456" }, "verifyContact", { clientId: APP, code: "123456" }],
     ] as const;
-    for (const [path, method, body] of routes) expect((await ask(path, { method, body })).status).toBe(401);
+    for (const [path, method, body] of routes) {
+      expect((await ask(path, { method, body })).status).toBe(401);
+      const refused = await ask(path, { method, bearer: BEARER, named: "01JGBR0000000000000000000B", body });
+      expect([path, refused.status, ((await refused.json()) as { code: string }).code]).toEqual([path, 409, "passenger_changed"]);
+    }
     expect(calls).toEqual([]);
     for (const [path, method, body, called, sent] of routes) {
-      expect({ path, status: (await ask(path, { method, bearer: BEARER, body })).status }).toEqual({ path, status: 200 });
+      expect({ path, status: (await ask(path, { method, bearer: BEARER, named: USER, body })).status }).toEqual({ path, status: 200 });
       expect(calls.at(-1)!.slice(0, 2)).toMatchObject([called, { builder: USER, ...sent }]);
     }
     const asked = calls.length;

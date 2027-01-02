@@ -2,10 +2,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { activated, agreedToken, type Ask } from "../../../tests/e2e/support/site.ts";
+import { activated, agreedToken, type Ask, namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, saysReplaced, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -34,7 +34,8 @@ const open = async (locale: Locale) => {
 
 /** The site's own routes with this page's session, for what the page itself is not about. */
 const asPage = (page: Page): Ask => async (path, body, method = body === undefined ? "GET" : "POST") => {
-  const reply = await page.request.fetch(`${site}${path}`, { method, headers: { origin: site }, maxRedirects: 0, ...(body === undefined ? {} : { data: body }) });
+  const headers = { origin: site, ...namedIn(await cookiesOf(page)) };
+  const reply = await page.request.fetch(`${site}${path}`, { method, headers, maxRedirects: 0, ...(body === undefined ? {} : { data: body }) });
   const text = await reply.text();
   return { status: reply.status(), to: reply.headers()["location"] ?? null, body: text === "" ? null : JSON.parse(text) };
 };
@@ -101,6 +102,34 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       await main(page).getByRole("link", { name: en["consent.back"], exact: true }).click();
       await page.waitForURL(`${APP}/**`);
       expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the page reads the account's passkeys before it sends anything, so without a question of its own it would blame a missing passkey and go on showing the last passenger.
+  test(
+    "a purchase on a page that still shows the last passenger is not made, and the page then shows who is signed in",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains"))();
+      await page.goto(link, { waitUntil: "networkidle" });
+      await said(page, en["ceremony.signedInPasskey"]);
+
+      await signInUnseen(page, "arrival-ceremony@example.com");
+      await button(page, en["ceremony.approve"]).click();
+      await saysReplaced(page, "arrival-ceremony@example.com");
+      // The purchase is the last passenger's, and is still there for them.
+      await said(page, en["ceremony.closed.unknown"]);
+      await asPage(page)("/api/auth/sign-out", {});
+      await page.goto(link, { waitUntil: "networkidle" });
+      await button(page, en["account.signInPasskey"]).click();
+      await button(page, en["ceremony.approve"]).click();
+      await page.waitForURL(`${APP}/**`);
       await leave(context);
     },
     TIMEOUT_MS,

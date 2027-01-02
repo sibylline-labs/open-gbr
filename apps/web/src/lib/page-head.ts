@@ -359,7 +359,7 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       "Run Open GBR yourself, call its rail API and connect an AI agent over MCP. MIT-licensed and open source.",
     image: "/og/docs.png",
     imageAlt:
-      "Open GBR Developer guide. Run UK rail retail, or wire an agent. 17 MCP tools over Streamable HTTP, zero-key local boot and MIT license.",
+      "Open GBR Developer guide. Run UK rail retail, or wire an agent. 18 MCP tools over Streamable HTTP, zero-key local boot and MIT license.",
     card: {
       badge: "API · MCP · MIT",
       line1: "Run UK rail retail,",
@@ -367,7 +367,7 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       line2Emphasis: "wire an agent",
       subtitle: "Open HTTP API, Streamable HTTP MCP server & self-hosting guide",
       stats: [
-        { value: "17 MCP tools", label: "Streamable HTTP server" },
+        { value: "18 MCP tools", label: "Streamable HTTP server" },
         { value: "Zero keys", label: "boots locally in seconds" },
         { value: "MIT", label: "fork & deploy anywhere" },
       ],

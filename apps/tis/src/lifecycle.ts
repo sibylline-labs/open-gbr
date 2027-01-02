@@ -12,6 +12,25 @@ export const TICKETS = HeraStateMachine.define({
   transitions: { issued: ["partially_refunded", "refunded", "exchanged"] },
 });
 
+/**
+ * The only writer of an order's recovery status. The ledger moves an order as far as `needs_review`, and an operator
+ * moves it from there. `refused` is a clear no with everything given back, so the same key may try again.
+ */
+export const RECOVERY = HeraStateMachine.define({
+  table: "tis_recovery_cases",
+  pk: "reconcile_key",
+  column: "status",
+  states: ["pending", "reconciling", "issued", "needs_review", "resolved_retry", "resolved_refund", "refused"],
+  initial: ["pending"],
+  terminal: ["issued", "resolved_retry", "resolved_refund"],
+  transitions: {
+    pending: ["issued", "refused", "reconciling"],
+    reconciling: ["issued", "needs_review"],
+    needs_review: ["resolved_retry", "resolved_refund"],
+    refused: ["pending"],
+  },
+});
+
 /** The only writer of a Passenger Assist request's status. `amended` is `submitted` again, after a change. */
 export const ASSISTS = HeraStateMachine.define({
   table: "tis_assist_requests",

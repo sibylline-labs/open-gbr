@@ -22,6 +22,7 @@ import {
   type SignInMethods,
   UserId,
   formatBearer,
+  offerKnown,
 } from "./contract.ts";
 import { type AccountsEnv, setting } from "./env.ts";
 import { log, misconfigured } from "./log.ts";
@@ -56,12 +57,12 @@ export const signInMethods = (env: AccountsEnv, mailer: SendEmail | undefined) =
 export const startEmail = Hera.fn("accounts.startEmail")(function* (
   env: AccountsEnv,
   mailer: SendEmail | undefined,
-  { email, network = "" }: typeof EmailStartFrom.Type,
+  { email, network = "", known }: typeof EmailStartFrom.Type,
 ) {
   const route = codeRoute(env, mailer);
   if (route === null) return yield* misconfigured("EMAIL_FROM");
   const address = yield* identityOf(env, "email", email);
-  const { id, code } = yield* address.issueCode({ network });
+  const { id, code } = yield* offerKnown(known, (offered) => address.issueCode({ network, ...offered }));
   if (route.via === "caller") return { sent: true, attempt: id, devCode: code } satisfies EmailStarted;
   yield* sendCode(route.mailer, route.from, email, code).pipe(
     Effect.catch((name: string) =>
@@ -93,7 +94,9 @@ export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
     yield* vault(env, userId).erase({ hash });
     return yield* AccountsCodes.make("sign_in_refused");
   }
-  return signedIn(userId, credential, expiresAt);
+  // The passenger is in by now. Without this they only lose the codes kept for a known browser.
+  const known = yield* address.knownBrowser({ userId }).pipe(Effect.catch(() => Effect.succeed(null)));
+  return { ...signedIn(userId, credential, expiresAt), ...(known === null ? {} : { known }) };
 });
 
 /** The id of an account that exists only once a passkey made for this challenge comes back. */

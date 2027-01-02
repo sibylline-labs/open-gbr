@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import type { VirtualRepo } from "@sibylline-labs/pragma/browser";
 import {
   runAftercareDst,
+  runRecoveryDst,
   runDelayRepayDst,
   runLennonValueConservationDst,
   runRars2QuotaDst,
@@ -147,6 +148,7 @@ function writeDstAttestation(root: string, seeds: number): void {
   const delayRepay = runDelayRepayDst({ startSeed: 1, count: seeds });
   const lennon = runLennonValueConservationDst({ startSeed: 1, count: seeds });
   const aftercare = runAftercareDst({ startSeed: 1, count: seeds });
+  const recovery = runRecoveryDst({ startSeed: 1, count: seeds });
 
   const railTicketPassed = rars2.status === "pass" && delayRepay.status === "pass";
   const railTicketCounterexample = rars2.shrunkCounterexample ?? delayRepay.shrunkCounterexample;
@@ -183,17 +185,19 @@ function writeDstAttestation(root: string, seeds: number): void {
           ? {}
           : { shrunkCounterexample: lennon.shrunkCounterexample }),
       },
-      ...["TisRefund", "TisExchange"].map((subject) => ({
+      ...[
+        { subject: "TisRefund", run: aftercare },
+        { subject: "TisExchange", run: aftercare },
+        { subject: "TisRecovery", run: recovery },
+      ].map(({ subject, run }) => ({
         obligationId: tisObligationId(subject),
         kind: "value-conservation",
-        status: aftercare.status,
-        seedsRun: aftercare.seedsRun,
-        seedRange: { start: aftercare.seedRange.start, count: aftercare.seedRange.count },
-        regressionSeedsPassed: [...aftercare.regressionSeedsPassed],
-        durationMs: Math.max(0, Math.round(aftercare.durationMs)),
-        ...(aftercare.shrunkCounterexample === undefined
-          ? {}
-          : { shrunkCounterexample: aftercare.shrunkCounterexample }),
+        status: run.status,
+        seedsRun: run.seedsRun,
+        seedRange: { start: run.seedRange.start, count: run.seedRange.count },
+        regressionSeedsPassed: [...run.regressionSeedsPassed],
+        durationMs: Math.max(0, Math.round(run.durationMs)),
+        ...(run.shrunkCounterexample === undefined ? {} : { shrunkCounterexample: run.shrunkCounterexample }),
       })),
     ],
   };

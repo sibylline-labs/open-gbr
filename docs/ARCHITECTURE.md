@@ -39,9 +39,9 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `TIS_ATTESTATION_KEY` (the value `tis` holds), `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
-| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`, `passengerAssist`) |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), the operator's `recovery` door, and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`, `passengerAssist`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/chat/pragma.ts` | `DomainWorker` archetype: `ChatBudgetDO` in the EU, `CHAT_LLM_API_KEY`, one binding-only door (`concierge`), and clients for `journey`, `darwin-ingest`, `live-ingest` and the model. No client reaches `tis`. See [Concierge](#concierge-appschat) |
@@ -67,11 +67,11 @@ Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `op
 
 ```text
 $ bunx pragma inspect open-gbr-tis
-service open-gbr-tis (apps/tis/pragma.ts:31)
+service open-gbr-tis (apps/tis/pragma.ts:37)
 archetype FinancialWorker · tenant OrgTenant
-owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
+owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange +1] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
-doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money), recovery(binding callers=open-gbr-gateway)
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], passengerAssist->srn:res:rdg/service/passenger-assist[https], lennonExport->srn:res:rsp/service/lennon[https]
 ```
 
@@ -104,6 +104,7 @@ flowchart LR
     srn_door_open_gbr_tis_change[/"open-gbr-tis/change (binding)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
     srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
+    srn_door_open_gbr_tis_recovery[/"open-gbr-tis/recovery (binding)"/]:::door
     srn_door_open_gbr_tis_refund[/"open-gbr-tis/refund (binding)"/]:::door
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
   end
@@ -168,6 +169,7 @@ flowchart LR
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
   srn_svc_open_gbr_gateway -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
   srn_svc_open_gbr_gateway -->|"binding: mandate#verified -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_door_open_gbr_tis_issue
+  srn_svc_open_gbr_gateway -->|"binding: operator#verified -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_door_open_gbr_tis_recovery
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_reference_files
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_stomp
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_rail_data_marketplace_service_kafka
@@ -237,8 +239,9 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
 * **Same answer for every address.** Asking for a code never says whether the address has an account.
 * **One network cannot use up another's codes.** An address gets 5 codes an hour for each network that asks, and 20 in all, so its mailbox cannot be flooded. A code is found by the `attempt` its start answered, or else by the network that asked for it. A stranger's requests and wrong guesses on another network never touch it. A network is stored as a keyed hash, for the hour its codes are.
+* **Strangers cannot use up a returning passenger's hour.** A sign-in by emailed code also answers `known`: an end date 90 days off, and an HMAC of it over the address's object and the account. The browser sends it back when it next asks for a code. Once its network's 5 or the address's 20 are gone, known browsers share 5 more, so a mailbox gets 25 an hour at most. Those 5 are left out of both caps and are found by their `attempt` alone, so nobody without `known` is answered differently because of them, not even on the passenger's own network. Nothing is stored for it, and it is worth nothing once the account is deleted. The site keeps one, for the last address the browser signed in to by email. Any other browser has no such place while strangers hold the 20. A passkey is not affected.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
-* **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN with `INSERT OR IGNORE`, so sending the same tickets again adds nothing. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet shows both lists.
+* **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN. A saved ticket has a one-way `status` (`live` → `ended`) guarded by `SAVED_TICKETS` (`HeraStateMachine`) and SQLite triggers: sending an `ended` state transitions a live row once without rewriting its immutable fields, and sending a live copy (or another ended copy) leaves an ended row unchanged. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet merges both lists so an ended state from the vault updates a stale live copy on another device.
 * **Passkey signers.** `passkeySigners` returns the public key (a P-256 JWK), id and label of each passkey made for the configured site, and never a counter. The page asks the device to sign a Mandate with one of them. The gateway holds every Mandate to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` (set once, in `apps/accounts/passkey-site.ts`) in place of trusting the proof's own domain. A blank value, as on a local Worker, pins nothing.
 * **Kept in the EU.** Every account object is created in Cloudflare's EU jurisdiction.
 * **Travel preferences.** The vault keeps Railcards (one per code from `YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM`, `DIS`, at most one default), up to 10 commutes (one per route), the Passenger Assist profile and a Delay Repay preference (`dr15` or `dr30`, auto-claim, payout `original_method`, `bank_transfer` or `rail_voucher`). The accounts Worker bundles nothing from `rail-core`, so a test holds its Railcard list equal to `rail-core`'s.
@@ -253,16 +256,16 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 
 | Hop | Holds | Sends on |
 |---|---|---|
-| Browser | the cookie `__Host-open-gbr-session`, which no script can read | the cookie, to this host alone |
-| `open-gbr-web` | nothing | the bearer, as `Authorization`, to account routes and no others |
+| Browser | the cookies `__Host-open-gbr-session` and, for 90 days after a sign-in by email, `__Host-open-gbr-known`, which no script can read | the cookies, to this host alone |
+| `open-gbr-web` | nothing | the bearer, as `Authorization`, to account routes and no others, and `known`, as `X-Open-GBR-Known`, when an emailed code is asked for |
 | `open-gbr-gateway` | nothing | the user the bearer claims, and its SHA-256 |
 | `open-gbr-accounts` | the SHA-256 | |
 
 * **The page never sees the bearer.** The web Worker answers a sign-in with a body of its own, `{ "signedIn": true }`, never with the gateway's.
 * **Same site only.** A `POST`, `PUT` or `DELETE` whose `Origin` is not the site's own is refused, so no other site can sign a visitor in to an account it controls.
-* **For the passenger on the page.** An account write says whose page it came from, in `x-open-gbr-passenger`. The web Worker refuses one that does not say, and the gateway refuses one whose bearer claims somebody else, so a page left open across another tab's sign-in cannot write to the next passenger's vault. The page then shows who is signed in.
-* **The vault decides.** Only a sign-in sets the cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
-* **Erasure and export at the edge.** `DELETE /api/account` drops the cookie only when the gateway agreed, so a refused deletion (`reauth_required`) leaves the passenger signed in. `GET /api/account/export` is served as a download, `open-gbr-account-export.json`, holding the vault's data with no envelope.
+* **For the passenger on the page.** A write in a session says whose page it came from, in `x-open-gbr-passenger`: a change to an account or to a builder's apps, the answer to an app that asks for access, and the approval of a purchase. The web Worker refuses one that does not say, and the gateway refuses one whose bearer claims somebody else, so a page left open across another tab's sign-in cannot write to the next passenger's vault or agree to anything for them. The page then shows who is signed in.
+* **The vault decides.** Only a sign-in sets the session cookie and only a sign-out drops it, so a slow reply cannot undo either. The vault says when a session is over, and a cookie that outlives one opens nothing. Signing in ends the session the cookie held before. A sign-out that did not reach the vault says so and changes nothing.
+* **Erasure and export at the edge.** `DELETE /api/account` drops both cookies only when the gateway agreed, so a refused deletion (`reauth_required`) leaves the passenger signed in. `GET /api/account/export` is served as a download, `open-gbr-account-export.json`, holding the vault's data with no envelope.
 * **Counted at the edge.** Sign-in routes allow 30 tries a minute for each route from one network, and 10 emailed codes. A network is an IPv4 address or an IPv6 /64. Without the limiter the routes refuse. The numbers are in `apps/gateway/cloudflare.config.ts`.
 * **Only what works is offered.** `/account` asks which ways in are set up, so email appears once a sender and a pepper are.
 
@@ -479,9 +482,57 @@ flowchart LR
 * **One ticket each.** A seat hold, a UTN and a reconcile key belong to one ticket for good, for sales as well as changes. A second request for a hold or key in use gets `409` with `request_in_progress`, and may be sent again. A sale or change that fails gives back its seat and collection reference.
 * **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
 * **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
+* **Fee ceilings.** A voluntary refund fee is capped at £5 (500p) per National Rail condition 29.2 (£10 applies only to Season Tickets, which this refund path does not handle). Booking changes sit outside condition 29.2, so their ceiling remains £10 (1000p) with a £5 (500p) default.
 * **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
 
 ---
+
+## Orders With No Clear Answer (`apps/tis`)
+
+A rail call can time out after the seat is held, or the ledger can stop before it commits. Nobody then knows whether there is a ticket. [`apps/tis/src/recovery.ts`](../apps/tis/src/recovery.ts) finds out, for sales and changes alike, without selling twice.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: key written
+  pending --> issued: committed
+  pending --> refused: the railway said no
+  pending --> reconciling: unclear answer, or cut off
+  refused --> pending: sent again
+  reconciling --> issued: a retry committed
+  reconciling --> needs_review: three tries failed
+  needs_review --> resolved_retry: operator, safe_retry
+  needs_review --> resolved_refund: operator, agreed_refund
+```
+
+* **Watched before the rail is asked.** The order's key, its stored request and the alarm are written in one transaction. A ledger that dies at any later point still wakes and finds it.
+* **No waiting for ever.** A rail that says nothing for 10 seconds counts as an unclear answer.
+* **Three tries.** The alarm tries 5 seconds after the order, 30 seconds after that try and 120 seconds after the next. A try is counted before it runs, so one that kills the ledger is still used up. Each looks first for the seat and collection reference an earlier one got.
+* **A repeat never buys again.** The same order sent again while it is open gets `409 order_reconciling`. After a refund it gets `409 order_refunded`.
+* **One ending.** The ticket, its `LENNON` lines and the order's status commit together, and only from the status the attempt started in. A late retry cannot put a ticket on a refunded order.
+* **A refund nets to zero.** Nothing was posted for an order with no ticket, so `agreed_refund` posts the purchase and its reversal together. The seat and the collection reference go back, and the alarm repeats that until the railway takes them.
+* **The key opens no ticket.** An order's `reconcileKey` is in the `LENNON` lines, the outbox and the operator's queue, so it answers only with a status. The ticket takes the buyer's pickup secret, worked out from the Mandate's signatures. The ledger keeps its hash, written with the order. See [Collecting the ticket](API.md#collecting-the-ticket).
+* **Simulated.** [`packages/rail-twins/src/recovery-dst.ts`](../packages/rail-twins/src/recovery-dst.ts) races repeats, the alarm and two operators over 1,000 seeds with crashes and lost replies.
+* **History that cannot change.** Each change of status adds a row to `tis_recovery_audit`, in the same transaction. Triggers refuse an update, a replacement or a delete. The stored request names no passenger, and is erased once the order is settled.
+
+### Settling an order in review
+
+A person who holds `OPERATOR_ADMIN_TOKEN` reads the queue, longest-waiting first, and decides:
+
+```bash
+curl https://api.opengbr.sibylline.group/v1/operator/recovery \
+  -H "authorization: Bearer $OPERATOR_ADMIN_TOKEN"
+
+curl -X POST https://api.opengbr.sibylline.group/v1/operator/recovery/<reconcileKey>/resolve \
+  -H "authorization: Bearer $OPERATOR_ADMIN_TOKEN" -H "content-type: application/json" \
+  -d '{"action":"agreed_refund","note":"The railway confirmed it holds no booking"}'
+```
+
+| Action | Does |
+|---|---|
+| `safe_retry` | tries once more. If the railway still gives no ticket, the answer is `503 order_retry_failed` and the order stays in the queue. It is refused with `409 order_too_late` once the day of travel has passed, or for a change from the day the old ticket is for, because the passenger may have used it |
+| `agreed_refund` | refunds the order and closes it for good |
+
+The same decision again answers `duplicate: true` and changes nothing. `note` is 1 to 500 characters and is kept for good, so it must not name the passenger. The gateway signs each decision under `TIS_ATTESTATION_KEY`, and `tis` refuses one it did not sign. As with [suspending an app](#suspending-an-app), no other token opens these routes and no reply carries a CORS header. `tis.order.needs_review@1` and `tis.order.refunded@1` go to the outbox.
 
 ## Passenger Assist (`apps/tis`)
 

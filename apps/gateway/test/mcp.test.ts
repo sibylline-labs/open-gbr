@@ -1,19 +1,23 @@
 import "@sibylline-labs/hera/testing/bun-preload";
+import type { HeraRateLimitBinding } from "@sibylline-labs/hera";
 import { describe, expect, test } from "bun:test";
+import { computeProofChainDigest } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
   RSPS3001_BARCODE_LENGTH,
   tamperBase26PayloadChar,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   pence,
+  orderPickupSecret,
 } from "@open-gbr/rail-core";
+import { createRailTwinSuite } from "../../../packages/rail-twins/src/index.ts";
 import type { TisBinding, TisEnv } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
-const { OPEN_GBR_DEFAULT_ORG_ID, TisEntrypoint, TisLedger } = await import("../../tis/src/index.ts");
+const { makeTestSignerTisPortsLayer, OPEN_GBR_DEFAULT_ORG_ID, TisEntrypoint, TisLedger } = await import("../../tis/src/index.ts");
 const { buildDelayRepayScope, buildRailTicketScope, createGatewayFetch, MCP_PROTOCOL_VERSION } = await import("../src/index.ts");
 
 const TEST_SIGNING_KEY = "test-gateway-session-signing-key-32bytes-min";
@@ -60,6 +64,10 @@ function makeRealTis() {
     ticketRecord: (...args) => realEntrypoint.ticketRecord(...args),
     quoteChange: (...args) => realEntrypoint.quoteChange(...args),
     quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
+    orderStatus: (...args) => realEntrypoint.orderStatus(...args),
+    collectOrder: (...args) => realEntrypoint.collectOrder(...args),
+    recoveryQueue: (...args) => realEntrypoint.recoveryQueue(...args),
+    resolveOrder: (...args) => realEntrypoint.resolveOrder(...args),
     requestAssist: (...args) => realEntrypoint.requestAssist(...args),
     readAssist: (...args) => realEntrypoint.readAssist(...args),
     amendAssist: (...args) => realEntrypoint.amendAssist(...args),
@@ -75,6 +83,7 @@ function makeRealTis() {
   return {
     tis,
     ledger: doHarness.instance,
+    alarm: (after: `${number} seconds`) => doHarness.triggerAlarm(after),
     get issueCalls() {
       return issueCallCount;
     },
@@ -87,6 +96,7 @@ function makeEnv(tis: TisBinding, journey?: JourneyBinding) {
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
     JOURNEY: journey ?? (Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding),
     TIS: tis,
+    ORDER_LIMIT: { limit: async () => ({ success: true }) } as HeraRateLimitBinding,
   };
 }
 
@@ -165,6 +175,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       "rail_live_trains",
       "rail_live_train_detail",
       "rail_live_signals",
+      "rail_check_order_status",
       "rail_claim_delay_repay",
       "rail_quote_refund",
       "rail_refund_ticket",
@@ -425,6 +436,93 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(badInspect.body.result.isError).toBe(true);
   });
 
+  // admits: integration: the key leaves with the failure and has to open the same order at the ledger.
+  test("tells an agent what to ask about when a booking has no clear answer, and answers it", async () => {
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    const asked = {
+      request_id: "req_mcp_held",
+      iat: FIXED_NOW - 10,
+      exp: FIXED_NOW + 600,
+      max_depth: 0,
+      max_uses: 1,
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(20_000) })],
+      principal: { _tag: "member", member_id: "passenger_mcp_3" },
+    } as const;
+    const mandate = await auth.signRootProof(asked);
+    const spy = makeRealTis();
+    const twins = createRailTwinSuite({});
+    Reflect.set(spy.ledger, "defaultPortsLayer", makeTestSignerTisPortsLayer(twins));
+    const env = makeEnv(spy.tis);
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW, expectedRpId: RP_ID, expectedOrigin: ORIGIN });
+    const call = async (name: string, args: object) =>
+      (await rpc(fetchGateway, env, { id: 1, method: "tools/call", params: { name, arguments: args } })).body;
+
+    twins.rars2.setFault({ transientUnavailable: true });
+    const held = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate })).result;
+    expect(held).toMatchObject({ isError: true, structuredContent: { error: { code: "order_reconciling", status: 409 } } });
+    const { reconcileKey, pickupSecret } = held.structuredContent.error;
+    const status = async () => (await call("rail_check_order_status", { reconcileKey })).result.structuredContent;
+    expect(await status()).toMatchObject({ status: "reconciling" });
+    twins.rars2.resetFaults();
+    await spy.alarm("5 seconds");
+    expect(await status()).toEqual({ reconcileKey, status: "issued", updatedAt: expect.any(String) });
+    const collected = (await call("rail_check_order_status", { reconcileKey, pickupSecret })).result.structuredContent;
+    expect(collected).toMatchObject({ status: "issued", ticket: { totalPence: 6020 } });
+    // Read before it is matched: Bun 1.4 writes a matcher over the value that `toMatchObject` was given.
+    const { barcode233 } = collected.ticket;
+    expect(barcode233).toMatch(/^.{233}$/);
+    // Whoever opened the purchase knows all of the request. Signed by another key it is good, has the same key, and gets nothing.
+    const copied = await (await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN })).signRootProof(asked);
+    expect(await computeProofChainDigest(copied)).toBe(await computeProofChainDigest(mandate));
+    expect(await orderPickupSecret(mandate, reconcileKey)).toBe(pickupSecret);
+    const copiedSecret = await orderPickupSecret(copied, reconcileKey);
+    const robbed = (await call("rail_check_order_status", { reconcileKey, pickupSecret: copiedSecret })).result;
+    expect(robbed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
+    const resold = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate: copied })).result;
+    expect(resold.isError).toBe(true);
+    expect(JSON.stringify(resold)).not.toContain(barcode233);
+    const repeated = (await call("rail_book_with_mandate", { from: "PAD", to: "CDF", mandate })).result;
+    expect(repeated.structuredContent.eticket.barcode233).toBe(barcode233);
+    const guessed = (await call("rail_check_order_status", { reconcileKey, pickupSecret: "A".repeat(43) })).result;
+    expect(guessed).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
+
+    const unknown = (await call("rail_check_order_status", { reconcileKey: `${reconcileKey}x` })).result;
+    expect(unknown).toMatchObject({ isError: true, structuredContent: { error: { code: "order_not_found" } } });
+    expect((await call("rail_check_order_status", { reconcileKey: "short" })).error.code).toBe(-32602);
+  });
+
+  // admits: integration: both routes and the tool have to share one count for a network, whatever order they name.
+  test("counts every question about an order by network, and refuses what it cannot count", async () => {
+    const counts = new Map<string, number>();
+    const limiter: HeraRateLimitBinding = {
+      limit: async ({ key }) => {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        return { success: counts.get(key)! <= 3 };
+      },
+    };
+    const env = { ...makeEnv(makeRealTis().tis), ORDER_LIMIT: limiter };
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW });
+    const headers = { "content-type": "application/json", "cf-connecting-ip": "192.0.2.7" };
+    const ask = (id: string, bound = env) => fetchGateway(new Request(`https://gateway.test/v1/orders/sale:unknown-order-${id}/status`, { headers }), bound);
+    const collect = (body: object, bound = env) =>
+      fetchGateway(new Request("https://gateway.test/v1/orders/pickup", { method: "POST", headers, body: JSON.stringify(body) }), bound);
+    const tool = (bound = env) =>
+      rpc(fetchGateway, bound, { id: 1, method: "tools/call", params: { name: "rail_check_order_status", arguments: { reconcileKey: "sale:unknown-order-3" } } }, { "cf-connecting-ip": "192.0.2.7" });
+    const pickup = { reconcileKey: "sale:unknown-order-2", pickupSecret: "A".repeat(43) };
+
+    expect((await collect({ ...pickup, pickupSecret: "short" })).status).toBe(400);
+    expect([(await ask("1")).status, (await collect(pickup)).status]).toEqual([404, 404]);
+    expect((await tool()).body.result.structuredContent.error.code).toBe("order_not_found");
+    expect([(await ask("4")).status, (await collect(pickup)).status]).toEqual([429, 429]);
+    expect((await tool()).body.result.structuredContent.error.status).toBe(429);
+    expect(counts.size).toBe(1);
+
+    const unset = { ...env };
+    Reflect.deleteProperty(unset, "ORDER_LIMIT");
+    expect([(await ask("1", unset)).status, (await collect(pickup, unset)).status]).toEqual([503, 503]);
+    expect((await tool(unset)).body.result.structuredContent.error.status).toBe(503);
+  });
+
   // admits: boundary-io: proves MCP rail_book_with_mandate fails closed with HTTP 403 and zero TisEntrypoint calls on over-budget, wrong-route, expired, or tampered Mandates.
   test("rail_book_with_mandate fails closed (403) before TisEntrypoint on forged, expired, wrong-route, or over-budget Mandates", async () => {
     const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
@@ -608,7 +706,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     expect(cards.railcards.map((c: any) => c.code)).toEqual(["YNG", "TSU", "2TR", "NEW", "SRN", "FAM", "DIS"]);
 
     const caps = JSON.parse((await read("open-gbr://capabilities")).body.result.contents[0].text);
-    expect(caps.tools).toHaveLength(17);
+    expect(caps.tools).toHaveLength(18);
     expect(caps.resources).toHaveLength(3);
     expect(caps.backends).toEqual({ journey: true, darwin: true, tis: true, liveIngest: false });
 
