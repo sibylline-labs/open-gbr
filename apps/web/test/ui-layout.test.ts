@@ -1248,4 +1248,74 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: CSS Grid track sizing and webfont metrics decide whether summary <dt> labels wrap beside multi-passenger Railcard values and whether <dd> overflows; static checks and happy-dom compute no layout geometry.
+  test(
+    "Journey summary labels stay on one line with multi-passenger Railcard values in English and Welsh",
+    async () => {
+      const summaryPaths = [
+        `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
+        `/checkout?${SEARCH}&type=single`,
+      ];
+      for (const locale of ["en-GB", "cy-GB"] as const) {
+        const expectedFee = DICTIONARIES[locale]["search.bookingFee"];
+        for (const path of summaryPaths) {
+          for (const viewport of VIEWPORTS) {
+            const { page, context } = await openPage(path, viewport, locale);
+            const dl = page.locator("aside dl").first();
+            await dl.waitFor();
+            for (const skin of SKIN_NAMES) {
+              await page.evaluate((id) => {
+                document.documentElement.dataset.skin = id;
+              }, skin);
+              await settled(page);
+              const report = await dl.evaluate((el) => {
+                const cells = [...el.querySelectorAll("dt, dd")].map((node) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(node);
+                  const lines = new Set(
+                    [...range.getClientRects()]
+                      .filter((rect) => rect.width > 0 && rect.height > 0)
+                      .map((rect) => Math.round(rect.top / 4)),
+                  ).size;
+                  return {
+                    tag: node.tagName.toLowerCase(),
+                    text: node.textContent?.trim() ?? "",
+                    lines,
+                    right: node.getBoundingClientRect().right,
+                  };
+                });
+                return {
+                  overflow: el.scrollWidth > el.clientWidth + 1,
+                  dlRight: el.getBoundingClientRect().right,
+                  dts: cells.filter((cell) => cell.tag === "dt"),
+                  dds: cells.filter((cell) => cell.tag === "dd"),
+                };
+              });
+              const where = `${locale} ${skin} ${viewport.width}px ${path.split("?")[0]}`;
+              expect(report.overflow, `${where} summary dl overflow`).toBe(false);
+              expect(
+                report.dts.find((dt) => dt.text === expectedFee)?.lines,
+                `${where} "${expectedFee}" line count`,
+              ).toBe(1);
+              expect(
+                report.dts.every((dt) => dt.lines === 1),
+                `${where} labels: ${JSON.stringify(report.dts)}`,
+              ).toBe(true);
+              expect(
+                report.dds.slice(1).every((dd) => dd.lines === 1),
+                `${where} currency values: ${JSON.stringify(report.dds.slice(1))}`,
+              ).toBe(true);
+              expect(
+                report.dds[0]!.right,
+                `${where} party value clips right edge`,
+              ).toBeLessThanOrEqual(report.dlRight + 1);
+            }
+            await leave(context);
+          }
+        }
+      }
+    },
+    TIMEOUT_MS,
+  );
 });
