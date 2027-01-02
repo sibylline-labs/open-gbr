@@ -190,17 +190,92 @@ describe("a turn with a model", () => {
     expect(result).toMatchObject({
       tool: "rail_lookup_policy",
       ok: true,
-      data: { abstained: true, reason: "unverified_restriction", escalation: { conversationSummary: "Policy question: restriction.", utn: ticket.utn, assistFlags: ["ramp"] } },
+      data: {
+        abstained: true,
+        reason: "unverified_restriction",
+        warnings: [],
+        escalation: { conversationSummary: "Time restriction check.", utn: ticket.utn, assistFlags: ["ramp"] },
+      },
     });
     const told = JSON.stringify(model.sent[1]!.body.messages.filter(({ role }: any) => role === "tool"));
     for (const secret of ["ramp", "assistFlags", ticket.utn, "Lovelace"]) expect(told).not.toContain(secret);
+  });
+
+  // admits: integration: deterministic policy hand-off carries closed ticketType, HH:MM, and verified route without leaking passenger free text, and localises Welsh station names & policy text.
+  test("builds closed-word staff summaries and Welsh policy & station replies without unknown-source warnings on pure rules", async () => {
+    const offPeak = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "Is my off-peak ticket valid on the 17:00? Contact Ada Lovelace",
+        route: { page: "results", from: "PAD", to: "CDF", date: "2027-01-12" },
+      }),
+    );
+    const [offPeakTool] = ofType(offPeak, "tool_result");
+    expect(offPeakTool).toMatchObject({
+      tool: "rail_lookup_policy",
+      data: {
+        abstained: true,
+        reason: "unverified_restriction",
+        warnings: [],
+        escalation: {
+          conversationSummary: "Time restriction check \u2014 Off-Peak ticket, 17:00 train, London Paddington to Cardiff Central.",
+          warnings: [],
+        },
+      },
+    });
+
+    const cyOffPeak = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "Ydy fy nhocyn allfrig yn ddilys ar y 17:00?",
+        locale: "cy-GB",
+        route: { page: "results", from: "PAD", to: "CDF", date: "2027-01-12" },
+      }),
+    );
+    const [cyPolicy] = ofType(cyOffPeak, "tool_result");
+    expect(cyPolicy).toMatchObject({
+      tool: "rail_lookup_policy",
+      data: {
+        abstained: true,
+        warnings: [],
+        escalation: {
+          conversationSummary: "Gwirio cyfyngiad amser \u2014 tocyn Allfrig, tr\u00ean 17:00, Llundain Paddington i Caerdydd Canolog.",
+        },
+      },
+    });
+
+    const cySplit = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "Beth yw\u2019r tocyn hollt rhataf o Llundain Paddington i Caerdydd Canolog",
+        locale: "cy-GB",
+        route: { page: "results", from: "PAD", to: "CDF", date: "2027-01-12" },
+      }),
+    );
+    const cyText = ofType(cySplit, "text").map(({ delta }) => delta).join("");
+    expect(cyText).toContain("Llundain Paddington");
+    expect(cyText).toContain("Caerdydd Canolog");
+    expect(cyText).not.toContain("London Paddington");
+    expect(cyText).not.toContain("Cardiff Central");
+
+    const cyHelp = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "help",
+        locale: "cy-GB",
+        route: { page: "support", from: "PAD", to: "CDF" },
+      }),
+    );
+    expect(ofType(cyHelp, "tool_call")).toEqual([]);
+    const cyHelpText = ofType(cyHelp, "text").map(({ delta }) => delta).join("");
+    expect(cyHelpText).toContain("Caerdydd Canolog");
+    expect(cyHelpText).not.toContain("cheapest ticket");
   });
 
   // admits: integration: with no model, a rights question must reach the rules and not the Delay Repay claim or the board.
   test("answers a rights question with the clause when there is no model", async () => {
     const frames = await framesOf(await makeWorld(RULES).send({ ask: "What are my rights if my train is cancelled?" }));
     const [result] = ofType(frames, "tool_result");
-    expect(result).toMatchObject({ tool: "rail_lookup_policy", data: { abstained: false, citations: [{ clause: "28.3" }, { clause: "30.1" }] } });
+    expect(result).toMatchObject({
+      tool: "rail_lookup_policy",
+      data: { abstained: false, warnings: [], citations: [{ clause: "28.3" }, { clause: "30.1" }] },
+    });
     expect(ofType(frames, "action_proposal")).toEqual([]);
   });
 

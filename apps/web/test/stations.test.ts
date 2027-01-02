@@ -41,6 +41,9 @@ test("localiseStationName translates known station text in Welsh and leaves unkn
   expect(localiseStationName("Cardiff Central", "cy-GB")).toBe("Caerdydd Canolog");
   expect(localiseStationName("CARDIFF CENTRAL", "cy-GB")).toBe("Caerdydd Canolog");
   expect(localiseStationName("London Paddington", "cy-GB")).toBe("Llundain Paddington");
+  expect(localiseStationName("Swansea", "cy-GB")).toBe("Abertawe");
+  expect(localiseStationName("Newport (South Wales)", "cy-GB")).toBe("Casnewydd");
   expect(localiseStationName("Cardiff Central", "en-GB")).toBe("Cardiff Central");
+  expect(localiseStationName("Swansea", "en-GB")).toBe("Swansea");
   expect(localiseStationName("Unknown Sidings", "cy-GB")).toBe("Unknown Sidings");
 });

@@ -92,6 +92,7 @@ const lookUp = Hera.fn("Chat.lookUp")(function* (turn: Turn, id: string, tool: C
       today,
       feedSources: read.sources,
       ...(read.board === undefined ? {} : { board: read.board }),
+      ...(input.locale === undefined ? {} : { locale: input.locale }),
     },
     input.aftercare,
   );

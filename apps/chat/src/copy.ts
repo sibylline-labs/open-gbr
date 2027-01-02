@@ -1,5 +1,5 @@
 /** What the concierge says without a model. Every figure in it is read from a tool's answer. */
-import { formatGbp, isPence } from "@open-gbr/rail-core";
+import { formatGbp, isPence, localiseStationText, stationDisplayName } from "@open-gbr/rail-core";
 import { Option, Schema } from "effect";
 import type { ChatRequest, Provenance } from "./contract.ts";
 import type { ToolAnswer } from "./tools.ts";
@@ -88,16 +88,16 @@ const COPY: Readonly<Record<Locale, Copy>> = {
     sign: "Check it below. Nothing is bought, claimed, changed or refunded until you sign.",
   },
   "cy-GB": {
-    help: "Gallaf chwilio am brisiau a thocynnau hollt, y trenau nesaf, trenau byw, gorsafoedd, Ad-daliad Oedi, statws Cymorth i Deithwyr, archebion yn aros, ad-daliadau a newidiadau tocyn. Er enghraifft: cheapest ticket from Cardiff to London Paddington.",
+    help: "Gallaf chwilio am brisiau a thocynnau hollt, y trenau nesaf, trenau byw, gorsafoedd, Ad-daliad Oedi, statws Cymorth i Deithwyr, archebion yn aros, ad-daliadau a newidiadau tocyn. Er enghraifft: tocyn rhataf o Caerdydd Canolog i Llundain Paddington.",
     assist: "Mae Cymorth i Deithwyr am ddim, a gellir ei drefnu hyd at ddwy awr cyn teithio ar 0800 022 3720. Bydd staff yn eich helpu yn yr orsaf hefyd os nad ydych wedi trefnu.",
-    whichStations: "Pa orsafoedd? Er enghraifft: from Cardiff Central to London Paddington.",
+    whichStations: "Pa orsafoedd? Er enghraifft: o Caerdydd Canolog i Llundain Paddington.",
     whichTicket: "Mae angen y tocyn arnaf i wirio hynny. Mewngofnodwch a'i gadw yn eich waled, neu agorwch ef ar Fy Nhocynnau a gofynnwch eto.",
     whichOrder: "Nid wyf yn gweld archeb yn aros ar y ddyfais hon. Agorwch Fy Nhocynnau neu anfonwch eich cyfeirnod archeb.",
     failed: () => "Ni allwn chwilio am hynny. Rhowch gynnig arall arni yn y man.",
     caveat: {
       timetable: "Daw hyn o'r amserlen gyhoeddedig, heb wybodaeth fyw.",
       estimate: "Amcangyfrif o fodel o'r rhwydwaith yw hwn, nid pris nac amser cyhoeddedig.",
-      sample: "Data enghreifftiol yw hwn, nid trenau go iawn.",
+      sample: "Data sampl yw hwn, nid trenau go iawn.",
       unstated: "Gwiriwch hyn cyn teithio.",
     },
     split: ({ from, to, date, total, via, saving }) =>
@@ -170,17 +170,18 @@ function describe(answer: ToolAnswer & { readonly ok: true }, locale: Locale): s
     case "rail_search_split_tickets": {
       const { data } = answer as ToolAnswer<"rail_search_split_tickets"> & { readonly ok: true };
       return copy.split({
-        from: named(data.fromName),
-        to: named(data.toName),
+        from: locale === "cy-GB" ? stationDisplayName(data.from, locale) : named(data.fromName),
+        to: locale === "cy-GB" ? stationDisplayName(data.to, locale) : named(data.toName),
         date: day(data.date, locale),
         total: data.totalDisplay,
-        via: data.splitStations.join(", "),
+        via: data.splitStations.map((crs) => (locale === "cy-GB" ? stationDisplayName(crs, locale) : crs)).join(", "),
         saving: data.savingsPence > 0 ? data.savingsDisplay : null,
       });
     }
     case "rail_live_departures": {
       const { data } = answer as ToolAnswer<"rail_live_departures"> & { readonly ok: true };
-      return data.services.length === 0 ? copy.noTrains(named(data.stationName)) : copy.board(named(data.stationName));
+      const station = locale === "cy-GB" ? stationDisplayName(data.crs, locale) : named(data.stationName);
+      return data.services.length === 0 ? copy.noTrains(station) : copy.board(station);
     }
     case "rail_check_delay_repay": {
       const { data } = answer as ToolAnswer<"rail_check_delay_repay"> & { readonly ok: true };
@@ -193,12 +194,22 @@ function describe(answer: ToolAnswer & { readonly ok: true }, locale: Locale): s
       const found = Option.getOrNull(Schema.decodeUnknownOption(Fares)(answer.data));
       const [lowest] = (found?.fares ?? []).toSorted((a, b) => a.amountPence - b.amountPence);
       if (found === null || lowest === undefined || !isPence(lowest.amountPence)) return copy.shown;
-      return copy.fare({ from: named(found.from.name), to: named(found.to.name), price: formatGbp(lowest.amountPence), ticket: lowest.ticket.description });
+      return copy.fare({
+        from: localiseStationText(named(found.from.name), locale),
+        to: localiseStationText(named(found.to.name), locale),
+        price: formatGbp(lowest.amountPence),
+        ticket: lowest.ticket.description,
+      });
     }
     case "rail_search_stations": {
       const found = Option.getOrNull(Schema.decodeUnknownOption(Stations)(answer.data))?.stations ?? [];
       if (found.length === 0) return copy.noStations;
-      return copy.stations(found.slice(0, MOST_ROWS).map(({ name, crs }) => `${name} (${crs})`).join(", "));
+      return copy.stations(
+        found
+          .slice(0, MOST_ROWS)
+          .map(({ name, crs }) => `${locale === "cy-GB" ? stationDisplayName(crs, locale) : name} (${crs})`)
+          .join(", "),
+      );
     }
     case "rail_lookup_policy":
       return copy.policy((answer as ToolAnswer<"rail_lookup_policy"> & { readonly ok: true }).data.abstained);

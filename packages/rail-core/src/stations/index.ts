@@ -20,3 +20,9 @@ export {
   stationsOf,
   type StationGroup,
 } from "./groups.ts";
+export {
+  WELSH_STATION_NAMES,
+  localiseStationText,
+  stationDisplayName,
+  type StationLocale,
+} from "./welsh.ts";

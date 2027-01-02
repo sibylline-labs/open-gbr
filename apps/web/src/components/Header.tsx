@@ -41,8 +41,8 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
   const isHelpPage = pathname === "/support";
   const help = (size: "sm" | "md", className: string) =>
     !isHelpPage && (
-      <Button size={size} aria-haspopup="dialog" onClick={onHelp} className={className}>
-        <MessageCircleQuestionMark aria-hidden="true" className="text-accent" />
+      <Button size={size} aria-haspopup="dialog" onClick={onHelp} className={`group ${className}`.trim()}>
+        <MessageCircleQuestionMark aria-hidden="true" className="text-accent group-hover:text-inherit" />
         <span className="max-sm:sr-only">{t(locale, "chat.help")}</span>
       </Button>
     );
@@ -85,8 +85,8 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
             <>
               {help("md", "max-sm:px-3 xl:hidden")}
               {film("max-md:hidden xl:px-3.5")}
-              <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "max-sm:px-3 xl:px-3.5" })}>
-                <Wallet aria-hidden="true" className="text-accent" />
+              <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "group max-sm:px-3 xl:px-3.5" })}>
+                <Wallet aria-hidden="true" className="text-accent group-hover:text-inherit" />
                 <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
                 <span className="font-mono text-micro tabular-nums">{tickets?.filter(({ ended }) => ended === undefined).length ?? 0}</span>
               </Link>

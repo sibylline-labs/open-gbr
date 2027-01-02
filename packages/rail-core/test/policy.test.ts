@@ -4,7 +4,9 @@ import * as Schema from "effect/Schema";
 import {
   HumanEscalationPacketSchema,
   evaluatePolicy,
+  localiseStationText,
   parseRestrictions,
+  stationDisplayName,
   type PolicyContext,
   type PolicyResult,
   type RestrictionTable,
@@ -137,14 +139,48 @@ describe("cite-or-abstain", () => {
 });
 
 describe("provenance warnings", () => {
-  // admits: algorithmic: the warning depends on the provenance values passed in.
-  test("flags every source that is not live, and an unknown one", async () => {
+  // admits: algorithmic: warning eligibility depends on runtime topic, abstention branch, and feedSources combination.
+  test("flags every non-live source, omits unknown-source on pure rules and abstentions, and keeps it on answered journey-data topics", async () => {
     for (const source of ["fixture", "national-network-model", "exact-corridor-timetable"]) {
       const result = await ask({ topic: "passenger_assist" }, { feedSources: ["live", source] });
       expect(result.warnings.join()).toContain(source);
     }
-    expect((await ask({ topic: "passenger_assist" }, { feedSources: [] })).warnings).toHaveLength(1);
+    // Pure rules and abstentions with no journey feed must not print an unknown-source warning.
+    expect((await ask({ topic: "passenger_assist" }, { feedSources: [] })).warnings).toEqual([]);
+    expect((await ask(disrupted("cancelled"), { feedSources: [] })).warnings).toEqual([]);
+    expect(
+      (await ask({ topic: "restriction", date: "2027-01-12", calls: at(null, "2027-01-12", 600).calls }, { feedSources: [] })).warnings,
+    ).toEqual([]);
+    // Concrete journey-data answers with no known feed still warn.
+    expect((await ask(split({}), { feedSources: [] })).warnings).toHaveLength(1);
+    expect((await ask(at("9I", "2027-01-12", 600), { feedSources: [], restrictionTable: table })).warnings).toHaveLength(1);
     expect((await ask({ topic: "passenger_assist" })).warnings).toHaveLength(0);
+  });
+
+  // admits: algorithmic: Welsh policy answers, citations, warnings, and station display helpers must avoid English fallback.
+  test("emits Welsh answers, citations, warnings, and station names when locale is cy-GB", async () => {
+    const cancelled = await ask(disrupted("cancelled"), { feedSources: [], locale: "cy-GB" });
+    if (cancelled.abstained) throw new Error("expected answered disruption");
+    expect(cancelled.answer).toContain("gweithredwr");
+    expect(cancelled.citations[0].summary).toContain("gweithredwr");
+    expect(cancelled.warnings).toEqual([]);
+
+    const splitUnknown = await ask(split({}), { feedSources: [], locale: "cy-GB" });
+    if (splitUnknown.abstained) throw new Error("expected answered split");
+    expect(splitUnknown.answer).toContain("gorsaf");
+    expect(splitUnknown.warnings[0]).toContain("ffynhonnell");
+
+    const delayed = await ask(delay(20, "dr15"), { feedSources: ["fixture"], locale: "cy-GB" });
+    if (delayed.abstained) throw new Error("expected answered delay");
+    expect(delayed.answer).toContain("Ad-daliad Oedi 15");
+    expect(delayed.citations[0].summary).toContain("Siarter Teithwyr");
+    expect(delayed.warnings[0]).toContain("ffrwd fyw");
+
+    expect(stationDisplayName("SWA", "cy-GB")).toBe("Abertawe");
+    expect(stationDisplayName("CDF", "cy-GB")).toBe("Caerdydd Canolog");
+    expect(localiseStationText("Swansea", "cy-GB")).toBe("Abertawe");
+    expect(localiseStationText("Newport (South Wales)", "cy-GB")).toBe("Casnewydd");
+    expect(localiseStationText("Swansea", "en-GB")).toBe("Swansea");
   });
 
   // admits: algorithmic: a paid order with no barcode must never yield a validity answer.
