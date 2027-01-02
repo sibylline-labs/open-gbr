@@ -291,7 +291,17 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     forgetReplaced();
     return sessionChanged(queryClient);
   };
-  const switchAccount = () => void switching.run(() => signOut().then(() => change(false)));
+  const switchAccount = () =>
+    void switching.run(async () => {
+      const stillHere = sameSession(queryClient);
+      try {
+        await signOut();
+      } catch (reason) {
+        if (stillHere()) throw reason;
+        return;
+      }
+      if (stillHere()) await change(false);
+    });
   const onRefused = async (reason: unknown) => {
     // The page already says so at its top, and shows who is signed in.
     if (refusedAs(reason, "passenger_changed")) return;

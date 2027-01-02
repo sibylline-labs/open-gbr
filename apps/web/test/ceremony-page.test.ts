@@ -733,4 +733,76 @@ describe.skipIf(browser === null)("the ceremony page cross-session cleanup in Ch
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: switchAccount wraps signOut() in switching.run() across BroadcastChannel session handovers; only a real multi-tab browser proves an in-flight sign-out 503 or 200 reply arriving after Bob->Charlie is dropped without alerting or resetting Charlie's view.
+  test(
+    "drops an in-flight sign-out reply on the ceremony page after another tab switches passenger",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains", isolatedSite, isolatedTopology))();
+
+      const other = await context.newPage();
+      const otherDevice = await addDevice(context, other);
+      await other.goto(`${isolatedSite}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+
+      await page.goto(link, { waitUntil: "networkidle" });
+      await said(page, en["ceremony.closed.unknown"]);
+
+      // Phase 1: Bob's sign-out hangs in flight, Tab 2 switches Bob -> Charlie, then Bob's 503 arrives.
+      const heldError = await holdReply(page, "**/api/auth/sign-out", "POST", { status: 503, json: { code: "unavailable" } });
+      await button(page, en["account.switchAccount"]).click();
+      await heldError.asked;
+
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await otherDevice.swap();
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const charlie = (await asPage(other, newcomer(), isolatedSite)("/api/account")).body.account;
+      const charlieLabel = t("en-GB", "ceremony.signedInPasskey", { label: charlie.passkeys[0].label, id: charlie.userId.slice(-6) });
+
+      await said(page, charlieLabel);
+      await heldError.release();
+      expect(await main(page).getByRole("alert").count()).toBe(0);
+      await said(page, charlieLabel);
+
+      // Phase 2: Charlie's sign-out hangs in flight, Tab 2 signs Charlie out and back in, then the delayed 200 arrives.
+      await page.unroute("**/api/auth/sign-out");
+      const heldOk = await holdReply(page, "**/api/auth/sign-out", "POST", { status: 200, json: { signedOut: true } });
+      await button(page, en["account.switchAccount"]).click();
+      await heldOk.asked;
+
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await said(page, en["ceremony.signInFirst"]);
+      await button(other, en["account.signInPasskey"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, charlieLabel);
+      await page.waitForLoadState("networkidle");
+      let accountReads = 0;
+      const countAccountRead = (req: { method: () => string; url: () => string }) => {
+        if (req.method() === "GET" && new URL(req.url()).pathname === "/api/account") accountReads += 1;
+      };
+      page.on("request", countAccountRead);
+      await heldOk.release();
+      page.off("request", countAccountRead);
+
+      expect(accountReads).toBe(0);
+      expect(await main(page).getByRole("alert").count()).toBe(0);
+      await said(page, charlieLabel);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });
