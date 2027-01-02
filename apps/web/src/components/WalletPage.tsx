@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Download, FileText, Maximize2, Trash2, WalletCards } from "lucide-react";
 import { formatGbp } from "@open-gbr/rail-core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { sameSession } from "../lib/account.ts";
 import { downloadBytes } from "../lib/download.ts";
@@ -218,6 +218,83 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
   );
 }
 
+const takeFocus = (node: HTMLElement | null) => node?.focus();
+
+/** Asks before clearing device-local tickets, returning focus to the trigger when cancelled. */
+function ClearTickets({
+  locale,
+  count,
+  onClear,
+}: {
+  readonly locale: Locale;
+  readonly count: number;
+  readonly onClear: () => Promise<void>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const returnFocus = useRef(false);
+  const one = count === 1;
+  const cancel = () => {
+    if (clearing) return;
+    returnFocus.current = true;
+    setConfirming(false);
+  };
+  const confirm = async () => {
+    setClearing(true);
+    try {
+      await onClear();
+    } finally {
+      setClearing(false);
+      setConfirming(false);
+    }
+  };
+
+  if (!confirming) {
+    return (
+      <Button
+        variant="danger"
+        className="mt-6"
+        ref={(node: HTMLElement | null) => {
+          if (node === null || !returnFocus.current) return;
+          returnFocus.current = false;
+          node.focus();
+        }}
+        onClick={() => setConfirming(true)}
+      >
+        <Trash2 aria-hidden="true" />
+        {t(locale, "wallet.clear")}
+      </Button>
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-labelledby="clear-tickets-heading"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") cancel();
+      }}
+      className="mt-6 grid justify-items-start gap-4 border-t border-hairline pt-5"
+    >
+      <h2 id="clear-tickets-heading" tabIndex={-1} ref={takeFocus} className="text-row font-semibold text-ink">
+        {one ? t(locale, "wallet.clearHeadingOne") : t(locale, "wallet.clearHeading", { count })}
+      </h2>
+      <p className="max-w-copy text-row text-ink-2">
+        {t(locale, one ? "wallet.clearNoteOne" : "wallet.clearNote")}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <Button variant="danger" disabled={clearing} onClick={() => void confirm()}>
+          <Trash2 aria-hidden="true" />
+          {t(locale, one ? "wallet.clearConfirmOne" : "wallet.clearConfirm")}
+        </Button>
+        <Button disabled={clearing} onClick={cancel}>
+          {t(locale, one ? "wallet.clearKeepOne" : "wallet.clearKeep")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function WalletPage() {
   const { locale, tickets, clearTickets, isOffline, signedIn, vaultError } = useApp();
   const hasTickets = tickets !== null && tickets.length > 0;
@@ -259,12 +336,7 @@ export function WalletPage() {
               <TicketCard key={ticket.utn} locale={locale} ticket={ticket} />
             ))}
           </ul>
-          {!signedIn && (
-            <Button variant="danger" onClick={clearTickets} className="mt-6">
-              <Trash2 aria-hidden="true" />
-              {t(locale, "wallet.clear")}
-            </Button>
-          )}
+          {!signedIn && <ClearTickets locale={locale} count={tickets.length} onClear={clearTickets} />}
         </>
       )}
     </Page>
