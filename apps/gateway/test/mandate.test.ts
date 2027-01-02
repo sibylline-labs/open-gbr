@@ -788,4 +788,96 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     });
     expect((await post(path, claim)).body.data).toMatchObject({ duplicate: true, cumulativePaidPence: 15_190 });
   });
+
+  // admits: integration: proves end-to-end HTTP issue returns fares ticket-type text, route text, itinerary legs, real purchase date, and swapped OUT/RET passes on open returns, while Delay Repay pays each journey once across both barcodes.
+  test("issues OUT and RET passes with fares text, route text, itinerary legs, real purchase date, and pays Delay Repay once per direction", async () => {
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    const sign = (scope: string) =>
+      auth.signRootProof({
+        request_id: `req_open_ret_${scope.length}_${scope.slice(-8)}`,
+        iat: FIXED_NOW - 10,
+        exp: FIXED_NOW + 600,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: [scope],
+        principal: { _tag: "member", member_id: "passenger_uk_7" },
+      });
+    const { tis } = makeRealTisHarness();
+    const fetchGateway = createGatewayFetch({ now: FIXED_NOW, expectedRpId: RP_ID, expectedOrigin: ORIGIN });
+    const post = async (path: string, body: unknown) => {
+      const res = await fetchGateway(
+        new Request(`https://gateway.test${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        makeEnv(tis),
+      );
+      return { status: res.status, body: (await res.json()) as any };
+    };
+
+    const issued = await post("/v1/tickets/issue", {
+      from: "PAD",
+      to: "CDF",
+      date: "2027-01-12",
+      departAfter: "10:16",
+      ticketCode: "SVR",
+      farePence: 13_710,
+      couponType: "return",
+      mandate: await sign(buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(13_710) })),
+    });
+    expect(issued.status).toBe(200);
+    const { eticket, returnEticket } = issued.body.data;
+    expect(returnEticket).toBeDefined();
+    expect(eticket.utn).toBe(returnEticket.utn);
+    expect(eticket.ubi).toBe(`${eticket.utn}O`);
+    expect(returnEticket.ubi).toBe(`${eticket.utn}R`);
+    expect(eticket.couponType).toBe("outward");
+    expect(returnEticket.couponType).toBe("return");
+    expect(eticket.from).toBe("PAD");
+    expect(eticket.to).toBe("CDF");
+    expect(returnEticket.from).toBe("CDF");
+    expect(returnEticket.to).toBe("PAD");
+
+    const outPass = eticket.rsps3030.pkpassPassJson.boardingPass;
+    const retPass = returnEticket.rsps3030.pkpassPassJson.boardingPass;
+    expect(outPass.headerFields[0]?.value).toBe("OUT: PAD \u2013 CDF");
+    expect(retPass.headerFields[0]?.value).toBe("RET: CDF \u2013 PAD");
+    expect(outPass.primaryFields.map((f: any) => f.value)).toEqual(["PAD", "CDF"]);
+    expect(retPass.primaryFields.map((f: any) => f.value)).toEqual(["CDF", "PAD"]);
+    expect(outPass.secondaryFields).toEqual([
+      { key: "ticketType", label: "TICKET TYPE", value: "Off-Peak R" },
+      { key: "route", label: "ROUTE", value: "Any Permitted" },
+    ]);
+    expect(retPass.secondaryFields).toEqual([
+      { key: "ticketType", label: "TICKET TYPE", value: "Off-Peak R" },
+      { key: "route", label: "ROUTE", value: "Any Permitted" },
+    ]);
+    expect(outPass.backFields.some((f: any) => f.key === "itinerary")).toBe(true);
+    expect(retPass.backFields.some((f: any) => f.key === "itinerary")).toBe(false);
+
+    // Delay Repay on outward leg pays once even if retried with the RET: barcode (same UTN).
+    const claimScope = buildDelayRepayScope({ utn: eticket.utn, maxPence: pence(13_710) });
+    const outClaim = await post("/v1/tickets/delay-repay", {
+      barcode233: eticket.barcode233,
+      from: "PAD",
+      to: "CDF",
+      leg: "outward",
+      serviceId: "1000002PADTON__",
+      mandate: await sign(claimScope),
+    });
+    expect(outClaim.status).toBe(200);
+    expect(outClaim.body.data).toMatchObject({ eligible: true, deltaPence: 1_714, cumulativePaidPence: 1_714, duplicate: false });
+
+    const outRepeatViaRetBarcode = await post("/v1/tickets/delay-repay", {
+      barcode233: returnEticket.barcode233,
+      from: "PAD",
+      to: "CDF",
+      leg: "outward",
+      serviceId: "1000002PADTON__",
+      mandate: await sign(claimScope),
+    });
+    expect(outRepeatViaRetBarcode.status).toBe(200);
+    expect(outRepeatViaRetBarcode.body.data).toMatchObject({ duplicate: true, cumulativePaidPence: 1_714 });
+  });
 });

@@ -399,8 +399,9 @@ export const collectOrder = Hera.fn("Tis.collectOrder")(function* (db: HeraSqlCl
         readonly ticket_status: string | null;
         readonly total_pence: number;
         readonly barcode_json: string;
+        readonly return_barcode_json: string | null;
       }>(
-        `SELECT t.utn, t.status AS ticket_status, t.total_pence, t.barcode_json
+        `SELECT t.utn, t.status AS ticket_status, t.total_pence, t.barcode_json, t.return_barcode_json
          FROM tis_recovery_cases c LEFT JOIN tis_tickets t ON t.reconcile_key = c.reconcile_key
          WHERE c.reconcile_key = ? AND c.pickup_hash = ?`,
         [reconcileKey, pickupHash],
@@ -413,6 +414,9 @@ export const collectOrder = Hera.fn("Tis.collectOrder")(function* (db: HeraSqlCl
       ? {
           utn: row.utn,
           barcode233: (JSON.parse(row.barcode_json) as RspSignedBarcode).payload,
+          ...(row.return_barcode_json === null
+            ? {}
+            : { returnBarcode233: (JSON.parse(row.return_barcode_json) as RspSignedBarcode).payload }),
           totalPence: yield* mintPence(row.total_pence),
         }
       : null;

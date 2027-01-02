@@ -4129,11 +4129,25 @@
             "maximum": 9007199254740991,
             "description": "Whole pence"
           },
+          "fullAdultUnitPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
           "childUnitPence": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991,
             "description": "Whole pence"
+          },
+          "coveredAdults": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "childRailcardApplied": {
+            "type": "boolean"
           },
           "totalPence": {
             "type": "integer",
@@ -4173,7 +4187,10 @@
           "adults",
           "children",
           "adultUnitPence",
+          "fullAdultUnitPence",
           "childUnitPence",
+          "coveredAdults",
+          "childRailcardApplied",
           "totalPence",
           "totalDisplay",
           "throughTotalPence",
@@ -5176,6 +5193,29 @@
             "maximum": 9007199254740991,
             "description": "Whole pence"
           },
+          "originalPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "childUnitPence": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Whole pence"
+          },
+          "coveredAdults": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "childRailcardApplied": {
+            "type": "boolean"
+          },
+          "routeDescription": {
+            "type": "string"
+          },
           "partyTotalPence": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -5200,6 +5240,11 @@
           "restrictionCode",
           "validForDeparture",
           "amountPence",
+          "originalPence",
+          "childUnitPence",
+          "coveredAdults",
+          "childRailcardApplied",
+          "routeDescription",
           "partyTotalPence",
           "partyTotalDisplay"
         ],

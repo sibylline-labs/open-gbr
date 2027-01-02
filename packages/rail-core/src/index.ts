@@ -1,4 +1,5 @@
 export * from "./money.ts";
+export * from "./operators.ts";
 export * from "./restrictions.ts";
 export * from "./railcards.ts";
 export * from "./routeing.ts";

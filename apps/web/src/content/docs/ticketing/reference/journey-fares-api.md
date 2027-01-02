@@ -91,7 +91,7 @@ The reply holds the city in `from` and `to`. The real stations are in each journ
 }
 ```
 
-`farePence` is the total for everyone travelling, as the journey search priced it: a `partyTotalPence` with `validForDeparture`, or `groupPricing.totalPence` for the split. Send the same `adults`, `children` and `railcard` as the search. An amount that train does not sell that party is refused with `404` `no_such_fare` before the Mandate is used. Leave `farePence` out for the cheapest standard single.
+`farePence` is the total for the ticket being issued, as the journey search priced it: a `partyTotalPence` (or `childUnitPence * children` when issuing a child-only ticket with `adults: 0, children: 1`) with `validForDeparture`, or `groupPricing.totalPence` (or `groupPricing.childUnitPence * children`) for the split. Pass an optional `passengerIndex` (`0–17`) when issuing multiple individual passenger tickets under one Mandate. On open returns (`couponType: "return"`), the response includes both `eticket` (`OUT:`) and `returnEticket` (`RET:`, origin and destination swapped, sharing one UTN). An amount that train does not sell that party is refused with `404` `no_such_fare` before the Mandate is used. Leave `farePence` out for the cheapest standard single.
 
 ### `POST /v1/tickets/delay-repay`
 

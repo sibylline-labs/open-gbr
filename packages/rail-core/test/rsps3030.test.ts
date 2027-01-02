@@ -163,8 +163,8 @@ describe("RSPS3030 v05-02 eTicket display", () => {
     }
   });
 
-  // admits: algorithmic: the fares feed names tickets in capitals, and Field 00211 is title case with codes and class markers left alone; no type tells the two apart.
-  test("ticket names from the fares feed print in title case", () => {
+  // admits: algorithmic: the fares feed names tickets and routes in capitals, and Fields 00211 and E0039 print them in title case with codes and class markers handled cleanly; no type tells the two apart.
+  test("ticket names and route descriptions from the fares feed print in title case", () => {
     expect(["ADVANCE SINGLE", "SUPER OFF-PEAK S", "ANYTIME 1ST R", "SVR", "Off-Peak Return"].map((name) => ticketName(name))).toEqual([
       "Advance Single",
       "Super Off-Peak S",
@@ -174,6 +174,11 @@ describe("RSPS3030 v05-02 eTicket display", () => {
     ]);
     expect(ticketName("ADVANCE SINGLE", "first")).toBe("Advance Single 1ST");
     expect(ticketName("FIRST ADVANCE S", "first")).toBe("First Advance S");
+    expect(
+      ["ANY PERMITTED", "+ANY PERMITTED", "VIA YORK", "VIA NEWPORT", "Any Permitted (00000)"].map(
+        (routeDescription) => buildRsps3030DisplayModel({ ...WALK_UP, routeDescription }).header.route.value,
+      ),
+    ).toEqual(["Any Permitted", "+Any Permitted", "Via York", "Via Newport", "Any Permitted"]);
   });
 
   // admits: algorithmic: section 6.1 moves Ticket Details to a second page from six legs, which no shorter journey reaches.

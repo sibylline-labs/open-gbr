@@ -92,9 +92,23 @@ export interface PricedTrain {
   readonly departure: { readonly time: string; readonly dayOffset: number };
   readonly arrival: { readonly time: string; readonly dayOffset: number };
   /** `toc` is null on the Tube or a walk, which can come first or last. */
-  readonly legs: ReadonlyArray<{ readonly toc: string | null; readonly from: StationPlace; readonly to: StationPlace }>;
+  readonly legs: ReadonlyArray<{
+    readonly toc: string | null;
+    readonly mode?: string;
+    readonly from: StationPlace;
+    readonly to: StationPlace;
+    readonly departure?: { readonly time: string; readonly dayOffset: number };
+    readonly arrival?: { readonly time: string; readonly dayOffset: number };
+  }>;
   readonly ticketOptions?: ReadonlyArray<TicketOption>;
-  readonly groupPricing?: { readonly totalPence: number };
+  readonly groupPricing?: {
+    readonly totalPence: number;
+    readonly adultUnitPence?: number;
+    readonly fullAdultUnitPence?: number;
+    readonly childUnitPence?: number;
+    readonly coveredAdults?: number;
+    readonly childRailcardApplied?: boolean;
+  };
   readonly splitTicket: {
     readonly throughPence: number | null;
     readonly splitPence: number | null;

@@ -113,6 +113,7 @@ interface ReplacementDetails {
   readonly newFarePence: Pence;
   readonly serviceId: string | undefined;
   readonly restrictionCode?: string;
+  readonly routeDescription?: string;
   readonly legs?: NonNullable<StoredTrip["legs"]>;
 }
 
@@ -126,7 +127,7 @@ async function prepareChange(
 ): Promise<(keep: (created: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
   const { utn, trip, corridorLabel, payloadHex } = ticket;
   const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1, undefined, stillHere);
-  const { restrictionCode: _old, legs: _oldLegs, ...kept } = trip;
+  const { restrictionCode: _old, routeDescription: _oldRoute, legs: _oldLegs, ...kept } = trip;
   const changed = (farePence: Pence): StoredTrip => ({
     ...kept,
     date: next.date,
@@ -137,6 +138,7 @@ async function prepareChange(
     ticketName: next.ticketName,
     travelClass: next.travelClass,
     ...(next.restrictionCode === undefined ? {} : { restrictionCode: next.restrictionCode }),
+    ...(next.routeDescription === undefined ? {} : { routeDescription: next.routeDescription }),
     ...(next.legs === undefined || next.legs.length === 0 ? {} : { legs: next.legs }),
     signer,
   });
@@ -162,6 +164,7 @@ async function prepareChange(
           fareDisplay: receipt.ticket.fareDisplay,
           watermark: receipt.ticket.watermarkBanner,
           payloadHex: receipt.ticket.barcode233,
+          ...(receipt.ticket.returnBarcode233 === undefined ? {} : { returnPayloadHex: receipt.ticket.returnBarcode233 }),
           savedAtIso: new Date().toISOString(),
           trip: changed(receipt.ticket.farePence),
         };
@@ -233,6 +236,7 @@ interface ChangeReceipt {
   readonly ticket: {
     readonly utn: string;
     readonly barcode233: string;
+    readonly returnBarcode233?: string;
     readonly watermarkBanner: string;
     readonly farePence: Pence;
     readonly fareDisplay: string;
@@ -264,6 +268,7 @@ export async function changeTicket(
       newFarePence,
       serviceId: ask.serviceId,
       ...(fare.restrictionCode === undefined ? {} : { restrictionCode: fare.restrictionCode }),
+      ...(fare.routeDescription === undefined ? {} : { routeDescription: fare.routeDescription }),
       legs: toLegs(train),
     },
     maxPence,

@@ -457,3 +457,36 @@ test("a sale takes its band from a fare that matches the code and the price", ()
   const barred = { ...(flexible as object), ticketOptions: [option("SSS", "offPeak", 3_000, "single", false)] } as never;
   expect(bandOf(barred, { ...single, farePence: 3_000 })).toBeUndefined();
 });
+
+// admits: integration: verifies stored child party and dual return barcodes survive TicketExchange end to end across JourneyEntrypoint and TisLedger.
+test("changes a child ticket at child fare and preserves returnBarcode233 when changing an open return", async () => {
+  const { post, buy, verify } = open();
+  const child = await buy({ adults: 0, children: 1, farePence: 3_010 });
+  const childDec = await verify(child.barcode233);
+  expect(childDec.ok && childDec.value.payload.passengerType).toBe("child");
+  const childQuote = (await post(`${CHANGE}/quote`, { barcode233: child.barcode233, date: "2027-01-21", departs: "10:16", ticketCode: "SDS" })).body.data;
+  expect(childQuote).toMatchObject({ oldFarePence: 3_010, newFarePence: 7_475, fareDifferencePence: 4_465, adminFeePence: 500, totalDuePence: 4_965 });
+  const childChanged = (await post(CHANGE, {
+    barcode233: child.barcode233,
+    date: "2027-01-21",
+    departs: "10:16",
+    ticketCode: "SDS",
+    mandate: await changeMandate(child.utn, childQuote.maxPence),
+  })).body.data;
+  const newChildDec = await verify(childChanged.ticket.barcode233);
+  expect(newChildDec.ok && newChildDec.value.payload.passengerType).toBe("child");
+
+  const openRet = await buy({ ticketCode: "SVR", farePence: 13_710, couponType: "return" });
+  const retQuote = (await post(`${CHANGE}/quote`, { barcode233: openRet.barcode233, date: "2027-01-21", departs: "10:16", ticketCode: "SOR" })).body.data;
+  const retChanged = (await post(CHANGE, {
+    barcode233: openRet.barcode233,
+    date: "2027-01-21",
+    departs: "10:16",
+    ticketCode: "SOR",
+    mandate: await changeMandate(openRet.utn, retQuote.maxPence),
+  })).body.data;
+  expect(retChanged.ticket.returnBarcode233).toMatch(/^[A-Z0-9]{233}$/);
+  const retChangedDec = await verify(retChanged.ticket.returnBarcode233);
+  expect(retChangedDec.ok && retChangedDec.value.payload.couponType).toBe("return");
+  expect(retChangedDec.ok && retChangedDec.value.utn).toBe(retChanged.ticket.utn);
+});

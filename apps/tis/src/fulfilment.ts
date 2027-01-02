@@ -4,6 +4,7 @@ import type { HeraSqlClient } from "@sibylline-labs/hera";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
 import { buildTestRsps3001Header, TICKET_BANDS, type Pence } from "../../../packages/rail-core/src/index.ts";
 import type { QuotedTicketInput } from "./contract.ts";
+import { londonPurchaseClock } from "./ledger-writes.ts";
 import { Rars2Port, Rars2PortError, RcsPort, RspSigningPort, TisLedgerError, TisValidationError, TodPort } from "./ports.ts";
 
 /** A rail that has said nothing for this long has given no clear answer. Without a limit its order would never be tried again. */
@@ -59,12 +60,14 @@ interface RailOrder {
   readonly originCrs: string;
   readonly destinationCrs: string;
   readonly farePence: Pence;
+  /** Sale/exchange timestamp in epoch ms; encodes real Europe/London purchase date and time in the barcode. */
+  readonly nowMs: number;
   /** An earlier attempt may have taken these already, so the rail is asked what it has first. */
   readonly resume?: boolean;
 }
 
 const askRail = heraFn("Tis.reserveAndSign")(function* (input: RailOrder) {
-  const { quote, header, originCrs, destinationCrs, farePence, resume = false } = input;
+  const { quote, header, originCrs, destinationCrs, farePence, nowMs, resume = false } = input;
   const rars2 = yield* Rars2Port;
   const tod = yield* TodPort;
   const signer = yield* RspSigningPort;
@@ -82,24 +85,47 @@ const askRail = heraFn("Tis.reserveAndSign")(function* (input: RailOrder) {
     );
   }
 
-  const barcode = yield* signer.signType06Barcode({
+  const { purchaseDate, purchaseTimeMinutes } = londonPurchaseClock(nowMs);
+  const passengerType = quote.party && quote.party.adults === 0 && quote.party.children > 0 ? "child" : "adult";
+  const outwardCouponType = quote.isReturnTicket ? "outward" : quote.couponType;
+  const signBase = {
     utn: header.utn,
     issuingSystemId: header.issuingSystemId,
-    originCrs,
-    destinationCrs,
     farePence,
     validDate: quote.validDate,
+    passengerType,
+    purchaseDate,
+    purchaseTimeMinutes,
     ...(quote.travelClass === undefined ? {} : { travelClass: quote.travelClass }),
     ...(quote.ticketCode === undefined ? {} : { ticketCode: quote.ticketCode }),
     ...(quote.party?.railcard == null ? {} : { railcard: quote.party.railcard }),
+  } as const;
+
+  const barcode = yield* signer.signType06Barcode({
+    ...signBase,
+    originCrs,
+    destinationCrs,
+    couponType: outwardCouponType,
   });
+  const returnBarcode = quote.isReturnTicket
+    ? yield* signer.signType06Barcode({
+        ...signBase,
+        originCrs: destinationCrs,
+        destinationCrs: originCrs,
+        couponType: "return",
+      })
+    : undefined;
+  const signed = {
+    barcode,
+    ...(returnBarcode === undefined ? {} : { returnBarcode }),
+  };
 
   const rars2HoldId = seat?.holdId ?? null;
-  if (quote.fulfilmentMethod !== "tod") return { rars2HoldId, barcode, todCtr: null };
+  if (quote.fulfilmentMethod !== "tod") return { rars2HoldId, ...signed, todCtr: null };
 
   const { reconcileKey } = quote;
   const given = resume ? yield* tod.lookupCollectionRef(reconcileKey) : null;
-  if (given?.status === "issued") return { rars2HoldId, barcode, todCtr: given.ctr };
+  if (given?.status === "issued") return { rars2HoldId, ...signed, todCtr: given.ctr };
   const collection = yield* tod
     .issueCollectionRef({ reconcileKey, utn: header.utn, originCrs, destinationCrs, farePence })
     .pipe(
@@ -112,7 +138,7 @@ const askRail = heraFn("Tis.reserveAndSign")(function* (input: RailOrder) {
       ),
     );
   if (collection.status !== "issued") return yield* new TisLedgerError({ reason: "collection_reference_cancelled" });
-  return { rars2HoldId, barcode, todCtr: collection.ctr };
+  return { rars2HoldId, ...signed, todCtr: collection.ctr };
 });
 
 /**

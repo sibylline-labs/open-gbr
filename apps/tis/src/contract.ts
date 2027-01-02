@@ -155,6 +155,8 @@ export interface IssuedTicketPayload {
   readonly rars2HoldId: string | null;
   readonly todCtr: string | null;
   readonly barcode: RspSignedBarcode;
+  /** Signed `RET:` coupon barcode sharing `utn` with swapped origin/destination on return tickets (RSPS3001 §2.6.4). */
+  readonly returnBarcode?: RspSignedBarcode;
 }
 
 export interface IssueTicketRequest {
@@ -350,7 +352,12 @@ export interface CollectOrderRequest {
 
 export interface CollectedOrder extends OrderStatus {
   /** Set while the order has a ticket that is good for travel. */
-  readonly ticket: { readonly utn: string; readonly barcode233: string; readonly totalPence: Pence } | null;
+  readonly ticket: {
+    readonly utn: string;
+    readonly barcode233: string;
+    readonly returnBarcode233?: string;
+    readonly totalPence: Pence;
+  } | null;
 }
 
 export const OrderCodes = HeraError.codes("open_gbr_tis", {
@@ -451,6 +458,7 @@ export interface FulfilEticketRpcRequest {
   readonly couponType?: CouponType;
   readonly validUntilDate?: string;
   readonly departureTime?: string;
+  readonly restrictionCode?: string;
   readonly railcardLabel?: string;
   readonly itineraryLegs?: readonly Rsps3030ItineraryLeg[];
 }

@@ -419,6 +419,14 @@ export interface RspSignInput {
   readonly ticketCode?: string;
   /** Railcard code applied to this ticket, when discounted. */
   readonly railcard?: string;
+  /** RSPS3001 coupon type (`single`, `season`, `outward`, `return`). Defaults to `single`. */
+  readonly couponType?: "single" | "season" | "outward" | "return";
+  /** RSPS3001 passenger type (`adult` or `child`). Defaults to `adult`. */
+  readonly passengerType?: "adult" | "child";
+  /** Europe/London purchase date (`YYYY-MM-DD`). Defaults to `validDate` when omitted. */
+  readonly purchaseDate?: string;
+  /** Europe/London purchase time in minutes past midnight (`0..1439`). Defaults to `0` when omitted. */
+  readonly purchaseTimeMinutes?: number;
 }
 
 export interface RspSignedBarcode {

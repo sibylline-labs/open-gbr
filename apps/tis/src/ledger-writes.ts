@@ -17,8 +17,16 @@ import { TisLedgerError, TisValidationError } from "./ports.ts";
 const MAX_RECONCILE_KEY_LENGTH = 256;
 
 const LONDON_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
+const LONDON_CLOCK = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London", dateStyle: "short", timeStyle: "short" });
 /** The day it is for the railway, as `YYYY-MM-DD`. */
 export const londonToday = Effect.sync(() => LONDON_DATE.format(Date.now()));
+
+/** The Europe/London calendar date (`YYYY-MM-DD`) and minute past midnight (`0..1439`) of an instant. */
+export function londonPurchaseClock(nowMs: number): { readonly purchaseDate: string; readonly purchaseTimeMinutes: number } {
+  const [purchaseDate = "", hhmm = "00:00"] = LONDON_CLOCK.format(nowMs).split(" ");
+  const [hh = "0", mm = "0"] = hhmm.split(":");
+  return { purchaseDate, purchaseTimeMinutes: Number(hh) * 60 + Number(mm) };
+}
 
 export type ReconcileKind = "ticket_issue" | "delay_repay" | "lennon_export" | "ticket_refund" | "ticket_change";
 
@@ -108,7 +116,7 @@ export function writeReconcileKey<E = never>(
 }
 
 export const TICKET_COLUMNS = `utn, reconcile_key, origin_crs, destination_crs, total_pence, is_return,
-  delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json, status, ticket_band, travel_date,
+  delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, return_barcode_json, allocations_json, status, ticket_band, travel_date,
   ticket_code, departure_time, party_adults, party_children, party_railcard`;
 
 export interface TicketRow {
@@ -122,6 +130,7 @@ export interface TicketRow {
   readonly rars2_hold_id: string | null;
   readonly tod_ctr: string | null;
   readonly barcode_json: string;
+  readonly return_barcode_json: string | null;
   readonly allocations_json: string;
   readonly status: (typeof TICKETS.states)[number];
   readonly ticket_band: TicketBand | null;
@@ -228,6 +237,7 @@ export const insertIssuedTicket = (
     rars2_hold_id: issued.rars2HoldId,
     tod_ctr: issued.todCtr,
     barcode_json: JSON.stringify(issued.barcode),
+    return_barcode_json: issued.returnBarcode === undefined ? null : JSON.stringify(issued.returnBarcode),
     allocations_json: JSON.stringify(issued.tocAllocations),
     status: "issued",
     created_at: sale.nowMs,
@@ -255,4 +265,5 @@ export const ticketRowToPayload = (row: TicketRow) =>
     rars2HoldId: row.rars2_hold_id,
     todCtr: row.tod_ctr,
     barcode: JSON.parse(row.barcode_json) as RspSignedBarcode,
+    ...(row.return_barcode_json === null ? {} : { returnBarcode: JSON.parse(row.return_barcode_json) as RspSignedBarcode }),
   }));

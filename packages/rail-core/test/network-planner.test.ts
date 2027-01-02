@@ -254,4 +254,70 @@ describe("nationwide UK multi-hop route, fare, and Condition 14 split planner", 
       expect(tubeLeg!.departure).toBeLessThanOrEqual(1410);
     }
   });
+
+  // admits: algorithmic: exact integer-pence conservation across covered adults, uncovered adults, and FAM/NEW vs statutory children under 2TR/YNG/FAM/NEW/none cannot be enforced by types or lint.
+  test("expandPassengerFares sums strictly to partyTotalPence across railcard combinations", async () => {
+    const { addPence, computeGroupPricing, evaluateRailcardDiscount, expandPassengerFares, pence } = await import("../src/index.ts");
+    const full = pence(6020);
+    const date = toIsoDate("2027-01-12")!;
+    for (const card of [null, "YNG", "2TR", "FAM", "NEW"] as const) {
+      const discount = card
+        ? await Effect.runPromise(
+            evaluateRailcardDiscount({
+              railcard: card,
+              farePence: full,
+              date,
+              departureMinutes: 616,
+              ticketCode: "SSS",
+              travelClass: "standard",
+              inNetworkArea: card === "NEW",
+              whollyInLondonSouthEast: card === "NEW",
+            }),
+          )
+        : null;
+      const pricing = await Effect.runPromise(
+        computeGroupPricing({
+          passengers: { adults: 2, children: 1, railcards: card ? [card] : [] },
+          railcardResults: [discount],
+          splitUnitPence: discount?.discountedPence ?? full,
+          throughUnitPence: discount?.discountedPence ?? full,
+          splitUndiscountedUnitPence: full,
+          throughUndiscountedUnitPence: full,
+          date,
+          departureMinutes: 616,
+          ticketCode: "SSS",
+          travelClass: "standard",
+          inNetworkArea: card === "NEW",
+          whollyInLondonSouthEast: card === "NEW",
+          bankHolidays: new Set(),
+        }),
+      );
+      const expanded = expandPassengerFares({
+        adults: pricing.adults,
+        children: pricing.children,
+        railcard: card,
+        adultUnitPence: pricing.adultUnitPence,
+        fullAdultUnitPence: pricing.fullAdultUnitPence,
+        childUnitPence: pricing.childUnitPence,
+        coveredAdults: pricing.coveredAdults,
+        childRailcardApplied: pricing.childRailcardApplied,
+      });
+      expect(expanded).toHaveLength(3);
+      expect(expanded.filter((p) => p.passengerType === "adult")).toHaveLength(2);
+      expect(expanded.filter((p) => p.passengerType === "child")).toHaveLength(1);
+      const sum = expanded.reduce((acc, p) => addPence(acc, p.farePence), ZERO_PENCE);
+      expect(sum).toBe(pricing.totalPence);
+      if (card === "YNG") {
+        expect(expanded.map((p) => p.railcard)).toEqual(["YNG", null, null]);
+      } else if (card === "2TR") {
+        expect(expanded.map((p) => p.railcard)).toEqual(["2TR", "2TR", null]);
+      } else if (card === "FAM") {
+        expect(expanded.map((p) => p.railcard)).toEqual(["FAM", "FAM", "FAM"]);
+      } else if (card === "NEW") {
+        expect(expanded.map((p) => p.railcard)).toEqual(["NEW", null, "NEW"]);
+      } else {
+        expect(expanded.map((p) => p.railcard)).toEqual([null, null, null]);
+      }
+    }
+  });
 });
