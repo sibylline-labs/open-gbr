@@ -5,7 +5,7 @@
  *  - `reconcileKey` is dropped at decode time and never enters an alert email or log line.
  *  - Delivery is deduplicated by outbox `event_id` in `tis_review_alerts` (`REVIEW_ALERTS`).
  *  - A transient email failure moves `sending -> failed` and retries via the queue; a crashed
- *    sender's `sending` claim expires after `CLAIM_LEASE_MS`.
+ *    sender's `sending` claim expires after `REVIEW_ALERT_LEASE_MS`.
  *  - Without email configured, the structured `tis.order_needs_review` error log still fires
  *    once and the message acks so unconfigured deploys do not drain into the DLQ.
  */
@@ -16,6 +16,7 @@ import { createHeraLogger } from "@sibylline-labs/hera/logger";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import { setting } from "../../accounts/src/env.ts";
 import { errorName } from "../../accounts/src/log.ts";
+import { OPEN_GBR_DEFAULT_ORG_ID } from "./contract.ts";
 import { REVIEW_ALERTS } from "./lifecycle.ts";
 
 export const NEEDS_REVIEW_EVENT_TYPE = "tis.order.needs_review@1";
@@ -233,7 +234,8 @@ export const sendReviewAlertEmail = (
   });
 
 /**
- * Handles one `tis-events` record. Non-review events ack immediately. Review events decode
+ * Handles one `tis-events` record. Envelopes for another `orgId` log and ack without
+ * touching the ledger. Non-review events ack immediately. Review events decode
  * without `reconcileKey`, claim once by `eventId`, email if configured, and log once.
  */
 export const handleReviewAlert = ({
@@ -248,6 +250,13 @@ export const handleReviewAlert = ({
   readonly log: TisLogger;
 }): Effect.Effect<void, HeraError> =>
   Effect.gen(function* () {
+    if (envelope.orgId !== OPEN_GBR_DEFAULT_ORG_ID) {
+      yield* log.warn("tis.review_alert_invalid", {
+        eventId: envelope.id,
+        reason: "org_mismatch",
+      });
+      return;
+    }
     if (envelope.type !== NEEDS_REVIEW_EVENT_TYPE) return;
 
     const decoded = yield* HeraSchema.decode(NeedsReviewAlertPayload, envelope.payload).pipe(
