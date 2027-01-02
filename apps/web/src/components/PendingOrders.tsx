@@ -2,39 +2,25 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { accountQuery } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
-import { type IntentRecoveryTracker, reportRefundedIntent, settleIssuedOrder } from "../lib/order-recovery.ts";
+import { type IntentRecoveryTracker, ORDER_TONES, type OrderStanding, orderStanding, reportRefundedIntent, settleIssuedOrder } from "../lib/order-recovery.ts";
 import { fetchOrder, forgetOrder, type OrderNews, type PendingOrder, usePendingOrders } from "../lib/orders.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Status, type StatusTone } from "@/components/ui/status";
+import { Status } from "@/components/ui/status";
 
 const ASK_AGAIN_MS = 5_000;
 const ASK_IN_REVIEW_MS = 60_000;
 /** How long an order may take to reach the ticketing system. After this, one it has never heard of was never placed. */
 const ON_ITS_WAY_MS = 60_000;
 
-type Standing = "checking" | "review" | "refunded" | "refused" | "issued";
-const TONES = { checking: "busy", review: "ask", refunded: "quiet", refused: "quiet", issued: "good" } as const satisfies Record<Standing, StatusTone>;
-
-function standingOf(news: OrderNews | undefined, { savedAtIso }: PendingOrder): Standing {
-  switch (news?.status) {
-    case "issued":
-    case "resolved_retry":
-      return "issued";
-    case "needs_review":
-      return "review";
-    case "resolved_refund":
-      return "refunded";
-    case "refused":
-      return "refused";
-    case "unknown":
-      return Date.now() - Date.parse(savedAtIso) > ON_ITS_WAY_MS ? "refused" : "checking";
-    default:
-      return "checking";
-  }
+function standingOf(news: OrderNews | undefined, { savedAtIso }: PendingOrder): Exclude<OrderStanding, "unknown"> {
+  const standing = orderStanding(news?.status);
+  return standing === "unknown"
+    ? Date.now() - Date.parse(savedAtIso) > ON_ITS_WAY_MS ? "refused" : "checking"
+    : standing;
 }
 
 function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; readonly order: PendingOrder; readonly onIssued: () => void }) {
@@ -84,7 +70,7 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
           {longDate(trip.date, locale)}, <span className="font-mono tabular-nums">{trip.departure}</span>
         </p>
       </div>
-      <Status live tone={TONES[standing]}>
+      <Status live tone={ORDER_TONES[standing]}>
         {t(locale, `order.${standing}`)}
       </Status>
       <p className="max-w-copy text-row text-ink">{t(locale, `order.${standing}Note`)}</p>
