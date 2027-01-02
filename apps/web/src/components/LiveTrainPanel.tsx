@@ -285,7 +285,7 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
         data-collapsed={isCollapsed ? "" : undefined}
         style={isWide ? { marginTop: top, height: `calc(100dvh - ${top + bottom}px)` } : {}}
         className={cn(
-          "z-30 m-0 flex max-w-none flex-col overflow-hidden border-hairline-strong bg-ground p-0 text-ink shadow-lift",
+          "z-30 m-0 flex max-w-none flex-col overflow-clip border-hairline-strong bg-ground p-0 text-ink shadow-lift",
           isWide
             ? // As wide as the list beside the map, so it covers that and never the map.
               cn("max-h-none w-94 border-l", bottom > 0 && "border-b")
@@ -294,7 +294,7 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
       >
         <div
           className={cn(
-            "flex items-start justify-between gap-2 py-3 pr-4 pl-5",
+            "flex shrink-0 items-start justify-between gap-2 py-3 pr-4 pl-5",
             !isCollapsed && "border-b border-hairline-strong",
           )}
         >

@@ -4,6 +4,7 @@ import { type FormEvent, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import { accountQuery, type Passenger, removePasskey, renamePasskey, sameSession, signersQuery } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
+import { formatLocaleDate } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -37,7 +38,6 @@ export function Passkeys({ locale, account, passenger, onOver, onChange, onSignI
   const [label, setLabel] = useState("");
   const [nameless, setNameless] = useState(false);
   const [done, setDone] = useState<string | null>(null);
-  const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
   const onlyWayIn = account.email === null && account.passkeys.length === 1;
   const stale = action.refusal instanceof ApiError && action.refusal.code === "reauth_required";
 
@@ -96,14 +96,16 @@ export function Passkeys({ locale, account, passenger, onOver, onChange, onSignI
         <p className="mt-2 text-row text-ink-2">{t(locale, "account.noPasskeys")}</p>
       ) : (
         <ul className="mt-2 grid list-none divide-y divide-hairline p-0">
-          {account.passkeys.map(({ id, label: name, createdAt }) => (
+          {account.passkeys.map(({ id, label: rawName, createdAt }) => {
+            const name = rawName === "Passkey" ? t(locale, "account.passkeyDefault") : rawName;
+            return (
             <li key={id} className="flex items-start gap-3 py-3 text-row">
               <KeyRound aria-hidden="true" className="mt-1 size-4 shrink-0 text-ink-3" />
               <div className="grid min-w-0 flex-1 gap-3">
                 <span className="grid">
                   <span className="wrap-anywhere text-ink">{name}</span>
                   <span className="text-ui text-ink-2">
-                    {t(locale, "account.added", { date: dated.format(new Date(createdAt)) })}
+                    {t(locale, "account.added", { date: formatLocaleDate(createdAt, locale, { timeZone: "Europe/London" }) })}
                   </span>
                 </span>
                 {open?.id !== id && (
@@ -195,7 +197,8 @@ export function Passkeys({ locale, account, passenger, onOver, onChange, onSignI
                 )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       {done !== null && (

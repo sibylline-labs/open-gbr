@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { ConsentView } from "../../../clients/src/contract.ts";
-import { accountQuery, type Passenger, sameSession, sessionChanged } from "../lib/account.ts";
+import { accountQuery, type Passenger, sameSession, sessionChanged, signOut } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { consentQuery, decide } from "../lib/consent.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -44,9 +44,10 @@ interface AskProps {
   readonly account: Account;
   readonly ask: Extract<ConsentView, { kind: "ask" }>;
   readonly onDecide: (passenger: Passenger, allow: boolean) => Promise<unknown>;
+  readonly onSwitchAccount: () => Promise<unknown>;
 }
 
-function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: AskProps) {
+function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide, onSwitchAccount }: AskProps) {
   const { passengerFor } = useApp();
   const action = useAction();
   const [left, setLeft] = useState(false);
@@ -63,11 +64,14 @@ function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: As
   const waiting = action.busy || left;
   return (
     <Card render={<section aria-labelledby="ask-heading" />} className="grid max-w-copy gap-5">
-      <div className="grid gap-1">
+      <div className="grid justify-items-start gap-2">
         <h2 id="ask-heading" ref={heading} tabIndex={-1} className="type-h3 wrap-anywhere text-ink outline-none">
           {t(locale, "consent.asks", { name })}
         </h2>
         <SignedInAs locale={locale} account={account} />
+        <Button size="sm" disabled={waiting} onClick={() => void action.run(onSwitchAccount)}>
+          {t(locale, "account.switchAccount")}
+        </Button>
       </div>
       <ul className="grid list-none divide-y divide-hairline border-y border-hairline p-0">
         {scopes.map((scope) => (
@@ -103,11 +107,20 @@ export function ConsentPage({ request }: { readonly request: string }) {
   const signedIn = account !== undefined && account !== null;
   const { data: view, error: viewError } = useQuery({ ...consentQuery(request), enabled: signedIn });
   const [over, setOver] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const wasSignedIn = useRef(false);
+  useEffect(() => {
+    if (wasSignedIn.current && account === null && document.activeElement === document.body) {
+      contentRef.current?.querySelector("h2")?.focus();
+    }
+    if (account !== undefined) wasSignedIn.current = signedIn;
+  }, [account, signedIn]);
   const change = (ended: boolean) => {
     setOver(ended);
     forgetReplaced();
     return sessionChanged(queryClient);
   };
+  const onSwitchAccount = () => signOut().then(() => change(false));
   const onDecide = async (passenger: Passenger, allow: boolean) => {
     const stillHere = sameSession(queryClient);
     try {
@@ -124,7 +137,7 @@ export function ConsentPage({ request }: { readonly request: string }) {
 
   return (
     <Page title={t(locale, "consent.heading")}>
-      <div className="grid gap-6">
+      <div ref={contentRef} className="grid gap-6">
         {error ? (
           <Problem locale={locale} error={error}>
             <Button size="sm" onClick={() => void change(false)} className="justify-self-start">
@@ -143,7 +156,7 @@ export function ConsentPage({ request }: { readonly request: string }) {
           </>
         )}
         {signedIn && view?.kind === "refused" && <Refused locale={locale} reason={view.reason} back={view.back} />}
-        {signedIn && view?.kind === "ask" && <Ask key={account.userId} locale={locale} account={account} ask={view} onDecide={onDecide} />}
+        {signedIn && view?.kind === "ask" && <Ask key={account.userId} locale={locale} account={account} ask={view} onDecide={onDecide} onSwitchAccount={onSwitchAccount} />}
       </div>
     </Page>
   );

@@ -450,17 +450,30 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
     TIMEOUT_MS,
   );
 
-  // admits: integration: the phone sheet must collapse to a compact bar without dismissing the train, then reopen cleanly and auto-expand on another train.
+  // admits: integration: the phone sheet must collapse to a compact bar without dismissing the train, reopen at the same framing without internal scroll, and switch to an adjacent train without losing it behind the sheet.
   test(
     "on a phone, the train panel collapses and expands without dismissing the train",
     async () => {
       const service = createLiveService(T0, "live");
       const [first, second] = service.snapshot().trains;
       const { context, page, noise } = await openLive(`/live?view=map&train=${first!.rid}`, service, PHONE);
-      await panel(page).getByRole("heading", { level: 2 }).waitFor();
+      const heading = panel(page).getByRole("heading", { level: 2 });
+      await heading.waitFor();
       await mapReport(page).waitFor();
-      const expandedHeight = (await panel(page).boundingBox())!.height;
-      expect(expandedHeight).toBeGreaterThan(250);
+      const measurePanel = () =>
+        page.evaluate(() => {
+          const p = document.querySelector<HTMLElement>("[data-train-panel]")!;
+          const h = p.querySelector("h2")!;
+          return {
+            top: Math.round(p.getBoundingClientRect().top),
+            height: Math.round(p.getBoundingClientRect().height),
+            scrollTop: p.scrollTop,
+            titleTop: Math.round(h.getBoundingClientRect().top),
+          };
+        });
+      const initial = await measurePanel();
+      expect(initial.height).toBeGreaterThan(250);
+      expect(initial.scrollTop).toBe(0);
 
       await panel(page).getByRole("button", { name: EN["train.collapse"] }).tap();
       await page.locator("[data-train-panel][data-collapsed]").waitFor();
@@ -470,15 +483,24 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
 
       await panel(page).getByRole("button", { name: EN["train.expand"] }).tap();
       expect(await panel(page).getAttribute("data-collapsed")).toBeNull();
-      expect((await panel(page).boundingBox())!.height).toBeGreaterThan(250);
+      await page.waitForFunction((expectedTop) => {
+        const p = document.querySelector<HTMLElement>("[data-train-panel]");
+        return p !== null && Math.abs(Math.round(p.getBoundingClientRect().top) - expectedTop) <= 1;
+      }, initial.top);
+      const reexpanded = await measurePanel();
+      expect(reexpanded.height).toBeGreaterThan(250);
+      expect(reexpanded.scrollTop).toBe(0);
+      expect(Math.abs(reexpanded.titleTop - initial.titleTop)).toBeLessThanOrEqual(1);
 
-      // Collapse again, then switch trains via the list: the new train opens expanded.
+      // Collapse again, then switch trains via the list: the new train opens expanded and stays visible above the sheet.
       await panel(page).getByRole("button", { name: EN["train.collapse"] }).tap();
       const list = main(page).getByRole("region", { name: EN["trains.heading"] });
       await list.getByLabel(EN["trains.search"]).fill(second!.headcode);
       await list.getByRole("button", { name: new RegExp(`^${second!.headcode}`) }).first().tap();
       await panel(page).getByRole("heading", { level: 2, name: new RegExp(`^${second!.headcode}`) }).waitFor();
       expect(await panel(page).getAttribute("data-collapsed")).toBeNull();
+      await mapReport(page).waitFor();
+      expect(await main(page).locator("[data-map-off]").count()).toBe(0);
       expect(noise).toEqual([]);
       await leave(context);
     },

@@ -1,17 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
+  LONDON_TRANSFER_LINKS,
+  TUBE_TRANSFER_HOURS,
   UK_TRUNK_CORRIDORS,
   ZERO_PENCE,
+  buildNationalJourneys,
   findNationalRoute,
   getGbStation,
   planNationalJourneys,
   quoteNationalFares,
   toIsoDate,
+  transferLinkActiveAt,
 } from "../src/index.ts";
 
 const TUE_JAN = toIsoDate("2027-01-12")!;
+const FRI_JAN = toIsoDate("2027-01-01")!;
 const SAT_JAN = toIsoDate("2027-01-16")!;
+const SUN_JAN = toIsoDate("2027-01-03")!;
 const TUE_JUL = toIsoDate("2027-07-13")!;
 
 describe("nationwide UK multi-hop route, fare, and Condition 19 split planner", () => {
@@ -194,5 +200,58 @@ describe("nationwide UK multi-hop route, fare, and Condition 19 split planner", 
     expect(quotes.some((q) => q.ticket.code === "SOS")).toBe(true);
     expect(quotes.some((q) => q.ticket.code === "FOS")).toBe(true);
     expect(quotes.some((q) => q.ticket.code === "SOR")).toBe(true);
+  });
+
+  // admits: algorithmic: guards against adding a Tube link without hours or restricting 24h walking links, and pins day-of-week rollover/boundary arithmetic.
+  test("enforces day-of-week operating hours on Tube links while keeping walking links 24h", () => {
+    for (const link of LONDON_TRANSFER_LINKS) {
+      if (link.mode === "TUBE") {
+        expect(link.hours, `TUBE ${link.from}->${link.to} must declare hours`).toEqual(TUBE_TRANSFER_HOURS);
+      } else if (link.mode === "WALK") {
+        expect(link.hours, `WALK ${link.from}->${link.to} must stay 24h`).toBeUndefined();
+      }
+    }
+
+    const tube = { hours: TUBE_TRANSFER_HOURS };
+    // Mon–Sat 05:30–23:59 (Jan-01 is Friday; 1440+ rolls onto Saturday).
+    expect(transferLinkActiveAt(tube, FRI_JAN, 329)).toBe(false);
+    expect(transferLinkActiveAt(tube, FRI_JAN, 330)).toBe(true);
+    expect(transferLinkActiveAt(tube, FRI_JAN, 1439)).toBe(true);
+    expect(transferLinkActiveAt(tube, FRI_JAN, 1440)).toBe(false);
+    expect(transferLinkActiveAt(tube, FRI_JAN, 1474)).toBe(false); // 00:34 Sat
+    // Sunday 07:00–23:30.
+    expect(transferLinkActiveAt(tube, SUN_JAN, 419)).toBe(false);
+    expect(transferLinkActiveAt(tube, SUN_JAN, 420)).toBe(true);
+    expect(transferLinkActiveAt(tube, SUN_JAN, 1410)).toBe(true);
+    expect(transferLinkActiveAt(tube, SUN_JAN, 1411)).toBe(false);
+    // Overnight wrap uses previous day's flag for the post-midnight half.
+    const friNight = { hours: [{ daysRun: "0000100", startMinutes: 1380, endMinutes: 180 }] };
+    expect(transferLinkActiveAt(friNight, FRI_JAN, 1379)).toBe(false);
+    expect(transferLinkActiveAt(friNight, FRI_JAN, 1380)).toBe(true);
+    expect(transferLinkActiveAt(friNight, FRI_JAN, 1500)).toBe(true); // 01:00 Sat (Fri night)
+    expect(transferLinkActiveAt(friNight, SAT_JAN, 1500)).toBe(false); // 01:00 Sun (Sat night not in mask)
+    // Empty hours array fails closed; undefined hours stays 24h.
+    expect(transferLinkActiveAt({ hours: [] }, FRI_JAN, 720)).toBe(false);
+    expect(transferLinkActiveAt({}, FRI_JAN, 1474)).toBe(true);
+    expect(transferLinkActiveAt({}, SUN_JAN, 180)).toBe(true);
+  });
+
+  // admits: algorithmic: verifies buildNationalJourneys skips shut Tube slots late at night and advances past closed Sunday morning slots instead of stopping at limit.
+  test("skips shut Tube transfer slots in buildNationalJourneys late at night and early Sunday", () => {
+    const btnMan = findNationalRoute("BTN", "MAN")!;
+    expect(btnMan.segments.some((s) => s.mode === "TUBE" && s.hours !== undefined)).toBe(true);
+
+    // Late Friday departure reaches London after Tube closing -> no journey emitted.
+    expect(buildNationalJourneys(btnMan, FRI_JAN, 1400, 3)).toEqual([]);
+
+    // Early Sunday request starts at 05:30; closed Tube slots are skipped and open journeys are still returned.
+    const sunday = buildNationalJourneys(btnMan, SUN_JAN, 330, 2);
+    expect(sunday).toHaveLength(2);
+    for (const journey of sunday) {
+      const tubeLeg = journey.legs.find((l) => l.mode === "TUBE");
+      expect(tubeLeg).toBeDefined();
+      expect(tubeLeg!.departure).toBeGreaterThanOrEqual(420);
+      expect(tubeLeg!.departure).toBeLessThanOrEqual(1410);
+    }
   });
 });

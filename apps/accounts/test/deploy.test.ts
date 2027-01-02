@@ -5,6 +5,7 @@ import {
   checkDeployOrder,
   checkPasskeySite,
   checkSecretLengths,
+  checkStaticFiles,
   formatOptionalSecretStatus,
   newSharedSecrets,
   newSigningKeys,
@@ -123,5 +124,41 @@ describe("what a deploy refuses", () => {
     expect(formatOptionalSecretStatus(alertEmail, tis.workerName, false)).toBe(
       "  OK: optional secret OPERATOR_ALERT_EMAIL on open-gbr-tis (unset; log-only alerts)",
     );
+  });
+});
+
+const file = (type: string, status = 200, body = "x") =>
+  new Response(body, { status, headers: { "content-type": type } });
+const missing = () => file("text/html; charset=utf-8", 404);
+const page = (asset: string) => file("text/html", 200, `<link href="${asset}">`);
+const png = () => file("image/png");
+const named = () => page("/assets/app-a.css");
+const fast = { attempts: 3, delayMs: 0 };
+
+describe("what a deploy's smoke asks of static files", () => {
+  // admits: algorithmic: a retry that kept the first page would ask for a removed asset until it gave up.
+  test("passes once late files arrive, following the page as it changes", async () => {
+    let pages = 0;
+    let images = 0;
+    await checkStaticFiles(async (path) => {
+      if (path === "/og-image.png") return ++images === 1 ? missing() : file("image/png");
+      if (path === "/") return page(++pages === 1 ? "/assets/app-old.css" : "/assets/app-new.js");
+      return path === "/assets/app-new.js" ? file("text/javascript") : missing();
+    }, fast);
+    expect(pages).toBe(2);
+  });
+
+  // admits: algorithmic: a smoke that gave up quietly, or took an HTML fallback for a file, would pass a broken deploy.
+  test("fails within its attempts when a file is never served as itself", async () => {
+    let asked = 0;
+    const run = (image: () => Response, html: () => Response, asset: () => Response) =>
+      checkStaticFiles(async (path) => {
+        if (path === "/og-image.png") return (asked++, image());
+        return path === "/" ? html() : asset();
+      }, fast);
+    await expect(run(missing, named, () => file("text/css"))).rejects.toThrow("/og-image.png expected 200 image/png, got 404");
+    expect(asked).toBe(3);
+    await expect(run(png, named, () => file("text/html"))).rejects.toThrow("/assets/app-a.css expected 200 text/css");
+    await expect(run(png, () => file("text/html"), png)).rejects.toThrow("names no /assets/*");
   });
 });
