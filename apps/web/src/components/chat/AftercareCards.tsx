@@ -199,6 +199,7 @@ export function RefundQuoteCard({ locale, quote }: { readonly locale: Locale; re
   return (
     <ChatCard title={t(locale, "chat.tool.rail_quote_refund")}>
       <QuoteLines
+        className="max-w-none"
         lines={[
           [t(locale, "aftercare.paid"), quote.farePence],
           ...(quote.usedOutwardPence > 0 ? [[t(locale, "refund.usedPart"), quote.usedOutwardPence, "minus"] as const] : []),
@@ -223,6 +224,7 @@ export function ChangeQuoteCard({ locale, quote }: { readonly locale: Locale; re
         &middot; {quote.ticketName} ({formatGbp(quote.newFarePence)})
       </p>
       <QuoteLines
+        className="max-w-none"
         lines={[
           [t(locale, "change.newFare"), quote.newFarePence],
           [t(locale, "aftercare.paid"), quote.oldFarePence],

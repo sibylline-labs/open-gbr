@@ -37,17 +37,7 @@ function tripOf(offer: BuyOffer, quote: OfferItem["quote"]): Omit<StoredTrip, "s
   if (quote === null || first === undefined || quote.departureTime === null || quote.arrivalTime === null) return null;
   const { from, to, date, maxPence: farePence } = offer;
   const railcard = offer.railcard === null ? null : normalizeRailcardCode(offer.railcard);
-  return singleAdultTrip({
-    from,
-    to,
-    date,
-    departure: quote.departureTime,
-    arrival: quote.arrivalTime,
-    farePence,
-    ticketType: first.ticketType,
-    isSplit: quote.isSplit,
-    railcard,
-  });
+  return singleAdultTrip({ from, to, date, departure: quote.departureTime, arrival: quote.arrivalTime, farePence, ticketType: first.ticketType, isSplit: quote.isSplit, railcard });
 }
 
 /** How to sign an offer, or null when this page does not hold what it takes. */

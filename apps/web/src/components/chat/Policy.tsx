@@ -157,7 +157,7 @@ export function HandOver({ locale, inView }: { readonly locale: Locale; readonly
     ...(darwin === undefined ? {} : { darwin }),
   });
   return (
-    <Disclosure summary={t(locale, "chat.person.heading")} className="border-b-0">
+    <Disclosure summary={t(locale, "chat.person.heading")} className="border-y-0">
       <Escalation locale={locale} packet={packet} />
     </Disclosure>
   );
