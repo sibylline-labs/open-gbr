@@ -149,33 +149,33 @@ exports[`web UI in Chrome the departure board and its calculator keep saying exa
         - columnheader "Statws"
         - columnheader "Talu am Oedi"
     - rowgroup:
-      - row "08:18 Cardiff Central Great Western Railway 1 Ar amser Dim hawliad":
+      - row "08:18 Caerdydd Canolog Great Western Railway 1 Ar amser Dim hawliad":
         - cell "08:18"
-        - cell "Cardiff Central Great Western Railway"
+        - cell "Caerdydd Canolog Great Western Railway"
         - cell "1"
         - cell "Ar amser"
         - cell "Dim hawliad"
-      - row "09:00 Bristol Temple Meads Great Western Railway 2 19 mun yn hwyr Dim hawliad":
+      - row "09:00 Bryste Temple Meads Great Western Railway 2 19 mun yn hwyr Dim hawliad":
         - cell "09:00"
-        - cell "Bristol Temple Meads Great Western Railway"
+        - cell "Bryste Temple Meads Great Western Railway"
         - cell "2"
         - cell "19 mun yn hwyr"
         - cell "Dim hawliad"
-      - row "09:18 Cardiff Central Great Western Railway 3 37 mun yn hwyr £16.67":
+      - row "09:18 Caerdydd Canolog Great Western Railway 3 37 mun yn hwyr £16.67":
         - cell "09:18"
-        - cell "Cardiff Central Great Western Railway"
+        - cell "Caerdydd Canolog Great Western Railway"
         - cell "3"
         - cell "37 mun yn hwyr"
         - cell "£16.67"
-      - row "10:00 Bristol Temple Meads Great Western Railway 4 Wedi’i ganslo Wrth gyrraedd":
+      - row "10:00 Bryste Temple Meads Great Western Railway 4 Wedi’i ganslo Wrth gyrraedd":
         - cell "10:00"
-        - cell "Bristol Temple Meads Great Western Railway"
+        - cell "Bryste Temple Meads Great Western Railway"
         - cell "4"
         - cell "Wedi’i ganslo"
         - cell "Wrth gyrraedd"
-      - row "10:16 Cardiff Central Great Western Railway 5 Ar amser Dim hawliad":
+      - row "10:16 Caerdydd Canolog Great Western Railway 5 Ar amser Dim hawliad":
         - cell "10:16"
-        - cell "Cardiff Central Great Western Railway"
+        - cell "Caerdydd Canolog Great Western Railway"
         - cell "5"
         - cell "Ar amser"
         - cell "Dim hawliad""
