@@ -39,11 +39,15 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
     setEdits({});
     setAgreedEdit(null);
   };
+  /** A read that is still on its way would land after this write and replace it, so it is stopped first. */
+  const stopReads = () => queryClient.cancelQueries({ queryKey: assistProfileQuery.queryKey });
   const save = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
     setOutcome(null);
-    if (!agreed) return;
+    // Until what is kept has been read, the form cannot say what the passenger left alone.
+    if (!agreed || kept === undefined) return;
+    const sent = draft;
     const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
     const stillSignedIn = sessionCheck(queryClient);
     void action.run(async () => {
@@ -53,8 +57,12 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
         // The next passenger may be signed in by now, and these needs would replace theirs.
         if (!(await stillSignedIn())) return;
       }
-      if (!write(await saveAssistProfile(passenger, draft))) return;
-      settle();
+      const reply = await saveAssistProfile(passenger, sent);
+      await stopReads();
+      if (!write(reply)) return;
+      // What was typed or ticked while it was being sent is still the passenger's to save.
+      setEdits((now) => Object.fromEntries(Object.entries(now).filter(([key, value]) => sent[key as keyof AssistProfile] !== value)));
+      setAgreedEdit((now) => (now === true ? null : now));
       setOutcome("saved");
     });
   };
@@ -63,6 +71,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
     const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
     void action.run(async () => {
       await recordConsent(passenger, { purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
+      await stopReads();
       if (!write(null)) return;
       settle();
       setChecked(false);
@@ -108,7 +117,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
           </Status>
         )}
         <div className="flex flex-wrap gap-3">
-          <Button type="submit" disabled={action.busy}>
+          <Button type="submit" disabled={action.busy || kept === undefined}>
             {t(locale, "saved.assist.save")}
           </Button>
           {kept !== null && kept !== undefined && (

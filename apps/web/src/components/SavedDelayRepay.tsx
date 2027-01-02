@@ -31,10 +31,17 @@ export function SavedDelayRepay({ locale, passenger }: { readonly locale: Locale
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
+    // Until what is kept has been read, the form cannot say what the passenger left alone.
+    if (kept === undefined) return;
+    const sent = draft;
     const write = vaultWriter(queryClient, delayRepayQuery.queryKey);
     void action.run(async () => {
-      if (!write(await saveDelayRepay(passenger, draft))) return;
-      setEdits({});
+      const reply = await saveDelayRepay(passenger, sent);
+      // A read still on its way would land after this write and replace it.
+      await queryClient.cancelQueries({ queryKey: delayRepayQuery.queryKey });
+      if (!write(reply)) return;
+      // What was changed while it was being sent is still the passenger's to save.
+      setEdits((now) => Object.fromEntries(Object.entries(now).filter(([key, value]) => sent[key as keyof DelayRepayPreference] !== value)));
       setSaved(true);
     });
   };
@@ -78,7 +85,7 @@ export function SavedDelayRepay({ locale, passenger }: { readonly locale: Locale
             {t(locale, "saved.delay.saved")}
           </Status>
         )}
-        <Button type="submit" disabled={action.busy}>
+        <Button type="submit" disabled={action.busy || kept === undefined}>
           {t(locale, "saved.delay.save")}
         </Button>
       </form>

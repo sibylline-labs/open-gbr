@@ -44,7 +44,7 @@ async function signIn(page: Page, locale: Locale, email: string) {
   await main(page).getByRole("heading", { name: text["account.signedIn"], exact: true }).waitFor();
 }
 
-/** Waits for the needs form to load on a page that `act` signs in, since loading clears what was typed before it. */
+/** Waits for the needs form to load on a page that `act` signs in, so that what a test fills in next is not against a form still reading. */
 async function needsLoaded(page: Page, act: () => Promise<void>) {
   const read = page.waitForResponse((reply) => reply.url().endsWith("/api/account/assist-profile") && reply.request().method() === "GET");
   await act();

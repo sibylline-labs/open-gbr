@@ -206,6 +206,74 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: whether a consent tick survives a first read that answers "nothing kept" is only seen in a browser, and a form still reading must not be saved.
+  test(
+    "keeps a consent tick while a fresh passenger's saved needs are still being read, and cannot be saved until then",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await page.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await page.getByLabel(text["account.email"]).fill("typing-fresh@example.com");
+      await main(page).getByRole("button", { name: text["account.sendCode"], exact: true }).click();
+      const note = main(page).getByText(text["account.codeNoteDev"].split("{code}")[0]!);
+      await page.getByLabel(text["account.code"]).fill(/\d{6}/.exec(await note.innerText())![0]);
+      const reads: Array<() => Promise<void>> = [];
+      await page.route("**/api/account/assist-profile", (route) => {
+        if (route.request().method() === "GET") reads.push(() => route.fallback());
+        else void route.fallback();
+      });
+      await main(page).getByRole("button", { name: text["account.useCode"], exact: true }).click();
+      await until(() => reads.length > 0);
+      const form = main(page).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      await form.getByLabel(text["saved.assist.notes"]).fill("Typed while waiting");
+      await form.getByRole("checkbox", { name: text["saved.assist.consent"], exact: true }).click();
+      expect(await form.getByRole("button", { name: text["saved.assist.save"], exact: true }).isDisabled()).toBe(true);
+      const answered = page.waitForResponse((reply) => reply.url().endsWith("/api/account/assist-profile") && reply.request().method() === "GET");
+      await Promise.all(reads.map((release) => release()));
+      await (await answered).finished();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
+      await form.getByRole("button", { name: text["saved.assist.save"], exact: true }).waitFor();
+      expect(await form.getByRole("button", { name: text["saved.assist.save"], exact: true }).isDisabled()).toBe(false);
+      expect(await form.getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Typed while waiting");
+      await form.getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: true }).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: what is typed while a save is on its way is only lost or kept in a browser, and it is health notes.
+  test(
+    "keeps what is typed while a save is still being sent",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await signIn(page, locale, "typing-saving@example.com");
+      const form = main(page).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      const writes: Array<() => Promise<void>> = [];
+      await page.route("**/api/account/assist-profile", async (route) => {
+        if (route.request().method() === "GET") return route.fallback();
+        const reply = await route.fetch();
+        writes.push(() => route.fulfill({ response: reply }));
+      });
+      await form.getByLabel(text["saved.assist.notes"]).fill("Part 1");
+      await form.getByRole("checkbox", { name: text["saved.assist.consent"], exact: true }).click();
+      await form.getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await until(() => writes.length === 1);
+      await form.getByLabel(text["saved.assist.notes"]).fill("Part 1 and more typed during the save");
+      await form.getByRole("checkbox", { name: text["saved.assist.hearing"], exact: true }).click();
+      await writes[0]!();
+      await form.getByText(text["saved.assist.saved"]).waitFor();
+      expect(await form.getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Part 1 and more typed during the save");
+      await form.getByRole("checkbox", { name: text["saved.assist.hearing"], exact: true, checked: true }).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a reply held across sign-out reaches the page's query cache only in a browser, and it carries health notes.
   test(
     "a request that answers after sign-out in another tab is not shown to the next passenger",
