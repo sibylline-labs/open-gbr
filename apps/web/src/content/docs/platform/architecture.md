@@ -50,7 +50,7 @@ All business logic lives in zero-I/O workspace packages under `packages/` so uni
 - `packages/rail-core` — UK rail stations (2,632 GB stations), `Pence` branded integer arithmetic, `RSPS5045`/`5046`/`5047` evaluators, Condition 19 split solver, Delay Repay math, and `RSPS3001`/`RSPS3030` codecs (SVG, PDF 1.4, `.pkpass`, Google Wallet).
 - `packages/live-rail` — Pure TD/TRUST/Darwin Push Port codecs, live GB train state folding, `applyDelta` client resync, and berth schematic builder.
 - `packages/rail-twins` — Browser-safe fault-injected `RARS2`, `RCS`, `ToD`, `RSP`, and `LENNON` twins plus 1,000-seed `HeraDst` deterministic simulation harnesses.
-- `packages/threat-sim` — Zero-Node 7-vector adversarial threat simulator proving attacks are blocked and paired bug mutants are caught.
+- `packages/threat-sim` — Zero-Node 8-vector adversarial threat simulator proving attacks are blocked and paired bug mutants are caught.
 
 ## Inspecting the Live Estate
 

@@ -10,8 +10,8 @@
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import type { Pence } from "@open-gbr/rail-core";
-import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
 import { Schema } from "effect";
+import type { ChatToolName } from "./tool-names.ts";
 
 /** The most messages a request carries, both sides counted, and the longest one. */
 export const MAX_MESSAGES = 20;
@@ -140,11 +140,11 @@ export type MandateActionProposal =
 export type ChatEvent =
   | { readonly type: "open"; readonly mode: "deterministic" | "model"; readonly signedIn: boolean }
   | { readonly type: "text"; readonly delta: string }
-  | { readonly type: "tool_call"; readonly id: string; readonly tool: ReadOnlyToolName }
+  | { readonly type: "tool_call"; readonly id: string; readonly tool: ChatToolName }
   | {
       readonly type: "tool_result";
       readonly id: string;
-      readonly tool: ReadOnlyToolName;
+      readonly tool: ChatToolName;
       readonly ok: true;
       readonly provenance: Provenance;
       /** Null when the answer was too large to send. */
@@ -153,7 +153,7 @@ export type ChatEvent =
   | {
       readonly type: "tool_result";
       readonly id: string;
-      readonly tool: ReadOnlyToolName;
+      readonly tool: ChatToolName;
       readonly ok: false;
       readonly code: string;
       readonly message: string;

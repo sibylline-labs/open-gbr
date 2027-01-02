@@ -19,9 +19,9 @@ export interface GbHubMetadata {
 /** Curated metadata for major Great Britain rail hubs, London Group termini, and airport interchanges. */
 export const GB_HUB_METADATA: Readonly<Record<string, GbHubMetadata>> = {
   // London Group terminals (RSPS5047 G01)
-  PAD: { tocCodes: ["GW", "XR", "HX"], changeMinutes: 15, hubRank: 1, londonGroup: true, aliases: ["Paddington", "London Paddington", "LONDON PADDINGTON"] },
-  KGX: { tocCodes: ["GR", "TL", "GN", "HT", "GC", "LD"], changeMinutes: 15, hubRank: 2, londonGroup: true, aliases: ["Kings Cross", "King's Cross", "London Kings Cross", "LONDON KINGS CROSS"] },
-  EUS: { tocCodes: ["VT", "LN", "LO", "CS"], changeMinutes: 15, hubRank: 3, londonGroup: true, aliases: ["Euston", "London Euston", "LONDON EUSTON"] },
+  PAD: { tocCodes: ["GW", "XR", "HX"], changeMinutes: 15, hubRank: 1, londonGroup: true, aliases: ["Paddington", "London Paddington", "LONDON PADDINGTON", "Llundain Paddington"] },
+  KGX: { tocCodes: ["GR", "TL", "GN", "HT", "GC", "LD"], changeMinutes: 15, hubRank: 2, londonGroup: true, aliases: ["Kings Cross", "King's Cross", "London Kings Cross", "LONDON KINGS CROSS", "Llundain Kings Cross"] },
+  EUS: { tocCodes: ["VT", "LN", "LO", "CS"], changeMinutes: 15, hubRank: 3, londonGroup: true, aliases: ["Euston", "London Euston", "LONDON EUSTON", "Llundain Euston"] },
   VIC: { tocCodes: ["SN", "SE", "GX"], changeMinutes: 15, hubRank: 4, londonGroup: true, aliases: ["Victoria", "London Victoria"] },
   WAT: { tocCodes: ["SW"], changeMinutes: 15, hubRank: 5, londonGroup: true, aliases: ["Waterloo", "London Waterloo"] },
   LST: { tocCodes: ["LE", "XR", "LO", "CC"], changeMinutes: 15, hubRank: 6, londonGroup: true, aliases: ["Liverpool Street", "London Liverpool Street"] },
@@ -48,8 +48,8 @@ export const GB_HUB_METADATA: Readonly<Record<string, GbHubMetadata>> = {
   GLC: { tocCodes: ["SR", "VT", "TP", "XC", "CS"], changeMinutes: 10, hubRank: 25, aliases: ["Glasgow", "Glasgow Central"] },
   GLQ: { tocCodes: ["SR"], changeMinutes: 10, hubRank: 26, aliases: ["Glasgow Queen Street", "Queen Street"] },
   LDS: { tocCodes: ["GR", "TP", "NT", "XC"], changeMinutes: 10, hubRank: 27, aliases: ["Leeds"] },
-  BRI: { tocCodes: ["GW", "XC"], changeMinutes: 10, hubRank: 28, aliases: ["Bristol", "Temple Meads", "BRISTOL TEMPLE MEADS"] },
-  CDF: { tocCodes: ["GW", "AW", "XC"], changeMinutes: 7, hubRank: 29, aliases: ["Cardiff", "CARDIFF CENTRAL"] },
+  BRI: { tocCodes: ["GW", "XC"], changeMinutes: 10, hubRank: 28, aliases: ["Bristol", "Temple Meads", "BRISTOL TEMPLE MEADS", "Bryste"] },
+  CDF: { tocCodes: ["GW", "AW", "XC"], changeMinutes: 7, hubRank: 29, aliases: ["Cardiff", "CARDIFF CENTRAL", "Caerdydd", "Caerdydd Canolog", "Cardiff Central"] },
   NCL: { tocCodes: ["GR", "XC", "TP", "NT", "LD"], changeMinutes: 8, hubRank: 30, aliases: ["Newcastle", "Newcastle Central", "NEWCASTLE"] },
   YRK: { tocCodes: ["GR", "XC", "TP", "NT", "GC"], changeMinutes: 8, hubRank: 31, aliases: ["York", "YORK"] },
   LIV: { tocCodes: ["VT", "TP", "NT", "LN", "EM", "AW"], changeMinutes: 10, hubRank: 32, aliases: ["Liverpool", "Lime Street"] },
