@@ -310,13 +310,20 @@ export function soldFare(
     partySplitPence(train, sale) === sale.farePence &&
     splitTicket.legs.some(({ ticket }) => sale.ticketCode === undefined || ticket.code === sale.ticketCode);
   const parts = isSplit ? splitTicket.legs : [];
-  const bands = new Set([...options.map(({ band }) => band), ...parts.map(({ ticket }) => ticketBand(ticket))]);
+  const standardOptions = options.filter((option) => option.travelClass === "standard");
+  const preferStandard = sale.travelClass === undefined && (isSplit || standardOptions.length > 0);
+  const classOptions = preferStandard ? standardOptions : options;
+  const bands = new Set([...classOptions.map(({ band }) => band), ...parts.map(({ ticket }) => ticketBand(ticket))]);
   const band = BAND_RULES.find((rule) => bands.has(rule));
-  const matchedOption = options[0];
+  const matchedOption = classOptions.find((option) => option.band === band) ?? classOptions[0];
   const matchedPart = parts[0];
-  const ticketCode = sale.ticketCode ?? matchedPart?.ticket.code ?? matchedOption?.ticketCode;
+  const ticketCode =
+    sale.ticketCode ??
+    (isSplit && parts.length > 1
+      ? (matchedPart?.ticket.code ?? matchedOption?.ticketCode)
+      : (matchedOption?.ticketCode ?? matchedPart?.ticket.code));
   if (band === undefined || ticketCode === undefined) return undefined;
-  const travelClass = sale.travelClass ?? matchedOption?.travelClass ?? "standard";
+  const travelClass = sale.travelClass ?? (preferStandard ? "standard" : (matchedOption?.travelClass ?? "standard"));
   const rawDescription = matchedOption?.description ?? matchedPart?.ticket.description ?? ticketCode;
   const description =
     isSplit && parts.length > 1
@@ -740,8 +747,9 @@ function toItineraryLegs(train: PricedTrain): readonly Rsps3030ItineraryLeg[] {
 }
 
 /**
- * The train and the fare a caller asks to buy, always at a price the journey service gives. With no price named, the
- * cheapest split. A price with no time may be any of the trains found. Fails with `no_such_fare` when none sells it.
+ * The train and the fare a caller asks to buy, always at a price the journey service gives. With `departAfter`, the
+ * first train from that time; without it, the cheapest split when no price is named, or the first train found that
+ * sells the named price. Fails with `no_such_fare` when none sells it.
  */
 const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["clients"], asked: IssueTicketRequest) {
   const { from, to, date = DEFAULT_TRAVEL_DATE, departAfter, railcard, adults = 1, children = 0, couponType } = asked;
@@ -758,7 +766,7 @@ const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["cl
     date,
     adults: Math.max(1, adults),
     children,
-    ...(departAfter === undefined ? {} : { departAfter }),
+    ...(departAfter === undefined ? {} : { departAfter, limit: 1 }),
     ...(railcard === undefined ? {} : { railcard }),
   };
   const { names, trains, price } =
@@ -773,7 +781,7 @@ const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["cl
               : partySplitPence(train, { people, adults, children }),
         }))
       : // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
-        yield* Effect.map(searchTrains(clients, { ...query, ...(departAfter === undefined ? {} : { limit: 1 }) }), (found) => ({
+        yield* Effect.map(searchTrains(clients, query), (found) => ({
           names: { originName: found.from.name, destinationName: found.to.name },
           trains: found.journeys,
           price: asked.farePence ?? null,
