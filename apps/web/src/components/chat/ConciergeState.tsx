@@ -10,6 +10,7 @@
  *  - When no reply comes to a signed request, the same signature is sent again and no new one is made.
  */
 import { createContext, type ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { formatGbp, type Pence } from "@open-gbr/rail-core";
 import type { RouteContext } from "../../../../chat/src/contract.ts";
 import { ApiError } from "../../lib/api.ts";
 import type { ClaimReceipt } from "../../lib/booking.ts";
@@ -22,10 +23,22 @@ import { claimOutcome } from "../DelayClaim.tsx";
 
 export type Receipt =
   | { readonly kind: "bought"; readonly ticket: WalletTicket }
-  | { readonly kind: "claimed"; readonly claim: ClaimReceipt };
+  | { readonly kind: "claimed"; readonly claim: ClaimReceipt }
+  | { readonly kind: "refunded"; readonly utn: string; readonly netRefundPence: Pence }
+  | { readonly kind: "changed"; readonly oldUtn: string; readonly ticket: WalletTicket; readonly totalDuePence: Pence };
 
-export const receiptText = (receipt: Receipt, locale: Locale): string =>
-  receipt.kind === "bought" ? t(locale, "chat.sign.bought", { utn: receipt.ticket.utn }) : claimOutcome(receipt.claim, locale);
+export function receiptText(receipt: Receipt, locale: Locale): string {
+  switch (receipt.kind) {
+    case "bought":
+      return t(locale, "chat.sign.bought", { utn: receipt.ticket.utn });
+    case "claimed":
+      return claimOutcome(receipt.claim, locale);
+    case "refunded":
+      return t(locale, "chat.sign.refunded", { utn: receipt.utn, amount: formatGbp(receipt.netRefundPence) });
+    case "changed":
+      return t(locale, "chat.sign.changed", { oldUtn: receipt.oldUtn, utn: receipt.ticket.utn });
+  }
+}
 
 /** What became of an offer. `signed` says a signature was made and no answer to it is known. */
 export type Deal =

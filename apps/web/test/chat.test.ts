@@ -15,11 +15,19 @@ const SAVED = {
   tickets: [{ utn: TICKET.utn, from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6020, isReturn: false }],
 };
 
-const readAll = (path: string, search: Record<string, unknown>, locale: Locale, signedIn = false) => {
-  const route = routeContext(path, search, [TICKET]);
+const readAll = (
+  path: string,
+  search: Record<string, unknown>,
+  locale: Locale,
+  signedIn = false,
+  pendingOrders: readonly { readonly reconcileKey: string }[] = [],
+) => {
+  const route = routeContext(path, search, [TICKET], pendingOrders);
   return quickQuestions(route, signedIn, locale).map(({ text, route: about }) => {
     const reading = readQuestion(text, about, signedIn ? SAVED : null);
-    return "say" in reading ? reading.say : [reading.tool, reading.args["crs"] ?? reading.args["from"], reading.args["to"]];
+    return "say" in reading
+      ? reading.say
+      : [reading.tool, reading.args["crs"] ?? reading.args["from"] ?? reading.args["utn"] ?? reading.args["reconcileKey"], reading.args["to"]];
   });
 };
 
@@ -73,7 +81,28 @@ describe("what the page asks the concierge", () => {
       expect(readAll("/", {}, locale)).toEqual([split, next, "assist"]);
       expect(readAll("/live", { station: "PAD", to: "CDF" }, locale)).toEqual([next, late, "assist"]);
       expect(readAll("/tickets", {}, locale)).toEqual([late, "assist"]);
-      expect(readAll("/tickets", {}, locale, true)).toEqual([["rail_check_delay_repay", "PAD", "CDF"], late, "assist"]);
+      expect(readAll("/tickets", {}, locale, true)).toEqual([
+        ["rail_check_delay_repay", "PAD", "CDF"],
+        ["rail_get_assist_status", TICKET.utn, undefined],
+        ["rail_quote_refund", TICKET.utn, undefined],
+        ["rail_quote_change", TICKET.utn, undefined],
+      ]);
+      const orderKey = "sale:0123456789abcdef0123456789abcdef";
+      expect(readAll("/support", {}, locale, false, [{ reconcileKey: orderKey }])[0]).toEqual([
+        "rail_check_order_status",
+        orderKey,
+        undefined,
+      ]);
     });
   }
+
+  // admits: integration: page context builder must expose only reconcileKey (never pickupSecret) to the concierge.
+  test("attaches only reconcileKey (never pickupSecret) from pending orders to routeContext", () => {
+    const orderKey = "sale:0123456789abcdef0123456789abcdef";
+    const pending = [{ reconcileKey: orderKey, pickupSecret: "SUPER_SECRET_PICKUP_TOKEN_DO_NOT_SEND_12345" }] as never;
+    const ctx = routeContext("/tickets", {}, [TICKET], pending);
+    expect(ctx).toMatchObject({ page: "tickets", utn: TICKET.utn, orderKey });
+    expect(JSON.stringify(ctx)).not.toContain("SUPER_SECRET_PICKUP_TOKEN");
+    expect(JSON.stringify(ctx)).not.toContain("pickupSecret");
+  });
 });

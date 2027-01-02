@@ -82,13 +82,19 @@ const lookUp = Hera.fn("Chat.lookUp")(function* (turn: Turn, id: string, tool: C
   const { emit, ports, question, input, tally, today, read } = turn;
   tally.tools.push(tool);
   yield* emit({ type: "tool_call", id, tool });
-  const answer: ToolAnswer = yield* useTool(ports, tool, args, {
-    passenger: input.passenger,
-    route: input.route,
-    today,
-    feedSources: read.sources,
-    ...(read.board === undefined ? {} : { board: read.board }),
-  });
+  const answer: ToolAnswer = yield* useTool(
+    ports,
+    tool,
+    args,
+    {
+      passenger: input.passenger,
+      route: input.route,
+      today,
+      feedSources: read.sources,
+      ...(read.board === undefined ? {} : { board: read.board }),
+    },
+    input.aftercare,
+  );
   if (answer.ok) noteRead(read, answer);
   yield* emit(
     answer.ok

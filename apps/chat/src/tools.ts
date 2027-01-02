@@ -3,18 +3,19 @@ import { HeraError } from "@sibylline-labs/hera";
 import type { PolicyResult } from "@open-gbr/rail-core";
 import { type ReadOnlyToolResults, type RailReadPorts, runReadOnlyTool } from "@open-gbr/rail-tools";
 import { Effect, Option, Schema } from "effect";
-import type { Provenance } from "./contract.ts";
+import type { AftercareSnapshot, Provenance } from "./contract.ts";
+import { type AftercareToolResults, isAftercareToolName, runAftercareTool } from "./aftercare-tools.ts";
 import { lookUpPolicy, POLICY_TOOL_NAME, type PolicyFacts } from "./policy-tool.ts";
 import type { ChatToolName } from "./tool-names.ts";
 
-type ToolResults = ReadOnlyToolResults & { readonly rail_lookup_policy: PolicyResult };
+export type ChatToolResults = ReadOnlyToolResults & AftercareToolResults & { readonly rail_lookup_policy: PolicyResult };
 
 /** What a page is sent of one answer, and what a model is. A whole map of Great Britain is neither's business. */
 const MAX_CARD_CHARS = 65_536;
 const MAX_MODEL_CHARS = 6_000;
 
 export type ToolAnswer<N extends ChatToolName = ChatToolName> =
-  | { readonly ok: true; readonly tool: N; readonly data: ToolResults[N]; readonly provenance: Provenance }
+  | { readonly ok: true; readonly tool: N; readonly data: ChatToolResults[N]; readonly provenance: Provenance }
   | { readonly ok: false; readonly tool: N; readonly code: string; readonly message: string };
 
 /** Hera's routes put an answer beside its own members. Only the answer is wanted. */
@@ -59,23 +60,43 @@ const refusal = (error: unknown): { readonly code: string; readonly message: str
     : { code: "internal_unavailable", message: "That could not be looked up" };
 
 /** Never fails: a tool that could not answer is an answer too. */
-export const useTool = (ports: RailReadPorts, tool: ChatToolName, args: unknown, facts: PolicyFacts): Effect.Effect<ToolAnswer> =>
+export const useTool = (
+  ports: RailReadPorts,
+  tool: ChatToolName,
+  args: unknown,
+  facts: PolicyFacts,
+  aftercare?: AftercareSnapshot,
+): Effect.Effect<ToolAnswer> =>
   tool === POLICY_TOOL_NAME
     ? // A rule has no feed of its own. What its answer leans on is said in its warnings.
       Effect.map(lookUpPolicy(args, facts), (data) => ({ ok: true as const, tool, data, provenance: "unstated" as const }))
-    : runReadOnlyTool(ports, tool, args).pipe(
-        Effect.map((answer) => {
-          const data = unwrap(answer) as ReadOnlyToolResults[typeof tool];
-          return { ok: true as const, tool, data, provenance: provenanceOf(data) };
-        }),
-        Effect.catch((error) => Effect.succeed({ ok: false as const, tool, ...refusal(error) })),
-      );
+    : isAftercareToolName(tool)
+      ? runAftercareTool(tool, args, aftercare)
+      : runReadOnlyTool(ports, tool, args).pipe(
+          Effect.map((answer) => {
+            const data = unwrap(answer) as ReadOnlyToolResults[typeof tool];
+            return { ok: true as const, tool, data, provenance: provenanceOf(data) };
+          }),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, tool, ...refusal(error) })),
+        );
 
 /** The answer for a page's card, or null when it is too large for one. */
 export const forCard = (data: unknown): unknown => (JSON.stringify(data).length > MAX_CARD_CHARS ? null : data);
 
-/** What identifies a ticket, and what is known of a passenger's health, stay out of the model's sight. */
-const PRIVATE = new Set(["utn", "ubi", "sequence9", "barcode", "barcode233", "payload", "assistFlags"]);
+/** What identifies a ticket, an order or a passenger's health stays out of the model's sight. */
+const PRIVATE = new Set([
+  "utn",
+  "ubi",
+  "sequence9",
+  "barcode",
+  "barcode233",
+  "payload",
+  "assistFlags",
+  "requestId",
+  "reconcileKey",
+  "notes",
+  "needs",
+]);
 export function forModel(answer: ToolAnswer): string {
   if (!answer.ok) return JSON.stringify({ error: answer.message });
   const { data, provenance } = answer;

@@ -72,8 +72,85 @@ export async function refundTicket(
   { maxPence }: RefundQuote,
   signer: SignerKind,
 ): Promise<{ readonly netRefundPence: Pence }> {
+  const send = await signForRefund({ utn, payloadHex }, ask, maxPence, signer);
+  return send();
+}
+
+/** Signs a refund once for up to `maxPence`. What comes back sends that one proof, safe to retry if the reply is lost. */
+export async function signForRefund(
+  { utn, payloadHex }: Pick<BoughtTicket, "utn" | "payloadHex">,
+  ask: RefundAsk,
+  maxPence: Pence,
+  signer: SignerKind,
+): Promise<() => Promise<{ readonly netRefundPence: Pence }>> {
   const mandate = await signMandate(signer, refundScope(utn, maxPence), 1);
-  return postSigned("/api/tickets/refund", { barcode233: payloadHex, ...ask, mandate });
+  return () => postSigned("/api/tickets/refund", { barcode233: payloadHex, ...ask, mandate });
+}
+
+export interface ChatChangeDetails {
+  readonly date: string;
+  readonly departs: string;
+  readonly arrives: string;
+  readonly ticketCode: string;
+  readonly ticketName: string;
+  readonly travelClass: "standard" | "first";
+  readonly newFarePence: Pence;
+  readonly serviceId: string | null;
+}
+
+/** Signs a ticket change from the concierge once and sends it under a Slide 11 pending order. */
+export async function signForChatChange(
+  ticket: BoughtTicket,
+  change: ChatChangeDetails,
+  maxPence: Pence,
+  signer: SignerKind,
+): Promise<(keep: (next: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
+  const { utn, trip, corridorLabel, payloadHex } = ticket;
+  const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1);
+  const { restrictionCode: _old, legs: _oldLegs, ...kept } = trip;
+  const changed = (farePence: Pence): StoredTrip => ({
+    ...kept,
+    date: change.date,
+    departure: change.departs,
+    arrival: change.arrives,
+    farePence,
+    ticketCode: change.ticketCode,
+    ticketName: change.ticketName,
+    travelClass: change.travelClass,
+    signer,
+  });
+  const tokens = await changeTokens(mandate);
+  const body = {
+    barcode233: payloadHex,
+    date: change.date,
+    departs: change.departs,
+    ticketCode: change.ticketCode,
+    travelClass: change.travelClass,
+    ...(change.serviceId === null ? {} : { serviceId: change.serviceId }),
+    mandate,
+  };
+  return async (keep) => {
+    let created!: WalletTicket;
+    await sendOrder(
+      { ...tokens, trip: changed(change.newFarePence), replaces: utn },
+      async () => {
+        const receipt = await postSigned<ChangeReceipt>("/api/tickets/change", body);
+        created = {
+          utn: receipt.ticket.utn,
+          corridorLabel,
+          fareDisplay: receipt.ticket.fareDisplay,
+          watermark: receipt.ticket.watermarkBanner,
+          payloadHex: receipt.ticket.barcode233,
+          savedAtIso: new Date().toISOString(),
+          trip: changed(receipt.ticket.farePence),
+        };
+        await keep(created);
+        return receipt.ticket.utn;
+      },
+      hasOfflineTicket,
+    );
+    return created;
+  };
 }
 
 const departureDay = ({ date, selection: { train } }: ChangeAsk): string => addDays(date, train.departure.dayOffset);

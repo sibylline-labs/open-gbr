@@ -7,15 +7,17 @@
  */
 import * as Effect from "effect/Effect";
 import { Hera, HeraError, type HeraRateLimitBinding } from "@sibylline-labs/hera";
-import { CHAT_PATH, ChatRequest } from "../../chat/src/contract.ts";
+import { CHAT_PATH, ChatRequest, type ChatTurnInput } from "../../chat/src/contract.ts";
 import { count } from "./accounts.ts";
+import { aftercareForChat, type ChatAftercareClients } from "./chat-aftercare.ts";
 import { passengerOf, turnFor } from "./chat-turn.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
+import type { OrderLimitEnv } from "./orders.ts";
 
 const MAX_BODY_BYTES = 65_536;
 
-export interface ChatGatewayEnv {
+export interface ChatGatewayEnv extends OrderLimitEnv {
   readonly CHAT_LIMIT?: HeraRateLimitBinding;
 }
 
@@ -29,12 +31,36 @@ export const isChatPath = (pathname: string): boolean => pathname === CHAT_PATH;
 const unavailable = (): HeraError =>
   new HeraError({ code: "chat_unavailable", httpStatus: 503, publicMessage: "The concierge is unavailable. Try again later" });
 
+/** Drops the newer optional Aftercare fields when calling an older `open-gbr-chat` release whose closed struct refuses them. */
+function withoutAftercare(turn: ChatTurnInput): ChatTurnInput | null {
+  const hasOrderKey = turn.route?.orderKey !== undefined;
+  if (turn.aftercare === undefined && !hasOrderKey) return null;
+  const { aftercare: _aftercare, route, ...rest } = turn;
+  if (route === undefined) return rest;
+  const { orderKey: _orderKey, ...plainRoute } = route;
+  return { ...rest, route: plainRoute };
+}
+
+const sendTurn = (chat: ChatBinding, requestId: string, signal: AbortSignal, turn: ChatTurnInput) =>
+  Effect.tryPromise({
+    try: () =>
+      chat.fetch(
+        new Request(`https://open-gbr-chat${CHAT_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-request-id": requestId },
+          body: JSON.stringify(turn),
+          signal,
+        }),
+      ),
+    catch: unavailable,
+  });
+
 export function makeChatRoutes({
   env,
   clients,
 }: {
   readonly env: ChatGatewayEnv;
-  readonly clients: Pick<GatewayClients, "accounts" | "chat">;
+  readonly clients: Pick<GatewayClients, "accounts" | "chat"> & ChatAftercareClients;
 }) {
   const stream = Hera.publicRoute({
     name: "Gateway.chatStream",
@@ -48,19 +74,15 @@ export function makeChatRoutes({
         yield* count(request, env.CHAT_LIMIT);
         const { chat } = clients;
         if (chat === undefined) return yield* unavailable();
-        const turn = yield* turnFor(body, yield* passengerOf(clients, request));
-        return yield* Effect.tryPromise({
-          try: () =>
-            chat.fetch(
-              new Request(`https://open-gbr-chat${CHAT_PATH}`, {
-                method: "POST",
-                headers: { "content-type": "application/json", "x-request-id": requestId },
-                body: JSON.stringify(turn),
-                signal: request.signal,
-              }),
-            ),
-          catch: unavailable,
-        });
+        const passenger = yield* passengerOf(clients, request);
+        const aftercare = yield* aftercareForChat({ env, clients }, request, body, passenger);
+        const turn = yield* turnFor(body, passenger, aftercare);
+        const reply = yield* sendTurn(chat, requestId, request.signal, turn);
+        if (reply.status !== 400) return reply;
+        const fallback = withoutAftercare(turn);
+        if (fallback === null) return reply;
+        yield* Effect.tryPromise({ try: () => reply.body?.cancel() ?? Promise.resolve(), catch: () => undefined }).pipe(Effect.ignore);
+        return yield* sendTurn(chat, requestId, request.signal, fallback);
       }),
   });
   return serveAtEdge(Hera.router([stream]));

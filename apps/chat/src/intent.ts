@@ -7,13 +7,28 @@ export const asksToBuy = (question: string): boolean =>
   /\b(buy|book|purchase|order|get me|prynu|archebu|bwcio)\b/iu.test(question);
 export const asksToClaim = (question: string): boolean =>
   /\b(claim|delay repay|compensation|refund|money back|hawlio|iawndal|ad-?daliad)\b/iu.test(question);
+export const asksToRefund = (question: string): boolean =>
+  /\b(refund|hand back|return (?:my |the |this )?ticket|cancel (?:my |the |this )?(?:ticket|booking)|ad-?daliad|canslo (?:fy )?(?:nh|t)ocyn)\b/iu.test(
+    question,
+  );
+export const asksToChange = (question: string): boolean =>
+  /\b(change|swap|move|rebook|exchange|later train|earlier train|newid|symud)\b/iu.test(question);
 
 const BARCODE = /\b[A-Z0-9]{233}\b/u;
+const ORDER_KEY = /\b(?:sale|change):[A-Za-z0-9:_-]{10,240}\b/u;
+const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/u;
+const CLOCK_TIME = /\b([01]?\d|2[0-3]):([0-5]\d)\b/u;
+const DELAY_CLAIM_HINT = /\b(claim|delay repay|compensation|delay\w*|late|hawlio|iawndal|hwyr|gohirio)\b/iu;
+const OUTWARD_USED = /\b(outward used|used (?:the )?outward|return half|way back|hanner yn [oô]l)\b/iu;
 const WORDS = {
   signals: /\b(signals?|signalling|berths?|signalau)\b/iu,
   area: /\barea\s+([A-Z0-9]{2})\b/iu,
   where: /\b(live trains?|train map|trains? (?:running )?near|where are the trains)\b/iu,
   train: /\btrain\s+([0-9][A-Z][0-9]{2})\b/iu,
+  assistStatus:
+    /\b(assist(?:ance)?\s+status|status\s+of\s+(?:my\s+)?(?:passenger\s+)?assist(?:ance)?|has\s+(?:my\s+)?(?:passenger\s+)?assist(?:ance)?|check\s+(?:my\s+)?(?:passenger\s+)?assist(?:ance)?|(?:passenger\s+)?assist(?:ance)?\s+(?:request|confirmed|confirmation)|statws\s+(?:fy\s+)?(?:ng)?h?ymorth)\b/iu,
+  order:
+    /\b(where(?:'s|\u2019s| is) my ticket|i paid|order status|pending order|check (?:my )?order|reconcil\w*|missing ticket|statws (?:fy )?archeb|ble mae fy nhocyn)\b/iu,
   assist: /\b(assistance|assist|wheelchair|ramp|accessib\w*|cymorth|cadair olwyn)\b/iu,
   board: /\b(departures?|next trains?|trains? (?:from|to|at)|leav(?:e|es|ing)|delay(?:s|ed)?|late|on time|cancel\w*|platform|trenau?|nesaf|hwyr|gohirio)\b/iu,
   split: /\b(split|cheap\w*|save|best price|rhataf|hollti)\b/iu,
@@ -80,7 +95,7 @@ export function tripIn(question: string, route: RouteContext | undefined): Trip 
 
 export type Reading =
   | { readonly tool: ChatToolName; readonly args: Readonly<Record<string, unknown>> }
-  | { readonly say: "help" | "assist" | "whichStations" | "whichTicket" };
+  | { readonly say: "help" | "assist" | "whichStations" | "whichTicket" | "whichOrder" };
 
 const use = (tool: ChatToolName, args: Readonly<Record<string, unknown>>): Reading => ({ tool, args });
 
@@ -124,23 +139,64 @@ function policyIn(question: string): Readonly<Record<string, string>> | null {
   return null;
 }
 
+function ticketFor(
+  passenger: PassengerContext | null,
+  route: RouteContext | undefined,
+  from: string | null,
+  to: string | null,
+) {
+  const held = passenger?.tickets ?? [];
+  return (
+    held.find(({ utn }) => utn === route?.utn) ??
+    held.find((saved) => saved.from === from && saved.to === to) ??
+    (held.length === 1 ? held[0] : undefined)
+  );
+}
+
 export function readQuestion(
   question: string,
   route: RouteContext | undefined,
   passenger: PassengerContext | null,
 ): Reading {
   const barcode = BARCODE.exec(question)?.[0];
-  if (barcode !== undefined) return use("rail_inspect_eticket", { barcode });
+  if (barcode !== undefined) {
+    if (WORDS.assistStatus.test(question) || WORDS.assist.test(question)) return use("rail_get_assist_status", {});
+    return use("rail_inspect_eticket", { barcode });
+  }
+  const orderKey = ORDER_KEY.exec(question)?.[0];
+  if (orderKey !== undefined || WORDS.order.test(question)) {
+    const key = orderKey ?? route?.orderKey;
+    return key !== undefined ? use("rail_check_order_status", { reconcileKey: key }) : { say: "whichOrder" };
+  }
   const { from, to } = tripIn(question, route);
+  const ticket = ticketFor(passenger, route, from, to);
+  if (WORDS.assistStatus.test(question)) {
+    return ticket !== undefined ? use("rail_get_assist_status", { utn: ticket.utn }) : { say: "whichTicket" };
+  }
   const rule = policyIn(question);
-  if (rule !== null && !asksToBuy(question)) return use("rail_lookup_policy", rule);
+  if (rule !== null && !asksToBuy(question) && !asksToChange(question)) return use("rail_lookup_policy", rule);
+
+  if (asksToChange(question)) {
+    if (ticket === undefined) return { say: "whichTicket" };
+    const dateMatch = ISO_DATE.exec(question)?.[1];
+    const clockMatch = CLOCK_TIME.exec(question);
+    const departs = clockMatch === null ? undefined : `${clockMatch[1]!.padStart(2, "0")}:${clockMatch[2]!}`;
+    return use("rail_quote_change", {
+      utn: ticket.utn,
+      ...(dateMatch === undefined ? {} : { date: dateMatch }),
+      ...(departs === undefined ? {} : { departs }),
+    });
+  }
+
+  if (asksToRefund(question) && !DELAY_CLAIM_HINT.test(question)) {
+    if (ticket === undefined) return { say: "whichTicket" };
+    return use("rail_quote_refund", {
+      utn: ticket.utn,
+      ...(OUTWARD_USED.test(question) ? { outwardUsed: true } : {}),
+    });
+  }
 
   if (asksToClaim(question)) {
-    const held = passenger?.tickets ?? [];
-    const ticket =
-      held.find(({ utn }) => utn === route?.utn) ??
-      held.find((saved) => saved.from === from && saved.to === to) ??
-      (held.length === 1 ? held[0] : undefined);
     if (ticket === undefined) return { say: "whichTicket" };
     return use("rail_check_delay_repay", {
       crs: ticket.from,

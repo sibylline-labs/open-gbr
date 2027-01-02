@@ -3,11 +3,12 @@ import type { ChatToolName } from "../src/tool-names.ts";
 import { ACCOUNT, asks, framesOf, makeWorld, MODEL_SETTINGS, modelStream, ofType, scriptModel, used, words } from "./support/world.ts";
 
 const { READ_ONLY_TOOL_NAMES } = await import("@open-gbr/rail-tools");
+const { AFTERCARE_TOOL_NAMES } = await import("../src/aftercare-tools.ts");
 const { encodeRsps3001Type06, RSPS3001_POSITIVE_TEST_VECTORS, RspTestSigner } = await import("@open-gbr/rail-core");
 const { Effect } = await import("effect");
 const { sourceOf } = await import("../src/tools.ts");
 const { proposalsFrom } = await import("../src/proposal.ts");
-const { buildDelayRepayScope, buildRailTicketScope } = await import("../../gateway/src/mandate.ts");
+const { buildDelayRepayScope, buildRailTicketScope, buildTicketChangeScope, buildTicketRefundScope } = await import("../../gateway/src/mandate.ts");
 
 const ticket = { utn: "ZZ123456789", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: 6_020, isReturn: false };
 const assist = { wheelchair: true, rampNeeded: false, visualAid: false, hearingAid: false };
@@ -148,7 +149,11 @@ describe("a turn with a model", () => {
 
     const [first, second] = model.sent;
     expect([first!.url, first!.headers.get("authorization")]).toEqual(["https://model.example/v1/chat/completions", "Bearer test-model-key"]);
-    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([...READ_ONLY_TOOL_NAMES, "rail_lookup_policy"]);
+    expect(first!.body.tools.map((tool: any) => tool.function.name)).toEqual([
+      ...READ_ONLY_TOOL_NAMES,
+      "rail_lookup_policy",
+      ...AFTERCARE_TOOL_NAMES,
+    ]);
     expect(second!.body.messages.slice(-2)).toMatchObject([{ role: "assistant", tool_calls: [{ id: "t0" }] }, { role: "tool", tool_call_id: "t0" }]);
     expect(world.budget.rows("sessions")).toMatchObject([{ turns: 1, tool_calls: 1, tokens: 3_070 }]);
     expect(world.budget.rows("global_days")).toMatchObject([{ micropence: 3_000 * 25 + 70 * 210 }]);
@@ -337,9 +342,134 @@ describe("what a claim is worth", () => {
     expect(estimate(20, {})).toEqual([[1_505, 6_020]] as never);
     expect(estimate(20, {}, "dr30")).toEqual([]);
   });
+  // admits: integration: tool dispatch, proposal integer-pence caps, PRIVATE redaction, and budget counting interact across Aftercare turn lifecycle.
+  test("runs all four read-only Aftercare tools from gateway snapshot, emits verified refund/change proposals, and hides private fields from the model", async () => {
+    const orderKey = "sale:0123456789abcdef0123456789abcdef";
+    const requestId = "11111111-2222-4333-8444-555555555555";
+    const aftercare = {
+      assist: [
+        {
+          ok: true as const,
+          utn: ticket.utn,
+          requests: [
+            {
+              requestId,
+              utn: ticket.utn,
+              leg: "outward" as const,
+              date: "2027-01-12",
+              status: "pending_timeout" as const,
+              trains: [{ from: "PAD", to: "CDF", operator: "GW", departs: "10:00", acknowledged: false }],
+              answerBy: "2027-01-12T08:00:00Z",
+              turnUpAndGo: "You can still turn up and go.",
+            },
+          ],
+        },
+      ],
+      orders: [{ ok: true as const, reconcileKey: orderKey, status: "reconciling" as const, updatedAt: "2027-01-12T08:15:00Z" }],
+      refundQuotes: [
+        {
+          ok: true as const,
+          utn: ticket.utn,
+          from: "PAD",
+          to: "CDF",
+          circumstance: "passenger_choice" as const,
+          outwardUsed: false,
+          serviceId: null,
+          farePence: 6_020,
+          alreadyPaidPence: 0,
+          usedOutwardPence: 0,
+          grossPence: 6_020,
+          adminFeePence: 500,
+          netPence: 5_520,
+          maxPence: 5_520,
+        },
+      ],
+      changeQuotes: [
+        {
+          ok: true as const,
+          utn: ticket.utn,
+          from: "PAD",
+          to: "CDF",
+          crsRoute: "PAD-CDF",
+          date: "2027-01-13",
+          departs: "12:00",
+          arrives: "14:00",
+          ticketCode: "SOS",
+          ticketName: "Off-Peak Single",
+          travelClass: "standard" as const,
+          circumstance: "passenger_choice" as const,
+          serviceId: null,
+          oldFarePence: 6_020,
+          newFarePence: 6_520,
+          fareDifferencePence: 500,
+          adminFeePence: 500,
+          totalDuePence: 1_000,
+          maxPence: 1_000,
+        },
+      ],
+    };
+
+    const assistFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: "Check my Passenger Assist status", accountKey: ACCOUNT, passenger, aftercare }),
+    );
+    expect(ofType(assistFrames, "tool_result")).toMatchObject([
+      { tool: "rail_get_assist_status", ok: true, data: { utn: ticket.utn, requests: [{ status: "pending_timeout" }] } },
+    ]);
+
+    const orderFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: `Check order ${orderKey}`, aftercare }),
+    );
+    expect(ofType(orderFrames, "tool_result")).toMatchObject([
+      { tool: "rail_check_order_status", ok: true, data: { reconcileKey: orderKey, status: "reconciling" } },
+    ]);
+
+    const refundFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: "Refund my ticket", accountKey: ACCOUNT, passenger, aftercare }),
+    );
+    const [refundOffer] = ofType(refundFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(refundOffer).toMatchObject({
+      kind: "rail:ticket_refund",
+      submitTo: "/api/tickets/refund",
+      ticketUtn: ticket.utn,
+      maxPence: 5_520,
+      netRefundPence: 5_520,
+    });
+    expect(refundOffer!.scope).toBe(buildTicketRefundScope({ utn: ticket.utn, maxPence: refundOffer!.maxPence }));
+
+    const changeFrames = await framesOf(
+      await makeWorld(RULES).send({ ask: "Change my ticket to 12:00 on 2027-01-13", accountKey: ACCOUNT, passenger, aftercare }),
+    );
+    const [changeOffer] = ofType(changeFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(changeOffer).toMatchObject({
+      kind: "rail:ticket_change",
+      submitTo: "/api/tickets/change",
+      ticketUtn: ticket.utn,
+      crsRoute: "PAD-CDF",
+      maxPence: 1_000,
+      departs: "12:00",
+    });
+    expect(changeOffer!.scope).toBe(buildTicketChangeScope({ utn: ticket.utn, crsRoute: "PAD-CDF", maxPence: changeOffer!.maxPence }));
+
+    // In model mode, ticket numbers, requestIds and reconcileKeys must stay out of tool messages sent to the model.
+    model = scriptModel(
+      () => modelStream(asks("rail_get_assist_status", {}), asks("rail_check_order_status", {}, 1)),
+      () => modelStream(words("Both checked.")),
+    );
+    await framesOf(await makeWorld(MODEL_SETTINGS).send({ ask: "Check my assist status and order", accountKey: ACCOUNT, passenger, aftercare }));
+    const told = JSON.stringify(model.sent[1]!.body.messages.filter(({ role }: any) => role === "tool"));
+    for (const secret of [ticket.utn, requestId, orderKey]) expect(told).not.toContain(secret);
+    expect(told).toContain("pending_timeout");
+    expect(told).toContain("reconciling");
+  });
 });
 
 // The dispatcher's type is a closed set. This line stops compiling if a tool that changes something joins it.
 // @ts-expect-error a mutating tool is not one the concierge may run
 const mutating: ChatToolName = "rail_book_with_mandate";
+// @ts-expect-error a mutating refund tool is not one the concierge may run
+const mutatingRefund: ChatToolName = "rail_refund_ticket";
+// @ts-expect-error a mutating change tool is not one the concierge may run
+const mutatingChange: ChatToolName = "rail_change_ticket";
 void mutating;
+void mutatingRefund;
+void mutatingChange;

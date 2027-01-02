@@ -1,14 +1,16 @@
 import { useMemo } from "react";
 import { routeContext, type SupportSearch } from "../../lib/chat-context.ts";
 import { t } from "../../lib/i18n.ts";
+import { usePendingOrders } from "../../lib/orders.ts";
 import { useApp } from "../AppState.tsx";
 import { Page } from "../Page.tsx";
 import { Composer, Conversation } from "./Concierge.tsx";
 
 /** The same conversation as the drawer, with a page to itself. */
 export function SupportPage({ search }: { readonly search: SupportSearch }) {
-  const { locale } = useApp();
-  const route = useMemo(() => routeContext("/support", { ...search }, null), [search]);
+  const { locale, tickets } = useApp();
+  const pendingOrders = usePendingOrders();
+  const route = useMemo(() => routeContext("/support", { ...search }, tickets, pendingOrders), [search, tickets, pendingOrders]);
   return (
     <Page title={t(locale, "chat.title")} lead={t(locale, "chat.lead")} className="max-w-3xl">
       <Conversation route={route} />
