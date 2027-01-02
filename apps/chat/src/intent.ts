@@ -216,28 +216,46 @@ function policyIn(question: string): Readonly<Record<string, string>> | null {
   return null;
 }
 
-function ticketFor(
+export interface SelectableTicket {
+  readonly utn: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/**
+ * Picks the ticket a passenger is asking about: explicit UTN, explicit two-station corridor,
+ * unique single-station match (across `question` then `priorTurns`), page UTN/corridor, or sole ticket.
+ * In strict mode an unmatched explicit UTN or two-station corridor returns `undefined` instead of falling back.
+ */
+export function selectTicket<T extends SelectableTicket>(
+  held: readonly T[],
   question: string,
-  passenger: PassengerContext | null,
   route: RouteContext | undefined,
-  askedTrip: Trip,
-  strict: boolean,
-) {
-  const held = passenger?.tickets ?? [];
+  {
+    askedTrip,
+    priorTurns = [],
+    strict = true,
+  }: { readonly askedTrip?: Trip; readonly priorTurns?: readonly string[]; readonly strict?: boolean } = {},
+): T | undefined {
   if (held.length === 0) return undefined;
-  const askedUtn = utnIn(question);
-  if (askedUtn !== undefined) {
-    const byUtn = held.find(({ utn }) => utn === askedUtn);
-    if (byUtn !== undefined || strict) return byUtn;
-  }
-  if (askedTrip.from !== null && askedTrip.to !== null && askedTrip.from !== askedTrip.to) {
-    const byAskedCorridor = held.find((saved) => saved.from === askedTrip.from && saved.to === askedTrip.to);
-    if (byAskedCorridor !== undefined || strict) return byAskedCorridor;
-  }
-  if (askedTrip.from !== null || askedTrip.to !== null) {
-    const single = askedTrip.from ?? askedTrip.to;
-    const matches = held.filter((saved) => saved.from === single || saved.to === single);
-    if (matches.length === 1) return matches[0];
+  const turns = [question, ...priorTurns];
+  for (let i = 0; i < turns.length; i += 1) {
+    const msg = turns[i]!;
+    const askedUtn = utnIn(msg);
+    if (askedUtn !== undefined) {
+      const byUtn = held.find(({ utn }) => utn === askedUtn);
+      if (byUtn !== undefined || strict) return byUtn;
+    }
+    const trip = i === 0 && askedTrip !== undefined ? askedTrip : tripIn(msg, undefined);
+    if (trip.from !== null && trip.to !== null && trip.from !== trip.to) {
+      const byCorridor = held.find((saved) => saved.from === trip.from && saved.to === trip.to);
+      if (byCorridor !== undefined || strict) return byCorridor;
+    }
+    if (trip.from !== null || trip.to !== null) {
+      const single = trip.from ?? trip.to;
+      const matches = held.filter((saved) => saved.from === single || saved.to === single);
+      if (matches.length === 1) return matches[0];
+    }
   }
   return (
     (route?.utn === undefined ? undefined : held.find(({ utn }) => utn === route.utn)) ??
@@ -266,7 +284,7 @@ export function readQuestion(
   }
   const askedTrip = tripIn(question, undefined);
   const { from, to } = tripIn(question, route);
-  const aftercareTicket = ticketFor(question, passenger, route, askedTrip, true);
+  const aftercareTicket = selectTicket(passenger?.tickets ?? [], question, route, { askedTrip, strict: true });
   if (WORDS.assistStatus.test(question)) {
     return aftercareTicket !== undefined ? use("rail_get_assist_status", { utn: aftercareTicket.utn }) : { say: "whichTicket" };
   }
@@ -293,7 +311,7 @@ export function readQuestion(
   }
 
   if (asksToClaim(question)) {
-    const ticket = ticketFor(question, passenger, route, askedTrip, false);
+    const ticket = selectTicket(passenger?.tickets ?? [], question, route, { askedTrip, strict: false });
     if (ticket === undefined) return { say: "whichTicket" };
     return use("rail_check_delay_repay", {
       crs: ticket.from,
