@@ -11,7 +11,6 @@ import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, liste
 
 const TIMEOUT_MS = 120_000;
 const WALLET = "open-gbr:offline-tickets:v1";
-const SEARCH = "from=PAD&to=CDF&date=2027-01-12&time=09:00";
 
 const browser = await launchBrowser();
 let topology: TopologyHandle;
@@ -47,9 +46,9 @@ async function until(happened: () => boolean) {
   }
 }
 
-async function buy(page: Page, locale: Locale, type: "single" | "open_return") {
+async function buy(page: Page, locale: Locale, type: "single" | "open_return", date = "2027-01-12") {
   const text = DICTIONARIES[locale];
-  await page.goto(`${base()}/results?${SEARCH}&type=${type}`);
+  await page.goto(`${base()}/results?from=PAD&to=CDF&date=${date}&time=09:00&type=${type}`);
   await main(page).getByRole("link", { name: text["results.continue"] }).click();
   await main(page).getByRole("button", { name: text["checkout.test"] }).click();
   await page.getByRole("dialog", { name: text["demo.modalTitle"] }).getByRole("button", { name: text["demo.confirm"] }).click();
@@ -395,10 +394,7 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
       const now = londonNow();
       const departs = shiftTime(now.time, 30);
       // Sold for today, so that the train is too close for anyone to have two hours' notice.
-      await page.route("**/api/tickets/issue", (route) =>
-        route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), date: now.date }) }),
-      );
-      await buy(page, locale, "single");
+      await buy(page, locale, "single", now.date);
       await page.evaluate(
         ([key, date, departure]) => {
           const [ticket] = JSON.parse(localStorage.getItem(key!)!) as WalletTicket[];
