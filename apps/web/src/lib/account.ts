@@ -1,6 +1,6 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
-import { type DataTag, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
+import { type DataTag, type QueryClient, type QueryKey, notifyManager, queryOptions } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import type {
   Account,
@@ -88,7 +88,10 @@ const handoverOf = (client: QueryClient): number => handovers.get(client) ?? 0;
 const dropVault = (client: QueryClient): void => {
   sessions.set(client, sessionOf(client) + 1);
   client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
-  for (const listener of listenersOf(client)) listener();
+  // Notify through Query's scheduler so useSameSession flushes with accountQuery instead of rendering a torn session.
+  notifyManager.schedule(() => {
+    for (const listener of listenersOf(client)) listener();
+  });
 };
 
 /** `null` when nobody is signed in. Read again on every return to the page, since another tab may have signed out. */
