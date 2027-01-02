@@ -46,9 +46,29 @@ export function testFiles(root: string): { readonly unit: readonly string[]; rea
   return { unit, browser };
 }
 
-/** Shard `index` of `count` (1-based): every browser file falls in exactly one shard. */
-export const shardOf = (files: readonly string[], index: number, count: number): readonly string[] =>
-  files.filter((_, position) => position % count === index - 1);
+/** Relative runtime weights for the heaviest browser test files so shards finish close together. */
+const BROWSER_SHARD_WEIGHT: Readonly<Record<string, number>> = {
+  "./apps/web/test/ui-layout.test.ts": 6,
+  "./apps/web/test/saved-travel.test.ts": 2,
+  "./apps/web/test/pending-orders.test.ts": 2,
+};
+
+/** Shard `index` of `count` (1-based) by greedy longest-processing-time bin packing: every file falls in exactly one shard. */
+export function shardOf(files: readonly string[], index: number, count: number): readonly string[] {
+  const bins: { load: number; files: string[] }[] = Array.from({ length: count }, () => ({ load: 0, files: [] }));
+  const ranked = [...files].toSorted(
+    (a, b) => (BROWSER_SHARD_WEIGHT[b] ?? 1) - (BROWSER_SHARD_WEIGHT[a] ?? 1) || a.localeCompare(b),
+  );
+  for (const file of ranked) {
+    let best = 0;
+    for (let i = 1; i < count; i++) {
+      if (bins[i]!.load < bins[best]!.load) best = i;
+    }
+    bins[best]!.load += BROWSER_SHARD_WEIGHT[file] ?? 1;
+    bins[best]!.files.push(file);
+  }
+  return bins[index - 1]?.files.toSorted() ?? [];
+}
 
 async function runTests(ctx: Context, pick: (files: ReturnType<typeof testFiles>) => readonly string[]): Promise<GateOutput> {
   const files = pick(testFiles(ctx.root));
