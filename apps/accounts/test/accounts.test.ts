@@ -94,7 +94,7 @@ describe("an emailed code", () => {
   test("keeps five more for a browser that has signed in, and tells nobody else", async () => {
     const world = makeWorld();
     const [home, nobody] = ["203.0.113.7", "ben@example.com"];
-    const known = (await signIn(world)).known;
+    const known = (await signIn(world)).known!;
     world.pass(HOUR);
     const ask = async (network: string, email = EMAIL, token?: typeof known) => {
       const answer = await world.accounts.startEmail({ email, network, ...(token === undefined ? {} : { known: token }) });
@@ -133,8 +133,8 @@ describe("an emailed code", () => {
   // admits: algorithmic: the signature binds an address, an account and an end, and a token works elsewhere if one is left out.
   test("knows a browser for 90 days, at one address and one account", async () => {
     const world = makeWorld();
-    const { known } = await signIn(world);
-    const other = await signIn(world, "ben@example.com");
+    const known = (await signIn(world)).known!;
+    const other = (await signIn(world, "ben@example.com")).known!;
     const later = `${Number(known.slice(0, 13)) + 1}${known.slice(13)}` as typeof known;
     /** Whether `token` gets a code after this network's five. */
     const works = async (token: typeof known) => {
@@ -143,7 +143,7 @@ describe("an emailed code", () => {
       return (await world.accounts.startEmail({ email: EMAIL, known: token })).ok;
     };
     expect(await works(known)).toBe(true);
-    expect(await works(other.known)).toBe(false);
+    expect(await works(other)).toBe(false);
     expect(await works(later)).toBe(false);
     world.pass(90 * DAY - 4 * HOUR - 1);
     expect(await works(known)).toBe(true);
@@ -154,7 +154,14 @@ describe("an emailed code", () => {
     expect(value(await world.accounts.deleteAccount(await presented(user)))).toEqual({ erasing: true });
     await world.settle(HOUR);
     await signIn(world);
-    expect(await works(user.known)).toBe(false);
+    expect(await works(user.known!)).toBe(false);
+
+    // An object still on the release before this one has no such method, and the code is spent by then.
+    world.pass(HOUR);
+    world.onCall((_object, method) => {
+      if (method === "knownBrowser") throw new Error("no such method");
+    });
+    expect(await signIn(world)).not.toHaveProperty("known");
   });
 
   // admits: boundary-io: a code that was never sent must not count against the hour.
@@ -549,7 +556,7 @@ describe("erasure", () => {
     world.onCall(async (_object, method) => {
       if (method !== "openWithEmail") return;
       world.onCall((_name, next) => {
-        if (next === "knownBrowser") throw new Error("no answer");
+        if (next === "owner") throw new Error("no answer");
       });
       await world.accounts.deleteAccount(claim);
       await world.settle(SECOND);

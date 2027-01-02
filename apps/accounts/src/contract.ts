@@ -264,7 +264,7 @@ export interface SignedIn {
 
 export interface SignedInByEmail extends SignedIn {
   /** Sent back when a code is next asked for, it gets one even while strangers hold the address at its hourly cap. */
-  readonly known: KnownBrowser;
+  readonly known?: KnownBrowser;
 }
 
 export interface PasskeyRequest {

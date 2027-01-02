@@ -89,12 +89,13 @@ export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
   const userId = yield* address.claim({ userId: yield* newUserId });
   const { credential, hash } = yield* mintBearer(userId);
   const { expiresAt } = yield* vault(env, userId).openWithEmail({ hash, email });
-  const known = yield* address.knownBrowser({ userId });
-  if (known === null) {
+  if ((yield* address.owner()) !== userId) {
     yield* vault(env, userId).erase({ hash });
     return yield* AccountsCodes.make("sign_in_refused");
   }
-  return { ...signedIn(userId, credential, expiresAt), known };
+  // The passenger is in by now. Without this they only lose the codes kept for a known browser.
+  const known = yield* address.knownBrowser({ userId }).pipe(Effect.catch(() => Effect.succeed(null)));
+  return { ...signedIn(userId, credential, expiresAt), ...(known === null ? {} : { known }) };
 });
 
 /** The id of an account that exists only once a passkey made for this challenge comes back. */
