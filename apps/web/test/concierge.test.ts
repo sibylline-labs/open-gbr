@@ -110,24 +110,42 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         const sheet = drawer(page, locale);
         const composer = sheet.getByRole("textbox", { name: T["chat.message"] });
         await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
-        expect(await defectsBySkin(page)).toEqual(CLEAN);
+        expect(await skinSweep(page)).toEqual(CLEAN);
 
         const names = locale === "en-GB" ? TRIP : TRIP_CY;
         await sheet.getByRole("button", { name: t(locale, "chat.askSplit", names) }).click();
         await sheet.getByRole("group", { name: T["chat.tool.rail_search_split_tickets"] }).getByText(T["chat.split.noFee"]).waitFor();
         await answered(page);
+        if (locale === "cy-GB") {
+          const splitText = await sheet.locator('[data-turn="done"]').first().innerText();
+          expect(splitText).toContain("Maw 12 Ion");
+          expect(splitText).toContain("Llundain Paddington");
+          expect(splitText).toContain("Caerdydd Canolog");
+          expect(splitText).not.toContain("Tue 12 Jan");
+          expect(splitText).not.toContain("London Paddington");
+          expect(splitText).not.toContain("Cardiff Central");
+        }
         await composer.fill(t(locale, "chat.askLate", names));
         await composer.press("Enter");
         const board = sheet.getByRole("group", { name: T["chat.tool.rail_live_departures"] });
         await board.locator('[data-provenance="sample"]').waitFor();
         await page.locator('[data-turn="done"]').nth(1).waitFor();
+        expect(await page.evaluate(() => window.innerWidth)).toBe(SCREEN.width);
+        expect(await sheet.isVisible()).toBe(true);
+        if (locale === "cy-GB") {
+          const boardText = await board.innerText();
+          expect(boardText).toContain("Abertawe");
+          expect(boardText).toContain("Caerdydd Canolog");
+          expect(boardText).not.toContain("Swansea");
+          expect(boardText).not.toContain("Cardiff Central");
+        }
         expect(await page.locator('[data-turn="done"]').nth(1).evaluate((turn) => turn.getBoundingClientRect().top / innerHeight)).toBeLessThan(0.5);
         expect(asked.map((body) => JSON.parse(body))).toEqual([
           expect.objectContaining({ locale, route: { page: "results", from: "PAD", to: "CDF", date: "2027-01-12" } }),
           expect.objectContaining({ locale, messages: [expect.anything(), expect.objectContaining({ role: "assistant" }), expect.anything()] }),
         ]);
         expect(await sheet.getByRole("log").getAttribute("aria-live")).toBe("polite");
-        expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+        expect(await sweep(page)).toEqual(ALL_CLEAN);
 
         await page.keyboard.press("Escape");
         await sheet.waitFor({ state: "hidden" });
@@ -139,7 +157,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         await page.waitForURL("**/support?**");
         await sheet.waitFor({ state: "hidden" });
         expect(await page.getByRole("main").locator("[data-turn]").count()).toBe(2);
-        expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+        expect(await sweep(page)).toEqual(ALL_CLEAN);
         expect(noise).toEqual([]);
         await leave(context);
       },
@@ -168,7 +186,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       const offer = drawer(page).locator('[data-offer="rail:ticket_issue"]');
       await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
       await offer.getByText(EN["chat.sign.resendNote"]).waitFor();
-      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      expect(await skinSweep(page)).toEqual(CLEAN);
 
       // The offer is held above the drawer, so closing it does not ask for a second signature.
       await page.keyboard.press("Escape");
@@ -290,7 +308,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       const offer = drawer(page).locator('[data-offer="rail:delay_repay"]').first();
       await offer.getByText(utn).waitFor();
       expect(await offer.getByRole("radio", { name: EN["chat.sign.signer.vault"] }).isChecked()).toBe(true);
-      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      expect(await skinSweep(page)).toEqual(CLEAN);
       const sent = page.waitForRequest("**/api/tickets/delay-repay");
       await offer.getByRole("button", { name: EN["chat.sign.claimButton"] }).click();
       await offer.getByText(/^Paid £/).waitFor();
@@ -477,7 +495,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       );
       await main.getByRole("button", { name: T["chat.retry"] }).click();
       await main.getByText(T["refusal.chat_budget_exhausted"]).waitFor();
-      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      expect(await skinSweep(page)).toEqual(CLEAN);
       await page.unroute("**/api/chat/stream");
 
       await main.getByRole("button", { name: T["chat.retry"] }).click();
@@ -498,28 +516,41 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       const T = DICTIONARIES["cy-GB"];
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const citation = { source: "NRCoT", clause: "14.2", summary: "In English" };
-      const escalation = { conversationSummary: "Is code 9Z valid?", abstentionReason: "unknown_restriction_code", citations: [citation], warnings: [] };
+      const escalation = {
+        conversationSummary: "Gwirio cyfyngiad amser \u2014 tocyn Allfrig, tr\u00ean 17:00.",
+        abstentionReason: "unknown_restriction_code",
+        citations: [citation],
+        warnings: [],
+      };
       await page.route("**/api/chat/stream", (route) =>
         route.fulfill(
           stream(
             { type: "open", mode: "model", signedIn: false },
-            ...lookup("a", { abstained: false, outcome: "permitted", answer: "The train calls there.", citations: [citation], warnings: [] }),
+            ...lookup("a", {
+              abstained: false,
+              outcome: "permitted",
+              answer: "Mae\u2019r tr\u00ean yn galw ym mhob gorsaf lle rydych yn newid tocynnau.",
+              citations: [citation],
+              warnings: [],
+            }),
             ...lookup("b", { abstained: true, reason: "unknown_restriction_code", citations: [citation], warnings: [], escalation }),
             { type: "done", finish: "complete", turnsLeft: 3 },
           ),
         ),
       );
       const main = page.getByRole("main");
-      await main.getByRole("textbox").fill("help, a@b.co");
+      await main.getByRole("textbox").fill("cymorth, a@b.co");
       await main.getByRole("textbox").press("Enter");
       await answered(page);
       const cards = main.getByRole("group", { name: T["chat.policy.heading"] });
       expect(await cards.count()).toBe(2);
       expect(await cards.first().innerText()).toContain("Gellir cyfuno tocynnau");
+      expect(await cards.first().innerText()).toContain("Mae\u2019r tr\u00ean yn galw");
       expect(await cards.nth(1).innerText()).toContain(T["chat.policy.abstained"]);
+      expect(await cards.nth(1).innerText()).toContain("Gwirio cyfyngiad amser");
       await main.getByRole("button", { name: T["chat.person.heading"] }).click();
-      await main.getByText(/: help, \[email\]/).waitFor();
-      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await main.getByText(/: cymorth, \[email\]/).waitFor();
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
       await cards.nth(1).getByRole("button", { name: T["chat.person.copyJson"] }).click();
       expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual(escalation);
       await leave(context);
@@ -545,7 +576,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         expect(await sheet.getByRole("group", { name: T["chat.policy.heading"] }).getByRole("term").count()).toBe(6);
         expect(await sheet.getByRole("textbox").count()).toBe(0);
         expect(await sheet.locator('[aria-busy="true"]').count()).toBe(0);
-        expect(await defectsBySkin(page)).toEqual(CLEAN);
+        expect(await skinSweep(page)).toEqual(CLEAN);
         expect(asked).toHaveLength(before);
         await context.setOffline(false);
         await sheet.getByRole("textbox", { name: T["chat.message"] }).waitFor();
@@ -791,6 +822,78 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: proves help routing, pure-rule provenance omission, closed staff summary, plain Advance quota copy, and reduced-motion SVG hover stroke parity in real Chrome over built Workers.
+  test(
+    "answers help and pure rules cleanly, keeps closed staff summaries, uses plain Advance copy, and keeps hovered icons legible under reduced motion",
+    async () => {
+      const { page, context, noise } = await visit("/support?from=PAD&to=CDF", "en-GB");
+      const main = page.getByRole("main");
+      const box = main.getByRole("textbox", { name: EN["chat.message"] });
+
+      await box.fill("help");
+      await box.press("Enter");
+      await answered(page);
+      expect(await main.locator('[data-turn="done"]').first().innerText()).toContain("I can look up fares");
+      expect(await main.getByRole("group", { name: EN["chat.tool.rail_search_split_tickets"] }).count()).toBe(0);
+
+      await box.fill("What are my rights if my train is cancelled?");
+      await box.press("Enter");
+      await main.locator('[data-turn="done"]').nth(1).waitFor();
+      const cancelledCard = main.getByRole("group", { name: EN["chat.policy.heading"] }).first();
+      expect(await cancelledCard.innerText()).toContain("Condition 28.3");
+      expect(await cancelledCard.innerText()).not.toContain("source of the journey data is unknown");
+
+      await box.fill("Is my off-peak ticket valid on the 17:00?");
+      await box.press("Enter");
+      await main.locator('[data-turn="done"]').nth(2).waitFor();
+      const offPeakCard = main.getByRole("group", { name: EN["chat.policy.heading"] }).nth(1);
+      const offPeakText = await offPeakCard.innerText();
+      expect(offPeakText).toContain("Time restriction check \u2014 Off-Peak ticket, 17:00 train, London Paddington to Cardiff Central.");
+      expect(offPeakText).not.toContain("source of the journey data is unknown");
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+      expect(noise).toEqual([]);
+      await leave(context);
+
+      // Verify desktop hover icon contrast under prefers-reduced-motion: reduce (Help, Wallet, Send, Remove all tickets) and plain Advance copy.
+      const desk = await visit(RESULTS, "en-GB", undefined, { width: 1280, height: 840 });
+      const resultsText = await desk.page.getByRole("main").innerText();
+      expect(resultsText).toContain(EN["results.needsQuota"]);
+      expect(resultsText).not.toContain("RARS2");
+
+      const checkHoverIcon = async (locator: ReturnType<Page["locator"]>, label: string) => {
+        await locator.scrollIntoViewIfNeeded();
+        const rect = await locator.boundingBox();
+        if (!rect) throw new Error(`missing box for ${label}`);
+        await desk.page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        await desk.page.waitForTimeout(20);
+        const colors = await locator.evaluate((el) => {
+          const svg = el.querySelector("svg");
+          if (!svg) return null;
+          return { buttonColor: getComputedStyle(el).color, svgStroke: getComputedStyle(svg).stroke };
+        });
+        expect(colors, label).not.toBeNull();
+        expect(colors!.svgStroke, `${label} icon stroke matches button text color on hover`).toBe(colors!.buttonColor);
+      };
+
+      await checkHoverIcon(desk.page.getByRole("button", { name: EN["chat.help"], exact: true }), "Header Help");
+      await checkHoverIcon(desk.page.getByRole("link", { name: new RegExp(EN["nav.wallet"]) }), "Header Wallet");
+      await openHelp(desk.page);
+      await checkHoverIcon(drawer(desk.page).getByRole("button", { name: EN["chat.send"], exact: true }), "Drawer Send");
+      await drawer(desk.page).getByRole("button", { name: EN["chat.close"] }).click();
+
+      // Buy one test ticket so My Tickets renders the "Remove all tickets" danger button.
+      await buy(desk.page);
+      await drawer(desk.page).getByRole("link", { name: EN["chat.sign.wallet"] }).click();
+      await desk.page.waitForURL("**/tickets");
+      const removeAll = desk.page.getByRole("button", { name: EN["wallet.clear"], exact: true });
+      await removeAll.waitFor();
+      await checkHoverIcon(removeAll, "Wallet Remove all tickets");
+      expect(desk.noise).toEqual([]);
+      await leave(desk.context);
+    },
+    TIMEOUT_MS,
+  );
 });
 
 // Own browser and topology so the main concierge suite stays under the gateway's 20 requests / 60s CHAT_LIMIT.
@@ -811,7 +914,7 @@ describe.skipIf(browser === null)("the concierge on session change", () => {
   test.each(["buy", "claim"] as const)(
     "a held signers reply during a concierge %s offer after another tab switches passenger opens no prompt",
     async (kind) => {
-      const context = await ownBrowser!.newContext({ viewport: PHONE, reducedMotion: "reduce" });
+      const context = await ownBrowser!.newContext({ viewport: PHONE, hasTouch: true, reducedMotion: "reduce" });
       await dismissBackfill(context);
       await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), "en-GB");
       context.setDefaultTimeout(15_000);

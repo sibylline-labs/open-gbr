@@ -1,5 +1,5 @@
 /** Every Great Britain station, for the search fields and for naming the stations in a journey. */
-import { getGbStation, getGbStations, getStationGroup, STATION_GROUPS, stationGroupName } from "@open-gbr/rail-core";
+import { getGbStation, getGbStations, getStationGroup, STATION_GROUPS, stationGroupName, WELSH_STATION_NAMES } from "@open-gbr/rail-core";
 import type { SearchOption } from "@/lib/sibylline-match";
 import { STATION_NAMES_BILINGUAL } from "./corridors.ts";
 import { t, type Locale } from "./i18n.ts";
@@ -8,6 +8,10 @@ import { t, type Locale } from "./i18n.ts";
 export function stationName(crs: string, locale: Locale): string {
   const asked = getStationGroup(crs);
   if (asked) return stationGroupName(asked, locale);
+  if (locale === "cy-GB") {
+    const welsh = WELSH_STATION_NAMES[crs];
+    if (welsh !== undefined) return welsh;
+  }
   const names = STATION_NAMES_BILINGUAL[crs];
   if (names) return locale === "cy-GB" ? names.cy : names.en;
   const name = getGbStation(crs)?.name ?? crs;

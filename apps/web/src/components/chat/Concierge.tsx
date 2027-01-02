@@ -94,7 +94,7 @@ function Ending({ locale, turn, noSignal }: TurnViewProps) {
 
 function TurnView({ locale, turn, noSignal }: TurnViewProps) {
   return (
-    <div data-turn={turn.state} tabIndex={-1} aria-busy={turn.state === "answering"} className="grid min-w-0 scroll-mt-24 gap-3 rounded-sm">
+    <div data-turn={turn.state} tabIndex={-1} aria-busy={turn.state === "answering"} className="grid min-w-0 scroll-mt-24 gap-3 rounded-sm xl:scroll-mt-32">
       <p className="ml-8 justify-self-end rounded-sm bg-segment px-4 py-2.5 whitespace-pre-line text-segment-ink wrap-anywhere">
         <span className="sr-only">{t(locale, "chat.you")}: </span>
         {turn.question}
@@ -135,7 +135,7 @@ export function Conversation({ route }: ConciergeProps) {
   const noSignal = isOffline || (last?.state === "failed" && !(last.error instanceof ApiError));
 
   return (
-    <div className="grid min-w-0 gap-5">
+    <div className="grid min-w-0 gap-5 pb-8">
       {mode !== null && !noSignal && <p className="text-ui text-ink-2">{t(locale, mode === "model" ? "chat.byModel" : "chat.byRule")}</p>}
       <div ref={log} role="log" aria-live="polite" aria-label={t(locale, "chat.log")} className="grid gap-8 empty:hidden">
         {turns.map((turn) => (

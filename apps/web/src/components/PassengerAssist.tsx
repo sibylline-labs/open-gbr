@@ -3,6 +3,7 @@ import { type FormEvent, useId, useState } from "react";
 import { ASSIST_NOTE_MAX, type AssistRequest, UNKNOWN_OPERATOR } from "../../../tis/src/contract.ts";
 import { accountQuery, sameSession, vaultWriter } from "../lib/account.ts";
 import { amendAssist, assistQuery, cancelAssist, hasLeft, outwardTrains, requestAssist, returnTrains } from "../lib/assist.ts";
+import { formatWeekdayTime } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { operatorName } from "../lib/operators.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
@@ -43,8 +44,7 @@ const NEEDS = [
 ] as const;
 const TONES = { submitted: "busy", amended: "busy", confirmed: "good", pending_timeout: "bad", cancelled: "quiet" } as const;
 
-const answerTime = (at: string, locale: Locale): string =>
-  new Intl.DateTimeFormat(locale, { timeZone: "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+const answerTime = (at: string, locale: Locale): string => formatWeekdayTime(at, locale);
 
 const legName = (locale: Locale, leg: AssistRequest["leg"]) => t(locale, leg === "outward" ? "results.outward" : "results.inward");
 

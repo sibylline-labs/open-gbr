@@ -2,6 +2,7 @@
 import { buildEscalationPacket, type Citation, type HumanEscalationPacket, NRCOT_URL, type PolicyResult } from "@open-gbr/rail-core";
 import type { Provenance } from "../../../../chat/src/contract.ts";
 import type { Turn } from "../../lib/chat.ts";
+import { formatLocaleDateTime } from "../../lib/dates.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import { summaryOf } from "../../lib/policy-copy.ts";
 import { type Concierge, receiptText, useConcierge } from "./ConciergeState.tsx";
@@ -9,8 +10,12 @@ import { ChatCard } from "./ToolCards.tsx";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Disclosure } from "@/components/ui/disclosure";
 
-const named = ({ source, clause }: Citation, locale: Locale): string =>
-  source === "NRCoT" ? t(locale, "chat.policy.clause", { clause }) : `${source}: ${clause}`;
+const named = ({ source, clause }: Citation, locale: Locale): string => {
+  if (source === "NRCoT") return t(locale, "chat.policy.clause", { clause });
+  if (source === "operator-delay-repay-scheme") return t(locale, "chat.policy.source.operator-delay-repay-scheme");
+  if (source === "railcard-terms") return t(locale, "chat.policy.source.railcard-terms");
+  return t(locale, "chat.policy.source.RSPS5045", { clause });
+};
 
 export function Citations({ locale, citations }: { readonly locale: Locale; readonly citations: readonly Citation[] }) {
   if (citations.length === 0) return null;
@@ -40,16 +45,11 @@ export function Citations({ locale, citations }: { readonly locale: Locale; read
 }
 
 const SOURCES: Readonly<Record<string, Provenance>> = { live: "live", "published-timetable": "timetable", fixture: "sample" };
-const clocks: Readonly<Record<Locale, Intl.DateTimeFormat>> = {
-  "en-GB": new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }),
-  "cy-GB": new Intl.DateTimeFormat("cy-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }),
-};
 
 function trainsSeen({ source, observedAt }: NonNullable<HumanEscalationPacket["darwin"]>, locale: Locale): string {
-  const at = new Date(observedAt);
   return t(locale, "chat.person.trains", {
     source: t(locale, `chat.from.${SOURCES[source] ?? "unstated"}`),
-    time: Number.isNaN(at.getTime()) ? observedAt : clocks[locale].format(at),
+    time: formatLocaleDateTime(observedAt, locale),
   });
 }
 
@@ -86,13 +86,9 @@ function Escalation({ locale, packet }: { readonly locale: Locale; readonly pack
 export function PolicyAnswer({ locale, answer }: { readonly locale: Locale; readonly answer: PolicyResult }) {
   return (
     <ChatCard title={t(locale, "chat.policy.heading")}>
-      <p className="text-ink">{answer.abstained ? t(locale, "chat.policy.abstained") : <span lang="en-GB">{answer.answer}</span>}</p>
+      <p className="text-ink">{answer.abstained ? t(locale, "chat.policy.abstained") : answer.answer}</p>
       <Citations locale={locale} citations={answer.citations} />
-      {answer.warnings.map((warning) => (
-        <p key={warning} lang="en-GB">
-          {warning}
-        </p>
-      ))}
+      {!answer.abstained && answer.warnings.map((warning) => <p key={warning}>{warning}</p>)}
       {answer.abstained && <Escalation locale={locale} packet={answer.escalation} />}
     </ChatCard>
   );

@@ -127,3 +127,15 @@
     position: static;
   }
 }
+
+/*
+ * Prevent the universal 0.01ms reduced-motion transition-duration in base styles from starting a
+ * cascading 1-frame colour transition on SVG currentColor strokes inside hovered controls; remove
+ * once the installed base stylesheet disables reduced-motion transitions via transition-property: none.
+ */
+@media (prefers-reduced-motion: reduce) {
+  svg,
+  svg * {
+    transition-property: none !important;
+  }
+}

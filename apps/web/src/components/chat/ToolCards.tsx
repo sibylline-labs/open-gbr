@@ -7,7 +7,7 @@ import type { DelayRepayBoard, ReadOnlyToolResults, SplitSearchResult } from "@o
 import type { Provenance } from "../../../../chat/src/contract.ts";
 import { foundBy, type FoundResult, type Item } from "../../lib/chat.ts";
 import { DICTIONARIES, t, type Locale, type TranslationKey } from "../../lib/i18n.ts";
-import { stationName } from "../../lib/stations.ts";
+import { localiseStationName, stationName } from "../../lib/stations.ts";
 import { longDate } from "../JourneySummary.tsx";
 import { AssistStatusCard, ChangeQuoteCard, OrderStatusCard, RefundQuoteCard } from "./AftercareCards.tsx";
 import { PolicyAnswer } from "./Policy.tsx";
@@ -119,7 +119,8 @@ function ServiceName({ locale, service, children }: { readonly locale: Locale; r
   const moved = expectedDeparture !== null && /^\d\d:\d\d$/.test(expectedDeparture) && expectedDeparture !== scheduledDeparture;
   return (
     <>
-      <span className="font-mono tabular-nums">{scheduledDeparture}</span> {service.destination}
+      <span className="font-mono tabular-nums">{scheduledDeparture}</span>{" "}
+      {service.destination === null ? null : localiseStationName(service.destination, locale)}
       {moved && <span className="block text-ui text-ink-2">{t(locale, "chat.board.expected", { time: expectedDeparture })}</span>}
       {children}
     </>

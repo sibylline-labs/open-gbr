@@ -23,7 +23,7 @@ export function HelpDrawer({ open, onOpenChange, route }: HelpDrawerProps) {
       description={t(locale, "chat.lead")}
       closeLabel={t(locale, "chat.close")}
       // CUSTOM_STYLE: the conversation scrolls by itself between the title and the composer, so no button passes under either.
-      className="w-[min(30rem,100vw)] overflow-hidden *:nth-2:min-h-0 *:nth-2:overflow-y-auto *:nth-2:overscroll-contain"
+      className="w-[min(30rem,100vw)] overflow-hidden *:nth-2:min-h-0 *:nth-2:scroll-pb-8 *:nth-2:overflow-y-auto *:nth-2:overscroll-contain"
       footer={<Composer route={route} />}
     >
       <div className="grid gap-5">
