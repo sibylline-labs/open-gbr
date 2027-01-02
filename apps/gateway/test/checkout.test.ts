@@ -4,6 +4,7 @@ import { pence } from "@open-gbr/rail-core";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import type { CheckoutOrder } from "../../clients/src/contract.ts";
+import { OPEN_GBR_DEFAULT_ORG_ID } from "../../tis/src/contract.ts";
 import { fromSaved } from "../../web/src/lib/vault-tickets.ts";
 import { makeRealTisHarness } from "./support/tis.ts";
 
@@ -38,6 +39,8 @@ const down = async () => ({ ok: false, status: 503, code: "unavailable", error: 
 /** The gateway's own side of the site, over a passenger with one passkey and one purchase to approve. */
 async function site(
   over: {
+    readonly order?: CheckoutOrder;
+    readonly maxPence?: number;
     readonly settings?: object;
     readonly tis?: Parameters<typeof makeRealTisHarness>[0];
     readonly importTickets?: unknown;
@@ -48,6 +51,8 @@ async function site(
     readonly refundCheckout?: unknown;
   } = {},
 ) {
+  const kept = over.order ?? order;
+  const maxPence = over.maxPence ?? FARE;
   const passkey = await createSoftAuthenticator(SITE);
   const { tis, issueCalls } = makeRealTisHarness(over.tis);
   const spent: unknown[] = [];
@@ -67,7 +72,7 @@ async function site(
     CLIENTS: {
       spendCheckout: async (input: unknown) => {
         spent.push(input);
-        return { ok: true, value: { clientId: APP, maxPence: FARE, order } };
+        return { ok: true, value: { clientId: APP, maxPence, order: kept } };
       },
       recordCheckoutOrder: over.recordCheckoutOrder ?? ok({ recorded: true }),
       checkoutOrder: over.checkoutOrder ?? ok({ status: "spent", reconcileKey: null }),
@@ -351,5 +356,79 @@ describe("approving a purchase", () => {
     // Repeat view skips orderStatus once refunded.
     expect((await refundedAllowed.view()).body.data.reason).toBe("refunded");
     expect(statusCalls).toBe(1);
+  });
+
+  // admits: integration: crosses createGatewayFetch, checkout.ts settleOrder, booking.ts sellQuoted, real TisLedger ticketRecord, and real RSPS3001 barcode verification to pin priced ticketCode persistence, standard travelClass, and non-3-char omission guard.
+  test("records priced ticketCode and standard travelClass in tis_tickets and RSPS3001 barcode while omitting malformed codes", async () => {
+    const splitOrder: CheckoutOrder = {
+      ...order,
+      ticketBand: "offPeak",
+      legs: [
+        { from: "PAD", to: "SWI", farePence: 6500, ticketType: "SSS", tocCode: "GW" },
+        { from: "SWI", to: "CDF", farePence: 4700, ticketType: "SDS", tocCode: "GW" },
+      ],
+    };
+    const splitSite = await site({ order: splitOrder });
+    const splitReply = await splitSite.approve(await splitSite.passkey.signRootProof(terms()));
+    expect([splitReply.status, splitReply.body.data.kind]).toEqual([200, "ticket"]);
+    expect(splitSite.issueCalls).toMatchObject([{ request: { quote: { ticketCode: "SSS", travelClass: "standard" } } }]);
+    const splitBarcode: string = splitReply.body.data.ticket.barcode233;
+    const splitRecord = await splitSite.tis.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, splitBarcode);
+    expect(splitRecord.ok && splitRecord.value).toMatchObject({ ticketCode: "SSS", travelClass: "standard" });
+    const splitDecoded = await splitSite.tis.verifyEticket(splitBarcode);
+    expect(splitDecoded.ok && splitDecoded.value.payload).toMatchObject({
+      fareTicketType: "SSS",
+      lennonTicketType: "SSS",
+      travelClass: "standard",
+    });
+
+    const singleFare = 20_480;
+    const singleOrder: CheckoutOrder = {
+      kind: "ticket",
+      from: "PAD",
+      fromName: "London Paddington",
+      to: "EDB",
+      toName: "Edinburgh Waverley",
+      date: "2027-01-12",
+      departs: "07:28",
+      arrives: "11:45",
+      railcard: null,
+      ticketBand: "anytime",
+      legs: [{ from: "PAD", to: "EDB", farePence: singleFare, ticketType: "SOS", tocCode: "GR" }],
+    };
+    const singleSite = await site({ order: singleOrder, maxPence: singleFare });
+    const singleReply = await singleSite.approve(await singleSite.passkey.signRootProof(terms(scope("PAD-EDB", singleFare))));
+    expect([singleReply.status, singleReply.body.data.kind]).toEqual([200, "ticket"]);
+    const singleBarcode: string = singleReply.body.data.ticket.barcode233;
+    const singleRecord = await singleSite.tis.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, singleBarcode);
+    expect(singleRecord.ok && singleRecord.value).toMatchObject({ ticketCode: "SOS", travelClass: "standard" });
+    const singleDecoded = await singleSite.tis.verifyEticket(singleBarcode);
+    expect(singleDecoded.ok && singleDecoded.value.payload).toMatchObject({
+      fareTicketType: "SOS",
+      lennonTicketType: "SOS",
+      travelClass: "standard",
+    });
+
+    for (const badType of ["OFF-PEAK", "sss"]) {
+      const malformedOrder: CheckoutOrder = {
+        ...order,
+        legs: [{ from: "PAD", to: "CDF", farePence: FARE, ticketType: badType, tocCode: "GW" }],
+      };
+      const malformedSite = await site({ order: malformedOrder });
+      const malformedReply = await malformedSite.approve(await malformedSite.passkey.signRootProof(terms()));
+      expect([malformedReply.status, malformedReply.body.data.kind]).toEqual([200, "ticket"]);
+      const quote = (malformedSite.issueCalls[0] as { readonly request: { readonly quote: Record<string, unknown> } }).request.quote;
+      expect(quote.travelClass).toBe("standard");
+      expect("ticketCode" in quote).toBe(false);
+      const malformedBarcode: string = malformedReply.body.data.ticket.barcode233;
+      const malformedRecord = await malformedSite.tis.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, malformedBarcode);
+      expect(malformedRecord.ok && malformedRecord.value).toMatchObject({ ticketCode: null, travelClass: "standard" });
+      const malformedDecoded = await malformedSite.tis.verifyEticket(malformedBarcode);
+      expect(malformedDecoded.ok && malformedDecoded.value.payload).toMatchObject({
+        fareTicketType: "SVR",
+        lennonTicketType: "SVR",
+        travelClass: "standard",
+      });
+    }
   });
 });
