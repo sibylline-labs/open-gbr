@@ -88,6 +88,12 @@ const CHANGE_PROPERTIES = {
 } as const;
 const MANDATE = { type: "object", description: "Passkey-signed @sibylline-labs/mandate mandate-proof@1 bundle" } as const;
 
+/** One of the two. */
+const TICKET_PROOF = {
+  barcode233: { type: "string", pattern: "^[A-Z0-9]{233}$", description: "233-character RSPS3001 Type 06 barcode of the ticket. Needs no sign-in" },
+  utn: { type: "string", pattern: "^[A-Z0-9]{11}$", description: "Instead of the barcode, for a passenger signed in with Authorization: Bearer whose account holds the ticket" },
+} as const;
+
 export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   SEARCH_SPLIT!,
   LIVE_DEPARTURES!,
@@ -135,6 +141,63 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
       type: "object",
       properties: { ...CHANGE_PROPERTIES, mandate: MANDATE },
       required: ["barcode233", "date", "departs", "ticketCode"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "rail_request_assist",
+    description:
+      "Ask for Passenger Assist (ramp, wheelchair, sight or hearing help) at the station for one leg of a ticket. Asking again with the same details returns the same request. It is sent to each train company on the leg and is not confirmed until every one has answered: read rail_get_assist_status. Never put a name, phone number or email address in notes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...TICKET_PROOF,
+        leg: { type: "string", enum: ["outward", "return"], description: "Which leg of the ticket" },
+        date: { ...DATE, description: "Day of the first train. For the outward leg, the ticket's own travel date" },
+        trains: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          description: "Every train on the leg, in order, from the ticket's origin to its destination",
+          items: {
+            type: "object",
+            properties: {
+              from: { ...CRS, description: "Where the train is boarded" },
+              to: { ...CRS, description: "Where the passenger gets off" },
+              operator: { type: "string", pattern: "^[A-Z0-9]{2}$", description: "Two-character train company code, such as GW. ZZ when it is not known, and then nobody answers" },
+              departs: { ...CLOCK, description: "Departure time in London (HH:MM)" },
+            },
+            required: ["from", "to", "operator", "departs"],
+            additionalProperties: false,
+          },
+        },
+        needs: {
+          type: "object",
+          properties: {
+            wheelchair: { type: "boolean" },
+            rampNeeded: { type: "boolean" },
+            visualAid: { type: "boolean" },
+            hearingAid: { type: "boolean" },
+          },
+          required: ["wheelchair", "rampNeeded", "visualAid", "hearingAid"],
+          additionalProperties: false,
+        },
+        notes: { type: "string", maxLength: 280, description: "What else staff should know. Empty when there is nothing" },
+      },
+      required: ["leg", "date", "trains", "needs", "notes"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "rail_get_assist_status",
+    description:
+      "Where a ticket's Passenger Assist requests stand: submitted, confirmed, amended (changed, and waiting for a new answer), pending_timeout (no train company answered in time) or cancelled. On pending_timeout, pass on the turnUpAndGo text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...TICKET_PROOF,
+        requestId: { type: "string", format: "uuid", description: "One request. Left out, every request for the ticket, newest first" },
+      },
       additionalProperties: false,
     },
   },

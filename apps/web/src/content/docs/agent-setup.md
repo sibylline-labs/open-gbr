@@ -5,7 +5,7 @@ pillar: Start Here
 tier: quickstart
 ---
 
-Open GBR exposes a Streamable HTTP MCP server (protocol version `2025-03-26`) at `https://opengbr.sibylline.group/mcp` with **15 UK rail tools** and **3 JSON resources**. Read-only tools require zero sign-in; booking (`rail_book_with_mandate`) and Delay Repay settlement (`rail_claim_delay_repay`) fail closed with HTTP `403` / JSON-RPC `-32003` unless the caller supplies a valid passkey-signed `@sibylline-labs/mandate` proof.
+Open GBR exposes a Streamable HTTP MCP server (protocol version `2025-03-26`) at `https://opengbr.sibylline.group/mcp` with **17 UK rail tools** and **3 JSON resources**. Read-only tools require zero sign-in; booking (`rail_book_with_mandate`) and Delay Repay settlement (`rail_claim_delay_repay`) fail closed with HTTP `403` / JSON-RPC `-32003` unless the caller supplies a valid passkey-signed `@sibylline-labs/mandate` proof. Passenger Assist (`rail_request_assist`, `rail_get_assist_status`) moves no money and needs the ticket's signed barcode.
 
 **End state:** Your coding agent or AI assistant can query stations, fares, £0-fee split-tickets, live GB trains, TD signal schematics, and Delay Repay estimates directly from Open GBR.
 

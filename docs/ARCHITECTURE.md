@@ -26,7 +26,7 @@ open-gbr/
     ├── rail-core/              # Pure zero-I/O UK rail domain, split-ticket solver, RSPS3001/RSPS3030 codecs
     ├── live-rail/              # Pure zero-I/O TD/TRUST/Darwin Push Port codecs, live GB rail state & berth diagrams
     ├── rail-tools/             # The nine read-only rail tools shared by /mcp and the concierge
-    ├── rail-twins/             # Browser-safe fault-injected RARS2, RCS, ToD, RSP signer & LENNON twins + DST
+    ├── rail-twins/             # Browser-safe fault-injected RARS2, RCS, ToD, RSP signer, LENNON & Passenger Assist twins + DST
     └── threat-sim/             # Zero-Node 7-vector adversarial threat simulator (runs in Bun CI & apps/web)
 ```
 
@@ -41,7 +41,7 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
 | `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
-| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`, `passengerAssist`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
 | `apps/chat/pragma.ts` | `DomainWorker` archetype: `ChatBudgetDO` in the EU, `CHAT_LLM_API_KEY`, one binding-only door (`concierge`), and clients for `journey`, `darwin-ingest`, `live-ingest` and the model. No client reaches `tis`. See [Concierge](#concierge-appschat) |
@@ -72,7 +72,7 @@ archetype FinancialWorker · tenant OrgTenant
 owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
 doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
-clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
+clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], passengerAssist->srn:res:rdg/service/passenger-assist[https], lennonExport->srn:res:rsp/service/lennon[https]
 ```
 
 ---
@@ -135,6 +135,7 @@ flowchart LR
     srn_res_network_rail_service_reference_files[("network-rail/service/reference-files")]:::res
     srn_res_network_rail_service_stomp[("network-rail/service/stomp")]:::res
     srn_res_rail_data_marketplace_service_kafka[("rail-data-marketplace/service/kafka")]:::res
+    srn_res_rdg_service_passenger_assist[("rdg/service/passenger-assist")]:::res
     srn_res_rdg_service_rars2[("rdg/service/rars2")]:::res
     srn_res_rdg_service_rcs[("rdg/service/rcs")]:::res
     srn_res_rdg_service_tod[("rdg/service/tod")]:::res
@@ -170,6 +171,7 @@ flowchart LR
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_reference_files
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_network_rail_service_stomp
   srn_svc_open_gbr_live_ingest -->|"https: ∅ -> void"| srn_res_rail_data_marketplace_service_kafka
+  srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_passenger_assist
   srn_svc_open_gbr_tis -->|"https: settlement#reserved -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_rars2
   srn_svc_open_gbr_tis -->|"https: mandate#verified, ticket#quoted -> void · trust:secret:open-gbr-gateway/SESSION_SIGNING_KEY"| srn_res_rdg_service_rcs
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
@@ -478,6 +480,37 @@ flowchart LR
 * **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
 * **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
 * **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
+
+---
+
+## Passenger Assist (`apps/tis`)
+
+A passenger asks for help at the station on one leg of a ticket. `TisLedger` keeps the request in `tis_assist_requests` and sends it to every train company on the leg through `PassengerAssistPort`, which a twin answers here. The code is [`apps/tis/src/assist.ts`](../apps/tis/src/assist.ts), and the routes are in [`docs/API.md`](API.md#passenger-assist-v1assist).
+
+```mermaid
+stateDiagram-v2
+  [*] --> submitted : asked
+  submitted --> confirmed : every company said yes
+  submitted --> amended : changed
+  submitted --> pending_timeout : nobody answered in time
+  confirmed --> amended : changed
+  amended --> amended : changed again
+  amended --> confirmed : every company said yes again
+  amended --> pending_timeout : nobody answered in time
+  pending_timeout --> confirmed : a late yes
+  submitted --> cancelled
+  confirmed --> cancelled
+  amended --> cancelled
+  pending_timeout --> cancelled
+  cancelled --> [*]
+```
+
+* **The barcode is the proof.** Every call carries the ticket's signed barcode, and `open-gbr-tis` checks it as `verifyEticket` does. For a signed-in passenger the gateway takes it from their vault.
+* **Commit, then tell.** A request commits with the message it owes the companies, and the ledger's alarm retries that. The stored message holds only the request's id, because it outlives a cancel. Reading a request asks the companies again, and books again if they have lost it.
+* **An answer fits one revision.** Changing a request clears every yes, and a late answer to the old one changes nothing.
+* **Silence is never a yes.** A request is answered within 24 hours, or by two hours before the first train if that is sooner. After that it reads `pending_timeout`, and the passenger is told they can still turn up and go.
+* **Nobody's name.** A row holds the ticket number, four yes-or-no needs, a note of up to 280 characters and the trains. It has no field for a name, an email address or a phone number, and nothing about it goes to the outbox or the logs. Cancelling clears the needs and the note. The saved profile stays in the passenger's EU vault.
+* **It ends with the ticket.** A refund or a change cancels the ticket's live requests in the same transaction.
 
 ---
 

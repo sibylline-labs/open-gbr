@@ -1,0 +1,228 @@
+/** Passenger Assist on a ticket, in real Chrome over the built Workers. See `ui-layout.test.ts`. */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Page } from "playwright-core";
+import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import { outwardTrains } from "../src/lib/assist.ts";
+import { londonNow, shiftTime } from "../src/lib/journey-search.ts";
+import { operatorName, RAIL_REPLACEMENT } from "../src/lib/operators.ts";
+import type { StoredTrip, WalletTicket } from "../src/lib/pwa-wallet.ts";
+import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+
+const TIMEOUT_MS = 120_000;
+const WALLET = "open-gbr:offline-tickets:v1";
+const SEARCH = "from=PAD&to=CDF&date=2027-01-12&time=09:00";
+
+const browser = await launchBrowser();
+let topology: TopologyHandle;
+
+const base = () => `http://localhost:${new URL(topology.url).port}`;
+const main = (page: Page) => page.getByRole("main");
+
+async function open(locale: Locale) {
+  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" });
+  await dismissBackfill(context);
+  await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+  context.setDefaultTimeout(15_000);
+  const page = await watched(context);
+  return { context, page, noise: listen(page) };
+}
+
+async function signIn(page: Page, locale: Locale, email: string) {
+  const text = DICTIONARIES[locale];
+  await page.goto(`${base()}/account`, { waitUntil: "networkidle" });
+  await page.getByLabel(text["account.email"]).fill(email);
+  await main(page).getByRole("button", { name: text["account.sendCode"], exact: true }).click();
+  const note = main(page).getByText(text["account.codeNoteDev"].split("{code}")[0]!);
+  await page.getByLabel(text["account.code"]).fill(/\d{6}/.exec(await note.innerText())![0]);
+  await main(page).getByRole("button", { name: text["account.useCode"], exact: true }).click();
+  await main(page).getByRole("button", { name: text["account.signOut"], exact: true }).waitFor();
+}
+
+/** Waits for something the page does out of sight, such as a request that reaches a held route. */
+async function until(happened: () => boolean) {
+  for (let tries = 0; !happened(); tries += 1) {
+    if (tries > 200) throw new Error("timed out waiting for the held requests");
+    await Bun.sleep(25);
+  }
+}
+
+async function buy(page: Page, locale: Locale, type: "single" | "open_return") {
+  const text = DICTIONARIES[locale];
+  await page.goto(`${base()}/results?${SEARCH}&type=${type}`);
+  await main(page).getByRole("link", { name: text["results.continue"] }).click();
+  await main(page).getByRole("button", { name: text["checkout.test"] }).click();
+  await page.getByRole("dialog", { name: text["demo.modalTitle"] }).getByRole("button", { name: text["demo.confirm"] }).click();
+  await page.waitForURL("**/tickets");
+  await main(page).getByRole("article").first().waitFor();
+}
+
+/** Opens the panel, or both of them on a return ticket. */
+async function unfold(page: Page, locale: Locale) {
+  const panels = main(page).getByRole("button", { name: DICTIONARIES[locale]["assist.heading"] });
+  await panels.first().waitFor();
+  for (const panel of await panels.all()) await panel.click();
+}
+
+// admits: algorithmic: a rail-replacement bus is listed with its company's name and a suffix, and the company still has to be asked.
+test("asks the company that runs a rail-replacement bus", () => {
+  const leg = { departureTime: "09:30", tocName: `${operatorName("GW")}${RAIL_REPLACEMENT}`, fromName: "a", toName: "b", fromCrs: "PAD", toCrs: "CDF", arrivalTime: "11:30" };
+  const trip = { from: "PAD", to: "CDF", departure: "09:30", legs: [leg] } as unknown as StoredTrip;
+  expect(outwardTrains(trip)).toEqual([{ from: "PAD", to: "CDF", operator: "GW", departs: "09:30" }]);
+});
+
+describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
+  beforeAll(async () => {
+    topology = await startWebTopology();
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await browser?.close();
+    await topology?.dispose();
+  }, TIMEOUT_MS);
+
+  // admits: integration: saved needs, their consent, the ticket's barcode, the ledger's alarm and the companies' answers meet only across the page and five Workers.
+  test(
+    "fills the form from saved needs, and follows a request from asking to cancelling",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await page.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await page.getByLabel(text["account.email"]).fill("assist@example.com");
+      await main(page).getByRole("button", { name: text["account.sendCode"], exact: true }).click();
+      const note = main(page).getByText(text["account.codeNoteDev"].split("{code}")[0]!);
+      await page.getByLabel(text["account.code"]).fill(/\d{6}/.exec(await note.innerText())![0]);
+      await main(page).getByRole("button", { name: text["account.useCode"], exact: true }).click();
+      const saved = main(page).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      await saved.getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true }).click();
+      await saved.getByLabel(text["saved.assist.notes"]).fill("x".repeat(300));
+      await saved.getByRole("checkbox", { name: text["saved.assist.consent"], exact: true }).click();
+      await saved.getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await saved.getByText(text["saved.assist.saved"]).waitFor();
+
+      await buy(page, locale, "open_return");
+      await unfold(page, locale);
+      const [outward, back] = [main(page).locator("form").nth(0), main(page).locator("form").nth(1)];
+      await outward.getByText(text["assist.prefilled"]).waitFor();
+      await outward.getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true, checked: true }).waitFor();
+      // A saved note can be longer than staff are sent. It is never cut without saying so.
+      await outward.getByText(text["assist.notesTooLong"].replace("{count}", "300").replace("{max}", "280")).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await page.setViewportSize({ width: 1280, height: 840 });
+      await outward.getByLabel(text["saved.assist.notes"]).fill("Meet me at the barrier");
+      await outward.getByRole("button", { name: text["assist.send"], exact: true }).click();
+      await main(page).getByText(text["assist.confirmed"]).waitFor();
+
+      await back.getByLabel(text["saved.assist.notes"]).fill("");
+      await back.getByRole("button", { name: text["assist.send"], exact: true }).click();
+      await back.getByText(text["assist.returnNeeded"]).waitFor();
+      expect(await back.getByLabel(text["assist.returnDate"]).getAttribute("aria-invalid")).toBe("true");
+      await back.getByLabel(text["assist.returnDate"]).fill("2027-01-14");
+      await back.getByLabel(text["assist.returnTime"]).fill("17:30");
+      await back.getByRole("button", { name: text["assist.send"], exact: true }).click();
+      await back.getByRole("button", { name: text["assist.change"], exact: true }).waitFor();
+
+      // What was asked for is still there after a reload, and can be changed and cancelled.
+      await page.reload({ waitUntil: "networkidle" });
+      await unfold(page, locale);
+      expect(await outward.getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Meet me at the barrier");
+      await outward.getByRole("checkbox", { name: text["saved.assist.wheelchair"], exact: true }).click();
+      await outward.getByRole("button", { name: text["assist.change"], exact: true }).click();
+      await main(page).getByText(text["assist.amended"].split("{time}")[0]!).waitFor();
+      await main(page).getByText(text["assist.confirmed"]).nth(1).waitFor();
+      await outward.getByRole("button", { name: text["assist.cancel"], exact: true }).click();
+      await main(page).getByText(text["assist.cancelled"]).waitFor();
+      await outward.getByRole("button", { name: text["assist.send"], exact: true }).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a reply held across sign-out reaches the page's query cache only in a browser, and it carries health notes.
+  test(
+    "a request that answers after sign-out in another tab is not shown to the next passenger",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const note = "Only for the passenger who left";
+      const { context, page, noise } = await open(locale);
+      await signIn(page, locale, "leaver-assist@example.com");
+      await buy(page, locale, "single");
+      await unfold(page, locale);
+
+      const writes: Array<() => Promise<void>> = [];
+      const reads: Array<() => Promise<void>> = [];
+      let signedOut = false;
+      await page.route("**/api/assist", async (route) => {
+        if (route.request().method() === "POST") {
+          const reply = await route.fetch();
+          writes.push(() => route.fulfill({ response: reply }));
+        } else if (signedOut) reads.push(() => route.fallback());
+        else await route.fallback();
+      });
+      await main(page).getByRole("checkbox", { name: text["saved.assist.visual"], exact: true }).click();
+      await main(page).getByLabel(text["saved.assist.notes"]).fill(note);
+      await main(page).getByRole("button", { name: text["assist.send"], exact: true }).click();
+      await until(() => writes.length === 1);
+
+      const other = await context.newPage();
+      await other.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      signedOut = true;
+      await main(other).getByRole("button", { name: text["account.signOut"], exact: true }).click();
+      // This tab has heard once it asks again.
+      await main(page).getByText(text["wallet.signInLink"]).first().waitFor();
+      await until(() => reads.length > 0);
+      await writes[0]!();
+      await page.waitForTimeout(250);
+      await unfold(page, locale);
+      expect(await main(page).innerText()).not.toContain(note);
+      expect(await main(page).getByLabel(text["saved.assist.notes"]).count()).toBe(0);
+      await Promise.all(reads.map((release) => release()));
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the page is the only place a passenger learns that nobody answered, and it has to say so in both languages and every skin.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "tells a guest in %s that they can turn up and go when nobody answers",
+    async (locale) => {
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      const now = londonNow();
+      const departs = shiftTime(now.time, 30);
+      // Sold for today, so that the train is too close for anyone to have two hours' notice.
+      await page.route("**/api/tickets/issue", (route) =>
+        route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), date: now.date }) }),
+      );
+      await buy(page, locale, "single");
+      await page.evaluate(
+        ([key, date, departure]) => {
+          const [ticket] = JSON.parse(localStorage.getItem(key!)!) as WalletTicket[];
+          // The wallet of someone who bought before it kept the trains, which leaves no company to ask.
+          const { legs: _legs, ...trip } = ticket!.trip!;
+          localStorage.setItem(key!, JSON.stringify([{ ...ticket, trip: { ...trip, date, departure } }]));
+        },
+        [WALLET, now.date, departs],
+      );
+      await page.goto(`${base()}/tickets`, { waitUntil: "networkidle" });
+      await unfold(page, locale);
+      const send = main(page).getByRole("button", { name: text["assist.send"], exact: true });
+      await send.click();
+      await main(page).getByText(text["assist.nothing"], { exact: true }).waitFor();
+      await main(page).getByRole("checkbox", { name: text["saved.assist.visual"], exact: true }).click();
+      await send.click();
+      await main(page).getByRole("region", { name: text["assist.turnUpHeading"], exact: true }).waitFor();
+      await main(page).getByText(text["assist.pending_timeout"], { exact: true }).waitFor();
+      await main(page).getByRole("list", { name: text["assist.asked"], exact: true }).getByText(text["saved.assist.visual"]).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await main(page).getByRole("button", { name: text["assist.cancel"], exact: true }).click();
+      await main(page).getByText(text["assist.cancelled"]).waitFor();
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+});
