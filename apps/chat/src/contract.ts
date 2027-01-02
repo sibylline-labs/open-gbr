@@ -9,7 +9,7 @@
  */
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import type { Pence } from "@open-gbr/rail-core";
+import { areLinkedTerminals, type Pence } from "@open-gbr/rail-core";
 import { Schema } from "effect";
 import type { ChatToolName } from "./tool-names.ts";
 
@@ -67,19 +67,45 @@ export const ChatRequest = Schema.Struct({
 });
 export type ChatRequest = typeof ChatRequest.Type;
 
+/** True when optional diverted boarding/alighting stations are each distinct from and linked to the sold route. */
+export function isValidDivertedRoute({
+  from,
+  to,
+  boardAt,
+  alightAt,
+}: {
+  readonly from: string;
+  readonly to: string;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
+}): boolean {
+  if (boardAt === undefined && alightAt === undefined) return true;
+  const board = boardAt ?? from;
+  const alight = alightAt ?? to;
+  return (
+    board !== alight &&
+    (boardAt === undefined || (boardAt !== from && areLinkedTerminals(from, boardAt))) &&
+    (alightAt === undefined || (alightAt !== to && areLinkedTerminals(to, alightAt)))
+  );
+}
+
+const PassengerTicket = HeraSchema.closedStruct({
+  utn: Utn,
+  from: Crs,
+  to: Crs,
+  /** Where the outward train actually departed, when diverted to a terminal linked to `from`. */
+  boardAt: Schema.optionalKey(Crs),
+  /** Where the outward train actually arrived, when diverted to a terminal linked to `to`. */
+  alightAt: Schema.optionalKey(Crs),
+  travelDate: IsoDate,
+  farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+  isReturn: Schema.Boolean,
+}).check(Schema.makeFilter(isValidDivertedRoute));
+
 /** What the gateway read from the passenger's own vault for this one request. */
 const PassengerContext = HeraSchema.closedStruct({
   railcards: Schema.Array(text(/^[0-9A-Z]{3}$/, 3)).check(Schema.isMaxLength(20)),
-  tickets: Schema.Array(
-    HeraSchema.closedStruct({
-      utn: Utn,
-      from: Crs,
-      to: Crs,
-      travelDate: IsoDate,
-      farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
-      isReturn: Schema.Boolean,
-    }),
-  ).check(Schema.isMaxLength(20)),
+  tickets: Schema.Array(PassengerTicket).check(Schema.isMaxLength(20)),
   /** The Delay Repay threshold this passenger chose. */
   delayRepayScheme: Schema.Literals(["dr15", "dr30"]),
   /** Null unless the passenger has agreed to us keeping it. Health data: it is never sent to a model. */
@@ -276,6 +302,8 @@ export type MandateActionProposal =
   | (Offer & {
       readonly kind: "rail:delay_repay";
       readonly submitTo: "/api/tickets/delay-repay";
+      readonly boardAt?: string;
+      readonly alightAt?: string;
       readonly ticketUtn: string;
       readonly leg: "outward";
       readonly serviceId: string;

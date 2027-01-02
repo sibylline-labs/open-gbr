@@ -53,6 +53,16 @@ function gateway({ allow = 9, limited = true, bound = true, refusal = {} as Reco
   return { ask, sent };
 }
 const failure = (status: number, code: string) => ({ ok: false, status, code, error: code, message: code });
+const leg = (fromCrs: unknown, toCrs: unknown) => ({ fromCrs, toCrs });
+const savedTicket = (utn: string, originCrs: string, destCrs: string, meta: string) => ({
+  utn,
+  originCrs,
+  destCrs,
+  travelDate: "2027-01-12",
+  farePence: 6_020,
+  barcode233: SECRETS[1],
+  meta,
+});
 
 describe("the concierge's route", () => {
   // admits: integration: who a passenger is may come from their vault alone, and five fields of it must not go on.
@@ -722,5 +732,85 @@ describe("the concierge's route", () => {
     } finally {
       setSystemTime();
     }
+  });
+
+  // admits: algorithmic: validates first/last leg extraction, areLinkedTerminals gating, self-loop rejection, and isReturn isolation across malformed legs.
+  test("extracts validated linked boardAt and alightAt from diverted ticket meta and drops unlinked or malformed legs fail-closed", async () => {
+    const cases = [
+      // Diverted origin (single leg and multi-leg)
+      savedTicket("ZZ000000001", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("EUS", "BGN")] } })),
+      savedTicket("ZZ000000002", "PAD", "BGN", JSON.stringify({ trip: { couponType: "return", legs: [leg("EUS", "SWI"), leg("SWI", "BGN")] } })),
+      // Diverted destination
+      savedTicket("ZZ000000003", "BGN", "PAD", JSON.stringify({ trip: { couponType: "single", legs: [leg("BGN", "EUS")] } })),
+      // Diverted at both ends (London + Manchester linked terminals)
+      savedTicket("ZZ000000004", "PAD", "MAN", JSON.stringify({ trip: { couponType: "single", legs: [leg("EUS", "MCV")] } })),
+      // Ordinary ticket (sold === leg endpoints)
+      savedTicket("ZZ000000005", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("PAD", "BGN")] } })),
+      // Unlinked origin -> dropped fail-closed, isReturn preserved
+      savedTicket("ZZ000000006", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("MAN", "BGN")] } })),
+      // Linked origin paired with unlinked destination -> entire diverted override dropped fail-closed
+      savedTicket("ZZ000000007", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("EUS", "PLY")] } })),
+      // Self-loop (effective board === alight) -> dropped fail-closed
+      savedTicket("ZZ000000008", "PAD", "EUS", JSON.stringify({ trip: { couponType: "single", legs: [leg("EUS", "EUS")] } })),
+      // Malformed CRS in legs -> dropped fail-closed without breaking isReturn
+      savedTicket("ZZ000000009", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("bad", "BGN")] } })),
+    ];
+    const door = gateway({ refusal: { tickets: { ok: true, value: cases } } });
+    expect((await door.ask(TURN, BEARER)).status).toBe(200);
+    const projected = door.sent[0]!.body.passenger.tickets;
+    expect(projected).toEqual([
+      { utn: "ZZ000000001", from: "PAD", to: "BGN", boardAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000002", from: "PAD", to: "BGN", boardAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: true },
+      { utn: "ZZ000000003", from: "BGN", to: "PAD", alightAt: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000004", from: "PAD", to: "MAN", boardAt: "EUS", alightAt: "MCV", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000005", from: "PAD", to: "BGN", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000006", from: "PAD", to: "BGN", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000007", from: "PAD", to: "BGN", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000008", from: "PAD", to: "EUS", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+      { utn: "ZZ000000009", from: "PAD", to: "BGN", travelDate: "2027-01-12", farePence: 6_020, isReturn: false },
+    ]);
+  });
+
+  // admits: boundary-io: simulates deploy/rollback skew where an older closed-struct chat Worker refuses diverted boardAt/alightAt fields with HTTP 400.
+  test("retries without diverted boardAt and alightAt when an older chat Worker refuses them with 400", async () => {
+    const received: any[] = [];
+    const divertedMeta = JSON.stringify({ trip: { couponType: "single", legs: [{ fromCrs: "EUS", toCrs: "BGN" }] } });
+    const vault = new Proxy({} as AccountsBinding, {
+      get: (_target, method) => async () => ({
+        ok: true,
+        value:
+          String(method) === "tickets"
+            ? [{ utn: "ZZDIVERT001", originCrs: "PAD", destCrs: "BGN", travelDate: "2027-01-12", farePence: 6_020, barcode233: SECRETS[1], meta: divertedMeta }]
+            : VAULT[String(method)],
+      }),
+    });
+    const route = makeChatRoutes({
+      env: { CHAT_LIMIT: { limit: async () => ({ success: true }) } },
+      clients: {
+        accounts: clients.accounts({ ACCOUNTS: vault }),
+        chat: {
+          fetch: async (request) => {
+            const body = (await request.json()) as any;
+            received.push(body);
+            if (body.passenger?.tickets?.some((t: Record<string, unknown>) => "boardAt" in t || "alightAt" in t)) {
+              return Response.json({ code: "invalid_request" }, { status: 400 });
+            }
+            return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+          },
+        },
+      },
+    });
+    const res = await route(
+      new Request("https://gateway/v1/chat/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${BEARER}` },
+        body: JSON.stringify(TURN),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(received).toHaveLength(2);
+    expect(received[0].passenger.tickets[0]).toMatchObject({ from: "PAD", to: "BGN", boardAt: "EUS" });
+    expect(received[1].passenger.tickets[0]).not.toHaveProperty("boardAt");
+    expect(received[1].passenger.tickets[0]).toMatchObject({ from: "PAD", to: "BGN" });
   });
 });

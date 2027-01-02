@@ -31,14 +31,22 @@ export const isChatPath = (pathname: string): boolean => pathname === CHAT_PATH;
 const unavailable = (): HeraError =>
   new HeraError({ code: "chat_unavailable", httpStatus: 503, publicMessage: "The concierge is unavailable. Try again later" });
 
-/** Drops the newer optional Aftercare fields when calling an older `open-gbr-chat` release whose closed struct refuses them. */
-function withoutAftercare(turn: ChatTurnInput): ChatTurnInput | null {
+/** Drops newer optional fields when calling an older `open-gbr-chat` release whose closed struct refuses them. */
+function withoutOptionalFields(turn: ChatTurnInput): ChatTurnInput | null {
   const hasOrderKey = turn.route?.orderKey !== undefined;
-  if (turn.aftercare === undefined && !hasOrderKey) return null;
-  const { aftercare: _aftercare, route, ...rest } = turn;
-  if (route === undefined) return rest;
+  const hasDiverted = turn.passenger?.tickets.some(({ boardAt, alightAt }) => boardAt !== undefined || alightAt !== undefined) ?? false;
+  if (turn.aftercare === undefined && !hasOrderKey && !hasDiverted) return null;
+  const { aftercare: _aftercare, route, passenger, ...rest } = turn;
+  const plainPassenger =
+    passenger === null || !hasDiverted
+      ? passenger
+      : {
+          ...passenger,
+          tickets: passenger.tickets.map(({ boardAt: _boardAt, alightAt: _alightAt, ...ticket }) => ticket),
+        };
+  if (route === undefined) return { ...rest, passenger: plainPassenger };
   const { orderKey: _orderKey, ...plainRoute } = route;
-  return { ...rest, route: plainRoute };
+  return { ...rest, passenger: plainPassenger, route: plainRoute };
 }
 
 const sendTurn = (chat: ChatBinding, requestId: string, signal: AbortSignal, turn: ChatTurnInput) =>
@@ -79,7 +87,7 @@ export function makeChatRoutes({
         const turn = yield* turnFor(body, passenger, aftercare);
         const reply = yield* sendTurn(chat, requestId, request.signal, turn);
         if (reply.status !== 400) return reply;
-        const fallback = withoutAftercare(turn);
+        const fallback = withoutOptionalFields(turn);
         if (fallback === null) return reply;
         yield* Effect.tryPromise({ try: () => reply.body?.cancel() ?? Promise.resolve(), catch: () => undefined }).pipe(Effect.ignore);
         return yield* sendTurn(chat, requestId, request.signal, fallback);
