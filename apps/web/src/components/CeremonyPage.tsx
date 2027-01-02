@@ -251,6 +251,11 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   const recovered = useRef<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const wasSignedIn = useRef(false);
+  const userId = account?.userId ?? null;
+  useEffect(() => {
+    if (userId !== null) setOver(false);
+    setRefusal(null);
+  }, [userId]);
   useEffect(() => {
     if (wasSignedIn.current && account === null && document.activeElement === document.body) {
       contentRef.current?.querySelector("h2")?.focus();

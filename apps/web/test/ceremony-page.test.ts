@@ -521,4 +521,88 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: cross-tab BroadcastChannel sign-in resets accountQuery without calling change(false), so only a real multi-tab browser proves over clears before a later sign-out.
+  test(
+    "clears the stale signed-out banner after another tab signs in and signs out",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains"))();
+      await page.goto(link, { waitUntil: "networkidle" });
+      const heading = t("en-GB", "ceremony.asksTicket", { name: "Cheap Trains" });
+      await said(page, heading);
+
+      await context.clearCookies();
+      await button(page, en["ceremony.approve"]).click();
+      await said(page, en["ceremony.signedOut"]);
+
+      const other = await context.newPage();
+      await addDevice(context, other);
+      await other.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await said(page, en["ceremony.closed.unknown"]);
+
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, en["ceremony.signInFirst"]);
+      expect(await main(page).getByText(en["ceremony.signedOut"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: cross-tab BroadcastChannel sign-out and sign-in resets accountQuery without calling change(), so only a real multi-tab browser proves a non-401 refusal clears before the next signed-in view renders.
+  test(
+    "clears a stale refusal banner on the ceremony page after another tab signs out and back in",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      const signInEmail = async (tab: Page, email: string) => {
+        await main(tab).getByRole("textbox", { name: en["account.email"], exact: true }).fill(email);
+        await button(tab, en["account.sendCode"]).click();
+        const note = main(tab).getByText(en["account.codeNoteDev"].split("{code}")[0]!);
+        const code = /\d{6}/.exec(await note.innerText())![0];
+        await main(tab).getByRole("textbox", { name: en["account.code"], exact: true }).fill(code);
+        await button(tab, en["account.useCode"]).click();
+        await main(tab).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      };
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await signInEmail(page, "refusal-clear@example.com");
+      await button(page, en["account.add"]).click();
+      await main(page).getByText(en["account.passkeyAdded"], { exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains"))();
+      await page.goto(link, { waitUntil: "networkidle" });
+      await button(page, en["ceremony.approve"]).waitFor();
+      await page.route("**/api/checkout/intents/*/ceremony", (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ status: 409, json: { code: "no_such_fare" } })
+          : route.fallback(),
+      );
+      await button(page, en["ceremony.approve"]).click();
+      await said(page, en["refusal.no_such_fare"]);
+      await page.unroute("**/api/checkout/intents/*/ceremony");
+
+      const other = await context.newPage();
+      await other.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await said(page, en["ceremony.signInFirst"]);
+      await signInEmail(other, "refusal-clear@example.com");
+      await other.close();
+      await page.bringToFront();
+
+      await button(page, en["ceremony.approve"]).waitFor();
+      expect(await main(page).getByText(en["refusal.no_such_fare"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

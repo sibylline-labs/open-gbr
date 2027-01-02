@@ -291,4 +291,42 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: cross-tab BroadcastChannel sign-in resets accountQuery without calling change(false), so only a real multi-tab browser proves over clears before a later sign-out.
+  test(
+    "clears the stale signed-out banner after another tab signs in and signs out",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await addDevice(context, page);
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const clientId = await register(page, "Cheap Trains");
+      await authorize(page, clientId);
+      const heading = t("en-GB", "consent.asks", { name: "Cheap Trains" });
+      await said(page, heading);
+
+      await context.clearCookies();
+      await button(page, en["consent.allow"]).click();
+      await said(page, en["refusal.unauthenticated"]);
+
+      const other = await context.newPage();
+      await addDevice(context, other);
+      await other.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(other, en["account.create"]).click();
+      await main(other).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await said(page, heading);
+
+      await button(other, en["account.signOut"]).click();
+      await main(other).getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, en["consent.signInFirst"]);
+      expect(await main(page).getByText(en["refusal.unauthenticated"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });
