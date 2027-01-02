@@ -13,7 +13,9 @@ import type {
   ExportNightlyLennonRequest,
   IssueTicketRequest,
   RefundTicketRequest,
+  ResolveOrderRequest,
 } from "./contract.ts";
+import { RECOVERY_ACTIONS } from "./contract.ts";
 
 const VerifiedSpendMandate = HeraSchema.closedStruct({
   mandateId: Schema.String,
@@ -43,6 +45,7 @@ const QuotedTicket = HeraSchema.closedStruct({
   ticketCode: Schema.optionalKey(Schema.String),
   ticketBand: Schema.optionalKey(Schema.Literals(TICKET_BANDS)),
   departureTime: Schema.optionalKey(Schema.String),
+  pickupHash: Schema.optionalKey(Schema.String),
   party: Schema.optionalKey(
     HeraSchema.closedStruct({ adults: Schema.Int, children: Schema.Int, railcard: Schema.NullOr(Schema.String) }),
   ),
@@ -118,6 +121,14 @@ export const RefundTicket = HeraSchema.closedStruct({
   attestation: Schema.String,
 });
 
+/** An operator's decision. `agreed_refund` moves money. */
+export const ResolveOrder = HeraSchema.closedStruct({
+  reconcileKey: Schema.String,
+  action: Schema.Literals(RECOVERY_ACTIONS),
+  note: Schema.String,
+  attestation: Schema.String,
+});
+
 /** Every key that only one of the two types has, however deeply it is nested. `never` when they agree. */
 type KeyDrift<A, B> = A extends string | number | boolean | null | undefined
   ? never
@@ -140,4 +151,5 @@ export type SchemasMatchContract = [
   NoDrift<KeyDrift<typeof ExportNightlyLennon.Type, ExportNightlyLennonRequest>>,
   NoDrift<KeyDrift<typeof ChangeTicket.Type, Attested<ChangeTicketRequest>>>,
   NoDrift<KeyDrift<typeof RefundTicket.Type, Attested<RefundTicketRequest>>>,
+  NoDrift<KeyDrift<typeof ResolveOrder.Type, Attested<ResolveOrderRequest>>>,
 ];

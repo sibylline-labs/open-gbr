@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { downloadBytes } from "../lib/download.ts";
 import { t, type Locale } from "../lib/i18n.ts";
+import { usePendingOrders } from "../lib/orders.ts";
 import { keepWalletPageOffline, type StoredTrip, type WalletTicket } from "../lib/pwa-wallet.ts";
 import { stationName } from "../lib/stations.ts";
 import { googleWalletJson, ticketDisplay, ticketGoogleWallet, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
@@ -14,6 +15,7 @@ import { DelayClaim } from "./DelayClaim.tsx";
 import { EticketBlocks, EticketHeader } from "./Eticket.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
+import { PendingOrders } from "./PendingOrders.tsx";
 import { PassengerAssist } from "./PassengerAssist.tsx";
 import { Problem } from "./Problem.tsx";
 import { RefundTicket } from "./RefundTicket.tsx";
@@ -76,6 +78,8 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
   const { trip, utn, payloadHex, ended } = ticket;
   const { saveTicket, tickets } = useApp();
   const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
+  // A change with no answer yet may already have voided this ticket.
+  const changing = usePendingOrders().some((order) => order.replaces === utn);
   const end = async (how: NonNullable<WalletTicket["ended"]>) => {
     await saveTicket({ ...ticket, ended: how });
     // The button that was pressed goes away with its panel, and focus would go with it.
@@ -197,8 +201,8 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
             <div>
               <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />
               <PassengerAssist locale={locale} ticket={{ ...ticket, trip }} />
-              <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
-              <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
+              <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} held={changing} />
+              <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} held={changing} />
             </div>
           )}
         </div>
@@ -210,12 +214,14 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
 export function WalletPage() {
   const { locale, tickets, clearTickets, isOffline, signedIn, vaultError } = useApp();
   const hasTickets = tickets !== null && tickets.length > 0;
+  const waiting = usePendingOrders().length > 0;
   useEffect(() => {
     if (hasTickets && !isOffline && navigator.onLine) void keepWalletPageOffline();
   }, [hasTickets, isOffline]);
   return (
     <Page title={t(locale, "nav.tickets")} lead={t(locale, signedIn ? "wallet.leadAccount" : "wallet.lead")}>
-      {tickets?.length === 0 && (
+      <PendingOrders locale={locale} />
+      {tickets?.length === 0 && !waiting && (
         <Card>
           <p className="text-body text-ink">{t(locale, "wallet.empty")}</p>
           <Link to="/" className={buttonVariants({ variant: "primary", className: "mt-5" })}>

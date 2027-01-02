@@ -57,6 +57,9 @@ const AGAIN = Schedule.exponential("100 millis");
 /** For a call that does its work once however often it is made, and whose reply may be all that was lost. */
 const UNLESS_REFUSED = { times: 2, schedule: AGAIN, while: ({ httpStatus }: { readonly httpStatus: number }) => httpStatus >= 500 };
 
+/** The ledger tries an unclear order again after 5 seconds, and the same sale sent after that answers with its ticket. */
+const ONCE_RECOVERED = { times: 3, schedule: Schedule.spaced("2500 millis"), while: ({ code }: { readonly code: string }) => code === "order_reconciling" };
+
 /** Where an app asks. The page's own routes are below it, and only the web Worker reaches those. */
 export const CHECKOUT_PATH = "/v1/checkout/intents";
 export const isCheckoutPath = (pathname: string): boolean => pathname.startsWith(`${CHECKOUT_PATH}/`);
@@ -294,7 +297,7 @@ const settleOrder = Hera.fn("Gateway.settleOrder")(function* (
     },
     mandate,
     options,
-  ).pipe(Effect.retry(UNLESS_REFUSED));
+  ).pipe(Effect.retry(UNLESS_REFUSED), Effect.retry(ONCE_RECOVERED));
   const ticket = ticketRow(order, maxPence, issued, new Date());
   const saved = yield* clients.accounts.importTickets({ presented: session, import: { tickets: [ticket] } }).pipe(
     Effect.retry(UNLESS_REFUSED),

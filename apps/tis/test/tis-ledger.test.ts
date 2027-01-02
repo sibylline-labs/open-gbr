@@ -290,8 +290,8 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     });
   });
 
-  // admits: integration: proves fail-closed mandate enforcement, RCS revocation refusal, and RARS2 hold release rollback on signing failure.
-  test("TisLedger refuses mandate/RCS violations and rolls back RARS2 hold when RSP signing fails", async () => {
+  // admits: integration: proves fail-closed mandate enforcement, RCS revocation refusal, and that a signing outage leaves the order open with its seat.
+  test("TisLedger refuses mandate/RCS violations and keeps an order open when RSP signing gives no answer", async () => {
     const twins = createRailTwinSuite({ defaultRars2Capacity: 6 });
     const portsLayer = makeTwinBackedTisPortsLayer(twins);
     const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
@@ -340,16 +340,18 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     ).rejects.toThrow();
     expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(0);
 
-    // 3. Downstream RSP signing outage triggers compensating RARS2 seat hold release.
+    // 3. A signing outage may pass, so the order stays open with its seat and the alarm finishes it.
     twins.rspSigning.failNextCall("transient_unavailable");
     await expect(
       harness.instance.issueTicket(
         { quote: { ...baseQuote, reconcileKey: "rk-sign-down" }, mandate: makeMandate({ maxPence: 10_000 }) },
         portsLayer,
       ),
-    ).rejects.toThrow();
-    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(0);
-    expect(twins.rars2.getHold("hold-rollback-1")?.active).toBe(false);
+    ).rejects.toMatchObject({ code: "order_reconciling", httpStatus: 409 });
+    expect(twins.rars2.getHold("hold-rollback-1")?.active).toBe(true);
+    await harness.triggerAlarm("5 seconds");
+    expect(await harness.instance.orderStatusRpc("rk-sign-down")).toMatchObject({ ok: true, value: { status: "issued" } });
+    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(1);
 
     // 4. RARS2 & ToD timeout_after_mutation faults reconcile via lookup without double-allocating.
     twins.rars2.failNextCall("timeout_after_mutation");
@@ -373,7 +375,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     );
     expect(recovered.rars2HoldId).toBe("hold-timeout-recover");
     expect(recovered.todCtr).toMatch(/^[A-Z2-9]{8}$/);
-    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(2);
+    expect(twins.rars2.allocatedSeats("GWR-1B25:PAD:CDF:STD")).toBe(3);
   });
 
   // admits: integration: proves UK Delay Repay 15/30 exact integer-pence escalation deltas, idempotent replays, and nightly LENNON timeout-after-mutation reconciliation.
@@ -734,6 +736,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       changeMandate: () => issue.change(org, { ...change, mandate: { ...change.mandate, ...extra } }),
       refund: () => issue.refund(org, { ...refund, ...extra }),
       refundMandate: () => issue.refund(org, { ...refund, mandate: { ...refund.mandate, ...extra } }),
+      resolve: () => issue.resolveOrder(org, { reconcileKey: "sale:k", action: "agreed_refund", note: "n", attestation: "a", ...extra }),
     };
     const statuses = await Promise.all(
       Object.entries(calls).map(async ([name, call]) => {

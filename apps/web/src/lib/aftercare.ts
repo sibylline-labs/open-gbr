@@ -5,7 +5,8 @@ import { toLegs } from "./booking.ts";
 import { addDays } from "./journey-search.ts";
 import type { Selection } from "./journeys.ts";
 import { changeScope, refundScope, signMandate, type SignerKind } from "./mandate-signer.ts";
-import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
+import { changeTokens, sendOrder } from "./orders.ts";
+import { hasOfflineTicket, type StoredTrip, type WalletTicket } from "./pwa-wallet.ts";
 
 type BoughtTicket = WalletTicket & { readonly trip: StoredTrip };
 
@@ -102,37 +103,46 @@ interface ChangeReceipt {
   };
 }
 
-/** Swaps the ticket, and gives back the new one as the wallet keeps it. */
+/**
+ * Swaps the ticket, and hands `keep` the new one as the wallet keeps it. The change is written down first: the ledger
+ * may finish it after the reply is lost, and the new ticket is then collected on the tickets page.
+ */
 export async function changeTicket(
   ticket: BoughtTicket,
   ask: ChangeAsk,
-  { maxPence }: ChangeQuote,
+  { maxPence, newFarePence }: ChangeQuote,
   signer: SignerKind,
-): Promise<WalletTicket> {
+  keep: (next: WalletTicket) => Promise<void>,
+): Promise<void> {
   const { utn, trip, corridorLabel } = ticket;
   const { train, fare } = ask.selection;
   const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1);
-  const receipt = await postSigned<ChangeReceipt>("/api/tickets/change", { ...changeBody(ticket, ask), mandate });
   const { restrictionCode: _old, ...kept } = trip;
-  return {
-    utn: receipt.ticket.utn,
-    corridorLabel,
-    fareDisplay: receipt.ticket.fareDisplay,
-    watermark: receipt.ticket.watermarkBanner,
-    payloadHex: receipt.ticket.barcode233,
-    savedAtIso: new Date().toISOString(),
-    trip: {
-      ...kept,
-      date: departureDay(ask),
-      departure: train.departure.time,
-      arrival: train.arrival.time,
-      farePence: receipt.ticket.farePence,
-      ticketCode: fare.ticketCode,
-      ticketName: fare.description,
-      travelClass: fare.travelClass,
-      ...(fare.restrictionCode === undefined ? {} : { restrictionCode: fare.restrictionCode }),
-      legs: toLegs(train),
-      signer,
-    },
-  };
+  const changed = (farePence: Pence): StoredTrip => ({
+    ...kept,
+    date: departureDay(ask),
+    departure: train.departure.time,
+    arrival: train.arrival.time,
+    farePence,
+    ticketCode: fare.ticketCode,
+    ticketName: fare.description,
+    travelClass: fare.travelClass,
+    ...(fare.restrictionCode === undefined ? {} : { restrictionCode: fare.restrictionCode }),
+    legs: toLegs(train),
+    signer,
+  });
+  const order = { ...(await changeTokens(mandate)), trip: changed(newFarePence), replaces: utn };
+  await sendOrder(order, async () => {
+    const receipt = await postSigned<ChangeReceipt>("/api/tickets/change", { ...changeBody(ticket, ask), mandate });
+    await keep({
+      utn: receipt.ticket.utn,
+      corridorLabel,
+      fareDisplay: receipt.ticket.fareDisplay,
+      watermark: receipt.ticket.watermarkBanner,
+      payloadHex: receipt.ticket.barcode233,
+      savedAtIso: new Date().toISOString(),
+      trip: changed(receipt.ticket.farePence),
+    });
+    return receipt.ticket.utn;
+  }, hasOfflineTicket);
 }

@@ -137,3 +137,23 @@ path without `endAssistFor`, or an assist RPC in `apps/tis/src/index.ts` that sk
 **Typical severity:** high.
 
 **Check mode:** deterministic. `apps/tis/test/assist.test.ts` and `apps/gateway/test/assist.test.ts`.
+
+## T9: An order sold twice, lost, or settled by no one
+
+**Shape:** a repeat of an open order reaches the rail as a new sale; an attempt commits a ticket on a
+refunded order; an order is left open with no alarm; `resolveOrder` runs without the gateway's
+attestation; a ticket is given out for a `reconcileKey` alone; or a `tis_recovery_audit` row is changed or deleted.
+
+**Why it kills:** charges a passenger twice, refunds a ticket they can still travel on, or keeps their
+money with nobody told. The key is in LENNON lines, outbox events and the operator's queue, so a ticket it
+opens is open to everyone who reads those.
+
+**Fingerprint:** in `apps/tis/src/`, a reconcile key written without `openOrder`, a ticket committed without
+`settleOrder` in its transaction, a case status written outside `RECOVERY`, an attempt that runs before
+`claimAttempt`, a barcode in `OrderStatus`, `collectOrder` without `pickup_hash` in its `WHERE`, a
+repeat answered without `requireSameBuyer`, or a dropped trigger in `RECOVERY_MIGRATION`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `packages/rail-twins/src/recovery-dst.ts` (1,000 seeds + 6 negative mutants), `apps/tis/test/recovery.test.ts` and
+`tests/e2e/recovery.e2e.test.ts`.

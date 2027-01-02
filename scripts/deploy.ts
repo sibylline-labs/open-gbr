@@ -132,7 +132,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
       { name: "SESSION_SIGNING_KEY" },
       // Signs refunds and changes for `open-gbr-tis`, which refuses them under any other value.
       { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
-      // Opens the routes that suspend an app. Without it they refuse everyone.
+      // Opens the routes that suspend an app or settle an order in review. Without it they refuse everyone.
       { name: "OPERATOR_ADMIN_TOKEN", optional: true, minLength: 32 },
       { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
       { name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", optional: true },
@@ -332,6 +332,22 @@ export function newSharedSecrets(
   return fresh;
 }
 
+/**
+ * Where to remove each renewed secret before any Worker gets its new value: the last Worker that lists it. That one stays
+ * without it until every other has the new value, so a deploy that stops half way leaves a gap for `newSharedSecrets` to
+ * see, and the next deploy renews it everywhere. Two values that differ could not be told from two that match.
+ */
+export function sharedSecretsToClear(
+  targets: readonly DeployTarget[],
+  held: ReadonlyMap<string, ReadonlySet<string> | null>,
+  renewed: ReadonlySet<string>,
+): readonly { readonly workerName: string; readonly name: string }[] {
+  return [...renewed].flatMap((name) => {
+    const last = targets.findLast(({ secrets }) => secrets.some((secret) => secret.shared && secret.name === name));
+    return last !== undefined && held.get(last.workerName)?.has(name) ? [{ workerName: last.workerName, name }] : [];
+  });
+}
+
 /** Refuses a secret from the environment that its Worker would ignore. */
 export function checkSecretLengths(env: Readonly<Record<string, string | undefined>>): void {
   for (const { name, minLength = 0, shape } of DEPLOY_ORDER.flatMap(({ secrets }) => secrets)) {
@@ -494,6 +510,12 @@ function deployWorkers(accountId: string, options: DeployOptions): void {
   const sharing = DEPLOY_ORDER.filter(({ secrets }) => secrets.some(({ shared }) => shared));
   const held = new Map(sharing.map(({ workerName }) => [workerName, listExistingSecretNames(workerName, accountId)]));
   const sharedSecrets = newSharedSecrets(sharing, held, options.rotateSecrets);
+  const given = sharing.flatMap(({ secrets }) => secrets).filter((secret) => secret.shared && (process.env[secret.name]?.trim() ?? "") !== "");
+  const renewed = new Set([...sharedSecrets.keys(), ...given.map((secret) => secret.name)]);
+  for (const { workerName, name } of sharedSecretsToClear(sharing, held, renewed)) {
+    if (!options.dryRun) runCf(["workers", "secrets", "delete", name, "--worker", workerName, "--force"], { accountId });
+    console.log(`  ${options.dryRun ? "[dry-run] would clear" : "OK: cleared"} secret ${name} on ${workerName} until every other Worker has the new one`);
+  }
   for (const target of DEPLOY_ORDER) {
     const appDir = resolve(ROOT, target.appDir);
     const args = options.dryRun

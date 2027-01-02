@@ -1,0 +1,40 @@
+import { afterEach, expect, test } from "bun:test";
+import { pence } from "@open-gbr/rail-core";
+import { type PendingOrder, readPendingOrders, sendOrder } from "../src/lib/orders.ts";
+import { hasOfflineTicket, saveOfflineTicket, type StoredTrip } from "../src/lib/pwa-wallet.ts";
+
+afterEach(() => void Reflect.deleteProperty(globalThis, "window"));
+
+/** A device that has room for this many characters. */
+function device(room: number) {
+  const kept = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      const others = [...kept].reduce((sum, [name, text]) => (name === key ? sum : sum + text.length), 0);
+      if (others + value.length > room) throw new DOMException("full", "QuotaExceededError");
+      kept.set(key, value);
+    },
+  };
+  Reflect.set(globalThis, "window", { localStorage });
+}
+
+// admits: boundary-io: storage refuses a write with nothing said, and the order is then the only thing that can fetch the ticket.
+test("keeps an order until the device has its ticket", async () => {
+  const order = { reconcileKey: "sale:k", pickupSecret: "s", trip: { from: "PAD", to: "CDF" } as StoredTrip } satisfies Omit<PendingOrder, "savedAtIso">;
+  const buy = () =>
+    sendOrder(
+      order,
+      async () => {
+        await saveOfflineTicket({ utn: "ZZ1", corridorLabel: "PAD -> CDF", fareDisplay: String(pence(1)), watermark: "", payloadHex: "0".repeat(233), savedAtIso: "" });
+        return "ZZ1";
+      },
+      hasOfflineTicket,
+    );
+  device(300);
+  expect(await buy()).toBe("ZZ1");
+  expect([hasOfflineTicket("ZZ1"), readPendingOrders().length]).toEqual([false, 1]);
+  device(5_000);
+  expect(await buy()).toBe("ZZ1");
+  expect([hasOfflineTicket("ZZ1"), readPendingOrders().length]).toEqual([true, 0]);
+});

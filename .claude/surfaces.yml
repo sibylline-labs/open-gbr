@@ -40,7 +40,13 @@ surfaces:
       G5. Hera's `originFreeEdgeCache` caches body and content-type alone so caller-specific headers never leak;
       limiters (`PUBLIC_LIMIT`, `APP_LIMIT`, daily DO quota) fail closed on absence or outage.
       G6. `OPERATOR_ADMIN_TOKEN` (>= 32 chars, constant-time compare) is required for operator
-      actions, never returns CORS headers, and invalidates isolate caches before replying.
+      actions on apps and on orders in review, never returns CORS headers, and invalidates isolate
+      caches before replying.
+      G7. A refund or change is settled on what the ledger recorded at the sale and on the passenger's
+      Mandate for that ticket, never on a price, route or circumstance the caller states.
+      G8. An order's `reconcileKey` opens its status and never its ticket. That takes the buyer's pickup
+      secret, in a request body and never logged. Both are counted by network (`ORDER_LIMIT`, fails
+      closed), and the public `fetch()` door does not serve `/v1/orders/*`.
 
   accounts:
     paths:
@@ -149,6 +155,10 @@ surfaces:
       T8. Passenger Assist opens only to a live ticket's signed barcode; what the passenger needs
       stays in its row, leaves with a cancel, a refund or a change, and names nobody; silence past
       the deadline reads `pending_timeout`, and an answer counts only for the revision it was given to.
+      T9. An order ends once, in one ticket or one refund. It is watched from the transaction that
+      writes its key, a repeat of an open one never buys again, and only an attested operator
+      decision settles one in review. `tis_recovery_audit` is append-only. A ticket is collected only
+      with the secret whose hash came with the order.
 
   web:
     paths:
