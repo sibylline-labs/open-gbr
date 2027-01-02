@@ -3,7 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { type AssistAmend, type AssistAsk, type AssistRequest, UNKNOWN_OPERATOR } from "../../../tis/src/contract.ts";
 import { callApi } from "./api.ts";
 import { londonNow } from "./journey-search.ts";
-import { operatorCode } from "./operators.ts";
+import { operatorCode, RAIL_REPLACEMENT } from "./operators.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 
 const SOON_MS = 3_000;
@@ -42,7 +42,7 @@ export function outwardTrains({ legs = [], from, to, departure }: StoredTrip): A
   const trains = legs.flatMap(({ fromCrs, toCrs, tocName, departureTime }) =>
     fromCrs === undefined || toCrs === undefined
       ? []
-      : [{ from: fromCrs, to: toCrs, operator: operatorCode(tocName) ?? UNKNOWN_OPERATOR, departs: departureTime }],
+      : [{ from: fromCrs, to: toCrs, operator: operatorCode(tocName.replace(RAIL_REPLACEMENT, "")) ?? UNKNOWN_OPERATOR, departs: departureTime }],
   );
   return trains.length > 0 && trains.length === legs.length ? trains : [{ from, to, operator: UNKNOWN_OPERATOR, departs: departure }];
 }

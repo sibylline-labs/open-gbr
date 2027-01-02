@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { ASSIST_NOTE_MAX, type AssistRequest, UNKNOWN_OPERATOR } from "../../../tis/src/contract.ts";
+import { accountQuery, sameSession, vaultWriter } from "../lib/account.ts";
 import { amendAssist, assistQuery, cancelAssist, hasLeft, outwardTrains, requestAssist, returnTrains } from "../lib/assist.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { operatorName } from "../lib/operators.ts";
@@ -123,10 +124,15 @@ function LegForm({ locale, ticket, leg, request, checked, onChecked }: LegFormPr
   const wrongWhen = (field: typeof missing) => (checked && missing === field ? t(locale, "assist.returnNeeded") : undefined);
 
   const keep = async (sent: Promise<AssistRequest>) => {
-    const made = await sent;
     const { queryKey } = assistQuery(ticket);
+    const stillHere = sameSession(queryClient);
+    const write = vaultWriter(queryClient, queryKey);
+    const made = await sent;
+    // A reply for a passenger who has since left holds their needs, and must not stop or replace the next one's read.
+    if (!stillHere()) return;
     await queryClient.cancelQueries({ queryKey });
-    queryClient.setQueryData(queryKey, (held) => [made, ...(held ?? []).filter(({ requestId }) => requestId !== made.requestId)]);
+    const held = queryClient.getQueryData(queryKey) ?? [];
+    if (!write([made, ...held.filter(({ requestId }) => requestId !== made.requestId)])) return;
     setEdited(null);
     setWhen(null);
     onChecked(null);
@@ -215,7 +221,13 @@ const pickNeeds = ({ wheelchair, rampNeeded, visualAid, hearingAid }: Draft["nee
 });
 
 /** Asks the train companies for help at the station, and says where that stands. Each way folds away by itself. */
-export function PassengerAssist({ locale, ticket }: AssistProps) {
+export function PassengerAssist(props: AssistProps) {
+  const { data: account } = useQuery(accountQuery);
+  // What one passenger has typed or sent is not carried over to the next.
+  return <Legs key={account?.userId ?? "guest"} {...props} />;
+}
+
+function Legs({ locale, ticket }: AssistProps) {
   const { isOffline } = useApp();
   const { data, error } = useQuery(assistQuery(ticket));
   const [checked, setChecked] = useState<AssistRequest["leg"] | null>(null);

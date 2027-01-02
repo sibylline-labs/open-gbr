@@ -4,7 +4,7 @@ import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
 import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
-import { operatorName } from "./operators.ts";
+import { operatorName, RAIL_REPLACEMENT } from "./operators.ts";
 import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
@@ -35,7 +35,7 @@ export const toLegs = ({ legs }: Train): NonNullable<StoredTrip["legs"]> =>
     .filter(isRide)
     .map((leg) => ({
       departureTime: leg.departure.time,
-      tocName: isReplacementBus(leg) ? `${operatorName(leg.toc)} (rail replacement bus)` : operatorName(leg.toc),
+      tocName: isReplacementBus(leg) ? `${operatorName(leg.toc)}${RAIL_REPLACEMENT}` : operatorName(leg.toc),
       fromName: stationName(leg.from.crs, "en-GB"),
       toName: stationName(leg.to.crs, "en-GB"),
       fromCrs: leg.from.crs,
