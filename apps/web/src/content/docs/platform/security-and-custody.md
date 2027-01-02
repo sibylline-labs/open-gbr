@@ -5,7 +5,7 @@ pillar: Platform & Evaluation
 tier: security-platform
 ---
 
-Open GBR treats security boundaries as mechanically enforced invariants rather than documentation promises. Every boundary below is verified in CI by `pragma lint --strict`, `ast-grep`, `oxlint`, `workerd` E2E tests, and the 7-vector threat simulator.
+Open GBR treats security boundaries as mechanically enforced invariants rather than documentation promises. Every boundary below is verified in CI by `pragma lint --strict`, `ast-grep`, `oxlint`, `workerd` E2E tests, and the 8-vector threat simulator.
 
 ## Custody & Isolation Matrix
 

@@ -60,6 +60,13 @@ const ask = (over: Partial<AssistAsk> = {}): AssistAsk => ({
 });
 /** One train to Cardiff from `station`. */
 const startingAt = (station: string) => ask({ trains: [{ from: station, to: "CDF", operator: "GW", departs: "09:30" }] });
+const returnAsk = (date: string) => ({
+  leg: "return" as const,
+  date,
+  trains: [{ from: "CDF", to: "PAD", operator: "GW", departs: "17:00" }],
+  needs: RAMP,
+  notes: "Return help",
+});
 const amendOf = (over: Partial<AssistAsk> = {}) => {
   const { leg: _leg, ...rest } = ask(over);
   return rest;
@@ -124,6 +131,29 @@ describe("Passenger Assist", () => {
     expect(code(await ledger.amendAssistRpc(utn, made.requestId, amendOf({ notes: "Later" })))).toBe("assist_closed");
     desk.resetFaults();
     expect((await latest(ledger, utn)).status).toBe("confirmed");
+  });
+
+  // admits: integration: wall-clock skew after readAssist persisted pending_timeout must still refuse amendments with assist_closed, keep revision 1, and enqueue no phantom desk operation.
+  test("refuses a change once pending_timeout even if the clock steps back before the deadline", async () => {
+    const { harness, ledger, utn, desk } = await sold("SKEW00001");
+    desk.silence("XC");
+    setSystemTime(new Date("2027-01-20T07:00:00Z"));
+    const made = value(await ledger.requestAssistRpc(utn, ask()));
+    await harness.triggerAlarm();
+    setSystemTime(new Date("2027-01-20T07:30:00Z"));
+    expect((await latest(ledger, utn)).status).toBe("pending_timeout");
+
+    // Simulate a small backward wall-clock step so nowMs < sla_deadline_ms.
+    setSystemTime(new Date("2027-01-20T07:29:59Z"));
+    expect(code(await ledger.amendAssistRpc(utn, made.requestId, amendOf({ notes: "Skewed amend" })))).toBe("assist_closed");
+    expect(code(await ledger.amendAssistRpc(utn, made.requestId, amendOf()))).toBe("assist_closed");
+
+    const row = harness.sqliteDb
+      .prepare("SELECT status, revision, notes FROM tis_assist_requests WHERE request_id = ?")
+      .get(made.requestId);
+    expect(row).toEqual({ status: "pending_timeout", revision: 1, notes: WORDS });
+    const ops = harness.sqliteDb.prepare("SELECT id FROM _hera_operations").all() as { id: string }[];
+    expect(ops.map(({ id }) => id)).toEqual([`${made.requestId}:1`]);
   });
 
   // admits: integration: a change made while the desk is answering must not be confirmed by the answer to what it replaced.
@@ -267,5 +297,215 @@ describe("Passenger Assist", () => {
     await ledger.readAssistRpc(utn);
     passes(3_600_000);
     expect((await latest(ledger, utn)).status).toBe("pending_timeout");
+  });
+
+  // admits: integration: the ledger alarm must clear all four health flags and notes on every status after 28 days while keeping status, revision and trains.
+  test("clears flags and notes after 28 days regardless of status while keeping status and trains", async () => {
+    const twins = createRailTwinSuite();
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, { orgId: OPEN_GBR_DEFAULT_ORG_ID, env: ENV });
+    const ports = makeTestSignerTisPortsLayer(twins);
+    const ledger = harness.instance;
+    const desk = twins.passengerAssist;
+    const none = { wheelchair: false, rampNeeded: false, visualAid: false, hearingAid: false };
+    const allNeeds = { wheelchair: true, rampNeeded: true, visualAid: true, hearingAid: true };
+    const alarmAt = async (ms: number) => {
+      setSystemTime(new Date(ms));
+      harness.setClock(ms);
+      await harness.triggerAlarm();
+    };
+    const statuses: readonly ["submitted", "confirmed", "amended", "pending_timeout"] = [
+      "submitted",
+      "confirmed",
+      "amended",
+      "pending_timeout",
+    ];
+
+    const created: { utn: string; requestId: string; status: string; revision: number }[] = [];
+    for (const [i, want] of statuses.entries()) {
+      const id = `CLR00000${i}`;
+      const utn = `ZZ${id}`;
+      await ledger.issueTicket({ quote: quote(id), mandate: { mandateId: `m-${id}`, maxPence: 20_000, ...route } }, ports);
+      if (want === "submitted" || want === "pending_timeout") desk.silence("XC");
+      else desk.resetFaults();
+      const made = value(await ledger.requestAssistRpc(utn, ask({ needs: allNeeds, notes: `${WORDS} ${want}` })));
+      await harness.triggerAlarm();
+      if (want === "confirmed") {
+        passes(10_000);
+        expect((await latest(ledger, utn)).status).toBe("confirmed");
+      } else if (want === "amended") {
+        passes(10_000);
+        expect((await latest(ledger, utn)).status).toBe("confirmed");
+        value(await ledger.amendAssistRpc(utn, made.requestId, amendOf({ needs: allNeeds, notes: `${WORDS} changed` })));
+        await harness.triggerAlarm();
+      } else if (want === "pending_timeout") {
+        setSystemTime(new Date(made.answerBy));
+        expect((await latest(ledger, utn)).status).toBe("pending_timeout");
+        setSystemTime(START);
+      }
+      const before = harness.sqliteDb
+        .prepare("SELECT status, revision FROM tis_assist_requests WHERE request_id = ?")
+        .get(made.requestId) as { status: string; revision: number };
+      expect(before.status).toBe(want);
+      created.push({ utn, requestId: made.requestId, status: before.status, revision: before.revision });
+      desk.resetFaults();
+    }
+
+    // One second before midnight 28 full days after 2027-01-20 ends: untouched.
+    const clearAt = Date.parse("2027-02-18T00:00:00.000Z");
+    await alarmAt(clearAt - 1_000);
+    for (const { requestId } of created) {
+      const row = harness.sqliteDb
+        .prepare("SELECT wheelchair, ramp_needed, visual_aid, hearing_aid, notes FROM tis_assist_requests WHERE request_id = ?")
+        .get(requestId) as { wheelchair: number; ramp_needed: number; visual_aid: number; hearing_aid: number; notes: string };
+      expect(row.wheelchair).toBe(1);
+      expect(row.notes).toContain(WORDS);
+    }
+
+    // At the retention deadline: flags and notes are cleared, status, revision and trains stay.
+    await alarmAt(clearAt);
+    for (const { utn, requestId, status, revision } of created) {
+      const row = harness.sqliteDb
+        .prepare("SELECT status, revision, wheelchair, ramp_needed, visual_aid, hearing_aid, notes, legs_json FROM tis_assist_requests WHERE request_id = ?")
+        .get(requestId) as {
+          status: string;
+          revision: number;
+          wheelchair: number;
+          ramp_needed: number;
+          visual_aid: number;
+          hearing_aid: number;
+          notes: string;
+          legs_json: string;
+        };
+      expect([row.status, row.revision]).toEqual([status, revision]);
+      expect([row.wheelchair, row.ramp_needed, row.visual_aid, row.hearing_aid, row.notes]).toEqual([0, 0, 0, 0, ""]);
+      expect(JSON.parse(row.legs_json)).toHaveLength(2);
+      expect(await latest(ledger, utn)).toMatchObject({ status, needs: none, notes: "" });
+    }
+    expect(ledger.jobs.nextAt("clearAssist")).toBeNull();
+  });
+
+  // admits: algorithmic: DST boundary in London summer time, overnight connection wrap, and alarm re-arming for a future request must compute exact due times without touching future journeys.
+  test("keeps future requests untouched, handles BST and overnight wraps, and re-arms the alarm", async () => {
+    const twins = createRailTwinSuite();
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, { orgId: OPEN_GBR_DEFAULT_ORG_ID, env: ENV });
+    const ports = makeTestSignerTisPortsLayer(twins);
+    const ledger = harness.instance;
+    const alarmAt = async (ms: number) => {
+      setSystemTime(new Date(ms));
+      harness.setClock(ms);
+      await harness.triggerAlarm();
+    };
+
+    // Overnight request on 2027-01-20 (crosses midnight into 2027-01-21 -> clears 2027-02-19T00:00Z).
+    await ledger.issueTicket({ quote: quote("OVRN00001"), mandate: { mandateId: "m-o", maxPence: 20_000, ...route } }, ports);
+    const overnight = value(
+      await ledger.requestAssistRpc(
+        "ZZOVRN00001",
+        ask({
+          date: "2027-01-20",
+          trains: [
+            { from: "PAD", to: "BRI", operator: "GW", departs: "23:30" },
+            { from: "BRI", to: "CDF", operator: "XC", departs: "00:40" },
+          ],
+          notes: "Overnight note",
+        }),
+      ),
+    );
+    // Future BST request on 2027-07-01 (clears 2027-07-30 00:00 BST = 2027-07-29T23:00:00.000Z).
+    await ledger.issueTicket(
+      { quote: quote("FUTR00001", { validDate: "2027-07-01" }), mandate: { mandateId: "m-f", maxPence: 20_000, ...route } },
+      ports,
+    );
+    const future = value(
+      await ledger.requestAssistRpc(
+        "ZZFUTR00001",
+        ask({ date: "2027-07-01", trains: [{ from: "PAD", to: "CDF", operator: "GW", departs: "09:30" }], notes: "Summer note" }),
+      ),
+    );
+
+    const overnightClear = Date.parse("2027-02-19T00:00:00.000Z");
+    const summerClear = Date.parse("2027-07-29T23:00:00.000Z");
+    expect(ledger.jobs.nextAt("clearAssist")).toBe(overnightClear);
+
+    // At 2027-02-18T00:00Z (non-overnight deadline), overnight is still untouched.
+    await alarmAt(Date.parse("2027-02-18T00:00:00.000Z"));
+    expect((await latest(ledger, "ZZOVRN00001")).notes).toBe("Overnight note");
+    expect(ledger.jobs.nextAt("clearAssist")).toBe(overnightClear);
+
+    // At 2027-02-19T00:00Z, overnight clears, future is untouched, alarm re-arms for summerClear.
+    await alarmAt(overnightClear);
+    expect((await latest(ledger, "ZZOVRN00001")).notes).toBe("");
+    expect((await latest(ledger, "ZZFUTR00001")).notes).toBe("Summer note");
+    expect(ledger.jobs.nextAt("clearAssist")).toBe(summerClear);
+
+    // One second before BST midnight: untouched; at BST midnight: cleared.
+    await alarmAt(summerClear - 1_000);
+    expect((await latest(ledger, "ZZFUTR00001")).notes).toBe("Summer note");
+    await alarmAt(summerClear);
+    expect((await latest(ledger, "ZZFUTR00001")).notes).toBe("");
+    expect(overnight.requestId).not.toBe(future.requestId);
+    expect(ledger.jobs.nextAt("clearAssist")).toBeNull();
+  });
+
+  // admits: integration: a cleared or past-retention request must never be re-booked to the desk, and legacy unscheduled rows must self-heal when read.
+  test("never re-books cleared or expired rows, and schedules missing alarms for legacy rows", async () => {
+    const { harness, ledger, utn, desk } = await sold("LEGC00001");
+    const made = value(await ledger.requestAssistRpc(utn, ask()));
+    await harness.triggerAlarm();
+    expect(desk.bookings()).toHaveLength(1);
+
+    // Drop the scheduled job to simulate a row stored before clearAssist existed, and clear the desk memory.
+    await harness.state.storage.sql.exec("DELETE FROM _hera_jobs WHERE name = 'clearAssist'");
+    desk.cancel(made.requestId);
+    expect(ledger.jobs.nextAt("clearAssist")).toBeNull();
+
+    // Reading before retention expiry self-heals the missing alarm.
+    await ledger.readAssistRpc(utn);
+    const clearAt = Date.parse("2027-02-18T00:00:00.000Z");
+    expect(ledger.jobs.nextAt("clearAssist")).toBe(clearAt);
+
+    // Past retention expiry, even if the alarm has not run yet, reading must not re-book to the desk.
+    desk.cancel(made.requestId);
+    setSystemTime(new Date(clearAt));
+    await ledger.readAssistRpc(utn);
+    expect(desk.bookings()).toEqual([]);
+
+    // After the alarm clears the row, a stale tellAssistDesk message must not re-book blank needs.
+    harness.setClock(clearAt);
+    await harness.triggerAlarm();
+    await ledger.readAssistRpc(utn);
+    expect(desk.bookings()).toEqual([]);
+    const woken = await sold("LEGC00002", undefined, harness.sqliteDb as never);
+    await woken.ledger.readAssistRpc(utn);
+    expect(woken.desk.bookings()).toEqual([]);
+    // Re-queue a direct tellAssistDesk call to verify tellAssistDesk skips cleared rows too.
+    const { tellAssistDesk } = await import("../src/assist.ts");
+    await Effect.runPromise(
+      tellAssistDesk(woken.ledger.db, { requestId: made.requestId }).pipe(Effect.provide(woken.ports)),
+    );
+    expect(woken.desk.bookings()).toEqual([]);
+  });
+
+  // admits: algorithmic: amending an earlier request to a later travel date leaves it intact when the old alarm fires and re-arms for the new date.
+  test("does not clear a request amended to a later date when the earlier alarm fires", async () => {
+    const { harness, ledger, utn } = await sold("MOVD00001", { isReturnTicket: true, couponType: "return" });
+    const made = value(await ledger.requestAssistRpc(utn, returnAsk("2027-01-22")));
+    const earlyDue = Date.parse("2027-02-20T00:00:00.000Z");
+    const lateDue = Date.parse("2027-03-01T00:00:00.000Z");
+    expect(ledger.jobs.nextAt("clearAssist")).toBe(earlyDue);
+
+    const { leg: _leg, ...later } = returnAsk("2027-01-31");
+    value(await ledger.amendAssistRpc(utn, made.requestId, later));
+    setSystemTime(new Date(earlyDue));
+    harness.setClock(earlyDue);
+    await harness.triggerAlarm();
+    expect((await latest(ledger, utn)).notes).toBe("Return help");
+    expect(ledger.jobs.nextAt("clearAssist")).toBe(lateDue);
+
+    setSystemTime(new Date(lateDue));
+    harness.setClock(lateDue);
+    await harness.triggerAlarm();
+    expect((await latest(ledger, utn)).notes).toBe("");
+    expect(ledger.jobs.nextAt("clearAssist")).toBeNull();
   });
 });

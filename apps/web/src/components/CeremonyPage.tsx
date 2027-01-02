@@ -105,21 +105,22 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
   const sign = () =>
     void approving.run(async () => {
       const stillHere = sameSession(queryClient);
-      let receipt: CheckoutReceipt;
+      let receipt: CheckoutReceipt | null;
       try {
-        receipt = await approve(passenger, intent, purchase);
+        receipt = await approve(passenger, intent, purchase, stillHere);
       } catch (reason) {
         // The device's own refusals have the status 0, and leave the purchase as it was.
         if (!(reason instanceof ApiError) || reason.status === 0) throw reason;
         if (stillHere()) await onRefused(reason);
         return;
       }
-      await onDone(receipt);
+      if (receipt !== null) await onDone(receipt);
     });
   const add = () =>
     void adding.run(async () => {
-      await addPasskey(passenger, account.email ?? "Open GBR", "");
-      await queryClient.invalidateQueries({ queryKey: signersQuery.queryKey });
+      const stillHere = sameSession(queryClient);
+      await addPasskey(passenger, account.email ?? "Open GBR", "", stillHere);
+      if (stillHere()) await queryClient.invalidateQueries({ queryKey: signersQuery.queryKey });
     });
 
   return (

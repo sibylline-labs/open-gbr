@@ -45,11 +45,12 @@ For engineers: see **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** (workspace
 
 ## Not Vibe-Coded Slop (`bun run threat-sim`)
 
-Every scenario runs in CI and in the passenger web app, proving **7/7 attacks blocked · 7/7 bug mutants caught** across 1,000 simulated crash/retry schedules per concurrent suite:
+Every scenario runs in CI and in the passenger web app, proving **8/8 attacks blocked · 8/8 bug mutants caught** across 1,000 simulated crash/retry schedules per concurrent suite:
 
 | Attack Simulated | What Could Go Wrong | Result | Bug Mutant Caught |
 |---|---|---|---|
 | **Forged or escalated barcode** | Passenger alters station codes, upgrades Standard → First class, impersonates a live operator ID, or strips the `TEST` watermark | **Blocked** | Verifier that skips signature & issuer checks |
+| **Prompt injection at the AI concierge** | Injected text reaches a booking tool, raises an offer's cap, reads another passenger, outspends the limit or invents a ruling | **Blocked** | Five mutants, one for each seam |
 | **Seat oversell race (`RARS2`)** | Concurrent checkouts, timeouts, and retries sell the last Advance seat twice across 1,000 schedules | **Blocked** | Check-then-write race mutant (shrunk to 1 step) |
 | **Double Delay Repay drain** | Duplicate or reordered Darwin delay bursts pay the same passenger twice, or a refund on top pays back more than the fare, across 1,000 schedules | **Blocked** | Non-idempotent refund mutant (shrunk to 2 steps) |
 | **AI agent spend-cap escape** | Prompt-injected agent tries to spend £299 on a £65 passkey Mandate, swap routes, or replay a revoked/expired proof | **Blocked** | Ticketing door that skips Mandate verification |
@@ -80,7 +81,7 @@ bun install --frozen-lockfile
 bun run --cwd apps/web dev    # open the passenger app & proof labs (sample corridors, no ticketing)
 bun run build:workers         # build all 10 Workers via cf build (needs Docker)
 bun run test:e2e              # boot all 10 Workers + SQLite DOs + Queue in real workerd (needs Docker), check every page's link-preview tags, and sign a passenger up, in and out
-bun run threat-sim            # 7/7 attacks blocked · 7/7 bug mutants caught
+bun run threat-sim            # 8/8 attacks blocked · 8/8 bug mutants caught
 bun run ci                    # full gate: scrub, types, lint, pragma, cf build, tests, workerd E2E & threat-sim
 ```
 

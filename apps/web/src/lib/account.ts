@@ -55,10 +55,12 @@ const readAccount = async (init?: RequestInit) => (await callApi<{ readonly acco
 /**
  * Asked before a device prompt, which would be for the passkeys of whoever is signed in by now. Nobody signed in is for
  * the next request to refuse. The write still names its passenger, since the session can change during the prompt too.
+ * False once `stillHere` says that the page has moved on by itself: whoever it shows by then has nothing to be told.
  */
-export async function stillShown({ userId, onReplaced }: Passenger): Promise<void> {
+export async function stillShown({ userId, onReplaced }: Passenger, stillHere: () => boolean): Promise<boolean> {
   const account = await readAccount();
-  if (account === null || account.userId === userId) return;
+  if (!stillHere()) return false;
+  if (account === null || account.userId === userId) return true;
   const refusal = new ApiError(409, "passenger_changed", "Someone else is signed in now. Nothing was changed");
   await onReplaced(refusal);
   throw refusal;
@@ -101,6 +103,22 @@ export const sameSession = (client: QueryClient) => {
 export const vaultWriter = <T>(client: QueryClient, key: DataTag<QueryKey, T, Error>) => {
   const held = sameSession(client);
   return (data: T): boolean => {
+    if (!held()) return false;
+    client.setQueryData(key, () => data);
+    return true;
+  };
+};
+
+/**
+ * `vaultWriter` for a reply that also has to beat a read of the same thing still on its way, which would land after it and
+ * replace it. The read is stopped only while the reply's session is still the session, so a reply that outlived a sign-out
+ * never stops the next passenger's own read. Says whether the reply was kept.
+ */
+export const vaultReplacer = <T>(client: QueryClient, key: DataTag<QueryKey, T, Error>) => {
+  const held = sameSession(client);
+  return async (data: T): Promise<boolean> => {
+    if (!held()) return false;
+    await client.cancelQueries({ queryKey: key });
     if (!held()) return false;
     client.setQueryData(key, () => data);
     return true;
@@ -244,9 +262,12 @@ export async function verifyEmail(email: string, code: string, attempt: string):
   }
 }
 
-export async function addPasskey(passenger: Passenger, name: string, label: string): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: the page is the next passenger's by then. */
+export async function addPasskey(passenger: Passenger, name: string, label: string, stillHere: () => boolean): Promise<void> {
   const creation = await writeAs<PasskeyCreation>(passenger, "POST", "/api/account/passkeys/start", {});
+  if (!stillHere()) return;
   const passkey = await makePasskey(creation, name);
+  if (!stillHere()) return;
   await writeAs(passenger, "POST", "/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
 }
 

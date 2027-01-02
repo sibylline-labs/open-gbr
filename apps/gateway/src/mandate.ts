@@ -221,6 +221,10 @@ function requiredScopeOf({ onTicket, crsRoute }: VerifyRailMandateInput, maxPenc
 
 const defaultReplayStore = createMemoryReplayStore();
 
+function decodePresentedProof(proof: PresentedMandate): PresentedMandate {
+  return typeof proof === "string" ? decodeProofHeader(proof, DEFAULT_MAX_PROOF_HEADER_BYTES) : proof;
+}
+
 function extractPresentedRpId(proof: unknown): string | undefined {
   if (typeof proof !== "object" || proof === null || Array.isArray(proof)) return undefined;
   const root = (proof as { readonly root?: unknown }).root;
@@ -288,12 +292,9 @@ export const verifyMandate = verifier(
 
       if (hasPopHeader && input.httpRequest !== undefined) {
         const headerProofRaw = input.httpRequest.headers.get(MANDATE_PROOF_HEADER);
-        const presentedProof =
-          input.proof !== undefined
-            ? input.proof
-            : headerProofRaw !== null
-              ? decodeProofHeader(headerProofRaw, DEFAULT_MAX_PROOF_HEADER_BYTES)
-              : undefined;
+        const presentedProof = decodePresentedProof(
+          input.proof !== undefined ? input.proof : (headerProofRaw ?? undefined),
+        );
         const effectiveRpId = input.expectedRpId ?? extractPresentedRpId(presentedProof);
 
         const result = yield* Effect.tryPromise({
@@ -420,7 +421,7 @@ const readSignatures = Schema.decodeUnknownOption(SignedParts);
 /** The signatures of the proof that `verifyMandate` took, from the body or else from the header it reads. */
 export const presentedSignatures = Hera.fn("Gateway.presentedSignatures")(function* (proof: PresentedMandate, request: Request | undefined) {
   const header = request?.headers.get(MANDATE_PROOF_HEADER) ?? null;
-  const presented = proof ?? (header === null ? undefined : decodeProofHeader(header, DEFAULT_MAX_PROOF_HEADER_BYTES));
+  const presented = decodePresentedProof(proof !== undefined ? proof : (header ?? undefined));
   const parts = readSignatures(presented);
   return Option.isSome(parts) ? parts.value : yield* failMandate("missing_proof", "format");
 });

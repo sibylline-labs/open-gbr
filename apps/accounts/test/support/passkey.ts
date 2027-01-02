@@ -33,8 +33,9 @@ function cbor(value: Cbor): Uint8Array {
 
 const FLAGS = 0x01 | 0x04 | 0x40; // user present, user verified, credential attached
 
-export async function softPasskey(site: Site) {
-  const rawId = crypto.getRandomValues(new Uint8Array(16));
+/** A passkey with a fresh key pair, under `credentialId` when given: two authenticators can report one id. */
+export async function softPasskey(site: Site, credentialId?: string) {
+  const rawId = credentialId === undefined ? crypto.getRandomValues(new Uint8Array(16)) : point(credentialId);
   const id = b64u(rawId);
   const authenticator = await createSoftAuthenticator({ ...site, credentialId: id });
   const { x, y } = authenticator.publicKeyJwk;

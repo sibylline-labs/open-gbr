@@ -30,13 +30,13 @@ import {
   PasskeyAssertion,
   PasskeyName,
   PasskeyRegistration,
-  presentBearer,
   RailcardCode,
   RailcardInput,
   TicketImport,
 } from "../../accounts/src/contract.ts";
 import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { ClientId } from "../../clients/src/contract.ts";
+import { presentedSession } from "./session.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -47,8 +47,6 @@ const MAX_IMPORT_BYTES = 262_144;
 const LIMIT_PERIOD_SECONDS = 60;
 const CLOSE_AGAIN = Schedule.exponential("100 millis");
 
-/** @pragma:obj srn:obj:accounts/session#presented (entry) */
-export type PresentedBearer = string;
 /** Holds the `known` of an earlier sign-in by email. */
 const KNOWN_BROWSER_HEADER = "x-open-gbr-known";
 
@@ -90,13 +88,6 @@ export const count = (
     `${route}:${networkOf(request)}`,
     { onUnavailable: "refuse", retryAfterSeconds: LIMIT_PERIOD_SECONDS },
   );
-
-/** The claim in a request's bearer, for the accounts Worker to check. */
-export const presentedSession = Hera.fn("Gateway.presentedSession")(function* (request: Request) {
-  const bearer: PresentedBearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
-  const claim = yield* Effect.promise(() => presentBearer(bearer));
-  return claim ?? (yield* AccountsCodes.make("unauthenticated"));
-});
 
 type Claim = Effect.Success<ReturnType<typeof presentedSession>>;
 

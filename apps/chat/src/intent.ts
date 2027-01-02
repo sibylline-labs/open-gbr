@@ -1,7 +1,7 @@
 /** Reads a passenger's question without a model: what they want, and between which stations. English first, and common Welsh. */
 import { type GbStation, getGbStation, pence, type Pence, searchGbStations } from "@open-gbr/rail-core";
-import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
 import type { PassengerContext, RouteContext } from "./contract.ts";
+import type { ChatToolName } from "./tool-names.ts";
 
 export const asksToBuy = (question: string): boolean =>
   /\b(buy|book|purchase|order|get me|prynu|archebu|bwcio)\b/iu.test(question);
@@ -79,10 +79,50 @@ export function tripIn(question: string, route: RouteContext | undefined): Trip 
 }
 
 export type Reading =
-  | { readonly tool: ReadOnlyToolName; readonly args: Readonly<Record<string, unknown>> }
+  | { readonly tool: ChatToolName; readonly args: Readonly<Record<string, unknown>> }
   | { readonly say: "help" | "assist" | "whichStations" | "whichTicket" };
 
-const use = (tool: ReadOnlyToolName, args: Readonly<Record<string, unknown>>): Reading => ({ tool, args });
+const use = (tool: ChatToolName, args: Readonly<Record<string, unknown>>): Reading => ({ tool, args });
+
+const ASKS_IF = /\b(can i|may i|am i|do i|what if|what happens|rights|entitled|allowed|policy|alla ?i|oes hawl)\b/iu;
+const ticketTypeIn = (question: string): string | undefined =>
+  /\badvance\b/iu.test(question)
+    ? "advance"
+    : /\boff.?peak\b/iu.test(question)
+      ? "off_peak"
+      : /\banytime\b/iu.test(question)
+        ? "anytime"
+        : /\bseason\b/iu.test(question)
+          ? "season"
+          : undefined;
+
+/** The railway cancelled a train. A passenger cancelling what they bought is a change of mind, and reads as one. */
+const TRAIN_CANCELLED =
+  /\b(?:train|service|it)(?:['’]s| is| was| has been| gets?| got| being)?\s+(?:been )?cancell?ed\b|\b(?:is|gets?|got) cancell?ed\b|\bthey(?:['’]ve| have)? cancell?ed\b|\bcancell?ed (?:train|service)\b|\btrain cancellation\b/iu;
+
+/** A question about the rules and not about a train or a price. */
+function policyIn(question: string): Readonly<Record<string, string>> | null {
+  const asksIf = ASKS_IF.test(question);
+  const said = ticketTypeIn(question);
+  const typed = said === undefined ? {} : { ticketType: said };
+  if (/\bpenalty fare\b|\bwithout a ticket\b/iu.test(question)) return { topic: "no_ticket" };
+  if (/\bforgot\w* (?:my |the )?railcard\b/iu.test(question)) return { topic: "railcard_not_carried" };
+  if (/\bmissed? (?:my |the )?connection\b/iu.test(question)) return { topic: "disruption", disruption: "missed_connection", ...typed };
+  if (/\b(?:wrong|different|another) train\b/iu.test(question)) return { topic: "wrong_time", ...typed };
+  // A Season abstains below; every other ticket is treated alike when the railway is at fault.
+  const disrupted = { topic: "disruption", ticketType: said ?? "anytime" };
+  const late = /\b(?:delay\w*|late)\b/iu.test(question);
+  if (asksIf && TRAIN_CANCELLED.test(question)) return { ...disrupted, disruption: "cancelled" };
+  if (asksIf && /\bcancel/iu.test(question)) {
+    return late ? { ...disrupted, disruption: "delayed" } : { topic: "refund", reason: "voluntary", ...typed };
+  }
+  // A late train is a claim against what the feed measured, not a change of mind.
+  if (asksIf && /\brefund\b/iu.test(question) && !late) return { topic: "refund", reason: "voluntary", ...typed };
+  // "At 11:00" is when to travel, not where to split.
+  if (asksIf && /\bsplit\b.*\bat\b(?!\s*(?:\d|noon\b|midday\b|midnight\b))/iu.test(question)) return { topic: "split_ticket" };
+  if (/\b(?:valid|dilys)\b/iu.test(question) || (asksIf && /\boff.?peak\b.*\b(?:train|on the)\b/iu.test(question))) return { topic: "restriction" };
+  return null;
+}
 
 export function readQuestion(
   question: string,
@@ -92,6 +132,8 @@ export function readQuestion(
   const barcode = BARCODE.exec(question)?.[0];
   if (barcode !== undefined) return use("rail_inspect_eticket", { barcode });
   const { from, to } = tripIn(question, route);
+  const rule = policyIn(question);
+  if (rule !== null && !asksToBuy(question)) return use("rail_lookup_policy", rule);
 
   if (asksToClaim(question)) {
     const held = passenger?.tickets ?? [];

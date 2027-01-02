@@ -1,6 +1,6 @@
 /** The writes a sale, a change, a refund and a Delay Repay claim share, and the reads that guard them. */
 import { Effect } from "effect";
-import type { HeraSqlClient, HeraSyncTx, SyncEffect } from "@sibylline-labs/hera";
+import { Hera, type HeraSqlClient, type HeraSyncTx, type SyncEffect } from "@sibylline-labs/hera";
 import { SyncTx } from "@sibylline-labs/hera/durable-object";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
 import { mintPence, type Pence, type TicketBand } from "../../../packages/rail-core/src/index.ts";
@@ -12,7 +12,9 @@ import {
 } from "../../../packages/rail-twins/src/index.ts";
 import type { IssuedTicketPayload, QuotedTicketInput } from "./contract.ts";
 import { TICKETS } from "./lifecycle.ts";
-import { TisLedgerError } from "./ports.ts";
+import { TisLedgerError, TisValidationError } from "./ports.ts";
+
+const MAX_RECONCILE_KEY_LENGTH = 256;
 
 const LONDON_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
 /** The day it is for the railway, as `YYYY-MM-DD`. */
@@ -44,6 +46,29 @@ export const requireKeyKind = (sql: Pick<HeraSyncTx, "query">, reconcileKey: str
       return yield* new TisLedgerError({ reason: "reconcile_key_reused" });
     }
   });
+
+/**
+ * A key names one request for good. Under another kind or another payload it is refused, never replayed.
+ * Answers whether an earlier attempt under this key stopped before its commit.
+ */
+export const requireOwnKey = Hera.fn("Tis.requireOwnKey")(function* (
+  db: HeraSqlClient,
+  key: { readonly reconcileKey: string; readonly kind: ReconcileKind; readonly payloadJson: string },
+) {
+  if (key.reconcileKey.length === 0 || key.reconcileKey.length > MAX_RECONCILE_KEY_LENGTH) {
+    return yield* new TisValidationError({ reason: "reconcile key must be 1 to 256 characters" });
+  }
+  if (!db.isInitialized()) return false;
+  const rows = yield* db.query<{ readonly kind: string; readonly payload_json: string; readonly status: string }>(
+    "SELECT kind, payload_json, status FROM tis_reconcile_keys WHERE reconcile_key = ?",
+    [key.reconcileKey],
+  );
+  const held = rows[0];
+  if (held && (held.kind !== key.kind || held.payload_json !== key.payloadJson)) {
+    return yield* new TisLedgerError({ reason: "reconcile_key_reused" });
+  }
+  return held?.status === "pending";
+});
 
 /** No two tickets share a UTN or a seat hold, whatever state the other is in. */
 export const requireUnclaimed = (sql: Pick<HeraSyncTx, "query">, utn: string, holdId: string | null) =>

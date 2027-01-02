@@ -32,7 +32,8 @@ const TicketType = Schema.Literals(["advance", "off_peak", "anytime", "season"])
 const PolicyQuerySchema = Schema.Union([
   Schema.Struct({
     topic: Schema.Literal("restriction"),
-    restrictionCode: Schema.NullOr(Schema.String),
+    /** `null` when the fare carries no code; absent when the code is not known. */
+    restrictionCode: Schema.optionalKey(Schema.NullOr(Schema.String)),
     date: Schema.String,
     direction: Schema.optionalKey(Schema.Literals(["outward", "return"])),
     calls: Schema.NonEmptyArray(Schema.Struct({ crs: Crs, arrival: Minutes, departure: Minutes })),
@@ -62,7 +63,14 @@ const PolicyQuerySchema = Schema.Union([
   }),
   Schema.Struct({
     topic: Schema.Literal("disruption"),
-    disruption: Schema.Literals(["cancelled", "delayed", "missed_connection", "stranded", "expired_by_delay"]),
+    /** Answered the same for every ticket. */
+    disruption: Schema.Literals(["missed_connection", "stranded", "expired_by_delay"]),
+    ticketType: Schema.optionalKey(TicketType),
+    expectedDelayMinutes: Schema.optionalKey(Count),
+  }),
+  Schema.Struct({
+    topic: Schema.Literal("disruption"),
+    disruption: Schema.Literals(["cancelled", "delayed"]),
     ticketType: TicketType,
     expectedDelayMinutes: Schema.optionalKey(Count),
   }),
@@ -261,7 +269,7 @@ const restriction = (
   Effect.gen(function* () {
     const date = toIsoDate(q.date);
     if (date === null) return { abstain: "out_of_corpus" } as const;
-    if (!table) return { abstain: "unverified_restriction" } as const;
+    if (!table || q.restrictionCode === undefined) return { abstain: "unverified_restriction" } as const;
     const result = yield* evaluateRestriction({
       restrictionCode: q.restrictionCode,
       date,

@@ -27,7 +27,7 @@ open-gbr/
     ├── live-rail/              # Pure zero-I/O TD/TRUST/Darwin Push Port codecs, live GB rail state & berth diagrams
     ├── rail-tools/             # The nine read-only rail tools shared by /mcp and the concierge
     ├── rail-twins/             # Browser-safe fault-injected RARS2, RCS, ToD, RSP signer, LENNON & Passenger Assist twins + DST
-    └── threat-sim/             # Zero-Node 7-vector adversarial threat simulator (runs in Bun CI & apps/web)
+    └── threat-sim/             # Zero-Node 8-vector adversarial threat simulator (runs in Bun CI & apps/web)
 ```
 
 ---
@@ -396,7 +396,7 @@ sequenceDiagram
 
 ## Concierge (`apps/chat`)
 
-Answers a passenger's question with the nine read-only tools `/mcp` also serves, and streams the answer as server-sent events. The request and every event are typed in [`contract.ts`](../apps/chat/src/contract.ts).
+Answers a passenger's question with the nine read-only tools `/mcp` also serves, plus `rail_lookup_policy` for the rules of travel, and streams the answer as server-sent events. The request and every event are typed in [`contract.ts`](../apps/chat/src/contract.ts).
 
 ```mermaid
 sequenceDiagram
@@ -417,7 +417,8 @@ sequenceDiagram
   C-->>P: text, tool results and offers, as they come
 ```
 
-* **It cannot buy.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to the nine read-only tools, so a tenth does not compile. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
+* **It cannot buy.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to `CHAT_TOOLS`, which all read, so another does not compile. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
+* **Rules are cited or not answered.** `rail_lookup_policy` runs the clause index in `packages/rail-core`. A model or a typed question chooses a topic and a few closed words; restriction codes, calling times, delays, money and order status are never taken from them. What cannot be settled abstains, with a summary a passenger can hand to station staff. It carries no passenger words.
 * **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare, and its estimate uses that ticket and the passenger's own scheme.
 * **Who is asking comes from the vault.** The gateway reads the account again on every request. The body cannot name a passenger: unknown fields are dropped in the web Worker and again in the gateway. An ended session is a guest; an account that cannot be read refuses the turn, so an outage never lifts a limit.
 * **Spend is reserved before it happens.** Before each model round and each batch of tools, one transaction checks three limits and counts against all of them: a conversation (20 turns, 40,000 tokens, 16 tool calls), an account (100,000 tokens a day) and the whole site (`CHAT_DAILY_BUDGET_PENCE`, 500 by default). What a round did not use is given back. A reply that is lost stays charged.
@@ -560,7 +561,7 @@ stateDiagram-v2
 * **Commit, then tell.** A request commits with the message it owes the companies, and the ledger's alarm retries that. The stored message holds only the request's id, because it outlives a cancel. Reading a request asks the companies again, and books again if they have lost it.
 * **An answer fits one revision.** Changing a request clears every yes, and a late answer to the old one changes nothing.
 * **Silence is never a yes.** A request is answered within 24 hours, or by two hours before the first train if that is sooner. After that it reads `pending_timeout`, and the passenger is told they can still turn up and go.
-* **Nobody's name.** A row holds the ticket number, four yes-or-no needs, a note of up to 280 characters and the trains. It has no field for a name, an email address or a phone number, and nothing about it goes to the outbox or the logs. Cancelling clears the needs and the note. The saved profile stays in the passenger's EU vault.
+* **Nobody's name.** A row holds the ticket number, four yes-or-no needs, a note of up to 280 characters and the trains. It has no field for a name, an email address or a phone number, and nothing about it goes to the outbox or the logs. Cancelling clears the needs and the note, and the ledger's alarm clears them 28 days after the journey's day ends, whatever the status. The saved profile stays in the passenger's EU vault.
 * **It ends with the ticket.** A refund or a change cancels the ticket's live requests in the same transaction.
 
 ---
@@ -573,7 +574,7 @@ Run the standalone 1,000-seed `HeraDst` suite directly:
 bun test packages/rail-twins/test/rars2-twin.test.ts
 ```
 
-Or run the full 7-vector adversarial scorecard (human-readable or JSON):
+Or run the full 8-vector adversarial scorecard (human-readable or JSON):
 
 ```bash
 bun run threat-sim

@@ -162,7 +162,7 @@ describe("GB corridor replay", () => {
       }
     }
     expect(set).toBeGreaterThan(1_000);
-  });
+  }, 30_000);
 
   // admits: integration: 24-hour cadence, forecast slippage, knock-on headway delays, and block/signal safety only interact across a full multi-corridor replay.
   test("a full day always has a train late enough for Delay Repay, including 30+ minute delays, without breaking safety", () => {

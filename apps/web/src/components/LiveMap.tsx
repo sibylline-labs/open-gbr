@@ -73,16 +73,18 @@ export function LiveMap({ locale, live: { feed, picture }, chosen, isFollowed, a
           onGrab={onUnfollow}
           onView={(view) => onScope(scopeOf(filter, view))}
         />
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <Button size="sm" onClick={() => setHeld(held ? null : { picture, at: now() })}>
-            {t(locale, held ? "map.resume" : "map.pause")}
-          </Button>
-          {held && <p className="text-ui font-semibold text-ink">{t(locale, "map.paused", { time: londonNow(new Date(held.at)).time })}</p>}
-          <ul aria-label={t(locale, "map.key")} className="flex list-none flex-wrap gap-x-5 gap-y-2 p-0">
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Button size="sm" onClick={() => setHeld(held ? null : { picture, at: now() })}>
+              {t(locale, held ? "map.resume" : "map.pause")}
+            </Button>
+            {held && <p className="text-ui font-semibold text-ink">{t(locale, "map.paused", { time: londonNow(new Date(held.at)).time })}</p>}
+          </div>
+          <ul aria-label={t(locale, "map.key")} className="flex list-none flex-wrap gap-x-3 gap-y-2 p-0">
             {BANDS.map((band) => (
-              <li key={band} className="flex items-center gap-2 text-ui text-ink">
+              <li key={band} className="flex items-center gap-1.5 text-micro font-medium whitespace-nowrap text-ink">
                 {/* The map is drawn in the night colours, so the key is too, or its marks would not be the ones on the map. */}
-                <span className="reg-night grid size-6 shrink-0 place-items-center rounded-sm border border-hairline-strong bg-panel">
+                <span className="reg-night grid size-5 shrink-0 place-items-center rounded-sm border border-hairline-strong bg-panel">
                   <TrainMark band={band} />
                 </span>
                 {t(locale, TRAIN_MARKS[band].labelKey)}

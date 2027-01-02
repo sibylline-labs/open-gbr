@@ -124,6 +124,7 @@ surfaces:
       - "packages/rail-core/src/aztec.ts"
       - "packages/rail-core/src/delay-repay.ts"
       - "packages/rail-core/src/aftercare.ts"
+      - "packages/rail-core/src/order-key.ts"
     class_taxonomy: docs/dev/surfaces/tis.md
     severity_floor: high
     one_way_unlock:
@@ -253,7 +254,7 @@ surfaces:
         - adversarial-review
     description: |
       The AI concierge (`open-gbr-chat`, `DomainWorker` under `ChatTenant`) and the nine read-only
-      rail tools it shares with `/mcp` (`packages/rail-tools`): `ChatBudgetDO` in the EU, reachable
+      rail tools it shares with `/mcp` (`packages/rail-tools`), plus `rail_lookup_policy`: `ChatBudgetDO` in the EU, reachable
       only over `ChatEntrypoint` from `open-gbr-gateway`.
 
       Load-bearing invariants:
@@ -261,7 +262,7 @@ surfaces:
       checked and counted in one transaction before every model round and tool batch, and
       `CHAT_DAILY_BUDGET_PENCE=0` or a malformed value refuses every turn.
       H2. The Worker has no `open-gbr-tis` client and no money door; its dispatcher accepts only the
-      closed union of nine read-only tools.
+      closed union of ten read-only tools (`CHAT_TOOLS`).
       H3. `MandateActionProposal` is built from tool results and the passenger's own tickets, never
       from model text, in integer pence, and is not authority until the passenger signs it.
       H4. Passenger context is read from the vault by the gateway on every request; no field of the
@@ -306,5 +307,5 @@ surfaces:
       V4. `public-scrub` blocks retired config files (`wrangler.*`, `eris.yaml`, `pragma.yaml`),
       private planning directories (`thoughts/`), and private tracker keys.
       V5. `scripts/deploy.ts` refuses mismatched passkey/OAuth domains, dev-OTP flags in hosted
-      deploys, and unsafe gateway upgrade order; `packages/threat-sim` keeps all 7 attacks blocked
-      and all 7 negative mutants killed.
+      deploys, and unsafe gateway upgrade order; `packages/threat-sim` keeps all 8 attacks blocked
+      and all 8 negative mutants killed.
