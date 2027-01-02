@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 90_000;
 const SEARCH = "from=PAD&to=CDF&date=2027-01-12&time=09:00";
@@ -44,6 +44,31 @@ const answer = (page: Page, status: string) =>
   page.route("**/api/orders/**", (route) =>
     route.fulfill({ json: { data: { reconcileKey: "k", status, updatedAt: "2027-01-12T09:00:00Z" } } }),
   );
+
+/** Changes the first ticket, whose reply the page never hears. Answers with the button that confirmed it. */
+const changeUnheard = async (page: Page) => {
+  const T = DICTIONARIES["en-GB"];
+  const first = main(page).getByRole("article").first();
+  const press = (name: string) => first.getByRole("button", { name, exact: true }).click();
+  await first.waitFor();
+  await page.route("**/api/tickets/change", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await press(T["change.heading"]);
+  await first.getByLabel(T["change.date"]).fill("2027-01-13");
+  await press(T["change.find"]);
+  await press(T["change.check"]);
+  const confirm = first.getByRole("button", { name: new RegExp(`^${T["change.button"].split("{")[0]}£`) });
+  await confirm.click();
+  return confirm;
+};
+const signUp = async (page: Page) => {
+  const T = DICTIONARIES["en-GB"];
+  await page.goto(`${site()}/account`);
+  await main(page).getByRole("button", { name: T["account.create"], exact: true }).click();
+  await main(page).getByRole("heading", { name: T["account.signedIn"], exact: true }).waitFor();
+};
 
 describe.skipIf(browser === null)("an order with no clear answer", () => {
   beforeAll(async () => {
@@ -164,29 +189,63 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
 
   // admits: integration: the change's key and secret, worked out in the page, have to open what the ledger kept from the gateway.
   test(
-    "a passenger whose change's reply was lost gets the new ticket, and the old one is marked changed",
+    "a change with no reply cannot be made again, and its ticket goes to the device alone, not to who signed in since",
     async () => {
       const T = DICTIONARIES["en-GB"];
       const { context, page } = await open("en-GB");
+      await addDevice(context, page);
       await toCheckout(page, "en-GB");
       await buy(page, "en-GB");
       const tickets = main(page).getByRole("article");
-      const press = (name: string) => tickets.first().getByRole("button", { name, exact: true }).click();
-      await tickets.first().waitFor();
-      await page.route("**/api/tickets/change", async (route) => {
-        // The ticket is changed, and the page never hears of it.
-        await route.fetch();
-        await route.abort();
-      });
-      await press(T["change.heading"]);
-      await tickets.first().getByLabel(T["change.date"]).fill("2027-01-13");
-      await press(T["change.find"]);
-      await press(T["change.check"]);
-      await tickets.first().getByRole("button", { name: new RegExp(`^${T["change.button"].split("{")[0]}£`) }).click();
+      await answer(page, "reconciling");
+      const confirm = await changeUnheard(page);
+      await main(page).getByText(T["aftercare.held"], { exact: true }).filter({ visible: true }).waitFor();
+      expect(await confirm.isDisabled()).toBe(true);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await shot(page, "change-held-en-GB");
+
+      await signUp(page);
+      await page.unroute("**/api/orders/**");
+      await page.goto(`${site()}/tickets`);
       await tickets.nth(1).getByText(T["wallet.changed"]).waitFor();
       await tickets.first().getByText(T["wallet.replaces"]).waitFor();
       expect(await tickets.count()).toBe(2);
       expect(await page.evaluate((key) => localStorage.getItem(key), ORDERS)).toBe("[]");
+      expect(await page.evaluate(async () => ((await (await fetch("/api/account/tickets")).json()) as { data: unknown[] }).data)).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: only a browser orders the account's answer after the recovered ticket's.
+  test(
+    "marks a ticket that only the account holds as changed, though the account answers last",
+    async () => {
+      const T = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await addDevice(context, page);
+      await signUp(page);
+      await toCheckout(page, "en-GB");
+      await buy(page, "en-GB");
+      const tickets = main(page).getByRole("article");
+      await answer(page, "reconciling");
+      await changeUnheard(page);
+      await main(page).getByText(T["aftercare.held"], { exact: true }).filter({ visible: true }).waitFor();
+
+      await page.evaluate((key) => localStorage.removeItem(key), TICKETS);
+      await page.unroute("**/api/orders/**");
+      const { promise: arrived, resolve: release } = Promise.withResolvers<void>();
+      await page.route("**/api/account/tickets", async (route) => {
+        await arrived;
+        await route.continue();
+      });
+      await page.goto(`${site()}/tickets`);
+      await said(page, T["order.arrived"]);
+      release();
+      await main(page).getByText(T["wallet.changed"]).waitFor();
+      await main(page).getByText(T["wallet.replaces"]).waitFor();
+      await page.waitForFunction((key) => localStorage.getItem(key) === "[]", ORDERS);
+      expect(await tickets.count()).toBe(2);
       await leave(context);
     },
     TIMEOUT_MS,

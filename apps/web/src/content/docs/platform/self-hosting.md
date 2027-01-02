@@ -27,7 +27,6 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 | Worker | Secret | Required | Format / Behaviour When Unset |
 |---|---|---|---|
 | `open-gbr-tis` and `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | One value on both, 16 characters or more. `scripts/deploy.ts` gives both a new random one when either has none. It takes the old one off the gateway before it changes either, so if a deploy stops half way, the next one repairs it. If they differ, `tis` refuses refunds, changes and what an operator decides about an order. |
-| `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | Signs refunds and changes for `tis`. The same value as on `open-gbr-tis`; the deploy script sets both together. |
 | `open-gbr-gateway` | `SESSION_SIGNING_KEY` | Yes | Random key auto-generated on first deploy; signs gateway attestations to `tis`. |
 | `open-gbr-gateway` | `OPERATOR_ADMIN_TOKEN` | Optional | Minimum 32 characters. Opens `/v1/operator/*`: app suspension, and the queue of orders the railway never confirmed. Unset refuses everyone (`403`). |
 | `open-gbr-gateway` | `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` | Optional | Without both, `POST /v1/tickets/google-wallet` returns `configured: false` and `saveUrl: null` with full unsigned pass JSON. |

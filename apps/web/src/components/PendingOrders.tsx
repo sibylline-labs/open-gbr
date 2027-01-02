@@ -37,7 +37,7 @@ function standingOf(news: OrderNews | undefined, { savedAtIso }: PendingOrder): 
 }
 
 function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; readonly order: PendingOrder; readonly onIssued: () => void }) {
-  const { saveTicket, tickets } = useApp();
+  const { saveTicket, tickets, ticketsComplete } = useApp();
   const { reconcileKey, trip, notBought, replaces } = order;
   const { data: news } = useQuery({
     queryKey: ["order", reconcileKey],
@@ -60,12 +60,15 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
         // A device with no room keeps the order, which is all that can fetch the ticket again.
         if (!hasOfflineTicket(ticket.utn)) return;
         const old = tickets?.find((held) => held.utn === replaces);
-        if (old) await saveTicket({ ...old, ended: { how: "changed", replacedBy: ticket.utn } });
+        // On the device alone, like the new one: whoever is signed in may not be the one who changed it.
+        if (old) await saveTicket({ ...old, ended: { how: "changed", replacedBy: ticket.utn } }, true);
+        // The old one may be among the account's tickets, which have yet to answer.
+        else if (replaces !== undefined && !ticketsComplete) return;
       }
       forgetOrder(reconcileKey);
     })();
-    // Once for each order: saving the ticket changes `saveTicket`.
-  }, [standing, reconcileKey]);
+    // Once for each order, and again when the account's tickets arrive: saving the ticket changes `saveTicket`.
+  }, [standing, reconcileKey, ticketsComplete]);
 
   const route = (from: string, to: string) => t(locale, "home.route", { from: stationName(from, locale), to: stationName(to, locale) });
   if (standing === "issued") return null;

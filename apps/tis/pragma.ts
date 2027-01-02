@@ -89,6 +89,7 @@ export default defineService("open-gbr-tis", {
     recovery: defineDoor({
       door: "srn:door:open-gbr-tis/recovery",
       entrypoint: "TisEntrypoint",
+      methods: ["orderStatus", "collectOrder", "recoveryQueue", "resolveOrder"],
       accepts: ["srn:obj:tis/recovery#requested", "srn:obj:clients/operator#verified"],
       allowedCallers: ["open-gbr-gateway"],
     }),

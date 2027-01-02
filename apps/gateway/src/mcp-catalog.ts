@@ -49,7 +49,7 @@ const BOOK_WITH_MANDATE: McpToolDefinition = {
 const CHECK_ORDER_STATUS: McpToolDefinition = {
   name: "rail_check_order_status",
   description:
-    "Where a ticket order stands. Use it when rail_book_with_mandate answers order_reconciling or gives no clear answer, and do not book again meanwhile. pending and reconciling: the ticketing system is still asking the railway, for about three minutes at most. issued and resolved_retry: bought. Send pickupSecret as well to get the ticket, while it is good for travel. needs_review: a person is looking at it. resolved_refund: refunded, with no ticket. refused: nothing was sold. Read-only.",
+    "Where a ticket order stands. Use it when rail_book_with_mandate or rail_change_ticket answers order_reconciling or gives no clear answer, and do not book or change again meanwhile. pending and reconciling: the ticketing system is still asking the railway, for about three minutes at most. issued and resolved_retry: bought. Send pickupSecret as well to get the ticket, while it is good for travel. needs_review: a person is looking at it. resolved_refund: refunded, with no ticket. refused: nothing was sold. Read-only.",
   inputSchema: {
     type: "object",
     properties: {
@@ -154,7 +154,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_change_ticket",
     description:
-      "Swap a ticket for one on another train on the same route. Needs a passkey-signed Mandate (rail:ticket_change for that ticket's UTN and route, capped at the maxPence of rail_quote_change). The old ticket stays good until the new seat is held and the new barcode signed. Fails closed (403) on a missing, invalid, expired, wrong-ticket, wrong-route or over-cap Mandate. The same Mandate again returns the same new ticket.",
+      "Swap a ticket for one on another train on the same route. Needs a passkey-signed Mandate (rail:ticket_change for that ticket's UTN and route, capped at the maxPence of rail_quote_change). The old ticket stays good until the new seat is held and the new barcode signed. Fails closed (403) on a missing, invalid, expired, wrong-ticket, wrong-route or over-cap Mandate. The same Mandate again returns the same new ticket. On order_reconciling, or a failure that carries a reconcileKey, do not change again: ask rail_check_order_status with that reconcileKey and pickupSecret.",
     inputSchema: {
       type: "object",
       properties: { ...CHANGE_PROPERTIES, mandate: MANDATE },

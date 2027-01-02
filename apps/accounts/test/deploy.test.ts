@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSharedSecrets, newSigningKeys, sharedSecretsToClear } from "../../../scripts/deploy.ts";
+import { DEPLOY_ORDER, checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSharedSecrets, newSigningKeys, sharedSecretsToClear } from "../../../scripts/deploy.ts";
 
 const has = (...names: string[]) => new Set(names);
 
@@ -33,6 +33,13 @@ describe("what a deploy refuses", () => {
     expect(() => checkSecretLengths({})).not.toThrow();
     expect(() => checkSecretLengths({ OTP_PEPPER: "x".repeat(32) })).not.toThrow();
     expect(() => checkSecretLengths({ OTP_PEPPER: "x".repeat(31) })).toThrow("OTP_PEPPER must be at least 32");
+  });
+
+  // admits: algorithmic: either Worker's entry alone would hide the other's lost floor from a length check.
+  test("a shared key with no floor on one of its Workers", () => {
+    const floors = DEPLOY_ORDER.flatMap(({ secrets }) => secrets).flatMap((secret) => (secret.shared ? [secret.minLength] : []));
+    expect(floors).toEqual([16, 16]);
+    expect(() => checkSecretLengths({ TIS_ATTESTATION_KEY: "x".repeat(15) })).toThrow("at least 16");
   });
 
   // admits: boundary-io: Node writes the key and WebCrypto reads it, and a value of another shape turns all sign-in off.

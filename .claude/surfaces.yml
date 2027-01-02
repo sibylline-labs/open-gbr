@@ -42,7 +42,9 @@ surfaces:
       G6. `OPERATOR_ADMIN_TOKEN` (>= 32 chars, constant-time compare) is required for operator
       actions on apps and on orders in review, never returns CORS headers, and invalidates isolate
       caches before replying.
-      G7. An order's `reconcileKey` opens its status and never its ticket. That takes the buyer's pickup
+      G7. A refund or change is settled on what the ledger recorded at the sale and on the passenger's
+      Mandate for that ticket, never on a price, route or circumstance the caller states.
+      G8. An order's `reconcileKey` opens its status and never its ticket. That takes the buyer's pickup
       secret, in a request body and never logged. Both are counted by network (`ORDER_LIMIT`, fails
       closed), and the public `fetch()` door does not serve `/v1/orders/*`.
 

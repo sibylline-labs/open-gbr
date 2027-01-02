@@ -38,6 +38,8 @@ export interface AppState {
   readonly setLocale: (next: Locale) => void;
   /** Newest first: this device's tickets, and a signed-in passenger's saved ones. `null` until the device's storage has been read. */
   readonly tickets: readonly WalletTicket[] | null;
+  /** Whether `tickets` is everything this visitor has: the device's has been read, and a signed-in passenger's saved ones. */
+  readonly ticketsComplete: boolean;
   /** Whether a passenger is signed in. `false` until that is known. */
   readonly signedIn: boolean;
   /** How many of this device's tickets the account does not hold yet. Zero while signed out. */
@@ -136,6 +138,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
         saveLocale(next);
       },
       tickets: tickets === null ? null : mergeTickets(tickets, signedIn ? vaultTickets : []),
+      ticketsComplete: tickets !== null && (account === null || saved !== undefined),
       signedIn,
       unsaved,
       saveToAccount,
@@ -158,7 +161,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       isOffline,
     }),
-    [locale, tickets, isOffline, signedIn, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
+    [locale, tickets, isOffline, account, saved, signedIn, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }

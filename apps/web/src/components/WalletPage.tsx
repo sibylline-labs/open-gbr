@@ -77,6 +77,8 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
   const { trip, utn, payloadHex, ended } = ticket;
   const { saveTicket, tickets } = useApp();
   const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
+  // A change with no answer yet may already have voided this ticket.
+  const changing = usePendingOrders().some((order) => order.replaces === utn);
   const end = async (how: NonNullable<WalletTicket["ended"]>) => {
     await saveTicket({ ...ticket, ended: how });
     // The button that was pressed goes away with its panel, and focus would go with it.
@@ -197,8 +199,8 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
           {trip && ended === undefined && (
             <div>
               <DelayClaim locale={locale} ticket={{ ...ticket, trip }} />
-              <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
-              <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} />
+              <RefundTicket locale={locale} ticket={{ ...ticket, trip }} end={end} held={changing} />
+              <ChangeTicket locale={locale} ticket={{ ...ticket, trip }} end={end} held={changing} />
             </div>
           )}
         </div>

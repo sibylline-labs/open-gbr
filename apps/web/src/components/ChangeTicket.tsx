@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
+import { ApiError } from "../lib/api.ts";
 import { type ChangeQuote, changeTicket, quoteChange } from "../lib/aftercare.ts";
 import { t } from "../lib/i18n.ts";
 import { londonNow, type PlannableSearch, type TripType } from "../lib/journey-search.ts";
@@ -19,7 +20,7 @@ import { Status } from "@/components/ui/status";
 const faresOf = (train: Train, type: TripType): readonly FareChoice[] => fareChoices(train, type).filter(({ id }) => id !== SPLIT_FARE);
 
 /** Finds another train on the same route, shows what moving to it costs, and moves against one signature. */
-export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
+export function ChangeTicket({ locale, ticket, end, held = false }: AftercareProps) {
   const { trip } = ticket;
   const { saveTicket, signedIn } = useApp();
   const hasVaultPasskey = useVaultSigner(signedIn);
@@ -31,6 +32,8 @@ export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
   const [serviceId, setServiceId] = useState<string>();
   const [quote, setQuote] = useState<ChangeQuote | null>(null);
   const { busy, refusal, run, clear } = useAftercare(end);
+  // The refusal locks it too: a device with no room keeps no order to do so.
+  const locked = held || (refusal instanceof ApiError && refusal.code === "order_reconciling");
   const { data, error, isFetching } = useJourneys(search);
 
   // A quote stands for one train and fare, so a new answer takes it away.
@@ -170,13 +173,14 @@ export function ChangeTicket({ locale, ticket, end }: AftercareProps) {
                 {quote.circumstance === "disruption" && <p>{t(locale, "aftercare.noFee")}</p>}
                 {quote.newFarePence < quote.oldFarePence && <p>{t(locale, "change.cheaper")}</p>}
                 <p>{t(locale, "change.warning")}</p>
-                <Button variant="primary" disabled={busy} onClick={() => void sign(quote, chosen)}>
+                <Button variant="primary" disabled={busy || locked} onClick={() => void sign(quote, chosen)}>
                   {t(locale, "change.button", { amount: formatGbp(quote.totalDuePence) })}
                 </Button>
               </>
             )}
           </div>
         )}
+        {held && !busy && <p role="status">{t(locale, "aftercare.held")}</p>}
         {busy && (
           <Status live tone="busy">
             {t(locale, "aftercare.busy")}

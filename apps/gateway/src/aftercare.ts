@@ -391,7 +391,8 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
   const reconcileKey = `change:${verified.rootDigest}`;
   // The ledger may finish this change after the reply is gone, and the old ticket is then void.
   const signatures = yield* presentedSignatures(mandate, options.httpRequest);
-  const pickupHash = yield* Effect.promise(async () => orderPickupHash(await orderPickupSecret(signatures, reconcileKey)));
+  const pickupSecret = yield* Effect.promise(() => orderPickupSecret(signatures, reconcileKey));
+  const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
   const quote: QuotedTicketInput = {
     reconcileKey,
     pickupHash,
@@ -439,6 +440,7 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
       allowedDestinationCrs: destinationCrs,
     },
   });
+  options.onOrder?.({ reconcileKey, pickupSecret });
   const { ticket, ...receipt } = yield* ticketChange
     .change(OPEN_GBR_DEFAULT_ORG_ID, request)
     .pipe(Effect.catch(orVoid(record)));

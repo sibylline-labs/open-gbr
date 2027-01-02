@@ -12,6 +12,8 @@ import type { JourneyBinding } from "../src/index.ts";
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { makeRealTisHarness } = await import("./support/tis.ts");
 const { bandOf } = await import("../src/booking.ts");
+const { createRailTwinSuite } = await import("../../../packages/rail-twins/src/index.ts");
+const { makeTestSignerTisPortsLayer } = await import("../../tis/src/index.ts");
 const { buildDelayRepayScope, buildRailTicketScope, buildTicketChangeScope, buildTicketRefundScope, createGatewayFetch } = await import("../src/index.ts");
 
 const RP_ID = "open-gbr.example";
@@ -60,7 +62,7 @@ const train = (over: Partial<DepartureService>): DepartureService => ({
  * `onRecord` changes what the ledger says about a ticket.
  */
 function open(services: readonly DepartureService[] = [], onRecord: Partial<TicketRecord> = {}) {
-  const { tis: real } = makeRealTisHarness();
+  const { tis: real, ledger } = makeRealTisHarness();
   const money: string[] = [];
   const seats: unknown[] = [];
   let toLose = 0;
@@ -114,7 +116,13 @@ function open(services: readonly DepartureService[] = [], onRecord: Partial<Tick
     expect(status).toBe(200);
     return body.data.eticket;
   };
-  return { post, buy, money, seats, loseNext: () => void (toLose = 1) };
+  /** From here the railway does not answer, as it may not for a change. */
+  const loseRailway = () => {
+    const twins = createRailTwinSuite({});
+    twins.rars2.setFault({ transientUnavailable: true });
+    Reflect.set(ledger, "defaultPortsLayer", makeTestSignerTisPortsLayer(twins));
+  };
+  return { post, buy, money, seats, loseNext: () => void (toLose = 1), loseRailway };
 }
 
 const REFUND = "/v1/tickets/refund";
@@ -375,6 +383,22 @@ test("the MCP tools quote, refuse and refund as the routes do", async () => {
   expect(money).toEqual([]);
   const paid = await call("rail_refund_ticket", { barcode233, mandate: await refundMandate(utn, 5_520) });
   expect(paid.body.result.structuredContent).toMatchObject({ status: "refunded", netRefundPence: 5_520 });
+});
+
+// admits: integration: the agent cannot work out the key or the secret, so the failed tool call is the only place it can get them.
+test("a change with no clear answer over MCP says what to ask about and collect it with", async () => {
+  const { post, buy, loseRailway } = open();
+  const { utn, barcode233 } = await buy();
+  const call = async (name: string, args: unknown) =>
+    (await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).body.result;
+  const mandate = await changeMandate(utn, 500);
+  loseRailway();
+  const held = await call("rail_change_ticket", { barcode233, date: "2027-01-21", departs: "10:16", ticketCode: "SSS", mandate });
+  expect(held).toMatchObject({ isError: true, structuredContent: { error: { code: "order_reconciling", status: 409 } } });
+  const { reconcileKey, pickupSecret } = held.structuredContent.error;
+  expect(reconcileKey).toBe(`change:${await rootRequestDigest(mandate.root.request)}`);
+  expect(pickupSecret).toBe(await orderPickupSecret(mandate, reconcileKey));
+  expect((await call("rail_check_order_status", { reconcileKey, pickupSecret })).structuredContent).toMatchObject({ status: "reconciling" });
 });
 
 const option = (ticketCode: string, band: "advance" | "offPeak" | "anytime", partyTotalPence: number, kind = "single") =>

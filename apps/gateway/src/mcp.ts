@@ -242,21 +242,19 @@ export function makeMcpHandler(
     const signed = { ...options, httpRequest: request, rawBody };
     const answer = <A, E>(eff: Effect.Effect<A, E>) => runToolEffect(request, id, sessionId, eff);
     if (isReadOnlyToolName(name)) return answer(runReadOnlyTool(ports, name, args));
+    /** A call that places an order says what to ask about and collect it with, if it fails with the order open. */
+    const placing = <A, E>(run: (options: BookTicketOptions) => Effect.Effect<A, E>) => {
+      let order: CollectOrderRequest | undefined;
+      const onOrder = (placed: CollectOrderRequest) => {
+        order = placed;
+      };
+      return runToolEffect(request, id, sessionId, run({ ...signed, onOrder }), () => order);
+    };
     switch (name) {
       case "rail_book_with_mandate":
-      {
-        let order: CollectOrderRequest | undefined;
-        const onOrder = (placed: CollectOrderRequest) => {
-          order = placed;
-        };
-        return runToolEffect(
-          request,
-          id,
-          sessionId,
-          Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, { ...signed, onOrder })),
-          () => order,
+        return placing((placed) =>
+          Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, placed)),
         );
-      }
       case "rail_check_order_status":
         return answer(
           Effect.flatMap(decodeArgs(OrderQuestion, args), ({ reconcileKey, pickupSecret }) =>
@@ -276,7 +274,7 @@ export function makeMcpHandler(
       case "rail_quote_change":
         return answer(Effect.flatMap(decodeArgs(ChangeQuoteRequest, args), (asked) => quoteTicketChange(door, asked)));
       case "rail_change_ticket":
-        return answer(Effect.flatMap(decodeArgs(ChangeTicketRequest, args), (asked) => changeTicket(door, asked, signed)));
+        return placing((placed) => Effect.flatMap(decodeArgs(ChangeTicketRequest, args), (asked) => changeTicket(door, asked, placed)));
       default:
         return Effect.succeed(mcpResponse(request, jsonRpcError(id, -32602, "Unknown MCP tool"), 200, sessionId));
     }
