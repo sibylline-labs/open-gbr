@@ -359,13 +359,10 @@ export class PassengerVaultDO extends Base {
     return answer("vault.dropPasskey", ByPasskey, input, ({ id, createdAt, publicKey }) =>
       Effect.gen({ self: this }, function* () {
         if (!this.isInitialized() || this.isPurged()) return { dropped: true as const };
-        const fenced = [
-          ...(createdAt === undefined ? [] : [{ clause: " AND created_at = ?", value: createdAt }]),
-          ...(publicKey === undefined ? [] : [{ clause: " AND public_key = ?", value: publicKey }]),
-        ];
+        // A fence field that was not sent matches any row: the statement stays one static string.
         yield* this.db.exec(
-          `DELETE FROM passkeys WHERE id = ?${fenced.map(({ clause }) => clause).join("")}`,
-          [id, ...fenced.map(({ value }) => value)],
+          "DELETE FROM passkeys WHERE id = ? AND (? IS NULL OR created_at = ?) AND (? IS NULL OR public_key = ?)",
+          [id, createdAt ?? null, createdAt ?? null, publicKey ?? null, publicKey ?? null],
         );
         return { dropped: true as const };
       }), meta);
