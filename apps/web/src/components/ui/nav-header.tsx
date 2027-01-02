@@ -6,27 +6,27 @@ import { cn } from "@/lib/sibylline-cn";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 
-export interface NavItem {
-  readonly href: string;
+export interface NavItem<Href extends string = string> {
+  readonly href: Href;
   readonly label: string;
   /** Drawn quieter, for links most visitors do not need. */
   readonly quiet?: boolean;
 }
 
 /** What the header asks of a link. */
-export interface NavLinkProps {
-  readonly href: string;
+export interface NavLinkProps<Href extends string = string> {
+  readonly href: Href;
   readonly className: string;
   readonly children: string;
   readonly "aria-current": "page" | undefined;
   readonly onClick?: () => void;
 }
 
-export interface NavHeaderProps {
+export interface NavHeaderProps<Href extends string = string> {
   readonly brand: ReactNode;
-  readonly items: readonly NavItem[];
+  readonly items: readonly NavItem<Href>[];
   /** Draws each link, for a router's own link component. A plain `<a>` without it. */
-  readonly renderLink?: (props: NavLinkProps) => ReactNode;
+  readonly renderLink?: (props: NavLinkProps<Href>) => ReactNode;
   /** The `href` of the page it is on. */
   readonly current?: string;
   /** Stays in the bar at every width. */
@@ -40,12 +40,16 @@ export interface NavHeaderProps {
 }
 
 const LINK = "flex items-center text-ink-2 no-underline hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink";
+const defaultLink = ({ children, ...props }: NavLinkProps): ReactNode => <a {...props}>{children}</a>;
 
-/** The bar across the top. Below `xl` its links and preferences move into a sheet. */
-export function NavHeader({
+/**
+ * The bar across the top. Below `lg` its links and preferences move into a sheet. From `lg` to `xl` the links take a row of their
+ * own under the brand and preferences, so six links and a pair of switchers fit at 1024px. From `xl` all of it is one row.
+ */
+export function NavHeader<Href extends string = string>({
   brand,
   items,
-  renderLink = (props) => <a {...props} />,
+  renderLink = defaultLink,
   current,
   actions,
   preferences,
@@ -53,15 +57,15 @@ export function NavHeader({
   menuLabel = "Menu",
   closeLabel = "Close menu",
   className,
-}: NavHeaderProps) {
+}: NavHeaderProps<Href>) {
   const [open, setOpen] = useState(false);
   const mark = (href: string) => (href === current ? "page" : undefined);
   return (
     <>
       <header className={cn("reg-masthead", className)}>
-        <div className="mx-auto flex min-h-16 max-w-site items-center gap-2 px-4 sm:px-6 xl:gap-3">
-          <div className="mr-auto shrink-0 xl:mr-3">{brand}</div>
-          <nav aria-label={navLabel} className="mr-auto hidden self-stretch xl:flex">
+        <div className="mx-auto flex max-w-site flex-wrap items-center gap-x-4 px-4 sm:px-6">
+          <div className="mr-auto flex min-h-16 min-w-0 items-center xl:mr-4">{brand}</div>
+          <nav aria-label={navLabel} className="order-last hidden min-h-12 w-full self-stretch border-t border-hairline lg:flex xl:order-none xl:mr-auto xl:min-h-16 xl:w-auto xl:border-t-0">
             {items.map(({ href, label, quiet }) => (
               <Fragment key={href}>
                 {renderLink({
@@ -69,7 +73,7 @@ export function NavHeader({
                   "aria-current": mark(href),
                   className: cn(
                     LINK,
-                    "border-y-3 border-transparent px-2 type-ui aria-[current=page]:border-b-accent",
+                    "border-y-3 border-transparent px-3 type-ui aria-[current=page]:border-b-accent",
                     quiet && "font-normal text-ink-3",
                   ),
                   children: label,
@@ -77,9 +81,9 @@ export function NavHeader({
               </Fragment>
             ))}
           </nav>
-          {preferences !== undefined && <div className="hidden shrink-0 xl:block">{preferences}</div>}
-          {actions !== undefined && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-          <Button size="icon" aria-label={menuLabel} aria-haspopup="dialog" onClick={() => setOpen(true)} className="xl:hidden">
+          {preferences !== undefined && <div className="hidden shrink-0 lg:block">{preferences}</div>}
+          {actions !== undefined && <div className="flex min-h-16 shrink-0 items-center gap-2">{actions}</div>}
+          <Button size="icon" aria-label={menuLabel} aria-haspopup="dialog" onClick={() => setOpen(true)} className="my-3 lg:hidden">
             <Menu aria-hidden="true" />
           </Button>
         </div>

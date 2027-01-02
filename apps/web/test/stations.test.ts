@@ -22,6 +22,7 @@ test("a typed code or name still finds its station first", () => {
   expect(codes("ths")[0]).toBe("THS");
   expect(codes("thurso")[0]).toBe("THS");
   expect(codes("padd")[0]).toBe("PAD");
+  expect(codes("paddington")[0]).toBe("PAD");
 });
 
 // admits: algorithmic: a city is placed among 2,632 sorted stations and must still come first when its name is typed in either language.
