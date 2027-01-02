@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { testFiles } from "../../../scripts/ci.ts";
+import { shardOf, testFiles } from "../../../scripts/ci.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 
@@ -59,4 +59,18 @@ test("the ci aggregator step fails closed unless every result is success", () =>
   expect(exitFor("success failure")).toBe(1);
   expect(exitFor("success cancelled")).toBe(1);
   expect(exitFor("success skipped")).toBe(1);
+});
+
+// admits: algorithmic: an off-by-one or tie-breaking bug in weighted LPT sharding could drop or duplicate a browser suite across CI matrix shards, or pile the slowest suite onto a shard with other tests.
+test("shardOf partitions every browser file into one shard and isolates the heaviest suite", () => {
+  const { browser } = testFiles(repoRoot);
+  const shards = [1, 2, 3, 4].map((index) => shardOf(browser, index, 4));
+  const flattened = shards.flat();
+
+  expect(flattened.toSorted()).toEqual([...browser].toSorted());
+  expect(new Set(flattened).size).toBe(browser.length);
+  for (const shard of shards) expect(shard.length).toBeGreaterThan(0);
+
+  const layoutShard = shards.find((shard) => shard.includes("./apps/web/test/ui-layout.test.ts"));
+  expect(layoutShard).toEqual(["./apps/web/test/ui-layout.test.ts"]);
 });

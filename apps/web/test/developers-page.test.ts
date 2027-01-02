@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
@@ -31,7 +32,7 @@ const fillApp = async (page: Page, name: string) => {
 /** The page, signed in by the emailed code it offers itself. */
 async function open(email: string, locale: Locale = "en-GB"): Promise<{ context: BrowserContext; page: Page; noise: string[] }> {
   const words = DICTIONARIES[locale];
-  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(8_000);
@@ -298,7 +299,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       const accountOf = async (page: Page) =>
         ((await (await page.request.get(`${origin}/api/account`)).json()) as { account: { userId: string; passkeys: { id: string; label: string }[] } }).account;
 
-      const first = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      const first = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
       await dismissBackfill(first);
       await first.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "en-GB"));
       first.setDefaultTimeout(8_000);
@@ -315,7 +316,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       expect(noiseA).toEqual([]);
       await leave(first);
 
-      const second = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      const second = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
       await dismissBackfill(second);
       await second.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "cy-GB"));
       second.setDefaultTimeout(8_000);

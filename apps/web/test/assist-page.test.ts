@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import { outwardTrains } from "../src/lib/assist.ts";
 import { londonNow, shiftTime } from "../src/lib/journey-search.ts";
@@ -20,7 +21,7 @@ const base = () => `http://localhost:${new URL(topology.url).port}`;
 const main = (page: Page) => page.getByRole("main");
 
 async function open(locale: Locale) {
-  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(15_000);
