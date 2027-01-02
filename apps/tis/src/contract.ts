@@ -505,7 +505,7 @@ export const AssistRequestId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8
 
 export type AssistStatus = "submitted" | "confirmed" | "amended" | "pending_timeout" | "cancelled";
 
-/** One request as its passenger sees it. After a cancel its needs are blank. */
+/** One request as its passenger sees it. After a cancel, or 28 days after travel, its needs are blank. */
 export interface AssistRequest extends AssistAmend {
   readonly requestId: string;
   readonly utn: string;

@@ -560,7 +560,7 @@ stateDiagram-v2
 * **Commit, then tell.** A request commits with the message it owes the companies, and the ledger's alarm retries that. The stored message holds only the request's id, because it outlives a cancel. Reading a request asks the companies again, and books again if they have lost it.
 * **An answer fits one revision.** Changing a request clears every yes, and a late answer to the old one changes nothing.
 * **Silence is never a yes.** A request is answered within 24 hours, or by two hours before the first train if that is sooner. After that it reads `pending_timeout`, and the passenger is told they can still turn up and go.
-* **Nobody's name.** A row holds the ticket number, four yes-or-no needs, a note of up to 280 characters and the trains. It has no field for a name, an email address or a phone number, and nothing about it goes to the outbox or the logs. Cancelling clears the needs and the note. The saved profile stays in the passenger's EU vault.
+* **Nobody's name.** A row holds the ticket number, four yes-or-no needs, a note of up to 280 characters and the trains. It has no field for a name, an email address or a phone number, and nothing about it goes to the outbox or the logs. Cancelling clears the needs and the note, and the ledger's alarm clears them 28 days after the journey's day ends, whatever the status. The saved profile stays in the passenger's EU vault.
 * **It ends with the ticket.** A refund or a change cancels the ticket's live requests in the same transaction.
 
 ---

@@ -123,7 +123,8 @@ on the old ticket before the commit in `apps/tis/src/aftercare.ts`.
 ## T8: Passenger Assist keeps health data, opens without the ticket, or hides silence
 
 **Shape:** what a passenger needs is copied out of its row (an operation payload, an outbox event, a log
-line), outlives a cancel, a refund or a change, or gains a name, email or phone field; an assist call
+line), outlives a cancel, a refund or a change, outlives the post-journey retention window
+(`ASSIST_RETENTION_DAYS`, 28 days) on any status, or gains a name, email or phone field; an assist call
 reaches the ledger by ticket number without a checked barcode; or a request reads `confirmed` on an
 answer to an older revision, or stays `submitted` past its deadline.
 
@@ -132,7 +133,9 @@ help, or leaves a disabled passenger on a platform believing staff are coming.
 
 **Fingerprint:** `apps/tis/src/assist.ts` putting more than `requestId` in the payload of
 `enqueueOperation`, a status written outside `ASSISTS`, `settle` without its revision check, a dead-ticket
-path without `endAssistFor`, or an assist RPC in `apps/tis/src/index.ts` that skips `ticketInHand`.
+path without `endAssistFor`, `requestAssist` / `amendAssist` without scheduling `clearAssist` (or
+`readAssist` / `tellAssistDesk` re-booking a cleared row), `TisLedger.jobs` missing `clearAssist`, or an
+assist RPC in `apps/tis/src/index.ts` that skips `ticketInHand`.
 
 **Typical severity:** high.
 

@@ -7,10 +7,11 @@
  *  - An answer counts for the revision it was given to. A request the passenger has changed since waits for a new one.
  *  - A leg has one live request, and a dead ticket has none.
  *  - Silence is never taken for a yes: past its deadline a request says that nobody answered, until somebody does.
+ *  - What a passenger needed is cleared on the alarm 28 days after the journey's day ends, whatever the status.
  */
 import { Effect, Schema } from "effect";
 import { Hera, type HeraSqlClient, type HeraSyncTx } from "@sibylline-labs/hera";
-import { SyncTx } from "@sibylline-labs/hera/durable-object";
+import { type HeraJobScheduler, SyncTx } from "@sibylline-labs/hera/durable-object";
 import { LONDON_TERMINALS } from "../../../packages/rail-core/src/index.ts";
 import type { AssistAnswer } from "../../../packages/rail-twins/src/index.ts";
 import { type AssistAmend, type AssistAsk, AssistCodes, type AssistRequest, type AssistStatus } from "./contract.ts";
@@ -19,15 +20,23 @@ import { ASSISTS } from "./lifecycle.ts";
 import { PassengerAssistPort } from "./ports.ts";
 
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 /** The longest a passenger is left waiting to hear. */
 const ANSWER_WITHIN_MS = 24 * HOUR_MS;
 /** Station staff need this long before the first train. */
 const NOTICE_MS = 2 * HOUR_MS;
+/** How long after the journey's day ends what a passenger needed is kept, so a complaint can be looked into. */
+export const ASSIST_RETENTION_DAYS = 28;
 const MAX_REQUESTS_PER_TICKET = 20;
 const MAX_REVISIONS = 50;
 
+/** What Passenger Assist needs of the ledger's alarm scheduler. */
+export type AssistJobs = Pick<HeraJobScheduler<"clearAssist">, "schedule" | "nextAt">;
+
 /** Which request the desk is owed word of. What to say is read from its row when the message goes. */
 export const AssistMessage = Schema.Struct({ requestId: Schema.String });
+
+const BLANK_NEEDS = { wheelchair: 0, ramp_needed: 0, visual_aid: 0, hearing_aid: 0, notes: "" } as const;
 
 interface AssistRow {
   readonly request_id: string;
@@ -45,7 +54,7 @@ interface AssistRow {
   readonly sla_deadline_ms: number;
 }
 
-const trainsOf = (row: AssistRow) => JSON.parse(row.legs_json) as AssistRequest["trains"];
+const trainsOf = (row: Pick<AssistRow, "legs_json">) => JSON.parse(row.legs_json) as AssistRequest["trains"];
 
 const view = (row: AssistRow): AssistRequest => ({
   requestId: row.request_id,
@@ -98,6 +107,21 @@ const londonInstant = (date: string, time: string): number => {
   return asUtc - (shown - asUtc);
 };
 
+const addIsoDays = (date: string, days: number): string =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** Number of midnights crossed by consecutive trains on a leg. */
+const overnightDays = (trains: readonly { readonly departs: string }[]): number =>
+  trains.reduce((days, train, i) => (i > 0 && train.departs < trains[i - 1]!.departs ? days + 1 : days), 0);
+
+/** When what a passenger needed is cleared: midnight London time, `ASSIST_RETENTION_DAYS` full days after the journey's day ends. */
+export const assistClearAtMs = (travelDate: string, trains: readonly { readonly departs: string }[] = []): number =>
+  londonInstant(addIsoDays(travelDate, overnightDays(trains) + ASSIST_RETENTION_DAYS + 1), "00:00");
+
+/** Whether a row already holds no flags and no note (cancelled or cleared after the journey). */
+const isCleared = (row: Pick<AssistRow, "wheelchair" | "ramp_needed" | "visual_aid" | "hearing_aid" | "notes">): boolean =>
+  row.wheelchair === 0 && row.ramp_needed === 0 && row.visual_aid === 0 && row.hearing_aid === 0 && row.notes === "";
+
 const newestFirst = (sql: Pick<HeraSyncTx, "query">, utn: string) =>
   sql.query<AssistRow>("SELECT * FROM tis_assist_requests WHERE utn = ? ORDER BY created_at DESC, rowid DESC", [utn]);
 
@@ -139,7 +163,12 @@ const requireFits = (tx: HeraSyncTx, utn: string, ask: AssistAsk, nowMs: number)
   });
 
 /** Asks for help on a leg. The same ask again answers with the request it already made. */
-export const requestAssist = Hera.fn("Tis.requestAssist")(function* (db: HeraSqlClient, utn: string, ask: AssistAsk) {
+export const requestAssist = Hera.fn("Tis.requestAssist")(function* (
+  db: HeraSqlClient,
+  utn: string,
+  ask: AssistAsk,
+  jobs: AssistJobs,
+) {
   if (!db.isInitialized()) return yield* AssistCodes.make("assist_ticket_unknown");
   const [nowMs, requestId] = yield* Effect.sync(() => [Date.now(), crypto.randomUUID()] as const);
   return yield* db.transactWithOutbox(function* (tx) {
@@ -158,6 +187,7 @@ export const requestAssist = Hera.fn("Tis.requestAssist")(function* (db: HeraSql
     } as const;
     yield* ASSISTS.insert(tx, { ...row, created_at: nowMs });
     yield* oweMessage(tx, requestId, 1);
+    yield* jobs.schedule("clearAssist", assistClearAtMs(ask.date, ask.trains));
     return view(row);
   });
 });
@@ -174,6 +204,7 @@ export const amendAssist = Hera.fn("Tis.amendAssist")(function* (
   utn: string,
   requestId: string,
   ask: AssistAmend,
+  jobs: AssistJobs,
 ) {
   if (!db.isInitialized()) return yield* AssistCodes.make("assist_not_found");
   const nowMs = yield* Effect.sync(() => Date.now());
@@ -190,6 +221,7 @@ export const amendAssist = Hera.fn("Tis.amendAssist")(function* (
     const { matched } = yield* ASSISTS.transition(tx, requestId, { from: ["submitted", "confirmed", "amended"], to: "amended", set: changes });
     if (!matched) return yield* AssistCodes.make("assist_closed");
     yield* oweMessage(tx, requestId, revision);
+    yield* jobs.schedule("clearAssist", assistClearAtMs(ask.date, ask.trains));
     return view({ ...row, ...changes, status: "amended" });
   });
 });
@@ -197,14 +229,13 @@ export const amendAssist = Hera.fn("Tis.amendAssist")(function* (
 const endRequest = (tx: HeraSyncTx, row: AssistRow, nowMs: number) =>
   SyncTx.gen(function* () {
     const revision = row.revision + 1;
-    const blank = { wheelchair: 0, ramp_needed: 0, visual_aid: 0, hearing_aid: 0, notes: "" };
     yield* ASSISTS.transition(tx, row.request_id, {
       from: ["submitted", "confirmed", "amended", "pending_timeout"],
       to: "cancelled",
-      set: { revision, ...blank, updated_at: nowMs },
+      set: { revision, ...BLANK_NEEDS, updated_at: nowMs },
     });
     yield* oweMessage(tx, row.request_id, revision);
-    return { ...row, ...blank, revision, status: "cancelled" } satisfies AssistRow;
+    return { ...row, ...BLANK_NEEDS, revision, status: "cancelled" } satisfies AssistRow;
   });
 
 /** Cancels a request and forgets what was needed. Cancelling again changes nothing. */
@@ -243,7 +274,7 @@ export const tellAssistDesk = Hera.fn("Tis.tellAssistDesk")(function* (db: HeraS
   const [row] = yield* db.query<AssistRow>("SELECT * FROM tis_assist_requests WHERE request_id = ?", [message.requestId]);
   if (row === undefined) return null;
   if (row.status === "cancelled") yield* (yield* PassengerAssistPort).cancel(row.request_id);
-  else yield* book(row);
+  else if (!isCleared(row)) yield* book(row);
   return null;
 });
 
@@ -280,14 +311,54 @@ const settle = (db: HeraSqlClient, asked: AssistRow, answer: AssistAnswer | null
   });
 
 /** Every request a ticket has had, newest first, after asking the desk about the ones still waiting. */
-export const readAssist = Hera.fn("Tis.readAssist")(function* (db: HeraSqlClient, utn: string) {
+export const readAssist = Hera.fn("Tis.readAssist")(function* (db: HeraSqlClient, utn: string, jobs: AssistJobs) {
   if (!db.isInitialized()) return [];
+  let earliestDue: number | null = null;
   for (const row of yield* newestFirst(db, utn)) {
+    if (isCleared(row)) continue;
+    const clearAt = assistClearAtMs(row.travel_date, trainsOf(row));
+    earliestDue = earliestDue === null ? clearAt : Math.min(earliestDue, clearAt);
     if (row.status === "confirmed" || row.status === "cancelled") continue;
+    const nowBefore = yield* Effect.sync(() => Date.now());
+    if (nowBefore >= clearAt) continue;
     // A desk that cannot be reached has not answered. The deadline still counts.
     const answer = yield* askDesk(row).pipe(Effect.catch(() => Effect.succeed(null)));
     const nowMs = yield* Effect.sync(() => Date.now());
     yield* settle(db, row, answer, nowMs);
   }
+  if (earliestDue !== null) {
+    const scheduled = jobs.nextAt("clearAssist");
+    if (scheduled === null || earliestDue < scheduled) {
+      const dueAt = earliestDue;
+      yield* db.transactSync(() => jobs.schedule("clearAssist", dueAt));
+    }
+  }
   return (yield* newestFirst(db, utn)).map(view);
+});
+
+/** Clears what passengers needed on journeys past the retention window, leaving status and trains intact. */
+export const clearExpiredAssist = Hera.fn("Tis.clearExpiredAssist")(function* (db: HeraSqlClient, nowMs: number) {
+  if (!db.isInitialized()) return null;
+  return yield* db.transactSync(function* (tx) {
+    const rows = yield* tx.query<Pick<AssistRow, "request_id" | "travel_date" | "legs_json">>(
+      `SELECT request_id, travel_date, legs_json FROM tis_assist_requests
+       WHERE wheelchair = 1 OR ramp_needed = 1 OR visual_aid = 1 OR hearing_aid = 1 OR notes <> ''`,
+      [],
+    );
+    let nextDue: number | null = null;
+    for (const row of rows) {
+      const dueAt = assistClearAtMs(row.travel_date, trainsOf(row));
+      if (dueAt <= nowMs) {
+        yield* tx.exec(
+          `UPDATE tis_assist_requests
+           SET wheelchair = 0, ramp_needed = 0, visual_aid = 0, hearing_aid = 0, notes = '', updated_at = ?
+           WHERE request_id = ? AND (wheelchair = 1 OR ramp_needed = 1 OR visual_aid = 1 OR hearing_aid = 1 OR notes <> '')`,
+          [nowMs, row.request_id],
+        );
+      } else {
+        nextDue = nextDue === null ? dueAt : Math.min(nextDue, dueAt);
+      }
+    }
+    return nextDue;
+  });
 });
