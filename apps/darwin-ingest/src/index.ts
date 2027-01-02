@@ -14,7 +14,7 @@ export type RawBoardQuery = BoardQuery;
 export const boardDoor = defineDoor({
   door: "srn:door:open-gbr-darwin-ingest/board",
   accepts: ["srn:obj:darwin/board-query#raw"],
-  open: { because: "read-only public train times, reachable only over the gateway's service binding" },
+  open: { because: "read-only public train times, reachable only over a service binding" },
 });
 
 const darwin = makeDarwin(makeLogger());

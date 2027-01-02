@@ -170,7 +170,8 @@ function makeMiniflareOutbound(
         custom.headers.forEach((value, key) => {
           resHeaders[key] = value;
         });
-        return new MiniflareResponse(await custom.arrayBuffer(), {
+        const isStream = custom.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
+        return new MiniflareResponse(isStream ? (custom.body as never) : await custom.arrayBuffer(), {
           status: custom.status,
           statusText: custom.statusText,
           headers: resHeaders,

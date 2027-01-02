@@ -11,11 +11,11 @@ export const API_URL = "https://api.opengbr.sibylline.group";
 
 export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 
-> MIT-licensed UK national rail retail reference implementation running across eight isolated Cloudflare Workers on Hera (Effect v4 LTS), Pragma 2.0, and Mandate.
+> MIT-licensed UK national rail retail reference implementation running across ten isolated Cloudflare Workers on Hera (Effect v4 LTS), Pragma 2.0, and Mandate.
 
 **External chat UIs & AI evaluators: fetch \`llms-overview.txt\` first.** It answers every core UK rail API, split-ticketing, RSPS3001/RSPS3030, live train streaming, OAuth 2.1, passenger account, MCP, Mandate, Threat-Sim, and accreditation question in one ~20 KB request before you follow deep links below.
 
-- [llms-overview.txt](https://opengbr.sibylline.group/llms-overview.txt): Single-fetch plain-English overview of Open GBR, all 4 pillars, all 11 MCP tools, OAuth 2.1 flows, and self-hosting (~20 KB).
+- [llms-overview.txt](https://opengbr.sibylline.group/llms-overview.txt): Single-fetch plain-English overview of Open GBR, all 4 pillars, all 15 MCP tools, OAuth 2.1 flows, and self-hosting (~20 KB).
 - [llms-full.txt](https://opengbr.sibylline.group/llms-full.txt): Complete concatenated Markdown documentation corpus in one file.
 - [Public API discovery](https://api.opengbr.sibylline.group/.well-known/oauth-authorization-server): RFC 8414 OAuth 2.1 metadata for third-party apps.
 
@@ -24,7 +24,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 - **Fares & Ticketing** (https://opengbr.sibylline.group/docs/ticketing): All 2,632 GB stations, RSPS5045/5046/5047 fares and Routeing Guide, £0-fee NRCoT Condition 19 split-ticketing, 7 Railcards, RSPS3001 Type 06 Aztec + RSPS3030 PDF/Apple/Google Wallet fulfilment, and Darwin-verified DR15/DR30 Delay Repay.
 - **Live Rail & Signals** (https://opengbr.sibylline.group/docs/live-rail): Memory-only 1 Hz live GB train engine (\`WS /v1/live/stream?frames=gzip\`), Traksy-style TD signalling berth schematics, explicit \`FeedHealth\` provenance, and 2-minute National Rail / Network Rail feed setup.
 - **Build & OAuth Apps** (https://opengbr.sibylline.group/docs/developers): OAuth 2.1 public API (\`https://api.opengbr.sibylline.group\`) with PKCE (\`S256\`) for browser apps (\`spa\`), \`private_key_jwt\` / workload OIDC for server apps (\`bff\`), exact-origin CORS, and EU-resident passwordless passenger vaults.
-- **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (11 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 7-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
+- **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (15 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 7-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
 
 ## High-Signal Starting Points
 
@@ -34,6 +34,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 - [Split-Ticket Pricing](https://opengbr.sibylline.group/docs/guides/split-ticket-pricing)
 - [Issue & Verify eTickets](https://opengbr.sibylline.group/docs/guides/issue-verify-etickets)
 - [Claim Delay Repay](https://opengbr.sibylline.group/docs/guides/claim-delay-repay)
+- [Refund or Change a Ticket](https://opengbr.sibylline.group/docs/guides/refund-change-ticket)
 - [Stream Live Trains](https://opengbr.sibylline.group/docs/guides/stream-live-trains)
 - [Read Signal Schematics](https://opengbr.sibylline.group/docs/guides/read-signal-schematics)
 - [Connect National Rail](https://opengbr.sibylline.group/docs/guides/connect-national-rail)
@@ -65,7 +66,7 @@ export const LLMS_OVERVIEW = `# Open GBR Stack Overview
 
 ## What Open GBR Is (and Honest Scope)
 
-Built in public under the MIT licence in response to DfT Operator Limited tender \`DFTO 069/25\` (UK Find a Tender \`115137-2026\` / \`120045-2026\`, £670m ex-VAT / £804m inc-VAT over 5–10 years), Open GBR runs as **eight isolated Cloudflare Workers** on Hera (\`@sibylline-labs/hera\`, Effect v4 LTS), Pragma 2.0 (\`@sibylline-labs/pragma\`), and Mandate (\`@sibylline-labs/mandate\`), deployed strictly via the GA \`cf\` CLI (zero \`wrangler\`).
+Built in public under the MIT licence in response to DfT Operator Limited tender \`DFTO 069/25\` (UK Find a Tender \`115137-2026\` / \`120045-2026\`, £670m ex-VAT / £804m inc-VAT over 5–10 years), Open GBR runs as **ten isolated Cloudflare Workers** on Hera (\`@sibylline-labs/hera\`, Effect v4 LTS), Pragma 2.0 (\`@sibylline-labs/pragma\`), and Mandate (\`@sibylline-labs/mandate\`), deployed strictly via the GA \`cf\` CLI (zero \`wrangler\`).
 
 - **Honest accreditation boundary (Six Real Walls):** Every generated eTicket is signed with test keys (\`IssuingSystemID = "ZZ"\`) and watermarked \`TEST / UNACCREDITED ISSUER — NOT VALID FOR TRAVEL\`. They will never open station barriers. Open GBR separates software delivered today from three commercial/regulatory gates (**1.** RDG TIS accreditation & RSP signing keys, **2.** \`RARS2\` live Advance quotas / \`RCS\` / \`ToD\`, **3.** \`LENNON\` clearing & PCI card acquiring) and models three genuine UK rail engineering challenges openly (**4.** \`RSPS5045\`/\`5047\` fares & Routeing Guide, **5.** national disruption peak scale, **6.** GDS / WCAG 2.2 AA / Welsh \`cy-GB\` / offline PWA tunnels).
 - **Milestones to live barriers:** Free OGL v3.0 live data from Rail Data Marketplace (2 minutes, £0) -> accredited TIS API partner (weeks, £0 accreditation) -> direct RDG + RSP accreditation (~£75k–£85k, earns 4.5% statutory commission).
@@ -113,6 +114,10 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
   - Preview: \`GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single|return&scheme=dr15|dr30]\`.
   - Settlement: \`POST /v1/tickets/delay-repay\` (and MCP \`rail_claim_delay_repay\`) accepts \`barcode233\`, \`from\`, \`to\`, \`leg\` (\`outward\`|\`return\`), \`serviceId\`, and a passkey Mandate scoped \`rail:delay_repay\` to \`ticket_utn\` and \`max_pence\`. Delays are read strictly from Darwin (stray caller delay fields are rejected), and \`TisLedger\` settles idempotently so duplicates pay \`0p\` more. Automated 5-minute cron (\`*/5 * * * *\`) polls \`PAD\`, \`KGX\`, \`EUS\`, \`WAT\`, \`EDB\` onto Cloudflare Queue \`rail-events\` (DLQ \`rail-events-dlq\`).
   - Guide: https://opengbr.sibylline.group/docs/guides/claim-delay-repay
+- **Refunds and changes (\`open-gbr-gateway\`, \`open-gbr-tis\`):**
+  - \`POST /v1/tickets/refund/quote\` and \`POST /v1/tickets/change/quote\` say what it pays or costs and move nothing. \`POST /v1/tickets/refund\` and \`POST /v1/tickets/change\` do it, with a passkey Mandate scoped \`rail:ticket_refund\` or \`rail:ticket_change\` to one \`ticket_utn\` and \`max_pence\`. On the site host they are under \`/api/tickets/\`; MCP has the same four as tools. Access tokens are refused with \`403 ceremony_required\`.
+  - The fee is £5.00 when the passenger changes their mind, and nothing when Darwin shows their train cancelled or 15 or more minutes late. Delay Repay plus a refund never passes the fare. A refunded or changed ticket stops working at once.
+  - Guide: https://opengbr.sibylline.group/docs/guides/refund-change-ticket
 
 ---
 
@@ -133,7 +138,7 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
 
 - **Split gateway doors (\`open-gbr-gateway\`):**
   - \`InternalGatewayEntrypoint\`: service-binding only for \`open-gbr-web\` (full API, \`/mcp\`, accounts, developers, ticketing writes).
-  - Public door (\`https://api.opengbr.sibylline.group\`): strips cookies immediately, demands an ES256 Bearer access token (\`401\` with RFC 9728 \`WWW-Authenticate\`), exposes 9 governed \`GET\` read routes plus \`POST /v1/checkout/intents\` (opens a passkey ceremony on \`/ceremony\` priced server-side; direct ticket writes and \`/mcp\` are unreachable), enforces quotas (\`60\` req/min per app, \`120\` req/min per network, \`10,000\` reads/day, \`200\` checkouts/day), caches app standing 4.5 s per isolate (<=5 s suspension propagation), and caches public responses body-only at the edge so CORS headers are decorated per caller and never leak. Static \`ast-grep\` rules (\`no-wildcard-cors\`, \`no-unvalidated-origin-reflect\`) forbid wildcard \`*\` CORS. Also serves \`GET /openapi.json\` (OpenAPI 3.1), \`GET /llms.txt\`, and \`GET /developers/setup.md\`.
+  - Public door (\`https://api.opengbr.sibylline.group\`): strips cookies immediately, demands an ES256 Bearer access token (\`401\` with RFC 9728 \`WWW-Authenticate\`), exposes 9 governed \`GET\` read routes plus \`POST /v1/checkout/intents\` (opens a passkey ceremony on \`/ceremony\` priced server-side; direct ticket writes and \`/mcp\` are unreachable), enforces quotas (\`60\` req/min per app, \`120\` req/min per network, \`10,000\` reads/day, \`200\` checkouts/day), caches app standing 4.5 s per isolate (<=5 s suspension propagation), and caches public responses body-only at the edge so CORS headers are decorated per caller and never leak. Pragma's \`EdgeGateway\` rules forbid wildcard \`*\` CORS. Also serves \`GET /openapi.json\` (OpenAPI 3.1), \`GET /llms.txt\`, and \`GET /developers/setup.md\`.
 - **OAuth 2.1 Authorization Server (\`open-gbr-clients\`, EU jurisdiction):**
   - Issuer: \`https://opengbr.sibylline.group\` · Discovery: \`/.well-known/oauth-authorization-server\`, \`/.well-known/openid-configuration\`, \`/.well-known/jwks.json\`, \`/.well-known/oauth-protected-resource\` · Authorize: \`GET /oauth/authorize\` · Token: \`POST /oauth/token\`. Zero client secrets; no OIDC ID tokens.
   - **Browser apps (\`mode: "spa"\`):** Register at \`/developers\` (max 5 exact \`https://\` origins, 5 redirect URIs, 6-digit email verification code). Authorization Code + PKCE (\`S256\` only). 60 s single-use code, 5 min ES256 access token, 30-day rotating single-use refresh token (replay revokes the entire grant).
@@ -150,7 +155,7 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
 ## Pillar 4: AI Agents (MCP + Mandate), Threat-Sim & Self-Hosting
 
 - **Streamable HTTP MCP (\`POST https://opengbr.sibylline.group/mcp\`, \`DELETE /mcp\`, protocol \`2025-03-26\`):**
-  - **11 tools** (all \`additionalProperties: false\`, bad args return JSON-RPC \`-32602\`): \`rail_search_split_tickets\`, \`rail_search_stations\`, \`rail_get_fares\`, \`rail_live_departures\`, \`rail_live_trains\`, \`rail_live_train_detail\`, \`rail_live_signals\`, \`rail_book_with_mandate\`, \`rail_inspect_eticket\`, \`rail_check_delay_repay\`, \`rail_claim_delay_repay\`.
+  - **15 tools** (all \`additionalProperties: false\`, bad args return JSON-RPC \`-32602\`): \`rail_search_split_tickets\`, \`rail_search_stations\`, \`rail_get_fares\`, \`rail_live_departures\`, \`rail_live_trains\`, \`rail_live_train_detail\`, \`rail_live_signals\`, \`rail_book_with_mandate\`, \`rail_inspect_eticket\`, \`rail_check_delay_repay\`, \`rail_claim_delay_repay\`, \`rail_quote_refund\`, \`rail_refund_ticket\`, \`rail_quote_change\`, \`rail_change_ticket\`.
   - **3 JSON resources:** \`open-gbr://live/health\`, \`open-gbr://railcards\`, \`open-gbr://capabilities\`.
   - **Client setup configs (\`https://opengbr.sibylline.group/mcp\`):**
     - Claude Code: \`claude mcp add --transport http open-gbr https://opengbr.sibylline.group/mcp\`
@@ -168,9 +173,9 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
   - 7 vectors (S1 forged barcode, S2 \`RARS2\` seat oversell race across 1,000 DST seeds, S3 double Delay Repay drain across 1,000 seeds, S4 AI agent spend-cap escape, S5 float GBP salami drift catching £13.75 leak, S6 boundary/secret leak, S7 scorecard tampering) — proves \`7/7 attacks blocked · 7/7 bug mutants caught\`.
   - Static boundary verification: \`bunx pragma lint . --strict\`, \`bunx pragma inspect <service>\`, \`bun run graph\`, \`bun run lint:rules\`.
   - Guide: https://opengbr.sibylline.group/docs/guides/run-threat-sim
-- **Self-hosting all 8 Workers with GA \`cf\` CLI (zero \`wrangler\`):**
+- **Self-hosting all 10 Workers with GA \`cf\` CLI (zero \`wrangler\`):**
   - Authenticate with \`bunx cf auth login\`, align custom domains in \`apps/web/cloudflare.config.ts\`, \`apps/gateway/cloudflare.config.ts\`, and \`apps/accounts/passkey-site.ts\`, then run \`CLOUDFLARE_ACCOUNT_ID=<32-hex> bun run deploy\` (\`--dry-run\`, \`--smoke-only\`, \`--rotate-secrets\`).
-  - Topological 8-Worker deploy order: \`1. open-gbr-tis\` -> \`2. open-gbr-journey\` -> \`3. open-gbr-live-ingest\` -> \`4. open-gbr-darwin-ingest\` -> \`5. open-gbr-accounts\` -> \`6. open-gbr-clients\` -> \`7. open-gbr-gateway\` -> \`8. open-gbr-web\`.
+  - Topological 10-Worker deploy order: \`1. open-gbr-tis\` -> \`2. open-gbr-journey\` -> \`3. open-gbr-live-ingest\` -> \`4. open-gbr-darwin-ingest\` -> \`5. open-gbr-accounts\` -> \`6. open-gbr-clients\` -> \`7. open-gbr-campaign\` -> \`8. open-gbr-chat\` -> \`9. open-gbr-gateway\` -> \`10. open-gbr-web\`.
   - Zero-downtime \`OAUTH_JWT_SIGNING_KEY\` rotation: set \`v1:<old>,v2:<new>\` on \`open-gbr-clients\`, wait 5 minutes, then drop \`v1\`.
   - Guides: https://opengbr.sibylline.group/docs/guides/self-host-cf-deploy · https://opengbr.sibylline.group/docs/platform/self-hosting
 `;
@@ -201,7 +206,7 @@ export const GATEWAY_API_LLMS_TXT = `# Open GBR Public API (api.opengbr.sibyllin
 - Scope account:read (browser spa only) -> GET /v1/account
 - Scope tickets:read (browser spa only) -> GET /v1/account/tickets
 
-Note: Streamable HTTP MCP (11 tools, 3 resources) is served on the site host at POST https://opengbr.sibylline.group/mcp, not on this API hostname.
+Note: Streamable HTTP MCP (15 tools, 3 resources) is served on the site host at POST https://opengbr.sibylline.group/mcp, not on this API hostname.
 `;
 
 export function buildLlmsTxt(

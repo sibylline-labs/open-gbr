@@ -57,6 +57,8 @@ describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced 
     const clean = evaluatePragmaEstate("clean");
     expect(clean.nodes.map((n) => n.id).toSorted()).toEqual([
       "open-gbr-accounts",
+      "open-gbr-campaign",
+      "open-gbr-chat",
       "open-gbr-clients",
       "open-gbr-darwin-ingest",
       "open-gbr-gateway",
@@ -67,6 +69,7 @@ describe("Real @open-gbr/threat-sim, @open-gbr/rail-twins DST Lab & Auto-Synced 
     ]);
     expect(clean.verification.errors).toHaveLength(0);
     expect(clean.edges.some((e) => e.from === "open-gbr-web" && e.to === "open-gbr-gateway")).toBe(true);
+    expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-campaign")).toBe(true);
     expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-darwin-ingest")).toBe(true);
     expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-journey")).toBe(true);
     expect(clean.edges.some((e) => e.from === "open-gbr-gateway" && e.to === "open-gbr-tis")).toBe(true);

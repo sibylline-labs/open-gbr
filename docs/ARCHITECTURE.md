@@ -17,12 +17,15 @@ open-gbr/
 │   ├── tis/                    # FinancialWorker — TisLedger DO, Pence, RARS2/RCS/ToD/RSP & LENNON
 │   ├── accounts/               # DomainWorker — passkey & email sign-in, one SQLite vault per passenger, erasure
 │   ├── clients/                # DomainWorker — which other apps may call the API, and from which origins
+│   ├── campaign/               # DomainWorker — the open letter, its signatures and letters to MPs
+│   ├── chat/                   # DomainWorker — AI concierge: read-only rail tools, hard spend limits, offers to sign
 │   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
 │   ├── live-ingest/            # IngestWorker — one container holding the live GB picture in memory, streamed once a second
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
 └── packages/
     ├── rail-core/              # Pure zero-I/O UK rail domain, split-ticket solver, RSPS3001/RSPS3030 codecs
     ├── live-rail/              # Pure zero-I/O TD/TRUST/Darwin Push Port codecs, live GB rail state & berth diagrams
+    ├── rail-tools/             # The nine read-only rail tools shared by /mcp and the concierge
     ├── rail-twins/             # Browser-safe fault-injected RARS2, RCS, ToD, RSP signer & LENNON twins + DST
     └── threat-sim/             # Zero-Node 7-vector adversarial threat simulator (runs in Bun CI & apps/web)
 ```
@@ -36,16 +39,17 @@ Architecture and boundary policies are declared directly in TypeScript using `@s
 | File | Role |
 |---|---|
 | `pragma.ts` | Estate root (`defineEstate`), shared domain objects, `ArchPropertyPack`, and `FinancePropertyPack` |
-| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts` and `clients` (no ledger state, no direct vendor calls) |
+| `apps/gateway/pragma.ts` | `EdgeGateway` archetype: two doors, `internal` (every route & `/mcp`, for the web Worker's binding only) and `api` (for other people's apps, see [The Public Door](#the-public-door-appsgateway)), `SESSION_SIGNING_KEY`, `OPERATOR_ADMIN_TOKEN`, the optional Google Wallet signing pair (`GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY`), bindings to `journey`, `darwin-ingest`, `tis`, `live-ingest`, `accounts`, `clients`, `campaign` and `chat` (no ledger state, no direct vendor calls) |
 | `apps/journey/pragma.ts` | `DomainWorker` archetype: fares, Routeing Guide, and NRCoT Condition 19 split-ticketing |
-| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
+| `apps/tis/pragma.ts` | `FinancialWorker` archetype: `TisLedger` SQLite Durable Object, `TIS_ATTESTATION_KEY`, money doors (`issue`, `delayRepay`, `change`, `refund`), and external rail ports (`rars2`, `rcs`, `tod`, `rspSigning`, `lennonExport`) |
 | `apps/accounts/pragma.ts` | `DomainWorker` archetype: `CeremonyDO`, `IdentityDO` and `PassengerVaultDO`, `OTP_PEPPER`, one binding-only door (`passenger`) and the email client. No money door and no HTTP surface |
 | `apps/clients/pragma.ts` | `DomainWorker` archetype: `ClientRegistryDO`, `OAuthGrantsDO` and `CheckoutIntentDO` in the EU, `OTP_PEPPER`, `OAUTH_JWT_SIGNING_KEY`, the optional GitHub pair (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`), one binding-only door (`registry`), and the clients for email, GitHub and the key sets of apps' platforms. See [Developer Apps](#developer-apps-appsclients) |
+| `apps/chat/pragma.ts` | `DomainWorker` archetype: `ChatBudgetDO` in the EU, `CHAT_LLM_API_KEY`, one binding-only door (`concierge`), and clients for `journey`, `darwin-ingest`, `live-ingest` and the model. No client reaches `tis`. See [Concierge](#concierge-appschat) |
 | `apps/darwin-ingest/pragma.ts` | `IngestWorker` archetype: board RPC door over Darwin `LDBWS` (`RDM_DARWIN_API_KEY`), else the published timetable in R2 with the `live-ingest` snapshot laid over it, plus the cron poller and `rail-events` queue producer/consumer |
 | `apps/live-ingest/pragma.ts` | `IngestWorker` archetype: the one live engine container, its Rail Data Marketplace and Network Rail credentials, and the live door. It declares no queue and no storage, and the `no-persistence-in-live-ingest` ast-grep rule keeps it that way |
 | `apps/web/pragma.ts` | `Bff` archetype: TanStack Start passenger UI communicating with `open-gbr-gateway` over service binding |
 
-The seven Workers behind `web` are built from these files with [`Hera.createWorker(service, handlers, { clients })`](https://docs.sibylline.group/hera/workers-routes-and-rpc/). Each declared door has one handler, and each declared client has one factory, which a handler reads as `ctx.clients.<key>`; a missing or undeclared one does not compile. `pragma lint` then checks each RPC factory's binding against the Worker's `cloudflare.config.ts`, so a factory wired to the wrong service fails CI.
+The nine Workers behind `web` are built from these files with [`Hera.createWorker(service, handlers, { clients })`](https://docs.sibylline.group/hera/workers-routes-and-rpc/). Each declared door has one handler, and each declared client has one factory, which a handler reads as `ctx.clients.<key>`; a missing or undeclared one does not compile. `pragma lint` then checks each RPC factory's binding against the Worker's `cloudflare.config.ts`, so a factory wired to the wrong service fails CI.
 
 These Workers serve one deployment and have no organisation to verify, so those with a binding-only door state `singleTenant: { because }`. `open-gbr-tis` refuses a call that names any other organisation. `apps/web` is served by TanStack Start and keeps that framework's own handler.
 
@@ -63,11 +67,11 @@ Inspect any service (`open-gbr-tis`, `open-gbr-gateway`, `open-gbr-journey`, `op
 
 ```text
 $ bunx pragma inspect open-gbr-tis
-service open-gbr-tis (apps/tis/pragma.ts:19)
+service open-gbr-tis (apps/tis/pragma.ts:31)
 archetype FinancialWorker · tenant OrgTenant
-owns objects=[RailTicket, TisSettlement] dos=[TisLedger:us]
+owns objects=[RailTicket, TisSettlement, TisRefund, TisExchange] dos=[TisLedger:us]
 keys [TIS_ATTESTATION_KEY:signing] · vendors [none]
-doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money)
+doors issue(binding callers=open-gbr-gateway money), delayRepay(binding callers=open-gbr-gateway, open-gbr-darwin-ingest money), change(binding callers=open-gbr-gateway money), refund(binding callers=open-gbr-gateway money)
 clients rars2->srn:res:rdg/service/rars2[https], rcs->srn:res:rdg/service/rcs[https], tod->srn:res:rdg/service/tod[https], rspSigning->srn:res:rsp/service/signing[https], lennonExport->srn:res:rsp/service/lennon[https]
 ```
 
@@ -87,6 +91,8 @@ flowchart LR
   classDef other fill:#3b2754,stroke:#c084fc,color:#f8fafc
   subgraph doors["door"]
     srn_door_open_gbr_accounts_passenger[/"open-gbr-accounts/passenger (binding · open)"/]:::door
+    srn_door_open_gbr_campaign_campaign[/"open-gbr-campaign/campaign (binding · open)"/]:::door
+    srn_door_open_gbr_chat_concierge[/"open-gbr-chat/concierge (binding · open)"/]:::door
     srn_door_open_gbr_clients_registry[/"open-gbr-clients/registry (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_board[/"open-gbr-darwin-ingest/board (binding · open)"/]:::door
     srn_door_open_gbr_darwin_ingest_delays[/"open-gbr-darwin-ingest/delays (queue)"/]:::door
@@ -95,13 +101,17 @@ flowchart LR
     srn_door_open_gbr_gateway_internal[/"open-gbr-gateway/internal (binding · open)"/]:::door
     srn_door_open_gbr_journey_search[/"open-gbr-journey/search (binding · open)"/]:::door
     srn_door_open_gbr_live_ingest_live[/"open-gbr-live-ingest/live (binding · open)"/]:::door
+    srn_door_open_gbr_tis_change[/"open-gbr-tis/change (binding)"/]:::door
     srn_door_open_gbr_tis_delay_repay[/"open-gbr-tis/delay-repay (binding)"/]:::door
     srn_door_open_gbr_tis_issue[/"open-gbr-tis/issue (binding)"/]:::door
+    srn_door_open_gbr_tis_refund[/"open-gbr-tis/refund (binding)"/]:::door
     srn_door_open_gbr_web_app[/"open-gbr-web/app (public · open)"/]:::door
   end
   subgraph svcs["svc"]
     srn_svc_live_rail["live-rail"]:::svc
     srn_svc_open_gbr_accounts["open-gbr-accounts"]:::svc
+    srn_svc_open_gbr_campaign["open-gbr-campaign"]:::svc
+    srn_svc_open_gbr_chat["open-gbr-chat"]:::svc
     srn_svc_open_gbr_clients["open-gbr-clients"]:::svc
     srn_svc_open_gbr_darwin_ingest["open-gbr-darwin-ingest"]:::svc
     srn_svc_open_gbr_gateway["open-gbr-gateway"]:::svc
@@ -110,11 +120,13 @@ flowchart LR
     srn_svc_open_gbr_tis["open-gbr-tis"]:::svc
     srn_svc_open_gbr_web["open-gbr-web"]:::svc
     srn_svc_rail_core["rail-core"]:::svc
+    srn_svc_rail_tools["rail-tools"]:::svc
     srn_svc_rail_twins["rail-twins"]:::svc
     srn_svc_root["root"]:::svc
     srn_svc_threat_sim["threat-sim"]:::svc
   end
   subgraph ress["res"]
+    srn_res_cloudflare_ai_gateway[("cloudflare/ai-gateway")]:::res
     srn_res_cloudflare_cron_darwin_poll[("cloudflare/cron/darwin-poll")]:::res
     srn_res_cloudflare_email[("cloudflare/email")]:::res
     srn_res_cloudflare_queue_rail_events[("cloudflare/queue/rail-events")]:::res
@@ -128,11 +140,18 @@ flowchart LR
     srn_res_rdg_service_tod[("rdg/service/tod")]:::res
     srn_res_rsp_service_lennon[("rsp/service/lennon")]:::res
     srn_res_rsp_service_signing[("rsp/service/signing")]:::res
+    srn_res_uk_parliament_members_api[("uk-parliament/members-api")]:::res
     srn_res_workload_oidc_jwks[("workload-oidc/jwks")]:::res
   end
   srn_res_cloudflare_cron_darwin_poll -->|"cron: event#raw -> void"| srn_door_open_gbr_darwin_ingest_poll
   srn_res_cloudflare_queue_rail_events ==>|"queue:pull: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_door_open_gbr_darwin_ingest_delays
   srn_svc_open_gbr_accounts -->|"https: ∅ -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_res_cloudflare_email
+  srn_svc_open_gbr_campaign -->|"https: ∅ -> void"| srn_res_cloudflare_email
+  srn_svc_open_gbr_campaign -->|"https: ∅ -> void"| srn_res_uk_parliament_members_api
+  srn_svc_open_gbr_chat -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
+  srn_svc_open_gbr_chat -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
+  srn_svc_open_gbr_chat -->|"binding: scope-query#raw -> void"| srn_door_open_gbr_live_ingest_live
+  srn_svc_open_gbr_chat -->|"https: ∅ -> void"| srn_res_cloudflare_ai_gateway
   srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_cloudflare_email
   srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_github_oauth
   srn_svc_open_gbr_clients -->|"https: ∅ -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_res_workload_oidc_jwks
@@ -141,6 +160,8 @@ flowchart LR
   srn_svc_open_gbr_darwin_ingest ==>|"queue:push: event#recorded -> void · trust:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY"| srn_res_cloudflare_queue_rail_events
   srn_svc_open_gbr_darwin_ingest -->|"https: ∅ -> void"| srn_res_national_rail_service_darwin
   srn_svc_open_gbr_gateway -->|"binding: session#presented, access-token#verified -> void · trust:secret:open-gbr-clients/OAUTH_JWT_SIGNING_KEY"| srn_door_open_gbr_accounts_passenger
+  srn_svc_open_gbr_gateway -->|"binding: mp-query#raw, signature#presented -> void"| srn_door_open_gbr_campaign_campaign
+  srn_svc_open_gbr_gateway -->|"binding: turn#raw -> void"| srn_door_open_gbr_chat_concierge
   srn_svc_open_gbr_gateway -->|"binding: app#presented, checkout-intent#presented, operator#verified -> void · trust:secret:open-gbr-gateway/OPERATOR_ADMIN_TOKEN"| srn_door_open_gbr_clients_registry
   srn_svc_open_gbr_gateway -->|"binding: board-query#raw -> void"| srn_door_open_gbr_darwin_ingest_board
   srn_svc_open_gbr_gateway -->|"binding: query#raw -> void"| srn_door_open_gbr_journey_search
@@ -154,7 +175,7 @@ flowchart LR
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rdg_service_tod
   srn_svc_open_gbr_tis -->|"https: settlement#reserved, ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_lennon
   srn_svc_open_gbr_tis -->|"https: ticket#issued -> void · trust:allOf(secret:open-gbr-gateway/SESSION_SIGNING_KEY & secret:open-gbr-tis/TIS_ATTESTATION_KEY)"| srn_res_rsp_service_signing
-  srn_svc_open_gbr_web -->|"binding: session#presented, query#raw -> query#raw"| srn_door_open_gbr_gateway_internal
+  srn_svc_open_gbr_web -->|"binding: session#presented, mp-query#raw, signature#presented, turn#raw, query#raw -> query#raw"| srn_door_open_gbr_gateway_internal
 ```
 
 ---
@@ -170,9 +191,9 @@ A token opens the reads its [scopes](API.md#sign-in-for-other-apps-oauth) name: 
 
 **What a token has to be.** [`access.ts`](../apps/gateway/src/access.ts) checks the ES256 signature against the clients Worker's published keys, then the issuer, audience, type and times. That is not enough: the app must also be active. The gateway asks the clients Worker, and remembers the answer for 4.5 seconds in each isolate. Each read is also counted by the app's own object, which refuses an app that is not active, so a suspended app's next read fails wherever it lands. A request that names an origin must name one the token's own app registered.
 
-**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. [`cors.ts`](../apps/gateway/src/cors.ts) is the one place that writes it, from a `RegisteredOrigin` that only a registry lookup can make. Two ast-grep rules, `no-wildcard-cors` and `no-unvalidated-origin-reflect`, fail CI on any other way of writing it. It goes on last, so refusals and faults follow the same rule. A network that is over its limit is the one exception: it is refused before its origin is looked up.
+**Which site may read a reply.** `Access-Control-Allow-Origin` names the caller's own origin, and only when an active app has registered exactly that origin. It is never `*`. Hera's `withCors` (`@sibylline-labs/hera/edge`) writes it, from a `RegisteredOrigin` that only a registry lookup can make. Pragma's `EdgeGateway` rules fail CI when the gateway writes it any other way. It goes on last, so refusals and faults follow the same rule. A network that is over its limit is the one exception: it is refused before its origin is looked up.
 
-**One stored copy for every caller.** [`edge-cache.ts`](../apps/gateway/src/edge-cache.ts) keeps a reply at Cloudflare's edge as its body and content type alone. A header meant for one caller can therefore never reach the next. `tests/e2e/public-door.e2e.test.ts` checks this in workerd with two registered origins and one that is not.
+**One stored copy for every caller.** Hera's `originFreeEdgeCache` keeps a reply at Cloudflare's edge as its body and content type alone. A header meant for one caller can therefore never reach the next. `tests/e2e/public-door.e2e.test.ts` checks this in workerd with two registered origins and one that is not.
 
 **How much an app may ask.** [`quota.ts`](../apps/gateway/src/quota.ts) counts from the cheapest to the dearest: the caller's network and then the app, on Cloudflare's rate limit bindings, and then the app's day, in one transaction in its own `ClientRegistryDO`. A limiter that is missing or down refuses. [`docs/API.md`](API.md#limits) has the numbers, which are set in `apps/gateway/limits.ts` and `QUOTAS` in `apps/clients/src/contract.ts`.
 
@@ -212,7 +233,8 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Two ways in.** A passkey can create an account and sign in to it with no email address. A 6-digit emailed code does both too.
 * **Spent before opened.** A code or challenge is marked used before a session is written, so a copied proof opens at most one session.
 * **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
-* **Same answer for every address.** Asking for a code never says whether the address has an account. Five codes an hour go to one address.
+* **Same answer for every address.** Asking for a code never says whether the address has an account.
+* **One network cannot use up another's codes.** An address gets 5 codes an hour for each network that asks, and 20 in all, so its mailbox cannot be flooded. A code is found by the `attempt` its start answered, or else by the network that asked for it. A stranger's requests and wrong guesses on another network never touch it. A network is stored as a keyed hash, for the hour its codes are.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
 * **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN with `INSERT OR IGNORE`, so sending the same tickets again adds nothing. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet shows both lists.
 * **Passkey signers.** `passkeySigners` returns the public key (a P-256 JWK), id and label of each passkey made for the configured site, and never a counter. The page asks the device to sign a Mandate with one of them. The gateway holds every Mandate to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` (set once, in `apps/accounts/passkey-site.ts`) in place of trusting the proof's own domain. A blank value, as on a local Worker, pins nothing.
@@ -221,6 +243,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Assist is health data.** `saveAssistProfile` is refused with `consent_required` unless `assist_profile` consent is the latest consent event, and recording its withdrawal deletes the profile in the same transaction.
 * **Export.** `exportAccount` reads the account, consents, Railcards, commutes, assist profile, Delay Repay preference and tickets in one transaction, for the passenger to keep. It holds no passkey key and no session hash.
 * **Consent is append-only.** SQLite triggers abort any `UPDATE`, `DELETE` or `REPLACE` on `consent_events`.
+* **A lost device can be shut out.** `removePasskey` needs a sign-in from the last 15 minutes. One transaction counts what else signs in, deletes the passkey and ends every session but the one that asked: a session does not say what opened it, and a lost device may hold one opened by email. An account always keeps an email address or one passkey for this site. Letting go of the passkey's `IdentityDO` is owed from the same transaction, as an alarm job that repeats until it has an answer. One release runs at a time, and the passkey cannot be added again until it has landed.
 * **Erasure finishes.** Deleting an account needs a sign-in from the last 15 minutes. It ends every session, releases the email address and passkeys, and a moment later an alarm deletes the vault, the consent ledger included. The alarm repeats until it has. The vault holds nothing the ledger needs: the anonymised LENNON entries in `open-gbr-tis` are never touched.
 * **Nothing half made stays.** An identity and the vault behind it are written one after the other. A minute later each checks the other, so a call that died in between leaves nothing behind.
 
@@ -250,7 +273,7 @@ For `cf dev`, put a test `OTP_PEPPER` in the gitignored `apps/accounts/.dev.vars
 
 Other people's apps, and the builders who own them. A signed-in account registers an app at [`/developers`](https://opengbr.sibylline.group/developers). Everything is one RPC entrypoint, `ClientsEntrypoint`, typed by `ClientsBinding` in [`apps/clients/src/contract.ts`](../apps/clients/src/contract.ts). Only the gateway calls it, and it passes on a user id that the accounts Worker has just read from a live session.
 
-`ClientRegistryDO` is one class, and what an object holds depends on its name:
+`ClientRegistryDO` is one class, Hera's `ClientRegistry` with the builder and GitHub kinds added, and what an object holds depends on its name:
 
 | Named by | Holds |
 |---|---|
@@ -316,7 +339,7 @@ sequenceDiagram
   A->>G: /v1/journeys/search
 ```
 
-* **Spent once, in one place.** A code, a refresh token or an assertion is marked used in the same transaction that answers it, so one of two requests that arrive together wins. Using a code or refresh token again deletes the grant and every token under it.
+* **Spent once, in one place.** A code, a refresh token or an assertion is marked used in the same transaction that answers it, so one of two requests that arrive together wins. Using a code or refresh token again, with everything it is tied to, deletes the grant and every token under it.
 * **Checked first, spent last.** Everything that can refuse a request, a missing signing key included, runs before its code is spent.
 * **The request is read again.** What is granted is read from the app's own request by the clients Worker, never from what the page sent. Until the app and its redirect address are established, a refusal has no address to go back to.
 * **A server app acts for nobody.** Its token has no `sub`, and holds `rail:read` and `live:read` at most.
@@ -365,6 +388,48 @@ sequenceDiagram
 
 ---
 
+## Concierge (`apps/chat`)
+
+Answers a passenger's question with the nine read-only tools `/mcp` also serves, and streams the answer as server-sent events. The request and every event are typed in [`contract.ts`](../apps/chat/src/contract.ts).
+
+```mermaid
+sequenceDiagram
+  participant P as Passenger's page
+  participant W as open-gbr-web
+  participant G as open-gbr-gateway
+  participant C as open-gbr-chat
+  participant B as ChatBudgetDO (EU)
+  participant M as Language model
+  P->>W: POST /api/chat/stream
+  W->>G: the conversation alone, and the session
+  G->>G: count the caller, read the passenger's vault
+  G->>C: hashed keys, Railcards, tickets, conversation
+  C->>B: reserve turn, tokens and money
+  B-->>C: reserved, or 429
+  C->>M: one round
+  M-->>C: words, or a tool to run
+  C-->>P: text, tool results and offers, as they come
+```
+
+* **It cannot buy.** The Worker has no binding to `open-gbr-tis`, and its dispatcher is typed to the nine read-only tools, so a tenth does not compile. An offer (`action_proposal`) carries the exact [Mandate](https://docs.sibylline.group/mandate/) scope and a cap in whole pence. Only the passenger's own passkey can sign it, and the gateway checks the signature as it does any other.
+* **Offers come from tools, never from the model's words.** A ticket offer is the price the split solver returned. A Delay Repay offer is one of the passenger's own tickets, capped at its fare, and its estimate uses that ticket and the passenger's own scheme.
+* **Who is asking comes from the vault.** The gateway reads the account again on every request. The body cannot name a passenger: unknown fields are dropped in the web Worker and again in the gateway. An ended session is a guest; an account that cannot be read refuses the turn, so an outage never lifts a limit.
+* **Spend is reserved before it happens.** Before each model round and each batch of tools, one transaction checks three limits and counts against all of them: a conversation (20 turns, 40,000 tokens, 16 tool calls), an account (100,000 tokens a day) and the whole site (`CHAT_DAILY_BUDGET_PENCE`, 500 by default). What a round did not use is given back. A reply that is lost stays charged.
+* **Kill switch.** `CHAT_DAILY_BUDGET_PENCE=0` refuses every turn with `429`. A blank, or a value that is not a whole number of pence, also refuses. Unset is 500.
+* **No key, no guess.** Without `CHAT_LLM_API_KEY` and `CHAT_LLM_BASE_URL` a turn answers `503 chat_model_unconfigured`. `CHAT_MODE=deterministic` answers common questions from the tools with no model and no key, which is how `cf dev` runs.
+* **Little is shared, and nothing is kept.** The model sees the conversation, the page's route, and the passenger's Railcards and the journeys, dates and fares of their latest tickets. Ticket numbers, barcodes and accessibility needs stay out of its prompt. The budget ledger holds hashes and counts, and the log holds no message.
+
+Set both model secrets once. `CHAT_LLM_BASE_URL` is a secret because a Cloudflare AI Gateway address holds an account id:
+
+```bash
+bunx cf workers secrets update CHAT_LLM_API_KEY --worker open-gbr-chat --text:file ./model-key.txt
+bunx cf workers secrets update CHAT_LLM_BASE_URL --worker open-gbr-chat --text:file ./model-address.txt
+```
+
+The model and its prices are in [`cloudflare.config.ts`](../apps/chat/cloudflare.config.ts). Change them together: the daily limit is only as true as the prices.
+
+---
+
 ## Live Train Engine (`apps/live-ingest`)
 
 ```mermaid
@@ -388,6 +453,23 @@ flowchart LR
 * **Bounded.** 2,000 viewers in all, 10 from one address, and 256 MB of unread frames. Beyond any of these a new stream is refused with `429` and `X-Live-Fallback: poll`, and the client reads the cached snapshot every 3 seconds.
 * **Replaced on deploy.** Cloudflare leaves a running container on its old image. The container carries the Worker version that started it, and the next version replaces it.
 * **Kill switch.** `LIVE_INGEST_ENABLED` must be exactly `true`. Anything else stops the container within a minute, which ends every feed, and refuses reads with `live_ingest_disabled`.
+
+---
+
+## Refunds and Changes (`apps/gateway` & `apps/tis`)
+
+`TisEntrypoint.refund` gives money back on a ticket. `TisEntrypoint.change` swaps it for another on the same route. Both are RPC-only money doors for `open-gbr-gateway`, each needing a verified Mandate for that one ticket (`rail:ticket_refund`, `rail:ticket_change`). `quoteRefund` and `quoteChange` give the same answer without moving anything. The gateway serves all four at `POST /v1/tickets/{refund,change}` and `/quote`, to the site and to `/mcp` and never to the public API ([shapes and codes](API.md#refunds-and-changes-v1ticketsrefund--v1ticketschange)). The fare rules are in [`packages/rail-core/src/aftercare.ts`](../packages/rail-core/src/aftercare.ts).
+
+* **Worked out, not told.** The gateway reads the sale from the ledger (`ticketRecord`), the new fare and the price of a used outward half from the journey planner, and lateness from Darwin. The request schemas are closed, so a caller who sends a price or a reason is refused.
+* **Mandate first.** The gateway quotes, checks the Mandate against that quote, and only then signs the request for the ledger. One Mandate is one payment: its root digest is the reconcile key, so a repeat gets the first receipt.
+* **Signed by the gateway.** Both doors refuse a request without an HMAC under `TIS_ATTESTATION_KEY` over the door, the tenant and every field, so both Workers hold that key with the same value and `scripts/deploy.ts` sets the two together (`attestTicketRequest` in [`apps/tis/src/attestation.ts`](../apps/tis/src/attestation.ts)). They check it before the ledger is opened, after the request has been decoded: one that does not match the door's shape is refused with 400. A key shorter than 16 characters counts as no key.
+* **Never more than the fare.** Delay Repay paid plus the refund never passes what the ticket cost. Each payout reads that total again in the transaction that pays.
+* **One ending.** An `issued` ticket becomes `refunded`, `partially_refunded` or `exchanged`, for good. None of those takes Delay Repay, a refund or a change. A ticket that has had any payout cannot be changed.
+* **The old ticket lasts until the new one is real.** A change holds the new seat and signs the new barcode first. A full train or a signing outage leaves the passenger with the ticket they had.
+* **One ticket each.** A seat hold, a UTN and a reconcile key belong to one ticket for good, for sales as well as changes. A second request for a hold or key in use gets `409` with `request_in_progress`, and may be sent again. A sale or change that fails gives back its seat and collection reference.
+* **Dead at once.** `verifyEticket` and `fulfilEticket` ask the ledger as well as checking the signature, and refuse if they cannot. Hotlisting the barcode, releasing the seat and cancelling the collection reference are registered in the same transaction, and the ledger's alarm retries them until they are done.
+* **Ask before the day.** A passenger who changes their mind gets a refund only until the day before the ticket is valid (National Rail condition 29.1). Disruption and an unused return leg are refundable after that.
+* **The strict reading wins.** A ticket sold without a fare band follows Advance rules, and so does one bought by changing an Advance ticket.
 
 ---
 

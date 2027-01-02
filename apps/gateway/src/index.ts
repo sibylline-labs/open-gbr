@@ -4,7 +4,10 @@ import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera"
 import service from "../pragma.ts";
 import { authenticateToken } from "./access.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
+import { type AftercareEnv, isAftercarePath, makeAftercareRoutes } from "./aftercare.ts";
 import { isTicketPath, makeBookingRoutes, type BookTicketOptions } from "./booking.ts";
+import { type CampaignGatewayEnv, isCampaignPath, makeCampaignRoutes } from "./campaign.ts";
+import { type ChatGatewayEnv, isChatPath, makeChatRoutes } from "./chat.ts";
 import { isCheckoutPath, makeCheckoutRoutes } from "./checkout.ts";
 import { clients as gatewayClients, type GatewayBindings, type GatewayClients } from "./clients.ts";
 import { makeDepartureRoutes } from "./departures.ts";
@@ -22,6 +25,8 @@ import type { QuotaEnv } from "./quota.ts";
 export {
   buildDelayRepayScope,
   buildRailTicketScope,
+  buildTicketChangeScope,
+  buildTicketRefundScope,
   formatCrsRoute,
   MandateVerificationError,
   RAIL_MANDATE_REGISTRY,
@@ -36,19 +41,14 @@ export {
 export {
   bookTicketWithMandate,
   claimDelayRepay,
-  DEFAULT_TRAVEL_DATE,
   IssueTicketRequest,
   makeBookingRoutes,
-  queryCorridorSplit,
   verifyEticketWithTis,
   type BookingDelayRepayStatus,
   type BookingDoor,
   type BookTicketOptions,
   type FulfilledEticketResponse,
-  type InspectedEticket,
   type IssuedTicketResponse,
-  type SplitLegSummary,
-  type SplitSearchResult,
 } from "./booking.ts";
 export { clientNetwork, isAccountsPath, makeAccountsRoutes, type AccountsEnv } from "./accounts.ts";
 export {
@@ -76,7 +76,7 @@ export {
   type McpToolDefinition,
 } from "./mcp.ts";
 
-export interface GatewayEnv extends AccountsEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
+export interface GatewayEnv extends AccountsEnv, AftercareEnv, CampaignGatewayEnv, ChatGatewayEnv, OAuthEnv, OperatorEnv, QuotaEnv, GatewayBindings {
   /** @pragma:key srn:secret:open-gbr-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   /**
@@ -120,12 +120,15 @@ function route(
   if (pathname.startsWith("/v1/stations/")) return makeDepartureRoutes(clients)(request, requestId);
   if (isLivePath(pathname)) return makeLiveRoutes(() => clients.live)(request, requestId);
   if (isAccountsPath(pathname)) return makeAccountsRoutes(door)(request, requestId);
+  if (isCampaignPath(pathname)) return makeCampaignRoutes(door)(request, requestId);
+  if (isChatPath(pathname)) return makeChatRoutes(door)(request, requestId);
   if (isConsentPath(pathname)) return makeConsentRoutes(door)(request, requestId);
   // The site serves these too: a client that is given only the issuer looks for them there.
   if (isDiscoveryPath(pathname)) return makeDiscoveryRoutes(door)(request, requestId);
   if (isDocumentPath(pathname)) return makeDocumentRoutes(env)(request, requestId);
   if (isDevelopersPath(pathname)) return makeDevelopersRoutes(door)(request, requestId);
   if (pathname === GOOGLE_WALLET_PATH) return makeGoogleWalletRoutes(door)(request, requestId);
+  if (isAftercarePath(pathname)) return makeAftercareRoutes(door, pinned(env, options))(request, requestId);
   if (isTicketPath(pathname)) return makeBookingRoutes(door, pinned(env, options))(request, requestId);
   if (isCheckoutPath(pathname)) return makeCheckoutRoutes(door, pinned(env, options))(request, requestId);
   if (pathname === "/mcp") return makeMcpHandler(door, pinned(env, options))(request, requestId);
@@ -156,12 +159,15 @@ export function createGatewayFetch(options: MandateOptions = {}) {
         ok: true,
         service: service.name,
         signingConfigured: Boolean(env.SESSION_SIGNING_KEY),
+        attestationConfigured: Boolean(env.TIS_ATTESTATION_KEY),
         darwinBound: Boolean(env.DARWIN),
         journeyBound: Boolean(env.JOURNEY),
         tisBound: Boolean(env.TIS),
         liveIngestBound: Boolean(env.LIVE_INGEST),
         accountsBound: Boolean(env.ACCOUNTS),
         clientsBound: Boolean(env.CLIENTS),
+        campaignBound: Boolean(env.CAMPAIGN),
+        chatBound: Boolean(env.CHAT),
       });
     }
     return Hera.publicRoute({

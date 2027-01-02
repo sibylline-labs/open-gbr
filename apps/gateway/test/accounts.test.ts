@@ -105,6 +105,20 @@ describe("passenger sign-in routes", () => {
     }
   });
 
+  // admits: boundary-io: a caller who could name its own network would have as many hours of codes as it liked.
+  test("asks for and redeems a code in the name of the caller's network, and takes none from the body", async () => {
+    const { ask, calls } = gateway();
+    const email = "ada@example.com";
+    const network = "2001:db8:0:0::/64";
+    for (const [path, body] of [["start", { email }], ["verify", { email, code: "123456" }]] as const) {
+      const ip = "2001:db8::1";
+      expect((await ask(`/v1/auth/email/${path}`, { ip, body })).status).toBe(200);
+      expect(calls.at(-1)![1]).toEqual({ ...body, network });
+      expect((await ask(`/v1/auth/email/${path}`, { ip: "2001:db8:1::1", body: { ...body, network } })).status).toBe(400);
+    }
+    expect(calls).toHaveLength(2);
+  });
+
   // admits: boundary-io: the header is the caller's text, and only a well-formed bearer's hash may go further.
   test("sends on the hash of a bearer and never the bearer, and refuses anything else", async () => {
     const { ask, calls } = gateway();
@@ -159,6 +173,8 @@ describe("passenger sign-in routes", () => {
     const { ask, calls } = gateway({ allow: 50 });
     const routes = [
       ["/v1/account/export", "GET", undefined],
+      ["/v1/account/passkeys/AQID-_9", "DELETE", undefined],
+      ["/v1/account/passkeys/AQID-_9", "PATCH", { label: "Old phone" }],
       ["/v1/account/railcards", "GET", undefined],
       ["/v1/account/railcards", "PUT", { code: "DIS", isDefault: true }],
       ["/v1/account/railcards/YNG", "DELETE", undefined],
@@ -181,6 +197,8 @@ describe("passenger sign-in routes", () => {
     }
     expect(calls.map(([method]) => method)).toEqual([
       "exportAccount",
+      "removePasskey",
+      "renamePasskey",
       "railcards",
       "saveRailcard",
       "removeRailcard",
@@ -197,7 +215,8 @@ describe("passenger sign-in routes", () => {
       "deleteAccount",
       "closeBuilder",
     ]);
-    expect(calls[3]![1]).toMatchObject({ code: "YNG" });
+    expect(calls[2]![1]).toMatchObject({ id: "AQID-_9", label: "Old phone" });
+    expect(calls[5]![1]).toMatchObject({ code: "YNG" });
     for (const [path, body] of [
       ["/v1/account/railcards", { code: "XXX", isDefault: false }],
       ["/v1/account/commutes", { originCrs: "rdg", destCrs: "PAD" }],
@@ -206,7 +225,59 @@ describe("passenger sign-in routes", () => {
       expect((await ask(path, { method: "PUT", bearer: BEARER, body })).status).toBe(400);
     }
     expect((await ask("/v1/account/railcards/XXX", { method: "DELETE", bearer: BEARER })).status).toBe(400);
+    for (const label of ["\u0000", "a\u001bb", "Old\u0085phone", " "]) {
+      expect((await ask("/v1/account/passkeys/AQID-_9", { method: "PATCH", bearer: BEARER, body: { label } })).status).toBe(400);
+    }
     expect(calls).toHaveLength(routes.length + 3);
+  });
+
+  // admits: integration: a caller past its limit must be refused before its bearer is read or the accounts Worker hears of it, and nothing else pins that order on a member route.
+  test("counts a member route before it reads the bearer", async () => {
+    const ticket = { utn: "ABCDEFGH123", barcode233: "A".repeat(233), originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520, meta: "{}" };
+    const counted = [
+      ["/v1/account", "DELETE", undefined],
+      ["/v1/account/passkeys/AQID-_9", "DELETE", undefined],
+      ["/v1/account/passkeys/AQID-_9", "PATCH", { label: "Old phone" }],
+      ["/v1/account/apps/01JGBR0000000000000000000A", "DELETE", undefined],
+      ["/v1/account/tickets/import", "POST", { tickets: [ticket] }],
+      ["/v1/account/consents", "POST", { purpose: "assist_profile", action: "granted", documentVersion: "v1" }],
+      ["/v1/account/railcards", "PUT", { code: "DIS", isDefault: true }],
+      ["/v1/account/railcards/YNG", "DELETE", undefined],
+      ["/v1/account/commutes", "PUT", { originCrs: "RDG", destCrs: "PAD" }],
+      ["/v1/account/commutes/0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", "DELETE", undefined],
+      ["/v1/account/assist-profile", "PUT", { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false, notes: "" }],
+      ["/v1/account/delay-repay", "PUT", { scheme: "dr30", autoClaim: true, payout: "bank_transfer" }],
+    ] as const;
+    for (const [path, method, body] of counted) {
+      const { ask, calls } = gateway();
+      const ip = "203.0.113.9";
+      expect({ path, status: (await ask(path, { method, bearer: BEARER, body, ip })).status }).toEqual({ path, status: 200 });
+      const asked = calls.length;
+      expect({ path, status: (await ask(path, { method, body, ip })).status }).toEqual({ path, status: 429 });
+      expect(calls).toHaveLength(asked);
+      const unlimited = gateway({ limited: false });
+      expect({ path, status: (await unlimited.ask(path, { method, body })).status }).toEqual({ path, status: 503 });
+      expect(unlimited.calls).toEqual([]);
+    }
+  });
+
+  // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
+  test("counts revokes, removals and renames by network, whichever app or passkey they name", async () => {
+    const { ask, calls } = gateway();
+    const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+    expect((await revoke(USER)).status).toBe(200);
+    const asked = calls.length;
+    expect((await revoke("01JGBR0000000000000000000A")).status).toBe(429);
+    expect(calls).toHaveLength(asked);
+    const shut = (id: string) => ask(`/v1/account/passkeys/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+    expect([(await shut("AAAA")).status, (await shut("BBBB")).status]).toEqual([200, 429]);
+    const renames = gateway();
+    const rename = (id: string, from = renames) => from.ask(`/v1/account/passkeys/${id}`, { method: "PATCH", bearer: BEARER, ip: "203.0.113.9", body: { label: "Old phone" } });
+    expect([(await rename("AAAA")).status, (await rename("BBBB")).status]).toEqual([200, 429]);
+    const unlimited = gateway({ limited: false });
+    expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
+    expect((await rename("AAAA", unlimited)).status).toBe(503);
+    expect(unlimited.calls).toEqual([]);
   });
 
   // admits: integration: two Workers and an order between them; an account deleted with its apps still up can never come back for them.

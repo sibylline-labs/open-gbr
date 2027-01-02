@@ -3,8 +3,10 @@ import { Hera, type HeraRpcClient } from "@sibylline-labs/hera";
 import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
 import type { DarwinBoardBinding } from "@open-gbr/darwin-ingest/contract";
 import { type AccountsBinding, AccountsCodes } from "../../accounts/src/contract.ts";
+import { type CampaignBinding, CampaignCodes } from "../../campaign/src/contract.ts";
 import { type ClientsBinding, ClientsCodes } from "../../clients/src/contract.ts";
 import type { TisBinding } from "../../tis/src/contract.ts";
+import type { ChatBinding } from "./chat.ts";
 import type { JourneyBinding } from "./journey.ts";
 import type { LiveIngestBinding } from "./live.ts";
 
@@ -28,9 +30,26 @@ export const tisClient = defineClient({
   to: "srn:door:open-gbr-tis/issue",
   in: ["srn:obj:tis/mandate#verified"],
 });
+export const changeClient = defineClient({
+  to: "srn:door:open-gbr-tis/change",
+  in: ["srn:obj:tis/mandate#verified"],
+});
+export const refundClient = defineClient({
+  to: "srn:door:open-gbr-tis/refund",
+  in: ["srn:obj:tis/mandate#verified"],
+});
 export const liveClient = defineClient({
   to: "srn:door:open-gbr-live-ingest/live",
   in: ["srn:obj:live/scope-query#raw"],
+});
+export const campaignClient = defineClient({
+  to: "srn:door:open-gbr-campaign/campaign",
+  in: ["srn:obj:campaign/mp-query#raw", "srn:obj:campaign/signature#presented"],
+});
+
+export const chatClient = defineClient({
+  to: "srn:door:open-gbr-chat/concierge",
+  in: ["srn:obj:chat/turn#raw"],
 });
 
 /** The service bindings the gateway calls through. */
@@ -44,6 +63,10 @@ export interface GatewayBindings {
   readonly TIS?: TisBinding;
   /** Live routes answer 503 without it; every other route is unaffected. */
   readonly LIVE_INGEST?: LiveIngestBinding;
+  /** Open letter & MP lookup routes answer 503 without it; every other route is unaffected. */
+  readonly CAMPAIGN?: CampaignBinding;
+  /** The concierge answers 503 without it; every other route is unaffected. */
+  readonly CHAT?: ChatBinding;
 }
 
 /** `pragma lint` checks each factory against `pragma.ts`, and finds them by the name `clients`. */
@@ -70,8 +93,23 @@ export const clients = {
     env.JOURNEY && Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
   tis: (env: GatewayBindings): HeraRpcClient<TisBinding> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+  /** The two doors that take only requests this Worker has signed. */
+  ticketChange: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "change">> | undefined =>
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
+  ticketRefund: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "refund">> | undefined =>
+    env.TIS && Hera.rpcClient(env.TIS, { service: "tis" }),
   /** The binding itself: the live stream is a WebSocket, which cannot travel over RPC. */
   live: (env: GatewayBindings) => env.LIVE_INGEST,
+  campaign: (env: GatewayBindings): HeraRpcClient<CampaignBinding> =>
+    Hera.rpcClient(
+      () => {
+        if (env.CAMPAIGN === undefined) throw new Error("CAMPAIGN is not bound");
+        return env.CAMPAIGN;
+      },
+      { service: "campaign", codes: [CampaignCodes], propagate: true },
+    ),
+  /** The binding itself: its answer is a stream, which cannot travel over RPC. */
+  chat: (env: GatewayBindings) => env.CHAT,
 };
 
 export type GatewayClients = {

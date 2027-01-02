@@ -61,7 +61,7 @@ or `signingKeys` / `/.well-known/jwks.json` includes `d` or non-public JWK field
 **Why it kills:** allows forged access tokens with a predictable key or publishes the OAuth signing
 private key to the internet.
 
-**Fingerprint:** `apps/clients/src/jwt.ts` or `keys.ts` falling back instead of failing closed
+**Fingerprint:** `apps/clients/src/tokens.ts` or `keys.ts` falling back instead of failing closed
 (`503`), or serializing full private JWK objects into JWKS output.
 
 **Typical severity:** critical.
@@ -93,7 +93,7 @@ or a builder's GitHub OAuth access token is persisted or logged after reading pr
 **Why it kills:** turns JWKS resolution into an SSRF/memory-exhaustion vector or creates a stored
 third-party credential liability.
 
-**Fingerprint:** `apps/clients/src/jwt.ts` or `github.ts` allowing `redirect: "follow"`, omitting
+**Fingerprint:** `apps/clients/src/proof.ts` or `github.ts` allowing `redirect: "follow"`, omitting
 response byte caps, or writing GitHub access tokens to SQLite or `log.ts`.
 
 **Typical severity:** high.

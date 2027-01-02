@@ -59,6 +59,34 @@ export const CheckoutIntent = defineObject({
   states: { presented: "entry", spent: "minted" },
 });
 
+/** A public signature on the Open GBR open letter, verified once by email code and stored by salted hash only. */
+export const OpenLetterSignature = defineObject({
+  id: "srn:obj:campaign/signature",
+  domain: "campaign",
+  states: { presented: "entry", verified: "minted" },
+});
+
+/** A UK postcode lookup against the official Parliament Members API. */
+export const MpLookupQuery = defineObject({
+  id: "srn:obj:campaign/mp-query",
+  domain: "campaign",
+  states: { raw: "entry", resolved: "minted" },
+});
+
+/** One question to the concierge, with what the gateway knows of who asks. */
+export const ChatTurn = defineObject({
+  id: "srn:obj:chat/turn",
+  domain: "chat",
+  states: { raw: "entry", reserved: "minted" },
+});
+
+/** An offer to buy or claim that the passenger may sign in their own browser. The concierge cannot act on one. */
+export const MandateActionProposal = defineObject({
+  id: "srn:obj:chat/action-proposal",
+  domain: "chat",
+  states: { drafted: "entry", proposed: "minted" },
+});
+
 export default defineEstate({
   name: "open-gbr",
   packs: [ArchPropertyPack, FinancePropertyPack],

@@ -1,0 +1,182 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
+import { freePort, startTopology, type OutboundHandler, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+
+const SESSION = "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11";
+const KEY = "open-gbr-e2e-model-key";
+const WORDS = "Is there a cheaper way from London Paddington to Cardiff tomorrow?";
+
+let topology: TopologyHandle | undefined;
+afterEach(async () => {
+  await topology?.dispose();
+  topology = undefined;
+});
+
+/** The built web, gateway, accounts, rail and chat Workers, and one browser on the site. */
+async function site(chat: { vars?: Record<string, string>; secrets?: Record<string, string>; outbound?: OutboundHandler }) {
+  const port = freePort();
+  const origin = `http://localhost:${port}`;
+  const running = await startTopology({
+    port,
+    ...(chat.outbound === undefined ? {} : { outboundService: chat.outbound }),
+    workers: [
+      { appDir: "apps/web" },
+      {
+        appDir: "apps/gateway",
+        vars: { PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: origin },
+        secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" },
+      },
+      { appDir: "apps/journey" },
+      { appDir: "apps/darwin-ingest" },
+      {
+        appDir: "apps/accounts",
+        vars: { HERA_LOCAL_WORKERD: "1", EMAIL_FROM: "", PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: origin },
+        secrets: { OTP_PEPPER: "open-gbr-e2e-otp-pepper-0123456789" },
+      },
+      { appDir: "apps/chat", vars: { HERA_LOCAL_WORKERD: "1", CHAT_MODE: "", ...chat.vars }, secrets: chat.secrets ?? {} },
+    ],
+  });
+  topology = running;
+  let cookie = "";
+  // Not the harness's own `fetch`, which waits for a whole body.
+  const send = async (path: string, body: unknown, method = "POST", from = origin) => {
+    const response = await fetch(new URL(path, origin), {
+      method,
+      headers: { origin: from, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }) },
+      body: JSON.stringify(body),
+    });
+    const [set] = response.headers.getSetCookie();
+    if (set !== undefined) cookie = set.split(";")[0]!;
+    return response;
+  };
+  const ask = (content: string, more: object = {}) =>
+    send("/api/chat/stream", { sessionId: SESSION, messages: [{ role: "user", content }], ...more });
+  const signUp = async () => {
+    const phone = await softPasskey({ rpId: "localhost", origin });
+    const { data } = (await (await send("/api/auth/passkey/register/start", {})).json()) as { data: { challenge: string } };
+    expect((await send("/api/auth/passkey/register/finish", await phone.register(data.challenge))).status).toBe(200);
+  };
+  return { ask, send, signUp };
+}
+
+const sse = (chunk: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`);
+const isLogged = (log: string) => log.includes("chat.turn");
+const framesIn = (text: string): any[] =>
+  text
+    .split("\n\n")
+    .filter((line) => line.startsWith("data: {"))
+    .map((line) => JSON.parse(line.slice(6)));
+const offerIn = (text: string) => framesIn(text).find(({ type }) => type === "action_proposal")?.proposal;
+
+describe("the concierge in workerd", () => {
+  // admits: integration: page, gateway, vault, chat and Journey are five Workers, and only the vault may say which Railcard applies.
+  test("answers by rule with no key, prices with the passenger's own Railcard, and stops at the 21st turn", async () => {
+    const { ask, send, signUp } = await site({ vars: { CHAT_MODE: "deterministic" } });
+    const buy = "Buy the cheapest ticket from London Paddington to Cardiff on 2027-01-12 at 11:00";
+    const claimed = { userId: "someone", passengerContext: { railcards: ["YNG"] }, passenger: { railcards: ["YNG"] } };
+    const guest = await ask(buy, claimed);
+    expect([guest.status, guest.headers.get("content-type")]).toEqual([200, "text/event-stream; charset=utf-8"]);
+    const full = offerIn(await guest.text());
+    expect(full).toMatchObject({ kind: "rail:ticket_issue", crsRoute: "PAD-CDF", railcard: null });
+    expect(full.scope).toContain(String(full.maxPence));
+
+    await signUp();
+    expect((await send("/api/account/railcards", { code: "YNG", isDefault: true }, "PUT")).status).toBe(200);
+    const text = await (await ask(buy)).text();
+    expect(framesIn(text)[0]).toEqual({ type: "open", mode: "deterministic", signedIn: true });
+    expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
+    const less = offerIn(text);
+    expect(less.railcard).toBe("YNG");
+    expect(less.maxPence).toBeLessThan(full.maxPence);
+
+    expect((await send("/api/chat/stream", {}, "POST", "https://evil.example")).status).toBe(403);
+    // The gateway's limiter counts 20 a minute too, so the last turns are refused by whichever is first.
+    const statuses: number[] = [];
+    for (let turn = 0; turn < 21; turn += 1) {
+      const answer = await ask("help");
+      statuses.push(answer.status);
+      await answer.text();
+    }
+    expect(statuses.at(0)).toBe(200);
+    expect(statuses.at(-1)).toBe(429);
+  }, 120_000);
+
+  // admits: integration: three Workers pass the stream on, and any one of them that waited for its end would still pass every other test.
+  test("sends a model's words on as they come, and writes none of them to its log", async () => {
+    const sent: { readonly url: string; readonly key: string | null; readonly body: string }[] = [];
+    const gate = Promise.withResolvers<void>();
+    const { ask } = await site({
+      secrets: { CHAT_LLM_API_KEY: KEY, CHAT_LLM_BASE_URL: "https://model.example/v1" },
+      outbound: async (request) => {
+        if (new URL(request.url).hostname !== "model.example") return undefined;
+        sent.push({ url: request.url, key: request.headers.get("authorization"), body: await request.text() });
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              controller.enqueue(sse({ choices: [{ delta: { content: "Splitting at Didcot " } }] }));
+              await gate.promise;
+              controller.enqueue(sse({ choices: [{ delta: { content: "may cost less." } }] }));
+              controller.enqueue(sse({ choices: [], usage: { prompt_tokens: 900, completion_tokens: 12 } }));
+              controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+              controller.close();
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    });
+    const response = await ask(WORDS);
+    expect(response.status).toBe(200);
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    while (!text.includes("Splitting at Didcot")) text += (await reader.read()).value ?? "";
+    expect(text).not.toContain("may cost less.");
+    gate.resolve();
+    for (let part = await reader.read(); !part.done; part = await reader.read()) text += part.value;
+    expect(text).toContain("may cost less.");
+    expect(framesIn(text).at(-1)).toMatchObject({ type: "done", finish: "complete" });
+    expect(sent.map(({ url, key }) => [url, key])).toEqual([["https://model.example/v1/chat/completions", `Bearer ${KEY}`]]);
+
+    await topology!.waitForTail((events) => isLogged(JSON.stringify(events)));
+    const log = JSON.stringify(topology!.tailEvents());
+    for (const secret of [WORDS, "cheaper way", "Splitting at Didcot", KEY]) expect(log).not.toContain(secret);
+  }, 120_000);
+
+  // admits: integration: a passenger who leaves is known to the web Worker first, and the chat Worker has to hear of it to stop the model.
+  test("ends the turn when the passenger leaves", async () => {
+    const { ask } = await site({
+      secrets: { CHAT_LLM_API_KEY: KEY, CHAT_LLM_BASE_URL: "https://model.example/v1" },
+      outbound: (request) =>
+        new URL(request.url).hostname === "model.example"
+          ? new Response(
+              new ReadableStream({
+                start: (controller) => controller.enqueue(sse({ choices: [{ delta: { content: "Splitting at Didcot " } }] })),
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            )
+          : undefined,
+    });
+    const reader = (await ask(WORDS)).body!.pipeThrough(new TextDecoderStream()).getReader();
+    for (let text = ""; !text.includes("Splitting at Didcot"); ) text += (await reader.read()).value ?? "";
+    expect(isLogged(JSON.stringify(topology!.tailEvents()))).toBe(false);
+    await reader.cancel();
+    const events = await topology!.waitForTail((seen) => isLogged(JSON.stringify(seen)), 20_000);
+    expect(JSON.stringify(events)).toContain("cancelled");
+  }, 120_000);
+
+  // admits: integration: both switches are settings of the built Worker, and neither may reach a model.
+  test("refuses with no key, and with a budget of 0", async () => {
+    const unset = await site({});
+    const refused = await unset.ask(WORDS);
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([503, "chat_model_unconfigured"]);
+    await topology!.dispose();
+
+    const off = await site({
+      vars: { CHAT_DAILY_BUDGET_PENCE: "0" },
+      secrets: { CHAT_LLM_API_KEY: KEY, CHAT_LLM_BASE_URL: "https://model.example/v1" },
+    });
+    const spent = await off.ask(WORDS);
+    expect([spent.status, Number(spent.headers.get("retry-after")) > 0]).toEqual([429, true]);
+    expect(await spent.json()).toMatchObject({ code: "chat_budget_exhausted" });
+  }, 120_000);
+});

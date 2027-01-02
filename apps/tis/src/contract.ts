@@ -6,9 +6,11 @@
  */
 import { HeraSchema, type HeraRpcInvokeMeta, type HeraRpcResult, type OrgId } from "@sibylline-labs/hera";
 import type {
+  AftercareCircumstance,
   CouponType,
   DelayRepayScheme,
   Pence,
+  Refundability,
   RenderedAztecSvg,
   Rsps3001DecodedBarcode,
   Rsps3001TravelClass,
@@ -16,6 +18,8 @@ import type {
   Rsps3030PdfArtifact,
   Rsps3030PkpassArtifact,
   TEST_UNACCREDITED_WATERMARK_BANNER,
+  TicketBand,
+  TicketChangeQuote,
 } from "../../../packages/rail-core/src/index.ts";
 import type {
   FulfilmentMethod,
@@ -35,6 +39,10 @@ export const RAIL_DELAY_REPAY_DOMAIN = "rail" as const;
 export const RAIL_DELAY_REPAY_ACTION = "delay_repay" as const;
 export const RAIL_DELAY_REPAY_VERB = `${RAIL_DELAY_REPAY_DOMAIN}:${RAIL_DELAY_REPAY_ACTION}` as const;
 
+/** Canonical 2-segment Mandate v1 verbs for changing and refunding a ticket already issued. */
+export const RAIL_TICKET_CHANGE_VERB = "rail:ticket_change" as const;
+export const RAIL_TICKET_REFUND_VERB = "rail:ticket_refund" as const;
+
 /** Canonical reference tenant `OrgId` shared across `gateway`, `darwin-ingest`, and `tis`. */
 export const OPEN_GBR_DEFAULT_ORG_ID: OrgId = HeraSchema.decodeSync(
   HeraSchema.OrgId,
@@ -53,6 +61,10 @@ export interface TocSettlementSummary {
   readonly tocCode: string;
   readonly revenueCreditPence: Pence;
   readonly delayRepayDebitPence: Pence;
+  /** Revenue given back in refunds. Absent when there was none. */
+  readonly refundDebitPence?: Pence;
+  /** Revenue gained, or lost when negative, as tickets were changed. Absent when none were. */
+  readonly exchangeNetPence?: number;
   readonly netSettlementPence: number;
 }
 
@@ -70,6 +82,13 @@ export interface LennonNightlyExport {
   readonly records: readonly string[];
 }
 
+/** Who a ticket was sold to. A change is priced for the same people. */
+export interface TicketParty {
+  readonly adults: number;
+  readonly children: number;
+  readonly railcard: string | null;
+}
+
 /** @pragma:obj srn:obj:tis/ticket#quoted (entry) */
 export interface QuotedTicketInput {
   readonly reconcileKey: string;
@@ -84,6 +103,12 @@ export interface QuotedTicketInput {
   readonly travelClass?: "standard" | "first";
   /** 3-character fares feed ticket code, signed into the barcode. */
   readonly ticketCode?: string;
+  /** Whose refund and change rules the ticket follows. A ticket sold without one follows Advance rules. */
+  readonly ticketBand?: TicketBand;
+  /** When the train it was sold for is due out, HH:MM. Says whose cancellation counts, and when a change is too late. */
+  readonly departureTime?: string;
+  /** A ticket sold without one cannot be changed. */
+  readonly party?: TicketParty;
   readonly legs: readonly SplitTicketLegInput[];
   readonly seatReservation?: {
     readonly holdId: string;
@@ -176,6 +201,118 @@ export interface DarwinDelayRepayBatchReceipt {
   readonly receipts: readonly DelayRepayClaimReceipt[];
 }
 
+/** A request with the gateway's signature over it. `attestTicketRequest` makes one. */
+export type Attested<Request> = Request & { readonly attestation: string };
+
+/** A spend Mandate the gateway verified for one ticket. */
+export interface VerifiedTicketMandate {
+  readonly mandateId: string;
+  readonly maxPence: number;
+  readonly ticketUtn: string;
+}
+
+export interface VerifiedChangeMandate extends VerifiedTicketMandate {
+  readonly allowedOriginCrs: string;
+  readonly allowedDestinationCrs: string;
+}
+
+/** What the ledger holds about a ticket, whether or not it is still good. */
+export interface TicketRecord {
+  readonly utn: string;
+  readonly status: "issued" | "partially_refunded" | "refunded" | "exchanged";
+  readonly originCrs: string;
+  readonly destinationCrs: string;
+  readonly totalPence: Pence;
+  readonly isReturn: boolean;
+  /** `null` when the sale did not record one. */
+  readonly band: TicketBand | null;
+  readonly delayRepayScheme: DelayRepayScheme;
+  readonly ticketCode: string | null;
+  readonly travelClass: Rsps3001TravelClass;
+  readonly travelDate: string;
+  /** `null` when the sale did not record a train. */
+  readonly departureTime: string | null;
+  /** `null` when the sale did not record who it was for. */
+  readonly party: TicketParty | null;
+  /** Delay Repay and refunds already paid on it. */
+  readonly paidBackPence: Pence;
+}
+
+export interface RefundQuoteRequest {
+  readonly utn: string;
+  /** The gateway establishes this from Darwin. It is never what the passenger typed. */
+  readonly circumstance: AftercareCircumstance;
+  /** The single fare for the outward leg of a return, when that leg was travelled. Omit it when nothing was. */
+  readonly usedOutwardFarePence?: number;
+}
+
+/** @pragma:obj srn:obj:tis/refund#requested (entry) */
+export interface RefundTicketRequest extends RefundQuoteRequest {
+  readonly refundReconcileKey: string;
+  readonly mandate: VerifiedTicketMandate;
+}
+
+export type RefundQuote = Refundability & {
+  readonly utn: string;
+  readonly farePence: Pence;
+  /** Delay Repay and refunds already paid on this ticket. */
+  readonly alreadyPaidPence: Pence;
+};
+
+/** @pragma:obj srn:obj:tis/refund#reserved (minted: open-gbr-tis, terminal) */
+export interface ReservedRefundPayload {
+  readonly refundReconcileKey: string;
+  readonly utn: string;
+  readonly status: "refunded" | "partially_refunded";
+  readonly grossReversedPence: Pence;
+  readonly adminFeePence: Pence;
+  readonly netRefundPence: Pence;
+  readonly lines: readonly LennonJournalLine[];
+}
+
+export interface TicketRefundReceipt extends Omit<ReservedRefundPayload, "lines"> {
+  readonly duplicate: boolean;
+}
+
+export interface ChangeQuoteRequest {
+  readonly utn: string;
+  readonly newFarePence: number;
+  /** The gateway establishes both of these from Darwin. They are never what the passenger typed. */
+  readonly circumstance: AftercareCircumstance;
+  readonly departed: boolean;
+}
+
+/** @pragma:obj srn:obj:tis/exchange#requested (entry) */
+export interface ChangeTicketRequest extends Omit<ChangeQuoteRequest, "newFarePence"> {
+  /** The new ticket. Its `reconcileKey` identifies the whole change. */
+  readonly quote: QuotedTicketInput;
+  readonly mandate: VerifiedChangeMandate;
+}
+
+export type ChangeQuote = TicketChangeQuote & {
+  readonly utn: string;
+  readonly oldFarePence: Pence;
+  readonly newFarePence: Pence;
+};
+
+/** @pragma:obj srn:obj:tis/exchange#reserved (minted: open-gbr-tis, terminal) */
+export interface ReservedExchangePayload {
+  readonly exchangeReconcileKey: string;
+  readonly oldUtn: string;
+  readonly newUtn: string;
+  readonly oldFarePence: Pence;
+  readonly newFarePence: Pence;
+  readonly fareDifferencePence: Pence;
+  readonly adminFeePence: Pence;
+  readonly totalDuePence: Pence;
+  readonly lines: readonly LennonJournalLine[];
+}
+
+export interface TicketExchangeReceipt extends Omit<ReservedExchangePayload, "newUtn" | "lines"> {
+  readonly ticket: IssuedTicketPayload;
+  readonly duplicate: boolean;
+}
+
 export interface ExportNightlyLennonRequest {
   readonly batchId: string;
   readonly reconcileKey: string;
@@ -244,6 +381,22 @@ export interface TisBinding {
     request: DelayRepayClaimRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DelayRepayClaimReceipt>>;
+  /** Moves money. Needs a verified `rail:ticket_change` Mandate and the gateway's attestation. */
+  change(
+    orgId: OrgId,
+    request: Attested<ChangeTicketRequest>,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<TicketExchangeReceipt>>;
+  /** Moves money. Needs a verified `rail:ticket_refund` Mandate and the gateway's attestation. */
+  refund(
+    orgId: OrgId,
+    request: Attested<RefundTicketRequest>,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<TicketRefundReceipt>>;
+  /** Checks the barcode's signature and reads its ticket. Unlike `verifyEticket`, it answers for a dead one too. */
+  ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>>;
+  quoteChange(orgId: OrgId, request: ChangeQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<ChangeQuote>>;
+  quoteRefund(orgId: OrgId, request: RefundQuoteRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RefundQuote>>;
   exportNightlyLennon(
     orgId: OrgId,
     request: ExportNightlyLennonRequest,

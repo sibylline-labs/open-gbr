@@ -8,7 +8,7 @@
  *  - What is held is held for one isolate, and only answers are held: a clients Worker that is down refuses everyone.
  */
 import * as Effect from "effect/Effect";
-import { Hera, HeraError } from "@sibylline-labs/hera";
+import { Hera, HeraError, HeraOidc } from "@sibylline-labs/hera";
 import { HeraCache } from "@sibylline-labs/hera/core";
 import { verifier } from "@sibylline-labs/hera/v1";
 import type { UserId } from "../../accounts/src/contract.ts";
@@ -21,7 +21,6 @@ import {
   type Scope,
   SCOPES_OF,
 } from "../../clients/src/contract.ts";
-import { makeKeySets } from "../../clients/src/jwt.ts";
 import type { GatewayClients } from "./clients.ts";
 import { type AccessDoor, type OAuthSite, oauthSite } from "./oauth.ts";
 
@@ -49,7 +48,7 @@ type Registry = GatewayClients["registry"];
 
 /** What this isolate remembers of the clients Worker's answers. */
 const makeMemory = (registry: Registry) => ({
-  keySets: makeKeySets({
+  keySets: HeraOidc.makeKeySets({
     lookup: () => registry.signingKeys({}),
     ttlMs: 300 * SECOND,
     againAfterMs: 5 * SECOND,

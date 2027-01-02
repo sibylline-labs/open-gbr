@@ -1,10 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { formatGbp, type DataSourceProvenance } from "@open-gbr/rail-core";
+import { formatGbp, isStationGroupId, type DataSourceProvenance } from "@open-gbr/rail-core";
 import { ArrowRight } from "lucide-react";
-import { t, type TranslationKey } from "../lib/i18n.ts";
+import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { shiftTime, toPlannable, withDefaultRailcard, type JourneySearch, type LondonNow } from "../lib/journey-search.ts";
 import { useSavedRailcards } from "../lib/use-saved.ts";
-import { selectFare, useJourneys, type FareChoice, type Selection, type Train } from "../lib/journeys.ts";
+import { isCitySearch, journeyEnds, selectFare, trainKey, useJourneys, type FareChoice, type Selection, type ServiceAdvisory, type Train } from "../lib/journeys.ts";
 import { useBoard } from "../lib/departures.ts";
 import { stationName } from "../lib/stations.ts";
 import { useApp } from "./AppState.tsx";
@@ -29,6 +29,53 @@ const SOURCES: Readonly<Record<DataSourceProvenance, TranslationKey>> = {
 const LATER_MINUTES = 1;
 const EARLIER_MINUTES = -120;
 
+const NOTICES = {
+  diverted: { origin: "advisory.divertedOrigin", destination: "advisory.divertedDestination" },
+  alternative_station: { origin: "advisory.otherOrigin", destination: "advisory.otherDestination" },
+} as const satisfies Record<string, Record<ServiceAdvisory["end"], TranslationKey>>;
+
+interface NoticeProps {
+  readonly locale: Locale;
+  readonly advisories: readonly ServiceAdvisory[];
+  readonly nameOf: (crs: string) => string;
+}
+
+/** Says that the trains below use another terminal than the one asked for. */
+function StationNotices({ locale, advisories, nameOf }: NoticeProps) {
+  const either = new Intl.ListFormat(locale, { type: "disjunction" });
+  return advisories.map(({ code, end, asked, used }) =>
+    code === "no_later_trains" ? null : (
+      <Status key={end} tone="ask" className="mt-4 items-start rounded-sm bg-sunken p-4 text-row font-semibold">
+        {t(locale, NOTICES[code][end], { asked: nameOf(asked.crs), used: either.format(used.map(({ crs }) => nameOf(crs))) })}
+      </Status>
+    ),
+  );
+}
+
+/** Nothing runs after the chosen time, so offers the last journey of the day when there is one. */
+function NoTrains({ locale, advisories, nameOf, message, searchAt }: NoticeProps & { readonly message: string; readonly searchAt: (time: string) => JourneySearch }) {
+  const last = advisories.find(({ code }) => code === "no_later_trains");
+  const time = last?.lastDeparture?.time;
+  const station = last?.used[0];
+  return (
+    <div className="grid justify-items-start gap-4">
+      <p className="text-lead text-ink-2">{message}</p>
+      {last && time && station && (
+        <>
+          <p className="text-body text-ink">
+            {station.crs === last.asked.crs || isStationGroupId(last.asked.crs)
+              ? t(locale, "advisory.last", { time, station: nameOf(station.crs) })
+              : t(locale, "advisory.lastElsewhere", { time, station: nameOf(station.crs), asked: nameOf(last.asked.crs) })}
+          </p>
+          <Link to="/results" search={searchAt(time)} preload={false} className={buttonVariants({ size: "sm" })}>
+            {t(locale, "advisory.showLast")}
+          </Link>
+        </>
+      )}
+    </div>
+  );
+}
+
 export interface ResultsProps {
   readonly search: JourneySearch;
   readonly now: LondonNow;
@@ -46,8 +93,9 @@ export function Results({ search: asked, now }: ResultsProps) {
   const navigate = useNavigate();
   const plan = toPlannable(search);
   const { data, error, isPending } = useJourneys(awaitingSaved ? null : plan);
+  // A board is for one station, so a search for a city has none.
   const board = useBoard(
-    plan && plan.date === now.date ? { station: plan.from, to: plan.to, farePence: 0, ticket: "single", scheme: "dr15" } : null,
+    plan && plan.date === now.date && !isCitySearch(plan) ? { station: plan.from, to: plan.to, farePence: 0, ticket: "single", scheme: "dr15" } : null,
   );
 
   if (!plan) {
@@ -63,13 +111,21 @@ export function Results({ search: asked, now }: ResultsProps) {
   const results = data?.data;
   const trains = results?.journeys ?? [];
   const returns = plan.type === "return" ? (results?.returnJourneys ?? []) : [];
-  const outward = selectFare(trains, plan.type, plan.out, plan.fare);
-  const inward = selectFare(returns, plan.type, plan.back, plan.backFare);
+  const advisories = results?.advisories ?? [];
+  const outwardAdvisories = advisories.filter(({ direction }) => direction === "outward");
+  const returnAdvisories = advisories.filter(({ direction }) => direction === "return");
+  const outward = selectFare(trains, plan, plan.out, plan.fare);
+  const inward = selectFare(returns, plan, plan.back, plan.backFare);
   const complete = outward !== null && (plan.type !== "return" || inward !== null);
 
   // Other trains, so the ones chosen from this list no longer apply.
   const { out: _out, fare: _fare, ...unchosen } = search;
   const leavingAfter = (time: string): JourneySearch => ({ ...unchosen, time });
+
+  const returningAfter = (time: string): JourneySearch => {
+    const { back: _back, backFare: _backFare, ...rest } = search;
+    return { ...rest, returnTime: time };
+  };
 
   const update = (change: Partial<JourneySearch>) =>
     void navigate({ to: "/results", search: { ...search, ...change }, replace: true, resetScroll: false });
@@ -81,12 +137,14 @@ export function Results({ search: asked, now }: ResultsProps) {
     choose: (train: Train, fare: FareChoice) => void,
     today: boolean,
     source: DataSourceProvenance | undefined,
+    notices: readonly ServiceAdvisory[],
   ) => (
     <section aria-label={heading}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="type-h3 text-ink">{heading}</h2>
         {data && <Badge>{t(locale, data.live && source ? SOURCES[source] : "source.fallback")}</Badge>}
       </div>
+      <StationNotices locale={locale} advisories={notices} nameOf={nameOf} />
       <ul className="mt-4 grid list-none gap-3 p-0">
         {options.map((train) => (
           <TrainOption
@@ -94,10 +152,11 @@ export function Results({ search: asked, now }: ResultsProps) {
             locale={locale}
             train={train}
             trip={plan.type}
+            showStations={isCitySearch(plan)}
             chosen={chosen?.train === train ? chosen.fare : null}
             onChoose={choose}
             nameOf={nameOf}
-            running={today && board.data?.live ? board.data.rows.find((row) => row.scheduledTime === train.departure.time) : undefined}
+            running={today && board.data?.live && !journeyEnds(train)?.linkBefore ? board.data.rows.find((row) => row.scheduledTime === train.departure.time) : undefined}
           />
         ))}
       </ul>
@@ -109,9 +168,9 @@ export function Results({ search: asked, now }: ResultsProps) {
       to="/checkout"
       search={{
         ...search,
-        out: out.train.departure.time,
+        out: trainKey(out.train, plan),
         fare: out.fare.id,
-        ...(back ? { back: back.train.departure.time, backFare: back.fare.id } : {}),
+        ...(back ? { back: trainKey(back.train, plan), backFare: back.fare.id } : {}),
       }}
       className={buttonVariants({ variant: "primary", size: "lg" })}
     >
@@ -126,7 +185,7 @@ export function Results({ search: asked, now }: ResultsProps) {
   return (
     <Page
       title={t(locale, "home.route", { from: nameOf(plan.from), to: nameOf(plan.to) })}
-      lead={`${longDate(plan.date, locale)}${plan.type === "return" && plan.returnDate ? ` \u2013 ${longDate(plan.returnDate, locale)}` : ""}. ${partyText(plan, locale)}`}
+      lead={`${longDate(plan.date, locale)}${plan.type === "return" && plan.returnDate && plan.returnDate !== plan.date ? ` \u2013 ${longDate(plan.returnDate, locale)}` : ""}. ${partyText(plan, locale)}`}
       className="lg:py-10"
     >
       {usingSaved && search.railcard && search.railcard !== "none" && (
@@ -177,29 +236,43 @@ export function Results({ search: asked, now }: ResultsProps) {
               </div>
 
             {trains.length === 0 ? (
-              <p className="text-lead text-ink-2">{t(locale, "results.none")}</p>
+              <NoTrains
+                locale={locale}
+                advisories={outwardAdvisories}
+                nameOf={nameOf}
+                message={t(locale, "results.none")}
+                searchAt={leavingAfter}
+              />
             ) : (
               list(
                 t(locale, "results.outward"),
                 trains,
                 outward,
-                (train, fare) => update({ out: train.departure.time, fare: fare.id }),
+                (train, fare) => update({ out: trainKey(train, plan), fare: fare.id }),
                 plan.date === now.date,
                 results.dataSource,
+                outwardAdvisories,
               )
             )}
             {plan.type === "return" &&
               trains.length > 0 &&
               (returns.length === 0 ? (
-                <p className="text-lead text-ink-2">{t(locale, "results.noReturn")}</p>
+                <NoTrains
+                  locale={locale}
+                  advisories={returnAdvisories}
+                  nameOf={nameOf}
+                  message={t(locale, "results.noReturn")}
+                  searchAt={returningAfter}
+                />
               ) : (
                 list(
                   t(locale, "results.inward"),
                   returns,
                   inward,
-                  (train, fare) => update({ back: train.departure.time, backFare: fare.id }),
+                  (train, fare) => update({ back: trainKey(train, plan), backFare: fare.id }),
                   false,
                   results.returnDataSource ?? results.dataSource,
+                  returnAdvisories,
                 )
               ))}
           </div>

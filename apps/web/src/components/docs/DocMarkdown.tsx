@@ -2,8 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Bot, Info, Lightbulb, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, type Locale } from "../../lib/i18n.ts";
+import { parseMermaid } from "../../lib/docs/mermaid.ts";
 import type { DocBlock, DocStepItem } from "../../lib/docs/markdown.ts";
 import { ScrollRegion } from "../ScrollRegion.tsx";
+import { MermaidDiagram } from "./MermaidDiagram.tsx";
 import { Card } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -11,6 +13,11 @@ import { cn } from "@/lib/sibylline-cn";
 
 const INLINE_TOKEN_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|\[[^\]]+\]\([^)]+\))/g;
 
+function renderCodeContent(text: string): ReactNode {
+  if (!/^https?:\/\/\S+$/i.test(text)) return text;
+  const parts = text.split(/(?<=\/)/);
+  return parts.flatMap((part, idx) => (idx < parts.length - 1 ? [part, <wbr key={idx} />] : [part]));
+}
 function isInternalAppLink(href: string): boolean {
   return href.startsWith("/") && !href.endsWith(".md") && !href.endsWith(".txt");
 }
@@ -42,9 +49,9 @@ function renderInline(text: string): ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          className="rounded-xs border border-hairline bg-sunken px-1.5 py-0.5 font-mono text-[0.875em] wrap-anywhere text-ink"
+          className="rounded-xs border border-hairline bg-sunken px-1 py-0.5 font-mono text-[0.875em] wrap-break-word [font-variant-ligatures:none] text-ink"
         >
-          {token.slice(1, -1)}
+          {renderCodeContent(token.slice(1, -1))}
         </code>,
       );
     } else if (token.startsWith("[")) {
@@ -123,8 +130,8 @@ function CodeBlock({
           </CopyButton>
         )}
       </div>
-      <ScrollRegion label={label} className="p-4">
-        <pre className="font-mono text-code leading-relaxed text-ink">{code}</pre>
+      <ScrollRegion label={label} className="p-4 [scrollbar-width:thin] focus-visible:-outline-offset-2">
+        <pre className="font-mono text-code leading-relaxed [font-variant-ligatures:none] text-ink">{code}</pre>
       </ScrollRegion>
     </div>
   );
@@ -240,6 +247,9 @@ export function DocMarkdown({
             );
 
           case "code":
+            if (block.lang.toLowerCase() === "mermaid" && parseMermaid(block.code) !== null) {
+              return <MermaidDiagram key={index} code={block.code} title={block.title} locale={locale} />;
+            }
             return <CodeBlock key={index} lang={block.lang} title={block.title} code={block.code} locale={locale} />;
 
           case "list": {
@@ -284,16 +294,24 @@ export function DocMarkdown({
                   <TableBody>
                     {block.rows.map((row, rIdx) => (
                       <TableRow key={rIdx} align="top">
-                        {block.headers.map((header, cIdx) => (
-                          <TableCell
-                            key={cIdx}
-                            primary={cIdx === 0}
-                            label={cIdx === 0 ? undefined : header}
-                            wrap
-                          >
-                            {renderInline(row[cIdx] ?? "")}
-                          </TableCell>
-                        ))}
+                        {block.headers.map((header, cIdx) => {
+                          const wideProse = block.headers.length >= 3 && cIdx === block.headers.length - 1;
+                          return (
+                            <TableCell
+                              key={cIdx}
+                              primary={cIdx === 0}
+                              label={cIdx === 0 ? undefined : `${header}:`}
+                              wrap
+                              className={cn(
+                                "wrap-break-word columns:[overflow-wrap:normal]",
+                                wideProse &&
+                                  "col-span-2 mt-1 columns:col-span-1 columns:mt-0 [&>span:first-child]:mb-0.5 [&>span:first-child]:block [&>span:first-child]:font-medium columns:[&>span:first-child]:hidden",
+                              )}
+                            >
+                              {renderInline(row[cIdx] ?? "")}
+                            </TableCell>
+                          );
+                        })}
                       </TableRow>
                     ))}
                   </TableBody>

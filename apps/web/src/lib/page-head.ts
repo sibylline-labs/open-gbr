@@ -30,6 +30,7 @@ export type PageRoutePath =
   | "/proofs"
   | "/architecture"
   | "/cost-of-ownership"
+  | "/open-letter"
   | "/docs";
 
 export interface PageHead {
@@ -266,18 +267,18 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
     path: "/architecture",
     title: "Architecture | Open GBR",
     description:
-      "How Open GBR fits together: eight Cloudflare Workers, the checks on every boundary and the real-world walls it does not cross.",
+      "How Open GBR fits together: ten Cloudflare Workers, the checks on every boundary and the real-world walls it does not cross.",
     image: "/og/architecture.png",
     imageAlt:
-      "Open GBR Architecture. Eight Workers, zero fluff, honest walls. Live Pragma 2.0 trust-boundary graph and the six walls to Euston\u2019s barriers.",
+      "Open GBR Architecture. Ten Workers, zero fluff, honest walls. Live Pragma 2.0 trust-boundary graph and the six walls to Euston\u2019s barriers.",
     card: {
-      badge: "Pragma 2.0 · 8 Workers",
-      line1: "Eight Workers, zero fluff,",
+      badge: "Pragma 2.0 · 10 Workers",
+      line1: "Ten Workers, zero fluff,",
       line2Prefix: "",
       line2Emphasis: "honest walls",
       subtitle: "Live Pragma 2.0 trust-boundary graph & the 6 walls to Euston\u2019s barriers",
       stats: [
-        { value: "8 Workers", label: "Cloudflare edge stack" },
+        { value: "10 Workers", label: "Cloudflare edge stack" },
         { value: "Pragma 2.0", label: "verified trust boundaries" },
         { value: "6 walls", label: "honest accreditation scope" },
       ],
@@ -306,6 +307,28 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       footerNote: "Primary-source TCO breakdown",
     },
   },
+  "/open-letter": {
+    path: "/open-letter",
+    title: "Open Letter and Write to Your MP | Open GBR",
+    description:
+      "Look up your UK MP by postcode, send them the receipts on DFTO 069/25\u2019s \u00a3804m rail retail tender, and sign the public open letter for open-source Great British Railways software.",
+    image: "/og/open-letter.png",
+    imageAlt:
+      "Open GBR Open Letter. Public money, public code for UK rail. Look up your local MP, email the DFTO 069/25 receipts, and add your verified name to the open letter.",
+    card: {
+      badge: "DFTO 069/25 · Open Letter",
+      line1: "Public money,",
+      line2Prefix: "",
+      line2Emphasis: "public code for UK rail",
+      subtitle: "Look up your MP, send the £804m tender receipts & sign the open letter",
+      stats: [
+        { value: "650 MPs", label: "live Parliament lookup" },
+        { value: "£804m", label: "DFTO 069/25 ceiling" },
+        { value: "MIT £0", label: "working open reference" },
+      ],
+      footerNote: "Constituent letter & open record",
+    },
+  },
   "/docs": {
     path: "/docs",
     title: "Developer guide | Open GBR",
@@ -313,7 +336,7 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       "Run Open GBR yourself, call its rail API and connect an AI agent over MCP. MIT-licensed and open source.",
     image: "/og/docs.png",
     imageAlt:
-      "Open GBR Developer guide. Run UK rail retail, or wire an agent. 11 MCP tools over Streamable HTTP, zero-key local boot and MIT license.",
+      "Open GBR Developer guide. Run UK rail retail, or wire an agent. 15 MCP tools over Streamable HTTP, zero-key local boot and MIT license.",
     card: {
       badge: "API · MCP · MIT",
       line1: "Run UK rail retail,",
@@ -321,7 +344,7 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       line2Emphasis: "wire an agent",
       subtitle: "Open HTTP API, Streamable HTTP MCP server & self-hosting guide",
       stats: [
-        { value: "11 MCP tools", label: "Streamable HTTP server" },
+        { value: "15 MCP tools", label: "Streamable HTTP server" },
         { value: "Zero keys", label: "boots locally in seconds" },
         { value: "MIT", label: "fork & deploy anywhere" },
       ],

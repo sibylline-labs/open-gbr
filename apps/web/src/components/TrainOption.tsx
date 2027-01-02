@@ -2,9 +2,21 @@ import { Link } from "@tanstack/react-router";
 import { BadgePercent, TicketPercent } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatGbp, type TicketBand } from "@open-gbr/rail-core";
-import { t, type Locale } from "../lib/i18n.ts";
+import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import type { TripType } from "../lib/journey-search.ts";
-import { advanceNeedsQuota, fareChoices, SPLIT_FARE, type FareChoice, type Moment, type Train } from "../lib/journeys.ts";
+import {
+  advanceNeedsQuota,
+  fareChoices,
+  isReplacementBus,
+  isRide,
+  journeyEnds,
+  SPLIT_FARE,
+  type FareChoice,
+  type Moment,
+  type RideLeg,
+  type Train,
+  type TrainLeg,
+} from "../lib/journeys.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { operatorName } from "../lib/operators.ts";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +34,46 @@ export function duration(minutes: number, locale: Locale): string {
 
 export const clockTime = (at: Moment): string => (at.dayOffset > 0 ? `${at.time} +${at.dayOffset}` : at.time);
 
+const LINK_MODES: Readonly<Record<string, TranslationKey>> = { TUBE: "link.tube", WALK: "link.walk", METRO: "link.tram" };
+const linkMode = (leg: TrainLeg, locale: Locale): string => t(locale, LINK_MODES[leg.mode ?? ""] ?? "link.other");
+const minuteOf = ({ time, dayOffset }: Moment): number => dayOffset * 1440 + Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+const minutesOf = ({ departure, arrival }: TrainLeg): number => minuteOf(arrival) - minuteOf(departure);
+
+const rideName = (leg: RideLeg, locale: Locale): string =>
+  isReplacementBus(leg) ? t(locale, "results.bus", { operator: operatorName(leg.toc) }) : operatorName(leg.toc);
+
+/** Where to catch or leave the train, on a journey whose train uses another station than the one asked for. */
+export function StationLinks({ locale, train, nameOf }: Pick<TrainOptionProps, "locale" | "train" | "nameOf">) {
+  const ends = journeyEnds(train);
+  if (!ends) return null;
+  const { linkBefore, linkAfter, boards, alights, to } = ends;
+  return (
+    <>
+      {linkBefore && (
+        <p className="mt-2 text-row font-semibold text-ink">
+          {t(locale, "results.linkBefore", {
+            mode: linkMode(linkBefore, locale),
+            station: nameOf(boards.from.crs),
+            minutes: minutesOf(linkBefore),
+            time: clockTime(boards.departure),
+          })}
+        </p>
+      )}
+      {linkAfter && (
+        <p className="mt-2 text-row font-semibold text-ink">
+          {t(locale, "results.linkAfter", {
+            mode: linkMode(linkAfter, locale),
+            station: nameOf(alights.to.crs),
+            time: clockTime(alights.arrival),
+            to: nameOf(to.crs),
+            minutes: minutesOf(linkAfter),
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
 export interface TrainOptionProps {
   readonly locale: Locale;
   readonly train: Train;
@@ -30,6 +82,8 @@ export interface TrainOptionProps {
   readonly chosen: FareChoice | null;
   readonly onChoose: (train: Train, fare: FareChoice) => void;
   readonly nameOf: (crs: string) => string;
+  /** Names the two stations, for a list whose trains do not all share them. */
+  readonly showStations?: boolean;
   /** How it is running, when it leaves today. */
   readonly running?: DepartureBoardRow | undefined;
 }
@@ -55,9 +109,7 @@ function CallingPoints({ locale, train, nameOf }: Pick<TrainOptionProps, "locale
       {train.legs.map((leg) => (
         <li key={leg.trainUid + leg.from.crs}>
           <p className="font-semibold text-ink">
-            {leg.mode && leg.mode !== "RAIL"
-              ? t(locale, "results.transfer", { to: nameOf(leg.to.crs) })
-              : operatorName(leg.toc)}
+            {isRide(leg) ? rideName(leg, locale) : t(locale, "results.link", { mode: linkMode(leg, locale), to: nameOf(leg.to.crs) })}
           </p>
           <ol className="mt-2 grid list-none gap-1 border-l-2 border-hairline-strong p-0 pl-4">
             {leg.calls.map((call) => {
@@ -224,20 +276,27 @@ function FareMatrix({ locale, train, trip, chosen, onChoose, nameOf }: TrainOpti
 
 /** One train: when it runs, where it calls, and once chosen, every fare it can be travelled on. */
 export function TrainOption(props: TrainOptionProps) {
-  const { locale, train, trip, chosen, onChoose, nameOf, running } = props;
+  const { locale, train, trip, chosen, onChoose, nameOf, showStations, running } = props;
   const cheapest = fareChoices(train, trip)[0];
-  const operators = [...new Set(train.legs.filter(({ mode }) => !mode || mode === "RAIL").map(({ toc }) => operatorName(toc)))];
+  const operators = [
+    ...new Set(train.legs.filter(isRide).map(({ toc }) => operatorName(toc))),
+    ...(train.legs.some(isReplacementBus) ? [t(locale, "results.withBus")] : []),
+  ];
   const when = `${clockTime(train.departure)} \u2013 ${clockTime(train.arrival)}`;
+  const ends = showStations ? journeyEnds(train) : null;
+  const route = ends && t(locale, "home.route", { from: nameOf(ends.from.crs), to: nameOf(ends.to.crs) });
   return (
     <Card render={<li />} className={cn("list-none", chosen && "border-ink")}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h3 className="font-mono text-h3 font-semibold tabular-nums text-ink">{when}</h3>
+          {route && <p className="mt-1 text-body font-semibold text-ink">{route}</p>}
           <p className="mt-1 text-row text-ink-2">
             {duration(train.durationMinutes, locale)},{" "}
             {train.changes === 0 ? t(locale, "results.direct") : t(locale, "results.changes", { count: train.changes })}
           </p>
           <p className="mt-0.5 text-row text-ink-2">{operators.join(", ")}</p>
+          <StationLinks locale={locale} train={train} nameOf={nameOf} />
           {running && (
             <div className="mt-2">
               <Running locale={locale} row={running} />
@@ -249,7 +308,7 @@ export function TrainOption(props: TrainOptionProps) {
             <button
               type="button"
               onClick={() => onChoose(train, cheapest)}
-              aria-label={fareLabel(t(locale, "results.chooseTrain", { when, amount: formatGbp(cheapest.totalPence) }), cheapest, locale)}
+              aria-label={fareLabel(t(locale, "results.chooseTrain", { when: route ? `${when}, ${route}` : when, amount: formatGbp(cheapest.totalPence) }), cheapest, locale)}
               className={cn(FARE_BUTTON, "w-auto min-w-28 px-4")}
             >
               <FarePrice locale={locale} fare={cheapest}>

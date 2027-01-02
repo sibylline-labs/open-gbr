@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronDown, FileText } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DOCS_SIDEBAR, sidebarGroupContains, type DocsSidebarItem } from "../../lib/docs/sidebar.ts";
 import type { DocPage } from "../../lib/docs/registry.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
@@ -77,13 +77,39 @@ function SidebarNav({
   readonly onNavigate?: (() => void) | undefined;
 }) {
   return (
-    <nav aria-label={t(locale, "docs.navLabel")} className="space-y-6">
-      {DOCS_SIDEBAR.map((group) => (
-        <div key={group.label}>
-          <h2 className="mb-2 px-3 type-eyebrow text-ink-3">{group.label}</h2>
-          {group.items && <SidebarTree items={group.items} currentPath={currentPath} onNavigate={onNavigate} />}
-        </div>
-      ))}
+    <nav aria-label={t(locale, "docs.navLabel")} className="space-y-4">
+      {DOCS_SIDEBAR.map((group) => {
+        const alwaysOpen = group.label === "Start Here";
+        const containsCurrent = sidebarGroupContains(group, currentPath);
+        if (alwaysOpen) {
+          return (
+            <div key={group.label}>
+              <h2 className="mb-1.5 px-3 type-eyebrow text-ink-3">{group.label}</h2>
+              {group.items && <SidebarTree items={group.items} currentPath={currentPath} onNavigate={onNavigate} />}
+            </div>
+          );
+        }
+        return (
+          <details
+            key={`${group.label}-${containsCurrent ? "active" : "idle"}`}
+            open={containsCurrent}
+            className="group/section border-t border-hairline pt-3"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between rounded-xs px-3 py-1 type-eyebrow text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+              <span className={cn(containsCurrent && "font-semibold text-accent")}>{group.label}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-ink-3 transition-transform group-open/section:rotate-180"
+              />
+            </summary>
+            {group.items && (
+              <div className="mt-1.5">
+                <SidebarTree items={group.items} currentPath={currentPath} onNavigate={onNavigate} />
+              </div>
+            )}
+          </details>
+        );
+      })}
     </nav>
   );
 }
@@ -91,6 +117,21 @@ function SidebarNav({
 export function DocsShell({ page }: { readonly page: DocPage }) {
   const { locale } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const desktopSidebarRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = desktopSidebarRef.current;
+    if (!container) return;
+    const active = container.querySelector<HTMLElement>('a[aria-current="page"]');
+    if (!active) return;
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.top < containerRect.top + 24 || activeRect.bottom > containerRect.bottom - 24) {
+      const targetTop =
+        container.scrollTop + (activeRect.top - containerRect.top) - container.clientHeight / 2 + activeRect.height / 2;
+      container.scrollTop = Math.max(0, targetTop);
+    }
+  }, [page.route]);
 
   return (
     <div className="mx-auto max-w-site px-4 py-8 sm:px-6 lg:py-12">
@@ -117,7 +158,10 @@ export function DocsShell({ page }: { readonly page: DocPage }) {
       <div className="lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-10">
         {/* Desktop sticky 3-zone sidebar */}
         <aside className="hidden lg:block">
-          <div className="sticky top-32 max-h-[calc(100dvh-9rem)] overflow-y-auto pr-2 pb-8">
+          <div
+            ref={desktopSidebarRef}
+            className="sticky top-32 max-h-[calc(100dvh-9rem)] overflow-y-auto pr-2 pb-8"
+          >
             <SidebarNav currentPath={page.route} locale={locale} />
           </div>
         </aside>
@@ -156,12 +200,12 @@ export function DocsShell({ page }: { readonly page: DocPage }) {
               className="mt-6 rounded-sm border border-hairline bg-sunken px-4 py-3"
             >
               <p className="type-eyebrow text-ink-3">{t(locale, "docs.onThisPage")}</p>
-              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-micro">
+              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-micro">
                 {page.headings
                   .filter((h) => h.level === 2)
                   .map((heading) => (
                     <li key={heading.id}>
-                      <a href={`#${heading.id}`} className="text-ink-2 no-underline hover:text-accent">
+                      <a href={`#${heading.id}`} className="inline-block py-1 text-ink-2 no-underline hover:text-accent">
                         {heading.text}
                       </a>
                     </li>

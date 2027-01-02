@@ -9,7 +9,7 @@ export interface WebEnv {
 /** @pragma:obj srn:obj:journey/query#raw (entry) */
 export interface RawGatewayProxyCall {
   readonly pathAndQuery: string;
-  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly headers?: HeadersInit;
   readonly body?: ArrayBuffer | null;
 }
@@ -25,7 +25,13 @@ const MAX_BODY_BYTES = 65_536;
 function createBoundGatewayClient(gateway: Fetcher) {
   return defineClient({
     to: "srn:door:open-gbr-gateway/internal",
-    in: ["srn:obj:journey/query#raw", "srn:obj:accounts/session#presented"],
+    in: [
+      "srn:obj:journey/query#raw",
+      "srn:obj:accounts/session#presented",
+      "srn:obj:campaign/mp-query#raw",
+      "srn:obj:campaign/signature#presented",
+      "srn:obj:chat/turn#raw",
+    ],
     calls: {
       async forward(call: RawGatewayProxyCall): Promise<GatewayProxyReply> {
         const headers = new Headers(call.headers);

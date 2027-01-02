@@ -13,6 +13,7 @@ Every guide below solves one concrete engineering or operational job from start 
 - [Split-Ticket Pricing](/docs/guides/split-ticket-pricing) — Compute £0-fee NRCoT Condition 19 split-tickets, party pricing, and Railcard discounts in exact integer pence.
 - [Issue & Verify eTickets](/docs/guides/issue-verify-etickets) — Issue watermarked RSPS3001 Type 06 Aztec barcodes and render PDF 1.4, Apple Wallet `.pkpass`, and Google Wallet passes.
 - [Claim Delay Repay](/docs/guides/claim-delay-repay) — Preview DR15/DR30 compensation against live boards and settle verified, idempotent Delay Repay claims with a passkey Mandate.
+- [Refund or Change a Ticket](/docs/guides/refund-change-ticket) — Quote a refund or a move to another train, then settle it once with a passkey Mandate for that ticket.
 :::
 
 ## Live Rail & Signals
@@ -36,5 +37,5 @@ Every guide below solves one concrete engineering or operational job from start 
 :::cards
 - [Cap Agent Rail Spend](/docs/guides/cap-agent-rail-spend) — Bind AI agent ticket purchases and Delay Repay claims to WebAuthn passkey Mandates (`rail:ticket_issue`, `rail:delay_repay`).
 - [Run Threat Simulation](/docs/guides/run-threat-sim) — Execute the 7-vector adversarial threat simulator, 1,000-seed `HeraDst` suites, and static `pragma lint --strict` boundary checks.
-- [Self-Host with cf CLI](/docs/guides/self-host-cf-deploy) — Deploy all 8 Workers in topological order via `bun run deploy`, pin a custom domain, and rotate OAuth signing keys with zero downtime.
+- [Self-Host with cf CLI](/docs/guides/self-host-cf-deploy) — Deploy all 10 Workers in topological order via `bun run deploy`, pin a custom domain, and rotate OAuth signing keys with zero downtime.
 :::

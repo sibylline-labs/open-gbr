@@ -17,6 +17,7 @@ function cloneDocsFixture(): string {
     "apps/web/src/components/docs",
     "apps/web/package.json",
     "apps/gateway/src/mcp-catalog.ts",
+    "packages/rail-tools/src/catalog.ts",
     "apps/gateway/src/reads.ts",
     "apps/gateway/src/documents.ts",
     "eval/buyer-stories.json",
@@ -27,15 +28,15 @@ function cloneDocsFixture(): string {
 }
 
 describe("Open GBR site docs structural audit & agent discovery", () => {
-  // admits: algorithmic: verifies all 49 docs pages, 4 pillar blocks, ground-truth MCP/API coverage, and /llms-overview.txt byte budget pass zero findings.
+  // admits: algorithmic: verifies all 50 docs pages, 4 pillar blocks, ground-truth MCP/API coverage, and /llms-overview.txt byte budget pass zero findings.
   test("repository passes auditDocs with zero findings and complete ground-truth coverage", async () => {
     const report = await auditDocs(ROOT);
     expect(report.findings).toEqual([]);
     expect(report.ok).toBe(true);
-    expect(report.metrics.totalPages).toBe(49);
+    expect(report.metrics.totalPages).toBe(50);
     expect(report.metrics.pillarBlocks).toBe(4);
     expect(report.metrics.buyerStories).toBe(16);
-    expect(report.metrics.documentedMcpTools).toBe(11);
+    expect(report.metrics.documentedMcpTools).toBe(15);
     expect(report.metrics.documentedMcpResources).toBe(3);
     expect(report.metrics.documentedPublicReads).toBe(9);
     expect(report.metrics.llmsOverviewBytes).toBeGreaterThanOrEqual(8_000);

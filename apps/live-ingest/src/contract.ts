@@ -10,7 +10,7 @@ export { LiveSnapshot, scopeSearch, streamSearch } from "@open-gbr/live-rail";
 export const liveDoor = defineDoor({
   door: "srn:door:open-gbr-live-ingest/live",
   accepts: ["srn:obj:live/scope-query#raw"],
-  open: { because: "read-only public rail data, reachable only over the gateway's service binding" },
+  open: { because: "read-only public rail data, reachable only over a service binding" },
 });
 
 export const LIVE_PATHS = {

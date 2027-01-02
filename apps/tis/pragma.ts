@@ -16,11 +16,23 @@ export const TisSettlement = defineObject({
   states: { quoted: "entry", reserved: "minted", settled: "minted" },
 });
 
+export const TisRefund = defineObject({
+  id: "srn:obj:tis/refund",
+  domain: "tis",
+  states: { requested: "entry", reserved: "minted" },
+});
+
+export const TisExchange = defineObject({
+  id: "srn:obj:tis/exchange",
+  domain: "tis",
+  states: { requested: "entry", reserved: "minted" },
+});
+
 export default defineService("open-gbr-tis", {
   archetype: FinancialWorker,
   tenant: OrgTenant,
   owns: {
-    objects: [RailTicket, TisSettlement],
+    objects: [RailTicket, TisSettlement, TisRefund, TisExchange],
     durableObjects: [
       defineDurableObject({ binding: "TisLedger", className: "TisLedger", jurisdiction: "us" }),
     ],
@@ -30,6 +42,7 @@ export default defineService("open-gbr-tis", {
     issue: defineDoor({
       door: "srn:door:open-gbr-tis/issue",
       entrypoint: "TisEntrypoint",
+      methods: ["issue", "delayRepay", "exportNightlyLennon", "fulfilEticket", "verifyEticket", "ticketRecord", "quoteChange", "quoteRefund"],
       accepts: ["srn:obj:tis/ticket#quoted", "srn:obj:tis/mandate#verified"],
       allowedCallers: ["open-gbr-gateway"],
       money: true,
@@ -38,6 +51,7 @@ export default defineService("open-gbr-tis", {
     delayRepay: defineDoor({
       door: "srn:door:open-gbr-tis/delay-repay",
       entrypoint: "TisDelayRepayEntrypoint",
+      methods: ["delayRepay"],
       accepts: [
         "srn:obj:tis/ticket#issued",
         "srn:obj:tis/mandate#verified",
@@ -46,6 +60,24 @@ export default defineService("open-gbr-tis", {
       allowedCallers: ["open-gbr-gateway", "open-gbr-darwin-ingest"],
       money: true,
       mandateScope: { family: "rail:delay_repay", predicates: ["max_pence", "ticket_utn"] },
+    }),
+    change: defineDoor({
+      door: "srn:door:open-gbr-tis/change",
+      entrypoint: "TisEntrypoint",
+      methods: ["change"],
+      accepts: ["srn:obj:tis/exchange#requested", "srn:obj:tis/mandate#verified"],
+      allowedCallers: ["open-gbr-gateway"],
+      money: true,
+      mandateScope: { family: "rail:ticket_change", predicates: ["ticket_utn", "crs_route", "max_pence"] },
+    }),
+    refund: defineDoor({
+      door: "srn:door:open-gbr-tis/refund",
+      entrypoint: "TisEntrypoint",
+      methods: ["refund"],
+      accepts: ["srn:obj:tis/refund#requested", "srn:obj:tis/mandate#verified"],
+      allowedCallers: ["open-gbr-gateway"],
+      money: true,
+      mandateScope: { family: "rail:ticket_refund", predicates: ["ticket_utn", "max_pence"] },
     }),
   },
   clients: {

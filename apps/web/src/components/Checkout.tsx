@@ -1,8 +1,8 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Fingerprint, KeyRound, Ticket } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Fingerprint, KeyRound, Ticket, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { buyTickets, type SeatPreferences } from "../lib/booking.ts";
-import { t } from "../lib/i18n.ts";
+import { t, type Locale } from "../lib/i18n.ts";
 import { toPlannable, type JourneySearch } from "../lib/journey-search.ts";
 import { selectFare, useJourneys } from "../lib/journeys.ts";
 import type { SignerKind } from "../lib/mandate-signer.ts";
@@ -22,6 +22,81 @@ import { Status } from "@/components/ui/status";
 const SEATS = ["quiet", "table", "window", "power"] as const;
 const NO_PREFERENCE: SeatPreferences = { quiet: false, table: false, window: false, power: false };
 
+function DemoTicketModal({
+  locale,
+  buying,
+  onConfirm,
+  onCancel,
+}: {
+  readonly locale: Locale;
+  readonly buying: boolean;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    confirmRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !buying) {
+        event.preventDefault();
+        onCancel();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [buying, onCancel]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !buying) onCancel();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        className="w-full max-w-md rounded-sm border border-danger bg-ground text-ink shadow-lift"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-hairline-strong py-3 pr-3 pl-5">
+          <div className="flex items-center gap-2.5 py-2">
+            <AlertTriangle aria-hidden="true" className="size-5 shrink-0 text-danger" />
+            <h2 id={titleId} className="type-h3 text-ink">
+              {t(locale, "demo.modalTitle")}
+            </h2>
+          </div>
+          <Button variant="ghost" size="icon" aria-label={t(locale, "demo.cancel")} disabled={buying} onClick={onCancel}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+        <div id={descriptionId} className="grid gap-3 px-5 py-4 text-row text-ink-2">
+          <p className="text-ink">
+            <strong className="font-semibold text-danger">{t(locale, "demo.lead")}</strong> {t(locale, "demo.message")}{" "}
+            <Link to="/architecture" className="font-semibold text-accent whitespace-nowrap">
+              {t(locale, "demo.why")}
+            </Link>
+          </p>
+          <p>{t(locale, "demo.detail")}</p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-3 border-t border-hairline-strong px-5 py-3">
+          <Button variant="secondary" size="md" disabled={buying} onClick={onCancel}>
+            {t(locale, "demo.cancel")}
+          </Button>
+          <Button ref={confirmRef} variant="primary" size="md" disabled={buying} onClick={onConfirm}>
+            <Ticket aria-hidden="true" />
+            {t(locale, "demo.confirm")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Buys what the address names, at the price the planner gives now. The address never carries a price. */
 export function Checkout({ search }: { readonly search: JourneySearch }) {
   const { locale, saveTicket, signedIn } = useApp();
@@ -34,13 +109,16 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
   const [seats, setSeats] = useState(NO_PREFERENCE);
   const [refusal, setRefusal] = useState<unknown>(null);
   const [buying, setBuying] = useState(false);
+  const [pendingSigner, setPendingSigner] = useState<SignerKind | null>(null);
 
-  const outward = plan && selectFare(data?.data.journeys ?? [], plan.type, plan.out, plan.fare);
+  const outward = plan && selectFare(data?.data.journeys ?? [], plan, plan.out, plan.fare);
   const inward =
     plan?.type === "return"
-      ? selectFare(data?.data.returnJourneys ?? [], plan.type, plan.back, plan.backFare)
+      ? selectFare(data?.data.returnJourneys ?? [], plan, plan.back, plan.backFare)
       : null;
   const ready = plan && outward && (plan.type !== "return" || inward);
+
+  const cancelModal = useCallback(() => setPendingSigner(null), []);
 
   if (!plan || (data && !ready)) {
     return (
@@ -58,8 +136,10 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
     setBuying(true);
     try {
       await buyTickets({ search: plan, outward, inward, passengerName: name.trim(), seats, signer }, saveTicket);
+      setPendingSigner(null);
       await navigate({ to: "/tickets" });
     } catch (reason) {
+      setPendingSigner(null);
       setRefusal(reason);
     } finally {
       setBuying(false);
@@ -107,19 +187,24 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
                 {refusal !== null && <Problem locale={locale} error={refusal} />}
                 {hasVaultPasskey && (
                   <>
-                    <Button variant="primary" size="lg" disabled={buying} onClick={() => buy("vault")}>
+                    <Button variant="primary" size="lg" disabled={buying} onClick={() => setPendingSigner("vault")}>
                       <KeyRound aria-hidden="true" />
                       {t(locale, "checkout.vault")}
                     </Button>
                     <p className="text-ui text-ink-2">{t(locale, "checkout.vaultNote")}</p>
                   </>
                 )}
-                <Button variant={hasVaultPasskey ? "secondary" : "primary"} size="lg" disabled={buying} onClick={() => buy("test")}>
+                <Button
+                  variant={hasVaultPasskey ? "secondary" : "primary"}
+                  size="lg"
+                  disabled={buying}
+                  onClick={() => setPendingSigner("test")}
+                >
                   <Ticket aria-hidden="true" />
                   {t(locale, "checkout.test")}
                 </Button>
                 <p className="text-ui text-ink-2">{t(locale, "checkout.testNote")}</p>
-                <Button size="lg" disabled={buying} onClick={() => buy("passkey")}>
+                <Button size="lg" disabled={buying} onClick={() => setPendingSigner("passkey")}>
                   <Fingerprint aria-hidden="true" />
                   {t(locale, "checkout.passkey")}
                 </Button>
@@ -128,6 +213,14 @@ export function Checkout({ search }: { readonly search: JourneySearch }) {
             </div>
           </Card>
         </div>
+      )}
+      {pendingSigner !== null && (
+        <DemoTicketModal
+          locale={locale}
+          buying={buying}
+          onConfirm={() => void buy(pendingSigner)}
+          onCancel={cancelModal}
+        />
       )}
     </Page>
   );

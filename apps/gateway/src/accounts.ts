@@ -3,6 +3,8 @@
  *
  * Invariants:
  *  - A bearer stops here. Only the user it claims and its hash go to the accounts Worker, which checks them.
+ *  - An emailed code is asked for and redeemed in the name of the caller's network, which comes from the runtime's header
+ *    and never from the body.
  *  - Every public POST is counted against its caller's network before the accounts Worker hears of it. With no
  *    limiter, it is refused.
  *  - A deleted account takes its apps with it.
@@ -16,16 +18,19 @@ import {
   AssistProfile,
   CommuteInput,
   ConsentChange,
+  CredentialId,
   DelayRepayPreference,
   EmailStart,
   EmailVerify,
   PasskeyAssertion,
+  PasskeyName,
   PasskeyRegistration,
   presentBearer,
   RailcardCode,
   RailcardInput,
   TicketImport,
 } from "../../accounts/src/contract.ts";
+import { ClientId } from "../../clients/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 
@@ -59,6 +64,8 @@ export function clientNetwork(address: string | null): string {
   return `${prefix.map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
+export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
+
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
 export const count = (
   request: Request,
@@ -67,7 +74,7 @@ export const count = (
 ) =>
   HeraRateLimit.binding(
     limiter,
-    `${route}:${clientNetwork(request.headers.get("cf-connecting-ip"))}`,
+    `${route}:${networkOf(request)}`,
     { onUnavailable: "refuse", retryAfterSeconds: LIMIT_PERIOD_SECONDS },
   );
 
@@ -77,6 +84,8 @@ export const presentedSession = Hera.fn("Gateway.presentedSession")(function* (r
   const claim = yield* Effect.promise(() => presentBearer(bearer));
   return claim ?? (yield* AccountsCodes.make("unauthenticated"));
 });
+
+type Claim = Effect.Success<ReturnType<typeof presentedSession>>;
 
 /** Public sign-in routes, and account routes that need `Authorization: Bearer`. */
 export function makeAccountsRoutes({
@@ -88,14 +97,24 @@ export function makeAccountsRoutes({
 }) {
   const counted = (request: Request) => count(request, env.SIGN_IN_LIMIT);
 
-  const presented = presentedSession;
+  /**
+   * Runs `use` for the member behind the request's bearer. A `counted` route is counted against the caller's network
+   * first, under `route` when the path names a thing, so that a refusal comes before the bearer is read.
+   */
+  const asMember = <A, E, R>(
+    request: Request,
+    use: (claim: Claim) => Effect.Effect<A, E, R>,
+    limit?: { readonly counted: true; readonly route?: string },
+  ) => {
+    const member = Effect.flatMap(presentedSession(request), use);
+    return limit === undefined ? member : Effect.andThen(count(request, env.SIGN_IN_LIMIT, limit.route), member);
+  };
 
   /**
    * Deletes the account, then its apps. The clients Worker is asked something first, so that an account is not deleted
    * while its apps cannot be. Once it has heard, it finishes by itself.
    */
-  const deleteAccount = Hera.fn("Gateway.deleteAccount")(function* (request: Request) {
-    const claim = yield* presented(request);
+  const deleteAccount = Hera.fn("Gateway.deleteAccount")(function* (claim: Claim) {
     const { userId } = yield* accounts.account(claim);
     yield* registry.builderPortal({ builder: userId });
     const deleted = yield* accounts.deleteAccount(claim);
@@ -103,9 +122,13 @@ export function makeAccountsRoutes({
     return deleted;
   });
 
+  /** Whose grants these are comes from the live session, never from the request. */
+  const passengerOf = (claim: Claim) => Effect.map(accounts.account(claim), ({ userId }) => userId);
+
   const post = { method: "POST", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
   const get = { method: "GET", service: SERVICE } as const;
   const put = { method: "PUT", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
+  const patch = { method: "PATCH", service: SERVICE, maxBodyBytes: MAX_BODY_BYTES } as const;
   const del = { method: "DELETE", service: SERVICE } as const;
 
   const router = Hera.router([
@@ -146,32 +169,34 @@ export function makeAccountsRoutes({
       name: "Gateway.startEmail",
       path: "/v1/auth/email/start",
       body: EmailStart,
-      handler: ({ request, body }) => Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail(body)),
+      handler: ({ request, body }) =>
+        Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail({ ...body, network: networkOf(request) })),
     }),
     Hera.publicRoute({
       ...post,
       name: "Gateway.verifyEmail",
       path: "/v1/auth/email/verify",
       body: EmailVerify,
-      handler: ({ request, body }) => Effect.andThen(counted(request), accounts.verifyEmail(body)),
+      handler: ({ request, body }) =>
+        Effect.andThen(counted(request), accounts.verifyEmail({ ...body, network: networkOf(request) })),
     }),
     Hera.publicRoute({
       ...post,
       name: "Gateway.signOut",
       path: "/v1/auth/sign-out",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.signOut(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.signOut(claim)),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.account",
       path: "/v1/account",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.account(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.account(claim)),
     }),
     Hera.publicRoute({
       ...post,
       name: "Gateway.startPasskeyEnrolment",
       path: "/v1/account/passkeys/start",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.startPasskeyEnrolment(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.startPasskeyEnrolment(claim)),
     }),
     Hera.publicRoute({
       ...post,
@@ -179,15 +204,36 @@ export function makeAccountsRoutes({
       path: "/v1/account/passkeys/finish",
       body: PasskeyRegistration,
       handler: ({ request, body }) =>
-        Effect.flatMap(presented(request), (claim) =>
-          accounts.finishPasskeyEnrolment({ presented: claim, registration: body }),
-        ),
+        asMember(request, (claim) => accounts.finishPasskeyEnrolment({ presented: claim, registration: body })),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.removePasskey",
+      path: "/v1/account/passkeys/:id",
+      params: Schema.Struct({ id: CredentialId }),
+      handler: ({ request, params }) =>
+        asMember(request, (claim) => accounts.removePasskey({ presented: claim, id: params.id }), {
+          counted: true,
+          route: "/v1/account/passkeys",
+        }),
+    }),
+    Hera.publicRoute({
+      ...patch,
+      name: "Gateway.renamePasskey",
+      path: "/v1/account/passkeys/:id",
+      params: Schema.Struct({ id: CredentialId }),
+      body: PasskeyName,
+      handler: ({ request, params, body }) =>
+        asMember(request, (claim) => accounts.renamePasskey({ presented: claim, id: params.id, label: body.label }), {
+          counted: true,
+          route: "/v1/account/passkeys",
+        }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.tickets",
       path: "/v1/account/tickets",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.tickets(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.tickets(claim)),
     }),
     Hera.publicRoute({
       ...post,
@@ -196,29 +242,44 @@ export function makeAccountsRoutes({
       path: "/v1/account/tickets/import",
       body: TicketImport,
       handler: ({ request, body }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.importTickets({ presented: claim, import: body })),
-        ),
+        asMember(request, (claim) => accounts.importTickets({ presented: claim, import: body }), { counted: true }),
     }),
     Hera.publicRoute({
       ...del,
       name: "Gateway.deleteAccount",
       path: "/v1/account",
-      handler: ({ request }) =>
-        Effect.andThen(counted(request), deleteAccount(request)),
+      handler: ({ request }) => asMember(request, deleteAccount, { counted: true }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.exportAccount",
       path: "/v1/account/export",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.exportAccount(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.exportAccount(claim)),
+    }),
+    Hera.publicRoute({
+      ...get,
+      name: "Gateway.connectedApps",
+      path: "/v1/account/apps",
+      handler: ({ request }) => asMember(request, (claim) => Effect.flatMap(passengerOf(claim), (passenger) => registry.listGrants({ passenger }))),
+    }),
+    Hera.publicRoute({
+      ...del,
+      name: "Gateway.revokeApp",
+      path: "/v1/account/apps/:clientId",
+      params: Schema.Struct({ clientId: ClientId }),
+      handler: ({ request, params }) =>
+        asMember(
+          request,
+          (claim) =>
+            Effect.flatMap(passengerOf(claim), (passenger) => registry.revokeGrant({ passenger, clientId: params.clientId })),
+          { counted: true, route: "/v1/account/apps" },
+        ),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.consents",
       path: "/v1/account/consents",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.consents(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.consents(claim)),
     }),
     Hera.publicRoute({
       ...post,
@@ -226,16 +287,13 @@ export function makeAccountsRoutes({
       path: "/v1/account/consents",
       body: ConsentChange,
       handler: ({ request, body }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.recordConsent({ presented: claim, change: body })),
-        ),
+        asMember(request, (claim) => accounts.recordConsent({ presented: claim, change: body }), { counted: true }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.railcards",
       path: "/v1/account/railcards",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.railcards(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.railcards(claim)),
     }),
     Hera.publicRoute({
       ...put,
@@ -243,10 +301,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/railcards",
       body: RailcardInput,
       handler: ({ request, body }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.saveRailcard({ presented: claim, railcard: body })),
-        ),
+        asMember(request, (claim) => accounts.saveRailcard({ presented: claim, railcard: body }), { counted: true }),
     }),
     Hera.publicRoute({
       ...del,
@@ -254,16 +309,13 @@ export function makeAccountsRoutes({
       path: "/v1/account/railcards/:code",
       params: Schema.Struct({ code: RailcardCode }),
       handler: ({ request, params }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.removeRailcard({ presented: claim, code: params.code })),
-        ),
+        asMember(request, (claim) => accounts.removeRailcard({ presented: claim, code: params.code }), { counted: true }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.commutes",
       path: "/v1/account/commutes",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.commutes(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.commutes(claim)),
     }),
     Hera.publicRoute({
       ...put,
@@ -271,10 +323,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/commutes",
       body: CommuteInput,
       handler: ({ request, body }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.saveCommute({ presented: claim, commute: body })),
-        ),
+        asMember(request, (claim) => accounts.saveCommute({ presented: claim, commute: body }), { counted: true }),
     }),
     Hera.publicRoute({
       ...del,
@@ -282,16 +331,13 @@ export function makeAccountsRoutes({
       path: "/v1/account/commutes/:id",
       params: Schema.Struct({ id: Schema.String }),
       handler: ({ request, params }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.removeCommute({ presented: claim, id: params.id })),
-        ),
+        asMember(request, (claim) => accounts.removeCommute({ presented: claim, id: params.id }), { counted: true }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.assistProfile",
       path: "/v1/account/assist-profile",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.assistProfile(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.assistProfile(claim)),
     }),
     Hera.publicRoute({
       ...put,
@@ -299,16 +345,13 @@ export function makeAccountsRoutes({
       path: "/v1/account/assist-profile",
       body: AssistProfile,
       handler: ({ request, body }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.saveAssistProfile({ presented: claim, profile: body })),
-        ),
+        asMember(request, (claim) => accounts.saveAssistProfile({ presented: claim, profile: body }), { counted: true }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.delayRepayPreference",
       path: "/v1/account/delay-repay",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.delayRepay(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.delayRepay(claim)),
     }),
     Hera.publicRoute({
       ...put,
@@ -316,16 +359,13 @@ export function makeAccountsRoutes({
       path: "/v1/account/delay-repay",
       body: DelayRepayPreference,
       handler: ({ request, body }) =>
-        Effect.andThen(
-          counted(request),
-          Effect.flatMap(presented(request), (claim) => accounts.saveDelayRepay({ presented: claim, preference: body })),
-        ),
+        asMember(request, (claim) => accounts.saveDelayRepay({ presented: claim, preference: body }), { counted: true }),
     }),
     Hera.publicRoute({
       ...get,
       name: "Gateway.passkeySigners",
       path: "/v1/account/signers",
-      handler: ({ request }) => Effect.flatMap(presented(request), (claim) => accounts.passkeySigners(claim)),
+      handler: ({ request }) => asMember(request, (claim) => accounts.passkeySigners(claim)),
     }),
   ]);
   return serveAtEdge(router);

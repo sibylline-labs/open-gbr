@@ -5,6 +5,7 @@ export default defineService("open-gbr-gateway", {
   archetype: EdgeGateway,
   keys: [
     defineKey({ name: "SESSION_SIGNING_KEY", category: "signing" }),
+    defineKey({ name: "TIS_ATTESTATION_KEY", category: "signing" }),
     defineKey({ name: "OPERATOR_ADMIN_TOKEN", category: "auth", custody: ["secret"] }),
     defineKey({ name: "GOOGLE_WALLET_ISSUER_ID", category: "signing" }),
     defineKey({ name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", category: "signing" }),
@@ -21,6 +22,9 @@ export default defineService("open-gbr-gateway", {
         "srn:obj:live/scope-query#raw",
         "srn:obj:accounts/session#presented",
         "srn:obj:clients/checkout-intent#presented",
+        "srn:obj:campaign/mp-query#raw",
+        "srn:obj:campaign/signature#presented",
+        "srn:obj:chat/turn#raw",
       ],
       allowedCallers: ["open-gbr-web"],
       open: {
@@ -70,9 +74,29 @@ export default defineService("open-gbr-gateway", {
       via: "binding",
       entrypoint: "TisEntrypoint",
     }),
+    ticketChange: defineClient({
+      to: "srn:door:open-gbr-tis/change",
+      via: "binding",
+      entrypoint: "TisEntrypoint",
+    }),
+    ticketRefund: defineClient({
+      to: "srn:door:open-gbr-tis/refund",
+      via: "binding",
+      entrypoint: "TisEntrypoint",
+    }),
     live: defineClient({
       to: "srn:door:open-gbr-live-ingest/live",
       via: "binding",
+    }),
+    campaign: defineClient({
+      to: "srn:door:open-gbr-campaign/campaign",
+      via: "binding",
+      entrypoint: "CampaignEntrypoint",
+    }),
+    chat: defineClient({
+      to: "srn:door:open-gbr-chat/concierge",
+      via: "binding",
+      entrypoint: "ChatEntrypoint",
     }),
   },
 });

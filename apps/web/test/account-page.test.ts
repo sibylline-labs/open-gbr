@@ -1,14 +1,12 @@
 /** The account page in real Chrome over the built Workers. See `ui-layout.test.ts` for what it needs to run. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import type { SkinName } from "../src/lib/sibylline-skin-names.ts";
-import { CLEAN, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
-const WIDTHS = { 375: 812, 768: 1024, 1280: 840 } as const;
 const SESSION = "__Host-open-gbr-session";
 
 const browser = await launchBrowser();
@@ -21,33 +19,6 @@ const heading = (page: Page, name: string) => main(page).getByRole("heading", { 
 const passkey = (page: Page, name: string) => main(page).getByRole("listitem").filter({ hasText: name });
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.textContent);
 
-/** A device that can make passkeys and says yes to every request. */
-async function addDevice(context: BrowserContext, page: Page) {
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  const plug = async () =>
-    (
-      await cdp.send("WebAuthn.addVirtualAuthenticator", {
-        options: {
-          protocol: "ctap2",
-          transport: "internal",
-          hasResidentKey: true,
-          hasUserVerification: true,
-          isUserVerified: true,
-          automaticPresenceSimulation: true,
-        },
-      })
-    ).authenticatorId;
-  let current = await plug();
-  return {
-    /** Puts it down and picks up another, which has none of its passkeys. */
-    swap: async () => {
-      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: current });
-      current = await plug();
-    },
-  };
-}
-
 async function open(locale: Locale = "en-GB") {
   const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
   await dismissBackfill(context);
@@ -58,18 +29,6 @@ async function open(locale: Locale = "en-GB") {
   await page.goto(url(), { waitUntil: "networkidle" });
   return { context, page, noise };
 }
-
-/** Everything wrong with the page as it stands, at each width and in each skin. */
-async function defectsByWidth(page: Page): Promise<Record<string, Record<SkinName, string[]>>> {
-  const found: Record<string, Record<SkinName, string[]>> = {};
-  for (const [width, height] of Object.entries(WIDTHS)) {
-    await page.setViewportSize({ width: Number(width), height });
-    found[width] = await defectsBySkin(page);
-  }
-  await page.setViewportSize({ width: 375, height: 812 });
-  return found;
-}
-const ALL_CLEAN = { 375: CLEAN, 768: CLEAN, 1280: CLEAN };
 
 describe.skipIf(browser === null)("the account page in Chrome", () => {
   beforeAll(async () => {
@@ -123,6 +82,81 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await press(page, EN["account.signInPasskey"]);
       await passkey(page, "Work laptop").waitFor();
       expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: which controls a row offers, where the focus goes when one closes, and the longer Welsh text in every skin show only in a browser.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "a passenger renames a passkey, then removes it, but not the only way in (%s)",
+    async (locale) => {
+      const copy = DICTIONARIES[locale];
+      const named = (key: "account.passkeyRenameNamed" | "saved.removeNamed", name: string) => copy[key].replace("{name}", name);
+      const { context, page, noise } = await open(locale);
+      const device = await addDevice(context, page);
+      await press(page, copy["account.create"]);
+      await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
+      expect(await main(page).getByRole("button", { name: named("saved.removeNamed", "Passkey") }).count()).toBe(0);
+      await device.swap();
+      await page.getByLabel(copy["account.label"]).fill("Phone");
+      await press(page, copy["account.add"]);
+      await passkey(page, "Phone").waitFor();
+      expect(await main(page).getByText(copy["account.passkeyOnly"]).count()).toBe(0);
+
+      await press(page, named("account.passkeyRenameNamed", "Phone"));
+      const field = passkey(page, "Phone").getByLabel(copy["account.label"]);
+      expect(await field.inputValue()).toBe("Phone");
+      await field.fill(" ");
+      await press(page, copy["account.passkeySave"]);
+      await main(page).getByText(copy["account.passkeyNameNeeded"]).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      const long = "Theoldphonethatwasleftonthe0742fromPaddingtontoCardiffCentral";
+      await field.fill(long);
+      await field.press("Enter");
+      await main(page).getByText(copy["account.passkeyRenamed"]).waitFor();
+      expect(await focused(page)).toBe(copy["account.passkeyRename"]);
+      expect(await main(page).getByText(copy["account.passkeyAdded"], { exact: true }).count()).toBe(0);
+
+      await press(page, named("saved.removeNamed", long));
+      const asked = copy["account.passkeyRemoveHeading"].replace("{name}", long);
+      expect(await focused(page)).toBe(asked);
+      await page.route("**/api/account/passkeys/*", (route) => route.fulfill({ status: 403, json: { code: "reauth_required" } }));
+      await press(page, copy["account.passkeyRemoveConfirm"]);
+      await main(page).getByRole("button", { name: copy["account.signInAgain"], exact: true }).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await page.unroute("**/api/account/passkeys/*");
+      await press(page, copy["account.passkeyRemoveConfirm"]);
+      await main(page).getByText(copy["account.passkeyRemoved"].replace("{name}", long)).waitFor();
+      expect(await main(page).getByRole("listitem").filter({ hasText: long }).count()).toBe(0);
+      expect(await focused(page)).toBe(copy["account.passkeys"]);
+      await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+
+      // A reply that comes after the passenger has signed out must not put their account back on the page.
+      const [answered, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      await page.route("**/api/account/passkeys/*", async (route) => {
+        const response = await route.fetch();
+        answered.resolve();
+        await held.promise;
+        await route.fulfill({ response });
+      });
+      await press(page, named("account.passkeyRenameNamed", "Passkey"));
+      const late = page.waitForResponse("**/api/account/passkeys/*");
+      await press(page, copy["account.passkeySave"]);
+      await answered.promise;
+      await press(page, copy["account.signOut"]);
+      await heading(page, copy["account.signIn"]).waitFor();
+      held.resolve();
+      await (await late).finished();
+      await page.waitForTimeout(200);
+      expect(await heading(page, copy["account.signedIn"]).count()).toBe(0);
+      await page.unroute("**/api/account/passkeys/*");
+
+      // The device still holds the key it was removed from, and signing in with it opens nothing.
+      await press(page, copy["account.signInPasskey"]);
+      await main(page).getByText(copy["refusal.sign_in_refused"]).waitFor();
+      expect(noise.filter((line) => !/status of 40[13]/.test(line))).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

@@ -6,9 +6,13 @@
  *  - The first claimant keeps the identity until that same account is erased. The vault is asked whether it holds
  *    this identity, and a claim it knows nothing of is let go. Only a claim that has stood for a minute is asked about,
  *    and it is let go only if nobody claimed again while the vault was answering. `claimed_at` tells claims apart.
- *  - A code is stored as a peppered hash. At most one is `pending`, and the right guess spends it in the same
- *    transaction, so one code answers one sign-in.
- *  - The rows are the hourly cap: each goes an hour after it was issued, so their count is the codes sent in that hour.
+ *  - A code is stored as a peppered hash, and the right guess spends it in the same transaction, so one code answers one
+ *    sign-in.
+ *  - A code is reached by its id, which only whoever asked for it is told, or else from the network that asked. So nobody
+ *    on another network can spend, replace or lock a passenger's code. Each takes five guesses.
+ *  - The rows are the hourly caps: each goes an hour after it was issued, so their count is the codes sent in that hour.
+ *    One network's cap is below the address's, so no network can use up the hour for the others.
+ *  - A network is stored as a peppered hash, and goes with its code.
  *  - Nothing here depends on whether the address has an account, and every refusal of a code is the same answer.
  *  - An identity with no owner and no code left deletes itself. An erased account's address keeps its spent codes, which
  *    name nobody, until the hour is up: erasing them would reset the cap.
@@ -25,15 +29,21 @@ import { CODES } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
 import { CONFIRM_AFTER_MS, identityKey, vault } from "./namer.ts";
 import { answer, answerBare } from "./rpc.ts";
-import { drawCode, hashCode, usablePepper } from "./secrets.ts";
+import { drawCode, keyedHash, usablePepper } from "./secrets.ts";
 
 const CODE_TTL_MS = 5 * 60 * 1000;
 const WINDOW_MS = 60 * 60 * 1000;
-const CODES_PER_WINDOW = 5;
+const CODES_PER_NETWORK = 5;
+const CODES_PER_ADDRESS = 20;
 const GUESSES_PER_CODE = 5;
 
 const ByUser = HeraSchema.closedStruct({ userId: UserId });
-const RedeemInput = HeraSchema.closedStruct({ code: Schema.String });
+const IssueInput = HeraSchema.closedStruct({ network: Schema.String });
+const RedeemInput = HeraSchema.closedStruct({
+  code: Schema.String,
+  network: Schema.String,
+  attempt: Schema.optionalKey(Schema.String),
+});
 const WithdrawInput = HeraSchema.closedStruct({ id: Schema.String });
 
 type OwnerRow = { user_id: string; claimed_at: number };
@@ -57,6 +67,11 @@ const Base = KeyedDurableObject.configure<AccountsEnv>({
           status TEXT NOT NULL CHECK (status IN ('pending', 'used', 'expired', 'locked'))
         )`,
       ],
+    },
+    {
+      version: 2,
+      name: "code_network",
+      sql: ["ALTER TABLE email_codes ADD COLUMN network TEXT NOT NULL DEFAULT ''"],
     },
   ],
 });
@@ -118,9 +133,9 @@ export class IdentityDO extends Base {
     );
   }
 
-  /** Mints a code, or refuses when five were sent in the last hour. */
-  issueCode(meta?: HeraRpcInvokeMeta) {
-    return answerBare("identity.issueCode", () => this.#issue(), meta);
+  /** Mints a code, or refuses when this network or this address has had its codes for the hour. */
+  issueCode(input: typeof IssueInput.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("identity.issueCode", IssueInput, input, ({ network }) => this.#issue(network), meta);
   }
 
   /** Forgets a code that was never sent, so it does not count. */
@@ -135,9 +150,9 @@ export class IdentityDO extends Base {
     );
   }
 
-  /** Spends the pending code if `code` is right. */
+  /** Spends the pending code of this attempt, or else the last one this network asked for, if `code` is right. */
   redeemCode(input: typeof RedeemInput.Encoded, meta?: HeraRpcInvokeMeta) {
-    return answer("identity.redeemCode", RedeemInput, input, ({ code }) => this.#redeem(code), meta);
+    return answer("identity.redeemCode", RedeemInput, input, (guess) => this.#redeem(guess), meta);
   }
 
   /** Runs with no other event before the storage goes, so an identity claimed since the last look is kept. */
@@ -209,24 +224,24 @@ export class IdentityDO extends Base {
     return pepper === null ? misconfigured("OTP_PEPPER") : Effect.succeed(pepper);
   }
 
-  #issue() {
+  #issue(from: string) {
     return Effect.gen({ self: this }, function* () {
       const pepper = yield* this.#pepper();
       const issued = { id: crypto.randomUUID(), code: drawCode() };
-      const codeHash = yield* Effect.promise(() => hashCode(pepper, this.key, issued.code));
+      const [codeHash, network] = yield* Effect.promise(() =>
+        Promise.all([keyedHash(pepper, this.key, issued.code), keyedHash(pepper, this.key, from)]),
+      );
       const now = this.now();
       const { db, jobs } = this;
-      const waitMs = yield* db.transactSync((tx) =>
+      const over = yield* db.transactSync((tx) =>
         tx.gen(function* () {
           yield* tx.exec("DELETE FROM email_codes WHERE issued_at <= ?", [now - WINDOW_MS]);
-          const sent = yield* tx.query<{ id: string; issued_at: number; status: string }>(
-            "SELECT id, issued_at, status FROM email_codes ORDER BY issued_at",
+          const sent = yield* tx.query<{ issued_at: number; network: string }>(
+            "SELECT issued_at, network FROM email_codes ORDER BY issued_at",
           );
-          const [oldest] = sent;
-          if (oldest !== undefined && sent.length >= CODES_PER_WINDOW) return oldest.issued_at + WINDOW_MS - now;
-          for (const { id, status } of sent) {
-            if (status === "pending") yield* CODES.transition(tx, id, { from: ["pending"], to: "expired" });
-          }
+          const own = sent.filter((code) => code.network === network);
+          if (own[0] !== undefined && own.length >= CODES_PER_NETWORK) return { limit: "network", since: own[0].issued_at };
+          if (sent[0] !== undefined && sent.length >= CODES_PER_ADDRESS) return { limit: "address", since: sent[0].issued_at };
           yield* CODES.insert(tx, {
             id: issued.id,
             code_hash: codeHash,
@@ -234,24 +249,27 @@ export class IdentityDO extends Base {
             issued_at: now,
             expires_at: now + CODE_TTL_MS,
             status: "pending",
+            network,
           });
           yield* jobs.ensure("prune", now + WINDOW_MS);
           return null;
         }),
       );
-      if (waitMs === null) return issued;
-      yield* log.warn("accounts.code_limited");
+      if (over === null) return issued;
+      yield* log.warn("accounts.code_limited", { limit: over.limit });
       return yield* HeraError.rateLimited("Too many codes were sent to this address", {
-        retryAfter: Math.max(1, Math.ceil(waitMs / 1000)),
+        retryAfter: Math.max(1, Math.ceil((over.since + WINDOW_MS - now) / 1000)),
       });
     });
   }
 
-  #redeem(code: string) {
+  #redeem({ code, network: from, attempt }: typeof RedeemInput.Type) {
     return Effect.gen({ self: this }, function* () {
       const pepper = yield* this.#pepper();
-      const codeHash = yield* Effect.promise(() => hashCode(pepper, this.key, code));
-      const outcome = this.isInitialized() ? yield* this.#guess(codeHash) : "refused";
+      const [codeHash, network] = yield* Effect.promise(() =>
+        Promise.all([keyedHash(pepper, this.key, code), keyedHash(pepper, this.key, from)]),
+      );
+      const outcome = this.isInitialized() ? yield* this.#guess(codeHash, network, attempt) : "refused";
       if (outcome === "right") return { redeemed: true as const };
       if (outcome === "locked") yield* log.warn("accounts.code_locked");
       return yield* AccountsCodes.make("sign_in_refused");
@@ -259,12 +277,14 @@ export class IdentityDO extends Base {
   }
 
   /** Commits the guess whatever it was: a failure inside the transaction would roll the counter back. */
-  #guess(codeHash: string) {
+  #guess(codeHash: string, network: string, attempt: string | undefined) {
     const now = this.now();
     return this.db.transactSync((tx) =>
       tx.gen(function* () {
         const [held] = yield* tx.query<CodeRow>(
-          "SELECT id, code_hash, guesses, expires_at FROM email_codes WHERE status = 'pending'",
+          `SELECT id, code_hash, guesses, expires_at FROM email_codes WHERE status = 'pending'
+            AND (id = ? OR (? IS NULL AND network = ?)) ORDER BY issued_at DESC, rowid DESC LIMIT 1`,
+          [attempt ?? null, attempt ?? null, network],
         );
         if (held === undefined) return "refused";
         if (held.expires_at <= now) {

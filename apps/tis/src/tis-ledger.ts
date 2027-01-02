@@ -1,4 +1,4 @@
-import { Effect, type Layer } from "effect";
+import { Effect, Schema, type Layer } from "effect";
 import {
   Hera,
   HeraError,
@@ -6,16 +6,14 @@ import {
   type HeraErrorStatus,
   type HeraMigration,
   type HeraRpcResult,
-  type HeraSqlClient,
   type HeraWireErrorCode,
 } from "@sibylline-labs/hera";
+import { HeraOperation } from "@sibylline-labs/hera/durable-object";
 import { verifier, type Minted } from "@sibylline-labs/hera/v1";
 import {
   addPence,
-  buildTestRsps3001Header,
   calculateDelayRepay,
   mintPence,
-  type Pence,
 } from "../../../packages/rail-core/src/index.ts";
 import {
   createRailTwinSuite,
@@ -24,7 +22,21 @@ import {
   type RspSignedBarcode,
   type TocRevenueAllocation,
 } from "../../../packages/rail-twins/src/index.ts";
+import {
+  changeTicket,
+  isTicketVoid,
+  quoteChange,
+  quoteRefund,
+  readTicketFacts,
+  refundTicket,
+  settleVoidTicket,
+  type TicketFacts,
+  VoidTicket,
+} from "./aftercare.ts";
 import type {
+  ChangeQuote,
+  ChangeQuoteRequest,
+  ChangeTicketRequest,
   DarwinDelayEventClaimRequest,
   DarwinDelayRepayBatchReceipt,
   DelayRepayClaimReceipt,
@@ -34,12 +46,32 @@ import type {
   IssueTicketRequest,
   LennonNightlyExport,
   QuotedTicketInput,
+  RefundQuote,
+  RefundQuoteRequest,
+  RefundTicketRequest,
   ReservedSettlementPayload,
+  TicketExchangeReceipt,
+  TicketRefundReceipt,
   TisLedgerSummary,
-  TocSettlementSummary,
   VerifiedSpendMandate,
 } from "./contract.ts";
 import { makeTestSignerTisPortsLayer } from "./eticket.ts";
+import { checkSellable, giveBackRail, reserveAndSign } from "./fulfilment.ts";
+import {
+  completeReconcileKey,
+  insertIssuedTicket,
+  insertJournalLines,
+  mintIssuedTicket,
+  readJournalLines,
+  readPayouts,
+  requireKeyKind,
+  requireUnclaimed,
+  requireUnmoved,
+  TICKET_COLUMNS,
+  writeReconcileKey,
+  type JournalRow,
+  type TicketRow,
+} from "./ledger-writes.ts";
 import {
   assertDoubleEntryBalanced,
   buildDelayRepayJournal,
@@ -47,20 +79,17 @@ import {
   formatLennonNightlyExport,
   LennonAllocationError,
   LennonBalanceError,
+  summariseTocSettlement,
 } from "./lennon.ts";
 import {
   LennonExportPort,
   LennonExportPortError,
-  Rars2Port,
   Rars2PortError,
-  RcsPort,
   RcsPortError,
-  RspSigningPort,
   RspSigningPortError,
   TisLedgerError,
   TisMandateError,
   TisValidationError,
-  TodPort,
   TodPortError,
   type TisPorts,
 } from "./ports.ts";
@@ -78,6 +107,8 @@ export type {
   TisLedgerSummary,
   VerifiedSpendMandate,
 };
+
+export { mintIssuedTicket, writeReconcileKey };
 
 const CRS_CODE_RE = /^[A-Z]{3}$/;
 const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
@@ -220,46 +251,9 @@ export const reserveTicketSettlement = verifier(
     }),
 );
 
-/**
- * Anchored Hera verifier that transitions a reserved settlement into a minted `RailTicket#issued`.
- */
-export const mintIssuedTicket = verifier(
-  {
-    name: "mint-issued-ticket",
-    from: ["srn:obj:tis/settlement#reserved"],
-    to: "srn:obj:tis/ticket#issued",
-    anchor: { srn: "srn:secret:open-gbr-tis/TIS_ATTESTATION_KEY" },
-  },
-  (payload: IssuedTicketPayload) => Effect.succeed(payload),
-);
-
 // ---------------------------------------------------------------------------
 // FinancialWorker Reconcile-Before-Move-Money Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Persists a reconcile key in SQLite atomically BEFORE any money-moving external call
- * (`FinancialWorker` `mustPrecede` invariant).
- */
-export function writeReconcileKey(
-  db: HeraSqlClient,
-  input: {
-    readonly reconcileKey: string;
-    readonly kind: "ticket_issue" | "delay_repay" | "lennon_export";
-    readonly amountPence: Pence;
-    readonly payloadJson: string;
-    readonly createdAtMs: number;
-  },
-) {
-  return db.transactSync(function* (tx) {
-    yield* tx.exec(
-      `INSERT OR IGNORE INTO tis_reconcile_keys
-       (reconcile_key, kind, amount_pence, status, payload_json, created_at)
-       VALUES (?, ?, ?, 'pending', ?, ?)`,
-      [input.reconcileKey, input.kind, input.amountPence, input.payloadJson, input.createdAtMs],
-    );
-  });
-}
 
 /**
  * Submits a minted, reserved settlement batch to `LennonExportPort` (`maxRetries: 0`).
@@ -370,31 +364,52 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
       );
     `,
   },
+  {
+    // A ticket sold before this has no band or travel date. It follows Advance rules and cannot be changed.
+    version: 2,
+    name: "002_tis_aftercare",
+    sql: [
+      "ALTER TABLE tis_tickets ADD COLUMN ticket_code TEXT",
+      "ALTER TABLE tis_tickets ADD COLUMN ticket_band TEXT CHECK (ticket_band IN ('advance', 'offPeak', 'anytime'))",
+      "ALTER TABLE tis_tickets ADD COLUMN travel_date TEXT",
+      "ALTER TABLE tis_tickets ADD COLUMN superseded_by_utn TEXT",
+      "ALTER TABLE tis_tickets ADD COLUMN voided_at INTEGER",
+      `CREATE TABLE tis_refunds (
+        refund_reconcile_key TEXT PRIMARY KEY,
+        utn TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('refunded', 'partially_refunded')),
+        gross_reversed_pence INTEGER NOT NULL CHECK (gross_reversed_pence > 0),
+        admin_fee_pence INTEGER NOT NULL CHECK (admin_fee_pence >= 0),
+        net_refund_pence INTEGER NOT NULL CHECK (net_refund_pence = gross_reversed_pence - admin_fee_pence),
+        reason TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`,
+      "CREATE INDEX tis_refunds_by_ticket ON tis_refunds (utn)",
+      `CREATE TABLE tis_exchanges (
+        exchange_reconcile_key TEXT PRIMARY KEY,
+        old_utn TEXT NOT NULL UNIQUE,
+        new_utn TEXT NOT NULL UNIQUE,
+        old_fare_pence INTEGER NOT NULL,
+        new_fare_pence INTEGER NOT NULL,
+        fare_diff_pence INTEGER NOT NULL,
+        admin_fee_pence INTEGER NOT NULL,
+        total_due_pence INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )`,
+    ],
+  },
+  {
+    // A ticket sold before this has no train and no party on record. No late train counts as its own, and it cannot be changed.
+    version: 3,
+    name: "003_tis_booked_train_and_party",
+    sql: [
+      "ALTER TABLE tis_tickets ADD COLUMN departure_time TEXT",
+      "ALTER TABLE tis_tickets ADD COLUMN party_adults INTEGER",
+      "ALTER TABLE tis_tickets ADD COLUMN party_children INTEGER",
+      "ALTER TABLE tis_tickets ADD COLUMN party_railcard TEXT",
+    ],
+  },
 ];
-
-interface TicketRow {
-  readonly utn: string;
-  readonly reconcile_key: string;
-  readonly origin_crs: string;
-  readonly destination_crs: string;
-  readonly total_pence: number;
-  readonly is_return: number;
-  readonly delay_repay_scheme: string;
-  readonly rars2_hold_id: string | null;
-  readonly tod_ctr: string | null;
-  readonly barcode_json: string;
-  readonly allocations_json: string;
-}
-
-interface JournalRow {
-  readonly posting_id: string;
-  readonly entry_kind: string;
-  readonly toc_code: string;
-  readonly account: string;
-  readonly side: string;
-  readonly amount_pence: number;
-  readonly utn: string;
-}
 
 interface ClaimRow {
   readonly claim_reconcile_key: string;
@@ -422,13 +437,47 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   service: "open-gbr-tis",
   migrations: TIS_LEDGER_MIGRATIONS,
 }) {
+  /** A dead ticket's rail calls. The alarm retries them until they are done. */
+  static operations = {
+    settleVoidTicket: HeraOperation.define({
+      payload: VoidTicket,
+      result: Schema.Null,
+      run: (ticket, _ctx, self: TisLedger) => settleVoidTicket(ticket).pipe(Effect.provide(self.resolvePortsLayer())),
+    }),
+  };
+
+  private readonly inFlight = new Set<string>();
   private defaultPortsLayer: Layer.Layer<TisPorts> | undefined;
 
   /** Lazily initializes the twin-backed RSPS3001 test-signer ports layer (`NFR-FAILCLOSED-6`). */
   private resolvePortsLayer(portsLayer?: Layer.Layer<TisPorts>): Layer.Layer<TisPorts> {
-    if (portsLayer !== undefined) return portsLayer;
+    // The alarm settles what this call leaves owed, through the same ports.
+    if (portsLayer !== undefined) this.defaultPortsLayer = portsLayer;
     this.defaultPortsLayer ??= makeTestSignerTisPortsLayer(createRailTwinSuite());
     return this.defaultPortsLayer;
+  }
+
+  /**
+   * One sale or change at a time for each key and seat hold. A second would share what the first took from
+   * the rail, and give it back on failing. Lost with the object, as the requests are.
+   */
+  private exclusively<A, E, R>(quote: QuotedTicketInput, effect: Effect.Effect<A, E, R>) {
+    const { inFlight } = this;
+    return Effect.suspend((): Effect.Effect<A, E | TisLedgerError, R> => {
+      const holdId = quote.seatReservation?.holdId;
+      const claims = [`key:${quote.reconcileKey}`, ...(holdId === undefined ? [] : [`hold:${holdId}`])];
+      if (claims.some((claim) => inFlight.has(claim))) {
+        return Effect.fail(new TisLedgerError({ reason: "request_in_progress" }));
+      }
+      for (const claim of claims) inFlight.add(claim);
+      return effect.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            for (const claim of claims) inFlight.delete(claim);
+          }),
+        ),
+      );
+    });
   }
 
   private issueTicketEffect(request: IssueTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
@@ -436,7 +485,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     const isInit = () => this.isInitialized();
     const resolvedPorts = this.resolvePortsLayer(portsLayer);
 
-    return Hera.fn("TisLedger.issueTicket")(function* () {
+    const issue = Hera.fn("TisLedger.issueTicket")(function* () {
         const { quote, mandate } = request;
         if (!quote.reconcileKey || quote.legs.length === 0) {
           return yield* new TisValidationError({ reason: "reconcileKey and at least one journey leg are required" });
@@ -444,10 +493,10 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
         // Fast idempotent replay if ticket was already issued under this reconcileKey.
         if (isInit()) {
+          // A change stores its key on the new ticket, so that ticket must not answer for a sale.
+          yield* requireKeyKind(db, quote.reconcileKey, "ticket_issue");
           const existingRows = yield* db.query<TicketRow>(
-            `SELECT utn, reconcile_key, origin_crs, destination_crs, total_pence, is_return,
-                    delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json
-             FROM tis_tickets WHERE reconcile_key = ?`,
+            `SELECT ${TICKET_COLUMNS} FROM tis_tickets WHERE reconcile_key = ?`,
             [quote.reconcileKey],
           );
           const existing = existingRows[0];
@@ -467,47 +516,18 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           }
         }
 
-        const firstLeg = quote.legs[0]!;
-        const lastLeg = quote.legs[quote.legs.length - 1]!;
-        const originCrs = firstLeg.originCrs;
-        const destinationCrs = lastLeg.destinationCrs;
+        const { header, originCrs, destinationCrs } = yield* checkSellable(quote);
+        // Before the rail is asked: a dead ticket's released hold would otherwise be taken afresh, for nobody.
+        if (isInit()) yield* requireUnclaimed(db, header.utn, quote.seatReservation?.holdId ?? null);
 
-        // 1. Validate RSPS3001 test header (strictly unaccredited ZZ issuer).
-        let header;
-        try {
-          header = buildTestRsps3001Header({
-            sequence9: quote.sequence9,
-            couponType: quote.couponType,
-          });
-        } catch {
-          return yield* new TisValidationError({
-            reason: "RSPS3001 UTN sequence9 must be exactly 9 alphanumeric characters",
-          });
-        }
-
-        // 2. Check RCS (RSPS2001) retailer fulfilment permissions.
-        const rcsPort = yield* RcsPort;
-        const rcs = yield* rcsPort.checkFulfilmentEligibility({
-          originCrs,
-          destinationCrs,
-          ticketType: firstLeg.ticketType,
-          fulfilmentMethod: quote.fulfilmentMethod,
-          retailerId: quote.retailerId,
-        });
-        if (!rcs.permitted) {
-          return yield* new TisLedgerError({
-            reason: rcs.reason ?? `RCS denied fulfilment (${rcs.ruleRef})`,
-          });
-        }
-
-        // 3. Build balanced multi-TOC split-ticket double-entry LENNON journal lines.
+        // Build balanced multi-TOC split-ticket double-entry LENNON journal lines.
         const saleJournal = yield* buildTicketSaleJournal({
           utn: header.utn,
           reconcileKey: quote.reconcileKey,
           legs: quote.legs,
         });
 
-        // 4. Mint Minted<ReservedSettlementPayload, "reserved"> through anchored verifier (checks mandate cap & route).
+        // Mint Minted<ReservedSettlementPayload, "reserved"> through anchored verifier (checks mandate cap & route).
         const reserved: Minted<ReservedSettlementPayload, "reserved"> = yield* reserveTicketSettlement({
           batchId: `sale:${quote.reconcileKey}`,
           reconcileKey: quote.reconcileKey,
@@ -518,7 +538,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           destinationCrs,
         });
 
-        // 5. Persist reconcile key atomically before external rail reservations/issuance.
+        // Persist reconcile key atomically before external rail reservations/issuance.
         const nowMs = yield* Effect.sync(() => Date.now());
         yield* writeReconcileKey(db, {
           reconcileKey: reserved.reconcileKey,
@@ -528,158 +548,56 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           createdAtMs: nowMs,
         });
 
-        // 6. Reserve RARS2 seat quota if requested (reconciling timeout-after-mutation via getHold,
-        // and releasing the hold on downstream signing/ToD failure).
-        const rars2Port = yield* Rars2Port;
-        let rars2HoldId: string | null = null;
-        if (quote.seatReservation) {
-          const seatReq = quote.seatReservation;
-          const hold = yield* rars2Port.reserveSeat(seatReq).pipe(
-            Effect.catch((err) =>
-              Effect.gen(function* () {
-                if (err.reasonCode === "timeout_after_mutation") {
-                  const found = yield* rars2Port.getHold(seatReq.holdId);
-                  if (found && found.active) {
-                    return {
-                      holdId: found.holdId,
-                      trainKey: found.trainKey,
-                      seats: found.seats,
-                      remaining: 0,
-                      duplicate: true,
-                    };
-                  }
-                }
-                return yield* Effect.fail(err);
-              }),
-            ),
-          );
-          rars2HoldId = hold.holdId;
-        }
-
-        const releaseHoldIfNeeded = () =>
-          rars2HoldId !== null
-            ? rars2Port.releaseSeat(rars2HoldId).pipe(Effect.ignore)
-            : Effect.void;
-
-        // 7. Sign unaccredited RSPS3001 Type 06 barcode via RspSigningPort.
-        const rspSigningPort = yield* RspSigningPort;
-        const barcode = yield* rspSigningPort
-          .signType06Barcode({
-            utn: header.utn,
-            issuingSystemId: header.issuingSystemId,
+        return yield* Effect.gen(function* () {
+          // Reserve the seat, sign the barcode, and give out a station collection reference if one was asked for.
+          const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
+            quote,
+            header,
             originCrs,
             destinationCrs,
             farePence: reserved.totalPence,
-            validDate: quote.validDate,
-            ...(quote.travelClass === undefined ? {} : { travelClass: quote.travelClass }),
-            ...(quote.ticketCode === undefined ? {} : { ticketCode: quote.ticketCode }),
-          })
-          .pipe(Effect.tapError(releaseHoldIfNeeded));
-
-        // 8. Issue 8-char station CTR via TodPort when fulfilment method is ToD
-        // (reconciling timeout-after-mutation via lookupCollectionRef).
-        let todCtr: string | null = null;
-        if (quote.fulfilmentMethod === "tod") {
-          const todPort = yield* TodPort;
-          const ctrRecord = yield* todPort
-            .issueCollectionRef({
-              reconcileKey: reserved.reconcileKey,
-              utn: header.utn,
-              originCrs,
-              destinationCrs,
-              farePence: reserved.totalPence,
-            })
-            .pipe(
-              Effect.catch((err) =>
-                Effect.gen(function* () {
-                  if (err.reasonCode === "timeout_after_mutation") {
-                    const found = yield* todPort.lookupCollectionRef(reserved.reconcileKey);
-                    if (found && found.status === "issued") {
-                      return { ...found, duplicate: true };
-                    }
-                  }
-                  return yield* Effect.fail(err);
-                }),
-              ),
-              Effect.tapError(releaseHoldIfNeeded),
-            );
-          todCtr = ctrRecord.ctr;
-        }
-
-        // 9. Mint issued ticket state & commit ticket + double-entry LENNON journal + outbox atomically.
-        const issued: Minted<IssuedTicketPayload, "issued"> = yield* mintIssuedTicket({
-          utn: header.utn,
-          reconcileKey: reserved.reconcileKey,
-          originCrs,
-          destinationCrs,
-          totalPence: reserved.totalPence,
-          tocAllocations: saleJournal.perToc,
-          rars2HoldId,
-          todCtr,
-          barcode,
-        });
-
-        yield* db.transactWithOutbox(function* (tx) {
-          yield* tx.exec(
-            `INSERT INTO tis_tickets
-             (utn, reconcile_key, mandate_id, origin_crs, destination_crs, total_pence, is_return,
-              delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json, status, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?)`,
-            [
-              issued.utn,
-              issued.reconcileKey,
-              mandate.mandateId,
-              issued.originCrs,
-              issued.destinationCrs,
-              issued.totalPence,
-              quote.isReturnTicket ? 1 : 0,
-              quote.delayRepayScheme,
-              issued.rars2HoldId,
-              issued.todCtr,
-              JSON.stringify(issued.barcode),
-              JSON.stringify(issued.tocAllocations),
-              nowMs,
-            ],
-          );
-
-          for (const line of saleJournal.lines) {
-            yield* tx.exec(
-              `INSERT INTO tis_lennon_journal
-               (posting_id, batch_id, reconcile_key, entry_kind, toc_code, account, side, amount_pence, utn, created_at)
-               VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                line.postingId,
-                issued.reconcileKey,
-                line.entryKind,
-                line.tocCode,
-                line.account,
-                line.side,
-                line.amountPence,
-                line.utn,
-                nowMs,
-              ],
-            );
-          }
-
-          yield* tx.exec(
-            `UPDATE tis_reconcile_keys SET status = 'completed' WHERE reconcile_key = ?`,
-            [issued.reconcileKey],
-          );
-
-          yield* tx.enqueueOutbox({
-            type: "tis.ticket.issued@1",
-            payload: {
-              utn: issued.utn,
-              reconcileKey: issued.reconcileKey,
-              originCrs: issued.originCrs,
-              destinationCrs: issued.destinationCrs,
-              totalPence: issued.totalPence,
-            },
           });
-        });
 
-        return issued;
-      })().pipe(Effect.provide(resolvedPorts));
+          // Mint issued ticket state & commit ticket + double-entry LENNON journal + outbox atomically.
+          const issued: Minted<IssuedTicketPayload, "issued"> = yield* mintIssuedTicket({
+            utn: header.utn,
+            reconcileKey: reserved.reconcileKey,
+            originCrs,
+            destinationCrs,
+            totalPence: reserved.totalPence,
+            tocAllocations: saleJournal.perToc,
+            rars2HoldId,
+            todCtr,
+            barcode,
+          });
+
+          yield* db.transactWithOutbox(function* (tx) {
+            yield* requireUnclaimed(tx, issued.utn, issued.rars2HoldId);
+            yield* insertIssuedTicket(tx, issued, {
+              quote,
+              band: quote.ticketBand ?? null,
+              mandateId: mandate.mandateId,
+              nowMs,
+            });
+            yield* insertJournalLines(tx, issued.reconcileKey, saleJournal.lines, nowMs);
+            yield* completeReconcileKey(tx, issued.reconcileKey);
+
+            yield* tx.enqueueOutbox({
+              type: "tis.ticket.issued@1",
+              payload: {
+                utn: issued.utn,
+                reconcileKey: issued.reconcileKey,
+                originCrs: issued.originCrs,
+                destinationCrs: issued.destinationCrs,
+                totalPence: issued.totalPence,
+              },
+            });
+          });
+
+          return issued;
+        }).pipe(Effect.tapError(() => giveBackRail(db, quote).pipe(Effect.ignore)));
+      });
+    return this.exclusively(request.quote, issue()).pipe(Effect.provide(resolvedPorts));
   }
 
   issueTicket(
@@ -693,6 +611,54 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     return this.runWithTenantCtx(
       this.issueTicketEffect(request).pipe(
         Effect.map((value): HeraRpcResult<IssuedTicketPayload> => ({ ok: true, value })),
+        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
+      ),
+    );
+  }
+
+  refundTicket(request: RefundTicketRequest): Promise<TicketRefundReceipt> {
+    return this.runWithTenantCtx(refundTicket(this.db, request));
+  }
+
+  refundTicketRpc(request: RefundTicketRequest): Promise<HeraRpcResult<TicketRefundReceipt>> {
+    return this.answer(refundTicket(this.db, request));
+  }
+
+  quoteRefundRpc(request: RefundQuoteRequest): Promise<HeraRpcResult<RefundQuote>> {
+    return this.answer(quoteRefund(this.db, request));
+  }
+
+  private changeTicketEffect(request: ChangeTicketRequest, portsLayer?: Layer.Layer<TisPorts>) {
+    return this.exclusively(request.quote, changeTicket(this.db, request)).pipe(
+      Effect.provide(this.resolvePortsLayer(portsLayer)),
+    );
+  }
+
+  changeTicket(request: ChangeTicketRequest, portsLayer?: Layer.Layer<TisPorts>): Promise<TicketExchangeReceipt> {
+    return this.runWithTenantCtx(this.changeTicketEffect(request, portsLayer));
+  }
+
+  changeTicketRpc(request: ChangeTicketRequest): Promise<HeraRpcResult<TicketExchangeReceipt>> {
+    return this.answer(this.changeTicketEffect(request));
+  }
+
+  quoteChangeRpc(request: ChangeQuoteRequest): Promise<HeraRpcResult<ChangeQuote>> {
+    return this.answer(quoteChange(this.db, request));
+  }
+
+  ticketFactsRpc(utn: string): Promise<HeraRpcResult<TicketFacts>> {
+    return this.answer(readTicketFacts(this.db, utn));
+  }
+
+  /** Whether a barcode with a good signature belongs to a ticket that was refunded or changed. */
+  isTicketVoidRpc(utn: string): Promise<HeraRpcResult<boolean>> {
+    return this.answer(isTicketVoid(this.db, utn).pipe(Effect.provide(this.resolvePortsLayer())));
+  }
+
+  private answer<T, E>(effect: Effect.Effect<T, E>): Promise<HeraRpcResult<T>> {
+    return this.runWithTenantCtx(
+      effect.pipe(
+        Effect.map((value): HeraRpcResult<T> => ({ ok: true, value })),
         Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
       ),
     );
@@ -735,14 +701,15 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         }
 
         const ticketRows = yield* db.query<TicketRow>(
-          `SELECT utn, reconcile_key, origin_crs, destination_crs, total_pence, is_return,
-                  delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json
-           FROM tis_tickets WHERE utn = ?`,
+          `SELECT ${TICKET_COLUMNS} FROM tis_tickets WHERE utn = ?`,
           [request.utn],
         );
         const ticket = ticketRows[0];
         if (!ticket) {
           return yield* new TisLedgerError({ reason: "ticket_not_found" });
+        }
+        if (ticket.status !== "issued") {
+          return yield* new TisLedgerError({ reason: "ticket_not_issued" });
         }
 
         const isReturn = ticket.is_return === 1;
@@ -779,7 +746,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         const priorTotalPaid = priorRows[0]?.total_paid ?? 0;
         const priorLegPaid = priorRows[0]?.leg_paid ?? 0;
 
-        const maxCapPence = ticket.total_pence;
+        const { refundedPence } = yield* readPayouts(db, ticket.utn);
+        const maxCapPence = Math.max(0, ticket.total_pence - refundedPence);
         let rawDelta: number;
         if (!calc.eligible) {
           rawDelta = 0;
@@ -829,6 +797,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         });
 
         yield* db.transactWithOutbox(function* (tx) {
+          yield* requireUnmoved(tx, ticket.utn, { delayRepayPence: priorTotalPaid, refundedPence });
           yield* tx.exec(
             `INSERT INTO tis_delay_repay_claims
              (claim_reconcile_key, utn, leg_index, delay_minutes, band_minutes, delta_pence,
@@ -847,29 +816,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             ],
           );
 
-          for (const line of drJournal.lines) {
-            yield* tx.exec(
-              `INSERT INTO tis_lennon_journal
-               (posting_id, batch_id, reconcile_key, entry_kind, toc_code, account, side, amount_pence, utn, created_at)
-               VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                line.postingId,
-                request.claimReconcileKey,
-                line.entryKind,
-                line.tocCode,
-                line.account,
-                line.side,
-                line.amountPence,
-                line.utn,
-                nowMs,
-              ],
-            );
-          }
-
-          yield* tx.exec(
-            `UPDATE tis_reconcile_keys SET status = 'completed' WHERE reconcile_key = ?`,
-            [request.claimReconcileKey],
-          );
+          yield* insertJournalLines(tx, request.claimReconcileKey, drJournal.lines, nowMs);
+          yield* completeReconcileKey(tx, request.claimReconcileKey);
 
           yield* tx.enqueueOutbox({
             type: "tis.delay_repay.settled@1",
@@ -951,9 +899,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
       }
 
       const originTickets = yield* db.query<TicketRow>(
-        `SELECT utn, reconcile_key, origin_crs, destination_crs, total_pence, is_return,
-                delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json
-         FROM tis_tickets
+        `SELECT ${TICKET_COLUMNS} FROM tis_tickets
          WHERE status = 'issued' AND origin_crs = ?
          ORDER BY created_at ASC, utn ASC`,
         [request.boardingCrs],
@@ -1013,7 +959,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         const priorTotalPaid = priorRows[0]?.total_paid ?? 0;
         const priorLegPaid = priorRows[0]?.leg_paid ?? 0;
 
-        const maxCapPence = ticket.total_pence;
+        const { refundedPence } = yield* readPayouts(db, ticket.utn);
+        const maxCapPence = Math.max(0, ticket.total_pence - refundedPence);
         let rawDelta: number;
         if (!calc.eligible) {
           rawDelta = 0;
@@ -1068,6 +1015,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         });
 
         yield* db.transactWithOutbox(function* (tx) {
+          yield* requireUnmoved(tx, ticket.utn, { delayRepayPence: priorTotalPaid, refundedPence });
           yield* tx.exec(
             `INSERT INTO tis_delay_repay_claims
              (claim_reconcile_key, utn, leg_index, delay_minutes, band_minutes, delta_pence,
@@ -1085,29 +1033,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             ],
           );
 
-          for (const line of drJournal.lines) {
-            yield* tx.exec(
-              `INSERT INTO tis_lennon_journal
-               (posting_id, batch_id, reconcile_key, entry_kind, toc_code, account, side, amount_pence, utn, created_at)
-               VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                line.postingId,
-                claimReconcileKey,
-                line.entryKind,
-                line.tocCode,
-                line.account,
-                line.side,
-                line.amountPence,
-                line.utn,
-                nowMs,
-              ],
-            );
-          }
-
-          yield* tx.exec(
-            `UPDATE tis_reconcile_keys SET status = 'completed' WHERE reconcile_key = ?`,
-            [claimReconcileKey],
-          );
+          yield* insertJournalLines(tx, claimReconcileKey, drJournal.lines, nowMs);
+          yield* completeReconcileKey(tx, claimReconcileKey);
 
           yield* tx.enqueueOutbox({
             type: "tis.delay_repay.settled@1",
@@ -1197,15 +1124,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
              FROM tis_lennon_journal WHERE batch_id = ? ORDER BY posting_id ASC`,
             [batchId],
           );
-          lines = rows.map((r) => ({
-            postingId: r.posting_id,
-            entryKind: r.entry_kind === "delay_repay" ? "delay_repay" : "ticket_sale",
-            tocCode: r.toc_code,
-            account: r.account,
-            side: r.side === "debit" ? "debit" : "credit",
-            amountPence: r.amount_pence,
-            utn: r.utn,
-          }));
+          lines = yield* readJournalLines(rows);
           if (existingBatch.status === "settled" && existingBatch.external_ref) {
             return yield* formatLennonNightlyExport({
               batchId,
@@ -1225,15 +1144,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           if (unexportedRows.length === 0) {
             return yield* new TisLedgerError({ reason: "no_unexported_journal_entries" });
           }
-          lines = unexportedRows.map((r) => ({
-            postingId: r.posting_id,
-            entryKind: r.entry_kind === "delay_repay" ? "delay_repay" : "ticket_sale",
-            tocCode: r.toc_code,
-            account: r.account,
-            side: r.side === "debit" ? "debit" : "credit",
-            amountPence: r.amount_pence,
-            utn: r.utn,
-          }));
+          lines = yield* readJournalLines(unexportedRows);
         }
 
         // 2. Mint Minted<ReservedSettlementPayload, "reserved"> through anchored verifier.
@@ -1368,32 +1279,14 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           [],
         );
 
+        const lines = yield* readJournalLines(journalRows);
         let totalDebitPence = 0;
         let totalCreditPence = 0;
-        const tocMap = new Map<string, { revenue: number; delayRepay: number }>();
-
-        for (const r of journalRows) {
-          if (r.side === "debit") totalDebitPence += r.amount_pence;
-          else totalCreditPence += r.amount_pence;
-          if (r.account.startsWith("toc:")) {
-            const cur = tocMap.get(r.toc_code) ?? { revenue: 0, delayRepay: 0 };
-            if (r.entry_kind === "ticket_sale" && r.side === "credit") cur.revenue += r.amount_pence;
-            if (r.entry_kind === "delay_repay" && r.side === "debit") cur.delayRepay += r.amount_pence;
-            tocMap.set(r.toc_code, cur);
-          }
+        for (const line of lines) {
+          if (line.side === "debit") totalDebitPence += line.amountPence;
+          else totalCreditPence += line.amountPence;
         }
-
-        const tocSummaries: TocSettlementSummary[] = [];
-        for (const [tocCode, stat] of [...tocMap.entries()].toSorted(([a], [b]) => (a < b ? -1 : 1))) {
-          const rev = yield* mintPence(stat.revenue);
-          const dr = yield* mintPence(stat.delayRepay);
-          tocSummaries.push({
-            tocCode,
-            revenueCreditPence: rev,
-            delayRepayDebitPence: dr,
-            netSettlementPence: rev - dr,
-          });
-        }
+        const tocSummaries = yield* summariseTocSettlement(lines);
 
         return {
           initialized: true,

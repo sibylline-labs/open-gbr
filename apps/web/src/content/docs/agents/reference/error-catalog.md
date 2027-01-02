@@ -12,10 +12,16 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | HTTP | `code` | Surface | Cause & Recovery |
 |---|---|---|---|
 | `400` | `invalid_query` / `invalid_params` / `invalid_request` | Journey, Live, Web BFF | Malformed CRS code, date, `bbox`, or `returnDate < date`. Fix parameters to match schema. |
-| `403` | `forbidden` | `/v1/tickets/issue`, `/v1/tickets/delay-repay`, MCP | Mandate verification failed (`missing_proof`, `not_covered`, `expired`, `replayed`, `rp_mismatch`). Re-approve with a passkey covering the exact route/UTN and integer pence cap. |
+| `403` | `forbidden` | `/v1/tickets/{issue,delay-repay,refund,change}`, MCP | Mandate verification failed (`missing_proof`, `not_covered`, `expired`, `replayed`, `rp_mismatch`). Re-approve with a passkey covering the exact route/UTN and integer pence cap. |
 | `404` | `not_found` | All surfaces | Unknown station CRS, unobserved TD signalling area, or unmapped path. |
 | `405` | `method_not_allowed` | Web BFF, `/mcp` | Wrong HTTP verb; check `Allow` response header. |
 | `409` | `conflict` | `/v1/tickets/delay-repay` | `DelayUnknownError` (no confirmed delay yet) or `WrongTravelDayError` (ticket date does not match today's service). |
+| `409` | `ticket_void` | `/v1/tickets/{refund,change}` | The ticket was already refunded or changed. |
+| `409` | `advance_not_refundable`, `ticket_already_valid`, `nothing_to_refund`, `not_a_return`, `used_fare_unknown` | `/v1/tickets/refund` | The ticket cannot be refunded as asked. See [Refund or Change a Ticket](/docs/guides/refund-change-ticket). |
+| `409` | `already_departed`, `new_train_departed`, `ticket_has_payouts` | `/v1/tickets/change` | The booked or the new train has left, or money was already paid back on the ticket. |
+| `409` | `train_not_disrupted`, `other_train` | `/v1/tickets/{refund,change}` | The `serviceId` was on time, or is not the train the ticket was for. |
+| `409` | `sale_record_incomplete` | `/v1/tickets/{refund,change}` | The sale did not record the train or the passengers, as with tickets sold before this was kept. Claim Delay Repay for a late train instead. |
+| `404` | `no_such_fare` | `/v1/tickets/change` | No train at that time sells that ticket. |
 | `413` | `payload_too_large` | `/mcp`, write routes | Request body exceeded `64 KiB` (`16 KiB` on `/oauth/token`). |
 | `503` | `gateway_unbound` | Web BFF local dev | Local `apps/web` running without `GATEWAY` binding; boot with `cf` / workerd topology for writes and live feeds. |
 | `503` | `google_wallet_unavailable` | `/v1/tickets/google-wallet` | `GOOGLE_WALLET_ISSUER_ID` or `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` is malformed. |
@@ -43,8 +49,9 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 
 ## Accounts & Developer Portal Codes
 
-- **Auth & Vault (`apps/accounts`):** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403` — sign in again within 15 minutes), `cross_site_request` (`403`), `already_linked` (`409`), `consent_required` (`409` — grant `assist_profile` consent first), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`).
+- **Auth & Vault (`apps/accounts`):** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403` — sign in again within 15 minutes), `cross_site_request` (`403`), `passkey_not_found` (`404`), `already_linked` (`409`), `last_way_in` (`409` — add another passkey first), `consent_required` (`409` — grant `assist_profile` consent first), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`).
 - **Developer Registry (`apps/clients`):** `github_required` (`403`), `builder_closed` (`403`), `app_not_found` (`404`), `github_off` (`404`), `too_many_apps` (`409`), `mode_fixed` (`409`), `app_not_active` (`409`), `contact_confirmed` (`409`), `github_in_use` (`409`), `key_refused` (`422` — never include private `d` field), `loopback_refused` (`422`), `contact_refused` (`422`), `github_refused` (`422`).
+- **Concierge (`apps/chat`):** `chat_budget_exhausted` (`429` — a conversation, account or daily limit is spent; wait for `Retry-After`), `chat_model_unconfigured` (`503` — no model is set up), `chat_unavailable` (`503`). A failure after the stream has begun arrives as its last frame: `{"error":{"code","message"}}`.
 
 ## MCP JSON-RPC 2.0 Codes (`POST /mcp`)
 

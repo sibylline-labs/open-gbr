@@ -44,6 +44,7 @@ describe("the gateway's public door in workerd", () => {
         ["cookie", "/v1/account", { cookie: "__Host-open-gbr-session=gbr_x" }, "GET"],
         ["token", "/v1/fares?from=PAD&to=CDF&date=2027-01-12", { authorization: "Bearer good" }, "GET"],
         ["write", "/v1/tickets/issue", {}, "POST"],
+        ["refund", "/v1/tickets/refund", {}, "POST"],
         ["health", "/healthz", {}, "GET"],
         ["mcp", "/mcp", {}, "POST"],
         ["discovery", "/.well-known/jwks.json", {}, "GET"],
@@ -56,7 +57,7 @@ describe("the gateway's public door in workerd", () => {
         expect({ name, allowed: reply.allowed, vary: reply.headers.get("vary") }).toEqual({ name, allowed: null, vary: "Origin" });
       }
     }
-    expect(seen).toEqual({ bare: 401, cookie: 401, token: 401, write: 401, health: 401, mcp: 401, discovery: 503, document: 200, operator: 401, preflight: 403 });
+    expect(seen).toEqual({ bare: 401, cookie: 401, token: 401, write: 401, refund: 401, health: 401, mcp: 401, discovery: 503, document: 200, operator: 401, preflight: 403 });
   });
 
   // admits: integration: only the real edge cache shows one origin's header reaching another.
@@ -87,6 +88,8 @@ describe("the gateway's public door in workerd", () => {
       [401, "/v1/stations?q=cardiff", {}, "GET"],
       [404, "/v1/nothing", good, "GET"],
       [403, "/v1/tickets/issue", good, "POST"],
+      [404, "/v1/chat/stream", good, "POST"],
+      [403, "/v1/tickets/change", good, "POST"],
       [500, "/v1/stations?q=cardiff", { authorization: "Bearer broken" }, "GET"],
       // What Hera answers for a throw it did not expect.
       [503, "/v1/stations?q=cardiff", { authorization: "Bearer throws" }, "GET"],

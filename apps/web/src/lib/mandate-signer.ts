@@ -56,6 +56,29 @@ export const claimScope = (utn: string, maxPence: Pence): string =>
     ],
   });
 
+/** Leave to hand one ticket back, for up to this much. */
+export const refundScope = (utn: string, maxPence: Pence): string =>
+  printScope({
+    domain: "rail",
+    action: "ticket_refund",
+    params: [
+      ["max_pence", String(maxPence)],
+      ["ticket_utn", utn],
+    ],
+  });
+
+/** Leave to move one ticket to another train on its route, paying up to this much. */
+export const changeScope = (utn: string, route: string, maxPence: Pence): string =>
+  printScope({
+    domain: "rail",
+    action: "ticket_change",
+    params: [
+      ["crs_route", route],
+      ["max_pence", String(maxPence)],
+      ["ticket_utn", utn],
+    ],
+  });
+
 interface Signed {
   readonly publicKey: P256PublicJwk;
   readonly webauthn: MandateOfflineWebAuthn;
@@ -142,51 +165,26 @@ async function createPasskey(): Promise<StoredPasskey> {
 
 const encode = (bytes: ArrayBuffer): string => base64UrlEncode(new Uint8Array(bytes));
 
-async function signWithPasskey(challenge: string): Promise<Signed> {
-  const passkey = readPasskey() ?? (await createPasskey());
-  const assertion = (await navigator.credentials.get({
-    publicKey: {
-      rpId: window.location.hostname,
-      challenge: base64UrlDecode(challenge)!,
-      userVerification: "required",
-      allowCredentials: [{ type: "public-key", id: base64UrlDecode(passkey.credentialId)! }],
-    },
-  })) as PublicKeyCredential | null;
-  if (!assertion) throw new Error("The passkey was not used");
-  const response = assertion.response as AuthenticatorAssertionResponse;
-  return {
-    publicKey: passkey.publicKey,
-    webauthn: {
-      rpId: window.location.hostname,
-      credentialId: assertion.id,
-      authenticatorData: encode(response.authenticatorData),
-      clientDataJSON: encode(response.clientDataJSON),
-      signature: encode(response.signature),
-    },
-  };
-}
-
-/**
- * Signs with a passkey from the passenger's account. Only a passkey made for this site's own domain is asked for, and
- * the assertion must come from one of them: the gateway holds the proof to the same domain and origin.
- */
-async function signWithVault(challenge: string): Promise<Signed> {
+/** Asks the device to assert with one of `candidates`; `unused` is thrown when none of them was used. */
+async function assertWith(
+  challenge: string,
+  candidates: readonly { readonly id: string; readonly publicKey: P256PublicJwk }[],
+  unused: () => Error,
+): Promise<Signed> {
   const rpId = window.location.hostname;
-  const here = (await fetchSigners()).filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
-  if (here.length === 0) throw new ApiError(0, "no_vault_passkey", "No passkey on this account works on this site");
   const assertion = (await navigator.credentials.get({
     publicKey: {
       rpId,
       challenge: base64UrlDecode(challenge)!,
       userVerification: "required",
-      allowCredentials: here.flatMap(({ id }) => {
+      allowCredentials: candidates.flatMap(({ id }) => {
         const bytes = base64UrlDecode(id);
         return bytes === null ? [] : [{ type: "public-key" as const, id: bytes }];
       }),
     },
   })) as PublicKeyCredential | null;
-  const signer = here.find(({ id }) => id === assertion?.id);
-  if (!assertion || !signer) throw new ApiError(0, "passkey_unused", "No passkey was used");
+  const signer = candidates.find(({ id }) => id === assertion?.id);
+  if (!assertion || !signer) throw unused();
   const response = assertion.response as AuthenticatorAssertionResponse;
   return {
     publicKey: signer.publicKey,
@@ -198,6 +196,22 @@ async function signWithVault(challenge: string): Promise<Signed> {
       signature: encode(response.signature),
     },
   };
+}
+
+async function signWithPasskey(challenge: string): Promise<Signed> {
+  const { credentialId, publicKey } = readPasskey() ?? (await createPasskey());
+  return assertWith(challenge, [{ id: credentialId, publicKey }], () => new Error("The passkey was not used"));
+}
+
+/**
+ * Signs with a passkey from the passenger's account. Only a passkey made for this site's own domain is asked for, and
+ * the assertion must come from one of them: the gateway holds the proof to the same domain and origin.
+ */
+async function signWithVault(challenge: string): Promise<Signed> {
+  const rpId = window.location.hostname;
+  const here = (await fetchSigners()).filter((signer) => signer.rpId === rpId && isP256PublicJwk(signer.publicKey));
+  if (here.length === 0) throw new ApiError(0, "no_vault_passkey", "No passkey on this account works on this site");
+  return assertWith(challenge, here, () => new ApiError(0, "passkey_unused", "No passkey was used"));
 }
 
 export async function signMandate(

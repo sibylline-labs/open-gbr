@@ -1,9 +1,10 @@
 /** The journey a passenger is looking for, as it is held in the address of `/results` and `/checkout`. */
-import { normalizeRailcardCode, toIsoDate, type RailcardCode } from "@open-gbr/rail-core";
+import { isStationGroupId, normalizeRailcardCode, shareAStation, toIsoDate, type RailcardCode } from "@open-gbr/rail-core";
 
 export type TripType = "single" | "return" | "open_return";
 
 export interface JourneySearch {
+  /** A station code, or the id of a city. */
   readonly from?: string;
   readonly to?: string;
   readonly date?: string;
@@ -15,7 +16,7 @@ export interface JourneySearch {
   /** `none` says no Railcard even when the passenger has saved a default. */
   readonly railcard?: RailcardCode | "none";
   readonly type?: TripType;
-  /** The chosen trains, by departure time, and the fare chosen on each. */
+  /** The chosen trains, each as `trainKey` names it, and the fare chosen on each. */
   readonly out?: string;
   readonly fare?: string;
   readonly back?: string;
@@ -37,6 +38,8 @@ export const DEFAULT_TIME = "09:00";
 export const MAX_PASSENGERS = 9;
 const CRS = /^[A-Z]{3}$/;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** A departure time, and after a search for a city the stations too. */
+const TRAIN = /^([01]\d|2[0-3]):[0-5]\d(@[A-Z]{3}-[A-Z]{3})?$/;
 const FARE = /^[A-Za-z0-9-]{1,16}$/;
 
 const text = (value: unknown, pattern: RegExp): string | undefined =>
@@ -52,15 +55,19 @@ function count(value: unknown, minimum: number): number | undefined {
     : undefined;
 }
 
+const place = (value: unknown): string | undefined => {
+  const code = typeof value === "string" ? value.toUpperCase() : "";
+  return CRS.test(code) || isStationGroupId(code) ? code : undefined;
+};
+
 const tripType = (value: unknown): TripType | undefined =>
   value === "single" || value === "return" || value === "open_return" ? value : undefined;
 
 /** Reads an address someone may have typed by hand. Anything malformed is dropped, never passed on. */
 export function parseJourneySearch(raw: Record<string, unknown>): JourneySearch {
-  const crs = (value: unknown) => text(typeof value === "string" ? value.toUpperCase() : value, CRS);
   const parsed = {
-    from: crs(raw["from"]),
-    to: crs(raw["to"]),
+    from: place(raw["from"]),
+    to: place(raw["to"]),
     date: isoDate(raw["date"]),
     time: text(raw["time"], CLOCK),
     returnDate: isoDate(raw["returnDate"]),
@@ -74,9 +81,9 @@ export function parseJourneySearch(raw: Record<string, unknown>): JourneySearch 
           : (normalizeRailcardCode(raw["railcard"]) ?? undefined)
         : undefined,
     type: tripType(raw["type"]),
-    out: text(raw["out"], CLOCK),
+    out: text(raw["out"], TRAIN),
     fare: text(raw["fare"], FARE),
-    back: text(raw["back"], CLOCK),
+    back: text(raw["back"], TRAIN),
     backFare: text(raw["backFare"], FARE),
   };
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));
@@ -90,10 +97,10 @@ export function withDefaultRailcard<S extends JourneySearch>(search: S, saved: R
   return search.railcard === undefined && saved !== null ? { ...search, railcard: saved } : search;
 }
 
-/** `null` until the address names two different stations and a date. */
+/** `null` until the address names a date and two places with no station in common. */
 export function toPlannable(search: JourneySearch): PlannableSearch | null {
   const { from, to, date } = search;
-  if (!from || !to || !date || from === to) return null;
+  if (!from || !to || !date || shareAStation(from, to)) return null;
   const type = search.type ?? (search.returnDate ? "return" : "single");
   if (type === "return" && (!search.returnDate || search.returnDate < date)) return null;
   return {

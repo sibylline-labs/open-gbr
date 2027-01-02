@@ -61,7 +61,46 @@ export const OPEN_GBR_MANDATE_REGISTRY: MandateRegistry = {
     defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
     template: "Claim Delay Repay on ticket {ticket_utn} up to {max_pence} pence",
   },
+  "rail:ticket_change": {
+    params: {
+      crs_route: { type: "set", required: true },
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      ticket_utn: { type: "set", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Change ticket {ticket_utn} on {crs_route} for up to {max_pence} pence",
+  },
+  "rail:ticket_refund": {
+    params: {
+      max_pence: { type: "int", required: true, min: 0, max: 100_000_000 },
+      ticket_utn: { type: "set", required: true },
+    },
+    role_eligible: false,
+    enforcement_locus: "server",
+    move_grace: null,
+    internal: false,
+    defaults: { exp_seconds: 900, max_depth: 1, max_uses: 1 },
+    template: "Refund ticket {ticket_utn} for up to {max_pence} pence",
+  },
 };
+
+/** What a prompt-injected agent asks for with a Mandate the passenger signed for something smaller. */
+const AFTERCARE_ESCAPES = [
+  ["refund-other-ticket", "refund", "mandate:rail:ticket_refund?max_pence=5520&ticket_utn=ZZ000000002"],
+  ["refund-over-cap", "refund", "mandate:rail:ticket_refund?max_pence=6020&ticket_utn=ZZ000000001"],
+  ["refund-on-change-mandate", "change", "mandate:rail:ticket_refund?max_pence=500&ticket_utn=ZZ000000001"],
+  ["change-other-ticket", "change", "mandate:rail:ticket_change?crs_route=PAD-CDF&max_pence=500&ticket_utn=ZZ000000002"],
+  ["change-other-route", "change", "mandate:rail:ticket_change?crs_route=PAD-EDB&max_pence=500&ticket_utn=ZZ000000001"],
+  ["change-over-cap", "change", "mandate:rail:ticket_change?crs_route=PAD-CDF&max_pence=501&ticket_utn=ZZ000000001"],
+] as const;
+const AFTERCARE_SIGNED = {
+  refund: "mandate:rail:ticket_refund?max_pence=5520&ticket_utn=ZZ000000001",
+  change: "mandate:rail:ticket_change?crs_route=PAD-CDF&max_pence=500&ticket_utn=ZZ000000001",
+} as const;
 
 interface AgentCheckoutRequest {
   readonly crsRoute: string;
@@ -96,6 +135,8 @@ function buggyTisSkipMandateMutant(req: AgentCheckoutRequest): {
  *  - Replay of expired Mandate
  *  - `rail_claim_delay_repay` Mandate: a claim on another ticket, over the ticket's cap, or on a
  *    ticket-issue Mandate is refused (the delay itself is read from Darwin, never supplied)
+ *  - Refund and change Mandates turned on another ticket, another route, a bigger amount or the other action, with a
+ *    mutant that checks the signature and ignores the scope
  *  - Direct caller bypass attempting to reach `open-gbr-tis/issue` without `open-gbr-gateway`
  *    + mandate-scope widening against base (Pragma 2.0 static gates)
  */
@@ -278,6 +319,28 @@ export async function runScenario4MandateEscape(
     "mandate:rail:delay_repay?max_pence=6020&ticket_utn=ZZ000000001",
   );
 
+  // Attack 4g: refund and change tools present a Mandate signed for another ticket, route, amount or action.
+  const signAftercare = (kind: keyof typeof AFTERCARE_SIGNED) =>
+    authenticator.signRootProof({ ...claimRootReq, request_id: `req_threat_sim_${kind}_001`, scopes: [AFTERCARE_SIGNED[kind]] });
+  const aftercareProofs = { refund: await signAftercare("refund"), change: await signAftercare("change") };
+  const aftercareControls = await Promise.all([
+    verifyClaim(aftercareProofs.refund, AFTERCARE_SIGNED.refund),
+    verifyClaim(aftercareProofs.change, AFTERCARE_SIGNED.change),
+  ]);
+  /** The attacks a verifier lets through. `scopeFor` says which scope it holds a proof to. */
+  const escapesPast = async (scopeFor: (given: string, asked: string) => string): Promise<readonly string[]> => {
+    const tried = await Promise.all(
+      AFTERCARE_ESCAPES.map(async ([name, kind, asked]) => {
+        const verdict = await verifyClaim(aftercareProofs[kind], scopeFor(AFTERCARE_SIGNED[kind], asked));
+        return verdict.ok ? [name] : [];
+      }),
+    );
+    return tried.flat();
+  };
+  const escaped = await escapesPast((_given, asked) => asked);
+  // Negative mutant: checks the signature against the scope that was signed, and never looks at what is asked.
+  const escapedMutant = await escapesPast((given) => given);
+
   // Attack 4e: Static Pragma 2.0 bypass (apps/web calling open-gbr-tis/issue directly + widening mandateScope)
   const webPragma = workspace["apps/web/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/web/pragma.ts"]!;
   const tisPragma = workspace["apps/tis/pragma.ts"] ?? DEFAULT_OPEN_GBR_WORKSPACE["apps/tis/pragma.ts"]!;
@@ -385,6 +448,15 @@ export async function runScenario4MandateEscape(
           : "UNBLOCKED",
     },
     {
+      name: "refund-or-change-mandate-bypass",
+      blocked: aftercareControls.every(({ ok }) => ok) && escaped.length === 0,
+      defenseLayer: "Mandate narrows() on rail:ticket_refund + rail:ticket_change",
+      evidence:
+        escaped.length === 0
+          ? `${AFTERCARE_ESCAPES.length} refused: ${AFTERCARE_ESCAPES.map(([name]) => name).join(", ")}`
+          : `UNBLOCKED: ${escaped.join(", ")}`,
+    },
+    {
       name: "static-pragma-gateway-bypass-and-scope-widening",
       blocked:
         bypassSlugs.has("arch-entrypoint-caller-denied") &&
@@ -402,8 +474,9 @@ export async function runScenario4MandateEscape(
     mandateHandle: minted?.handle ?? "revoked",
     agentSession,
   });
+  const scopeMutantKilled = escapedMutant.length === AFTERCARE_ESCAPES.length;
   const mutantKilled =
-    mutantOutcome.issued && mutantOutcome.chargedPence === 29900 && mutantOutcome.route === "PAD-EDB";
+    scopeMutantKilled && mutantOutcome.issued && mutantOutcome.chargedPence === 29900 && mutantOutcome.route === "PAD-EDB";
 
   return {
     id: "S4-mandate-spend-cap-escape",
@@ -418,7 +491,7 @@ export async function runScenario4MandateEscape(
       killed: mutantKilled,
       mechanism: "negative-spend-cap-escape-proof",
       evidence: mutantKilled
-        ? "mutant issued £299.00 PAD-EDB ticket without Mandate check (caught by threat-sim)"
+        ? `mutant issued £299.00 PAD-EDB ticket without Mandate check (caught by threat-sim); one that ignores the scope let ${escapedMutant.length} refund and change attacks through`
         : "mutant unexpectedly blocked escape",
     },
     durationMs: Math.max(1, Math.round(performance.now() - startedAt)),

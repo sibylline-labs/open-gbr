@@ -275,6 +275,8 @@ const TicketOrder = HeraSchema.closedStruct({
   departs: clock,
   arrives: clock,
   railcard: Schema.NullOr(RailcardCode),
+  /** Whose refund and change rules the ticket will follow. Without one it follows Advance rules. */
+  ticketBand: Schema.optionalKey(Schema.Literals(["advance", "offPeak", "anytime"])),
   legs: some(
     HeraSchema.closedStruct({ from: crs, to: crs, farePence: wholePence, ticketType: words(16), tocCode: text("[A-Z0-9]{2}", 2) }),
     LEGS_PER_TICKET,
@@ -367,6 +369,20 @@ export const ClientsCodes = HeraError.codes("open_gbr", {
 
 export const Nothing = HeraSchema.closedStruct({});
 
+export const ByPassenger = HeraSchema.closedStruct({ passenger: UserId });
+export const GrantRevocation = HeraSchema.closedStruct({ passenger: UserId, clientId: ClientId });
+
+/** One app a passenger lets act for them, however many times they agreed to it. */
+export interface ConnectedApp {
+  readonly clientId: ClientId;
+  /** The app's builder chose it, so a page shows the origins too. */
+  readonly name: string;
+  readonly origins: readonly string[];
+  readonly scopes: readonly Scope[];
+  /** When the oldest grant still working was made, as an ISO 8601 instant. */
+  readonly grantedAt: string;
+}
+
 type Rpc<Input, Output> = (input: Input, meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Output>>;
 
 /** What the public door asks before it serves an app. */
@@ -392,6 +408,10 @@ export interface ClientsBinding extends ClientsDirectory {
   /** Works once for each start, and only for the builder who started. */
   finishGithubLink: Rpc<typeof GithubProof.Encoded, GithubIdentity>;
   unlinkGithub: Rpc<typeof ByBuilder.Encoded, { readonly unlinked: true }>;
+
+  listGrants: Rpc<typeof ByPassenger.Encoded, { readonly apps: readonly ConnectedApp[] }>;
+  /** Ends every grant, code and refresh token one app holds for one passenger. Revoking what is not there succeeds. */
+  revokeGrant: Rpc<typeof GrantRevocation.Encoded, { readonly revoked: true }>;
 
   /** The app starts as `pending_contact`. */
   registerApp: Rpc<typeof AppRegistration.Encoded, BuilderApp>;

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { ASSIST_NOTES_MAX, type AssistProfile } from "../../../accounts/src/contract.ts";
-import { ASSIST_CONSENT_VERSION, assistProfileQuery, recordConsent, saveAssistProfile } from "../lib/account.ts";
+import { ASSIST_CONSENT_VERSION, assistProfileQuery, recordConsent, saveAssistProfile, sessionCheck, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -43,20 +43,25 @@ export function SavedAssist({ locale }: { readonly locale: Locale }) {
     setChecked(true);
     setOutcome(null);
     if (!agreed) return;
+    const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
+    const stillSignedIn = sessionCheck(queryClient);
     void action.run(async () => {
       // Agreeing is recorded first: the vault refuses the needs without it.
       if (kept === null || kept === undefined) {
         await recordConsent({ purpose: "assist_profile", action: "granted", documentVersion: ASSIST_CONSENT_VERSION });
+        // The next passenger may be signed in by now, and these needs would replace theirs.
+        if (!(await stillSignedIn())) return;
       }
-      queryClient.setQueryData(assistProfileQuery.queryKey, await saveAssistProfile(draft));
+      if (!write(await saveAssistProfile(draft))) return;
       setOutcome("saved");
     });
   };
   const withdraw = () => {
     setOutcome(null);
+    const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
     void action.run(async () => {
       await recordConsent({ purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
-      queryClient.setQueryData(assistProfileQuery.queryKey, null);
+      if (!write(null)) return;
       setDraft(EMPTY);
       setAgreed(false);
       setChecked(false);

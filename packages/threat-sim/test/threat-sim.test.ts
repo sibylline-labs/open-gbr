@@ -42,7 +42,7 @@ describe("@open-gbr/threat-sim", () => {
     expect(report.summary.attacksBlocked).toBe(7);
     expect(report.summary.mutantsKilled).toBe(7);
     expect(report.summary.dstSeedsPerSuite).toBe(1000);
-    expect(report.summary.totalDstSeedsRun).toBe(2000);
+    expect(report.summary.totalDstSeedsRun).toBe(3000);
     expect(report.summary.headline).toBe(
       "7/7 attacks blocked · 7/7 negative mutants killed · 1,000 DST seeds",
     );
@@ -79,7 +79,9 @@ describe("@open-gbr/threat-sim", () => {
     const res = runScenario3DelayRepayDrain(1000);
     expect(res.attackBlocked).toBe(true);
     expect(res.mutantKilled).toBe(true);
-    expect(res.dstSeedsRun).toBe(1000);
+    expect(res.dstSeedsRun).toBe(2000);
+    expect(res.vectors.map((v) => v.name)).toContain("refund-plus-delay-repay-over-100-percent");
+    expect(res.mutant.evidence).toContain("refund-ignores-delay-repay, void-ticket-still-pays, change-skips-recheck");
     expect(res.mutant.evidence).toContain("shrunk to");
   });
 
@@ -92,6 +94,8 @@ describe("@open-gbr/threat-sim", () => {
       expect(vec.blocked).toBe(true);
     }
     expect(res.vectors.map((v) => v.name)).toContain("delay-repay-claim-wrong-ticket-over-cap-or-buy-mandate");
+    expect(res.vectors.map((v) => v.name)).toContain("refund-or-change-mandate-bypass");
+    expect(res.mutant.evidence).toContain("let 6 refund and change attacks through");
   });
 
   // admits: algorithmic: pins real IEEE-754 float salami penny drift vs exact integer-pence LENNON zero-sum conservation and float-literal detection.
@@ -146,7 +150,8 @@ describe("@open-gbr/threat-sim", () => {
     }
 
     const liveWorkspace: Record<string, string> = {};
-    for (const relPath of Object.keys(DEFAULT_OPEN_GBR_WORKSPACE)) {
+    // The live doors also name the concierge as a caller, so its own declaration has to be there to be checked.
+    for (const relPath of [...Object.keys(DEFAULT_OPEN_GBR_WORKSPACE), "apps/chat/pragma.ts"]) {
       liveWorkspace[relPath] = readFileSync(join(REPO_ROOT, relPath), "utf8");
     }
     expect(verifyVirtualRepo(DEFAULT_OPEN_GBR_WORKSPACE).errors).toHaveLength(0);

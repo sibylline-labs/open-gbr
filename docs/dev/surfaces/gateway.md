@@ -25,7 +25,7 @@ isolation and CSRF checks, or invoke `/mcp` and ticketing directly on the public
 ## G2: Wildcard or unvalidated CORS reflection
 
 **Shape:** `Access-Control-Allow-Origin` is set to `*`, written from a raw `Origin` header, or
-emitted from a helper outside `apps/gateway/src/cors.ts`.
+emitted from anywhere but Hera's `withCors`.
 
 **Why it kills:** any arbitrary web page can read passenger data, OAuth tokens, or API responses
 across origins, breaking the exact-origin developer app registry.
@@ -35,7 +35,7 @@ parameter minted by `registeredOrigin()`, or a `withCors` call placed before edg
 
 **Typical severity:** critical.
 
-**Check mode:** deterministic. `rules/no-wildcard-cors.yml`, `rules/no-unvalidated-origin-reflect.yml`,
+**Check mode:** deterministic. The CORS rules of Pragma's `EdgeGateway` (`pragma lint . --strict`)
 and `tests/e2e/public-door.e2e.test.ts`.
 
 ## G3: Mandate or ceremony check skipped before TIS call
@@ -75,14 +75,14 @@ request `Origin` membership check against `app.origins`.
 
 ## G5: Caller-specific headers cached or limiters fail open
 
-**Shape:** `edge-cache.ts` stores `Access-Control-Allow-Origin` or caller headers in Cloudflare
+**Shape:** the edge cache stores `Access-Control-Allow-Origin` or caller headers in Cloudflare
 Cache, or `quota.ts` permits requests when `PUBLIC_LIMIT`, `APP_LIMIT`, or `ClientRegistryDO` is
 missing or errors.
 
 **Why it kills:** one registered origin poisons cached replies for an unregistered origin, or an
 outage turns off per-network and per-app abuse protection.
 
-**Fingerprint:** `edge-cache.ts` caching headers beyond body and `content-type`, or `quota.ts`
+**Fingerprint:** a read cached other than through Hera's `originFreeEdgeCache`, or `quota.ts`
 changing `onUnavailable: "refuse"` or catching limiter failures into success.
 
 **Typical severity:** high.
@@ -105,3 +105,22 @@ from a browser page, or harvest passenger PII and bearers from operational logs.
 
 **Check mode:** hybrid. `tests/e2e/third-party.e2e.test.ts` inspects emitted log lines; new log
 fields and operator handlers require review.
+
+## G7: Refund or change settled on the caller's word
+
+**Shape:** `/v1/tickets/{refund,change}` or a `/quote` under them becomes reachable through `fetch()`, or
+a handler in `apps/gateway/src/aftercare.ts` calls a TIS money door without a passing `verifyMandate`
+for that ticket, or takes a price, party, Railcard, circumstance, departure or used fare from the request.
+
+**Why it kills:** a passenger or agent names their own refund, blames a train that ran on time, or swaps
+a ticket for more travel than was paid for.
+
+**Fingerprint:** a request schema in `aftercare.ts` that is not a `closedStruct` or gains one of those
+fields; a used half priced below the dearest single in its band; a day compared in UTC, not
+`Europe/London`; a 403 from TIS reported as `ticket_void`; or `bandOf` in `booking.ts` giving a band to a
+sale whose code, class or kind is not the fare's.
+
+**Typical severity:** critical.
+
+**Check mode:** hybrid. `apps/gateway/test/aftercare.test.ts`, `packages/threat-sim` (S3, S4) and
+`tests/e2e/public-door.e2e.test.ts` pin known bypasses; new request fields require review.

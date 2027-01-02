@@ -1,0 +1,11 @@
+{
+  "name": "@open-gbr/chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@open-gbr/darwin-ingest": "workspace:*",
+    "@open-gbr/rail-core": "workspace:*",
+    "@open-gbr/rail-tools": "workspace:*"
+  }
+}

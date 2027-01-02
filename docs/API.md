@@ -15,19 +15,21 @@ These are the routes the web Worker calls over its service binding. The site ser
 | Method & Path | Upstream Binding | Purpose |
 |---|---|---|
 | `GET /healthz` | Self (`gateway`, `journey`, `darwin-ingest`, `tis`, `live-ingest`) | Service & binding health status |
-| `GET /v1/stations?q=<text>[&limit=1-50]` | `open-gbr-journey` (`JourneyEntrypoint`) | Station search by CRS code, name, or alias |
-| `GET /v1/fares?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&railcard=YNG\|TSU\|2TR\|NEW\|SRN\|FAM&departAt=HH:MM]` | `open-gbr-journey` | RSPS5045 fares + Railcard discount & £12.00 morning minimum evaluation |
-| `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&time=HH:MM&limit=1-20&railcard=...&adults=1-9&children=0-9&ticketType=single\|return\|open_return&returnDate=...&returnTime=HH:MM]` | `open-gbr-journey` | Plans trains between any two GB stations. Each train carries its £0-fee Condition 19 split and `ticketOptions`: every fare, priced for the whole party, with `validForDeparture` saying whether its restriction code allows that train. Each option and `groupPricing` also carry `undiscountedPartyTotalPence` (the same party with no Railcard), `railcardApplied` and `railcardExclusion` (why a presented Railcard took nothing off, else `null`). `dataSource` (and `returnDataSource`, when the trains back differ) says whether times are published or modelled |
+| `GET /v1/stations?q=<text>[&limit=1-50]` | `open-gbr-journey` (`JourneyEntrypoint`) | Station search by CRS code, name, or alias. A city with several stations comes before them, with `kind: "group"`, its stations in `memberCrs`, and an id such as `GRP:LONDON` in `crs` |
+| `GET /v1/fares?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&railcard=YNG\|TSU\|2TR\|NEW\|SRN\|FAM&departAt=HH:MM]` | `open-gbr-journey` | RSPS5045 fares + Railcard discount & £12.00 morning minimum evaluation. `from` and `to` also take a city id, and each fare then names its own `from` and `to` |
+| `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&time=HH:MM&limit=1-20&railcard=...&adults=1-9&children=0-9&ticketType=single\|return\|open_return&returnDate=...&returnTime=HH:MM]` | `open-gbr-journey` | Plans trains between any two GB stations. `from` and `to` also take a city id such as `GRP:LONDON`: the quickest pairs of stations are searched (at most four), and the reply keeps every journey that no other beats on time, changes and price. Each journey's legs name its real stations, which are the ones to buy a ticket between. Each train carries its £0-fee Condition 19 split and `ticketOptions`: every fare, priced for the whole party, with `validForDeparture` saying whether its restriction code allows that train. Each option and `groupPricing` also carry `undiscountedPartyTotalPence` (the same party with no Railcard), `railcardApplied` and `railcardExclusion` (why a presented Railcard took nothing off, else `null`). `dataSource` (and `returnDataSource`, when the trains back differ) says whether times are published or modelled. `advisories` is there when trains use another terminal than the one asked for (`diverted`, `alternative_station`) or none runs after the time given (`no_later_trains`, with `lastDeparture`) |
 | `GET /v1/stations/:crs/departures[?to=<CRS>&rows=1-20]` | `open-gbr-darwin-ingest` (`DarwinEntrypoint`) | Darwin `LDBWS` board (`source: "live"`) when `RDM_DARWIN_API_KEY` is set. Otherwise the published National Rail timetable from R2, with live Network Rail delays and cancellations laid over it (`source: "live"`), or on its own with no estimates when the live feed is simulated or unreachable (`source: "published-timetable"`). A sample board marked `source: "fixture"` only when neither is bound |
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
 | `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
+| `POST /v1/tickets/{refund,change}` & `/quote` under each | `open-gbr-tis` → `open-gbr-darwin-ingest` / `open-gbr-journey` → `verifyMandate` → `open-gbr-tis` | Gives money back on a ticket, or swaps it for another train on its route. See [Refunds and Changes](#refunds-and-changes-v1ticketsrefund--v1ticketschange) |
 | `POST /v1/tickets/google-wallet` | `open-gbr-tis` | Turns a test ticket into a native Google Wallet pass (RSPS3030 §5). See [Google Wallet Passes](#google-wallet-passes) |
 | `GET /v1/live/*` & `WS /v1/live/stream` | `open-gbr-live-ingest` | Live train positions, signalling areas and the one-second stream. See [Live Trains](#live-trains-v1live) |
 | `/v1/auth/*` & `/v1/account*` | `open-gbr-accounts` (`AccountsEntrypoint`) | Passkey and email sign-in, and the signed-in passenger's account: tickets, Railcards, commutes, assist profile, Delay Repay preference, GDPR export and deletion. See [Passenger Accounts](#passenger-accounts-v1auth--v1account) |
 | `/v1/developers*` | `open-gbr-clients` (`ClientsEntrypoint`) | A signed-in builder's own apps. See [Developer Apps](#developer-apps-v1developers) |
 | `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
-| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 11 tools and 3 resources |
+| `POST /v1/chat/stream` | `open-gbr-chat` (`ChatEntrypoint`) | The AI concierge, as server-sent events. See [Concierge](#concierge-v1chatstream) |
+| `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 15 tools and 3 resources |
 
 ---
 
@@ -42,11 +44,13 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `POST /v1/auth/passkey/register/finish` | the new passkey | a session |
 | `POST /v1/auth/passkey/start` | | `{ challenge, rpId }`, to sign in with a passkey the device finds by itself |
 | `POST /v1/auth/passkey/verify` | the signed challenge | a session |
-| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true }`, whether or not the address has an account |
-| `POST /v1/auth/email/verify` | `{ email, code }` | a session, in a new account if the address had none |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }`, whether or not the address has an account. `attempt` names the code that was sent |
+| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | a session, in a new account if the address had none. Without `attempt`, only the network that asked for the code can use it |
 | `POST /v1/auth/sign-out` | bearer | `{ signedOut: true }` |
 | `GET /v1/account` | bearer | `{ userId, email, passkeys }` |
 | `POST /v1/account/passkeys/start` & `/finish` | bearer, signed in within 15 minutes | as `register`, then `{ enrolled: true }` |
+| `DELETE /v1/account/passkeys/{id}` | bearer, signed in within 15 minutes | the account, as `GET /v1/account`. The passkey stops signing in, its id can be added again, and every session but this one ends. `409 last_way_in` when the account would be left with no email address and no passkey for this site |
+| `PATCH /v1/account/passkeys/{id}` | bearer, `{ label }` (up to 64 characters) | the account. `404 passkey_not_found` when the account does not hold it |
 | `GET /v1/account/railcards` | bearer | `[{ code, label, expiresOn, isDefault }]` |
 | `PUT /v1/account/railcards` | bearer, `{ code, label?, expiresOn?, isDefault }` | the saved list. `code` is `YNG`, `TSU`, `2TR`, `NEW`, `SRN`, `FAM` or `DIS`. One card is kept per code, so saving a code again replaces it, and saving one as the default makes the rest not |
 | `DELETE /v1/account/railcards/{code}` | bearer | the saved list |
@@ -63,7 +67,7 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `DELETE /v1/account` | bearer, signed in within 15 minutes (`403 reauth_required` otherwise) | `{ erasing: true }`. Every session ends, the email address and passkeys are freed and the vault is deleted, consent ledger included. Anonymised ledger entries in `open-gbr-tis` are untouched |
 
 * **Sessions.** The gateway answers one as `{ userId, credential, expiresAt }` and takes the credential back as `Authorization: Bearer`. A browser never sees it: the site serves the same paths under `/api/` in place of `/v1/`, and keeps the credential in an `HttpOnly` cookie. There, a sign-in answers `{ "signedIn": true }`, and `GET /api/account` answers `{ "account": null }` to a visitor who is not signed in.
-* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `already_linked`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
+* **Refusals** are RFC 7807 problems with a `code`: `unauthenticated` and `sign_in_refused` (401), `reauth_required` and, on the site, `cross_site_request` (403), `passkey_not_found` (404), `already_linked`, `last_way_in`, `consent_required`, `too_many_commutes` and `too_many_tickets` (409), `commute_refused` and `ticket_refused` (422), `rate_limited` (429, with `Retry-After`) and `unavailable` (503).
 
 ---
 
@@ -170,7 +174,7 @@ Both hosts serve these. The gateway makes them from the schemas and the route ta
 
 ## Buying Through Another App (`/v1/checkout/intents`)
 
-An app cannot buy or claim by itself. `POST /v1/tickets/issue` and `POST /v1/tickets/delay-repay` answer every access token with `403 ceremony_required`, with a Mandate or without. The app opens a purchase, sends its visitor to the link in the answer, and gets them back with a reference:
+An app cannot buy or claim by itself. `POST /v1/tickets/issue`, `/delay-repay`, `/refund` and `/change` answer every access token with `403 ceremony_required`, with a Mandate or without. The app opens a purchase, sends its visitor to the link in the answer, and gets them back with a reference:
 
 ```bash
 curl https://api.opengbr.sibylline.group/v1/checkout/intents \
@@ -194,6 +198,37 @@ curl https://api.opengbr.sibylline.group/v1/checkout/intents \
 * **Afterwards** the browser goes to `redirectUri` with `intent` and `utn` added. `utn` is the ticket's reference, or for a claim the reference of the ticket it was made on. Treat both as a hint from the browser: with `tickets:read`, `GET /v1/account/tickets` says what the passenger really holds.
 
 **Refusals:** `redirect_not_registered` (422), `insufficient_scope` (403), `app_not_active` (409), and the planner's own `not_found` when no train or fare fits.
+
+---
+
+## Concierge (`/v1/chat/stream`)
+
+The passenger site calls it as `POST /api/chat/stream`, from its own pages only. It is not on the public API. The shapes are the Effect schemas in [`apps/chat/src/contract.ts`](../apps/chat/src/contract.ts).
+
+```json
+{
+  "sessionId": "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11",
+  "messages": [{ "role": "user", "content": "Cheapest way from Paddington to Cardiff on Tuesday morning?" }],
+  "locale": "en-GB",
+  "route": { "page": "results", "from": "PAD", "to": "CDF" }
+}
+```
+
+Send 1 to 20 messages of up to 2,000 characters, the last from the user, in a body of up to 64 KiB. `locale` (`en-GB` or `cy-GB`) and `route` are optional. Any other field is dropped. A signed-in passenger's Railcards and tickets come from their account, never from the body.
+
+Each event is one `data:` line of JSON:
+
+| `type` | Carries |
+|---|---|
+| `open` | `mode` (`model` or `deterministic`) and `signedIn` |
+| `text` | `delta`, the next words of the answer |
+| `tool_call` & `tool_result` | A rail tool that ran, and its answer |
+| `action_proposal` | `proposal`: a ticket or Delay Repay claim to sign, with its Mandate `scope`, `maxPence` and where to submit it. Nothing is bought until the passenger signs |
+| `done` | `finish` and `turnsLeft` |
+
+The stream ends with `data: [DONE]`, or with `{"error":{"code","message"}}` if it failed part-way.
+
+**Refusals, before the stream:** `invalid_request` (400), `cross_site_request` (403), `rate_limited` (429, 20 a minute from one network), `chat_budget_exhausted` (429, with `Retry-After`), `chat_model_unconfigured` (503), `chat_unavailable` (503).
 
 ---
 
@@ -277,13 +312,44 @@ curl "http://localhost:8788/v1/journeys/search?from=KGX&to=DHM&date=2027-01-12&l
 
 ---
 
-## Streamable HTTP MCP Server (`/mcp` — 11 Tools, 3 Resources + Mandate)
+## Refunds and Changes (`/v1/tickets/refund` & `/v1/tickets/change`)
+
+Each has a `/quote` that says what it would pay or cost and moves nothing. The site's own pages reach them at `/api/tickets/*`, and agents through `/mcp`. The public API refuses them, as it does every ticketing route, so `docs/openapi.json` does not list them. The request shapes are the closed Effect schemas in [`apps/gateway/src/aftercare.ts`](../apps/gateway/src/aftercare.ts); a field that is not below is a `400`.
+
+| Path | Send | Answers |
+|---|---|---|
+| `POST /v1/tickets/refund/quote` | `barcode233`, `serviceId?`, `outwardUsed?` | `circumstance`, `farePence`, `alreadyPaidPence`, `usedOutwardPence`, `grossPence`, `adminFeePence`, `netPence`, `maxPence` |
+| `POST /v1/tickets/refund` | the same, and `mandate` | `status` (`refunded`\|`partially_refunded`), `grossReversedPence`, `adminFeePence`, `netRefundPence`, `duplicate` |
+| `POST /v1/tickets/change/quote` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | `crsRoute`, `circumstance`, `band`, `oldFarePence`, `newFarePence`, `fareDifferencePence`, `adminFeePence`, `totalDuePence`, `maxPence` |
+| `POST /v1/tickets/change` | the same, and `mandate` | the amounts, `oldUtn`, `duplicate`, and the new `ticket` with its `barcode233` |
+
+* **Nobody tells the gateway a price, a delay or a reason.** It reads the sale from the ledger, passengers and Railcard included, the new fare from the journey planner and the train from Darwin. `serviceId` only names the passenger's train. It waives the fee, and the Advance rule, when that train was cancelled or is 15 or more minutes late.
+* **Sign for `maxPence`.** The Mandate is `rail:ticket_refund` (`ticket_utn`, `max_pence`) or `rail:ticket_change` (`ticket_utn`, `crs_route`, `max_pence`), lasts at most 15 minutes and works once. Anything missing, expired, for another ticket or route, or a penny under is `403` before the ledger is asked to move money.
+* **Send it again after a lost reply.** The same Mandate brings back the same receipt, marked `duplicate`, and moves nothing more. For a change that receipt holds the new ticket.
+
+| `409` code | Meaning |
+|---|---|
+| `ticket_void` | already refunded or changed |
+| `advance_not_refundable` | an Advance ticket, and its train was not cancelled or late |
+| `ticket_already_valid` | a refund by choice has to be asked for before the first day the ticket is valid |
+| `nothing_to_refund` | the used half, Delay Repay and the fee leave nothing |
+| `already_departed`, `new_train_departed` | too late to change from, or to, that train |
+| `ticket_has_payouts` | a ticket that has paid money back cannot be changed |
+| `train_not_disrupted`, `other_train` | the train named was on time, or is not the ticket's |
+| `sale_record_incomplete` | the sale did not record the train or the passengers, as with tickets sold before this was kept |
+| `not_a_return`, `used_fare_unknown` | `outwardUsed` on a single, or a used half that cannot be priced |
+
+`no_such_fare` is a `404`: no train at that time sells that ticket.
+
+---
+
+## Streamable HTTP MCP Server (`/mcp` — 15 Tools, 3 Resources + Mandate)
 
 Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03-26`) — live on **[`https://opengbr.sibylline.group/mcp`](https://opengbr.sibylline.group/mcp)** via `open-gbr-web`'s `GATEWAY` service binding. Every tool validates its arguments with an Effect `Schema` (a bad argument is JSON-RPC `-32602`) and works in exact integer pence.
 
 | MCP Tool | Inputs | Behaviour |
 |---|---|---|
-| `rail_search_split_tickets` | `from`, `to`, `date?`, `departAfter?`, `limit?`, `throughOnly?`, `adults?` (`1–9`), `children?` (`0–9`), `railcards?` (up to 9), `ticketType?` (`single`\|`return`\|`open_return`), `returnDate?`, `returnTime?` | Finds the cheapest NRCoT Condition 19 £0-fee split-ticket itinerary for the party and ticket type, as `GET /v1/journeys/search` does |
+| `rail_search_split_tickets` | `from`, `to`, `date?`, `departAfter?`, `limit?`, `throughOnly?`, `adults?` (`1–9`), `children?` (`0–9`), `railcards?` (up to 9), `ticketType?` (`single`\|`return`\|`open_return`), `returnDate?`, `returnTime?` | Finds the cheapest NRCoT Condition 19 £0-fee split-ticket itinerary for the party and ticket type, as `GET /v1/journeys/search` does. `from` and `to` may be a city id, and the reply then holds the real stations of the cheapest journey. `boardAt` and `alightAt` are the stations its trains use, and `advisories` are passed on |
 | `rail_search_stations` | `q?`, `limit?` (`1–50`) | Station autocomplete and lookup over the GB station directory via `JOURNEY` |
 | `rail_get_fares` | `from`, `to`, `date?`, `departAt?`, `railcards?`, `ticketType?`, `adults?`, `children?` | Fare table for one pair with Railcard-discounted pence, the original struck-through pence, minimum-fare rules and restriction codes, as `GET /v1/fares` |
 | `rail_live_departures` | `crs`, `to?`, `rows?` (`1–20`) | Queries live or fixture Darwin departures via the `DARWIN` service binding |
@@ -294,6 +360,10 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
 | `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg`, `serviceId`, `mandate` | Same settlement as `POST /v1/tickets/delay-repay`. The Mandate is scoped `rail:delay_repay` to the ticket's `ticket_utn` and capped by `max_pence`; the delay is read from Darwin. Any extra argument, such as a delay in minutes, is `-32602`. A missing, invalid, expired, other-ticket or over-cap Mandate is `403` before the ledger moves, and a repeated claim is reported as a `duplicate` and pays nothing more |
+| `rail_quote_refund` | `barcode233`, `serviceId?`, `outwardUsed?` | What `POST /v1/tickets/refund/quote` answers. Moves nothing |
+| `rail_refund_ticket` | the same, and `mandate` | Same refund as `POST /v1/tickets/refund`, under a `rail:ticket_refund` Mandate |
+| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode`, `travelClass?`, `serviceId?` | What `POST /v1/tickets/change/quote` answers. Moves nothing and holds no seat |
+| `rail_change_ticket` | the same, and `mandate` | Same change as `POST /v1/tickets/change`, under a `rail:ticket_change` Mandate |
 
 Resources (`resources/list`, `resources/read`, all `application/json`):
 

@@ -31,13 +31,13 @@ surfaces:
       G2. `verifyMandate` + `checkCeremonyProof` fail closed (`403` / JSON-RPC `-32003`) before
       `TIS` is ever called; `SESSION_SIGNING_KEY` (< 16 bytes -> `503`) signs the gateway HMAC
       attestation.
-      G3. `Access-Control-Allow-Origin` is written only by `apps/gateway/src/cors.ts` from a
+      G3. `Access-Control-Allow-Origin` is written only by Hera's `withCors` (`@sibylline-labs/hera/edge`) from a
       branded `RegisteredOrigin` verified against `open-gbr-clients`, applied last after the edge
-      cache and every refusal, never `*` (`no-wildcard-cors`, `no-unvalidated-origin-reflect`).
+      cache and every refusal, never `*` (Pragma's `EdgeGateway` rules).
       G4. `authenticateToken` verifies ES256 against `open-gbr-clients` JWKS, re-checks active
       app standing within 4.5s, enforces `spa`/`bff` passenger-subject parity, and binds any
       request `Origin` to the token's own app.
-      G5. `edge-cache.ts` caches body and content-type alone so caller-specific headers never leak;
+      G5. Hera's `originFreeEdgeCache` caches body and content-type alone so caller-specific headers never leak;
       limiters (`PUBLIC_LIMIT`, `APP_LIMIT`, daily DO quota) fail closed on absence or outage.
       G6. `OPERATOR_ADMIN_TOKEN` (>= 32 chars, constant-time compare) is required for operator
       actions, never returns CORS headers, and invalidates isolate caches before replying.
@@ -117,6 +117,7 @@ surfaces:
       - "packages/rail-core/src/rsps3030.ts"
       - "packages/rail-core/src/aztec.ts"
       - "packages/rail-core/src/delay-repay.ts"
+      - "packages/rail-core/src/aftercare.ts"
     class_taxonomy: docs/dev/surfaces/tis.md
     severity_floor: high
     one_way_unlock:
@@ -128,7 +129,7 @@ surfaces:
       primitives in `packages/rail-core`).
 
       Load-bearing invariants:
-      T1. `issue` and `delayRepay` are RPC-only money doors on `TisEntrypoint` and
+      T1. `issue`, `delayRepay`, `change` and `refund` are RPC-only money doors on `TisEntrypoint` and
       `TisDelayRepayEntrypoint` with no HTTP money routes; `fetch()` serves only `/healthz` and
       discovery JSON.
       T2. Every fare, discount, split saving, settlement entry, and Delay Repay payout uses
@@ -142,6 +143,9 @@ surfaces:
       T5. Unaccredited `RSPS3001` Type 06 barcodes enforce `IssuingSystemID = "ZZ"`, reject live
       TOC issuer codes fail-closed unless explicitly opted in, and force the
       `TEST / UNACCREDITED ISSUER` watermark across Aztec SVG, RSPS3030 PDF 1.4, and `.pkpass`.
+      T7. Delay Repay plus refunds never exceed a ticket's fare; a refunded or changed ticket takes
+      no further payout and fails `verifyEticket`; a change keeps the old ticket valid until the
+      new one commits.
 
   web:
     paths:
@@ -215,6 +219,37 @@ surfaces:
       (`503`) without falling back to the seed pack.
       L4. `darwin.delay` queue events carry band-keyed idempotent `eventId`s; cancelled or
       unestimated trains return `delay: null` and `delayRepay: null` (never `0` or ineligible).
+
+  chat:
+    paths:
+      - "apps/chat/src/**"
+      - "apps/chat/pragma.ts"
+      - "apps/chat/eris.config.ts"
+      - "apps/chat/cloudflare.config.ts"
+      - "packages/rail-tools/src/**"
+    class_taxonomy: docs/dev/surfaces/chat.md
+    severity_floor: high
+    one_way_unlock:
+      merge:
+        - adversarial-review
+    description: |
+      The AI concierge (`open-gbr-chat`, `DomainWorker` under `ChatTenant`) and the nine read-only
+      rail tools it shares with `/mcp` (`packages/rail-tools`): `ChatBudgetDO` in the EU, reachable
+      only over `ChatEntrypoint` from `open-gbr-gateway`.
+
+      Load-bearing invariants:
+      H1. Nothing is spent that was not reserved: conversation, account and site-wide limits are
+      checked and counted in one transaction before every model round and tool batch, and
+      `CHAT_DAILY_BUDGET_PENCE=0` or a malformed value refuses every turn.
+      H2. The Worker has no `open-gbr-tis` client and no money door; its dispatcher accepts only the
+      closed union of nine read-only tools.
+      H3. `MandateActionProposal` is built from tool results and the passenger's own tickets, never
+      from model text, in integer pence, and is not authority until the passenger signs it.
+      H4. Passenger context is read from the vault by the gateway on every request; no field of the
+      request body can name a passenger or an account.
+      H5. Messages, ticket numbers and accessibility needs never reach a log; ticket numbers,
+      barcodes and accessibility needs never reach the model.
+      H6. A missing model key or address refuses with `503` and never falls back to another mode.
 
   governance:
     paths:
