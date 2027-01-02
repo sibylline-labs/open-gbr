@@ -11,6 +11,7 @@ import type { JourneyBinding } from "../src/index.ts";
 
 const { Hera } = await import("@sibylline-labs/hera");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
+const { OPEN_GBR_DEFAULT_ORG_ID } = await import("../../tis/src/index.ts");
 const { makeRealTisHarness } = await import("./support/tis.ts");
 const { buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
 const { openCheckout } = await import("../src/checkout.ts");
@@ -336,4 +337,62 @@ test("search, checkout, no-price sale, and change quote work on split-less PAD->
   } finally {
     setSystemTime();
   }
+});
+
+// admits: integration: crosses JourneyEntrypoint, booking.ts, TisEntrypoint.issue, TisLedger.ticketRecord, and RSPS3001 barcode verification to prove omitted ticketCode/travelClass persist resolved FOS/first and departAfter without farePence selects the first train.
+test("records resolved FOS/first on unannotated first-class issue and honours departAfter as the first train without farePence", async () => {
+  const { post, env } = open();
+
+  const firstClass = await post(ISSUE, {
+    from: "PAD",
+    to: "PNZ",
+    farePence: 30_380,
+    mandate: await sign("PAD-PNZ"),
+  });
+  expect(firstClass.status).toBe(200);
+  const firstBarcode: string = firstClass.body.data.eticket.barcode233;
+  const firstRecord = await env.TIS.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, firstBarcode);
+  expect(firstRecord.ok && firstRecord.value).toMatchObject({
+    ticketCode: "FOS",
+    travelClass: "first",
+  });
+  const firstDecoded = await env.TIS.verifyEticket(firstBarcode);
+  expect(firstDecoded.ok && firstDecoded.value.payload).toMatchObject({
+    travelClass: "first",
+    fareTicketType: "FOS",
+    lennonTicketType: "FOS",
+  });
+
+  // With departAfter and no farePence, findFare selects the first train from 08:00 (08:18 split at £129.10).
+  const firstFromEight = await post(ISSUE, {
+    from: "PAD",
+    to: "CDF",
+    date: "2027-01-12",
+    departAfter: "08:00",
+    mandate: await sign("PAD-CDF"),
+  });
+  expect(firstFromEight.status).toBe(200);
+  expect(firstFromEight.body.data.farePence).toBe(12_910);
+  expect(firstFromEight.body.data.legs).toHaveLength(2);
+  const peakRecord = await env.TIS.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, firstFromEight.body.data.eticket.barcode233);
+  expect(peakRecord.ok && peakRecord.value).toMatchObject({
+    departureTime: "08:18",
+    travelClass: "standard",
+  });
+
+  // Omitting both departAfter and farePence still picks the cheapest of the day's first few (10:16 at £60.20).
+  const cheapest = await post(ISSUE, {
+    from: "PAD",
+    to: "CDF",
+    date: "2027-01-12",
+    mandate: await sign("PAD-CDF"),
+  });
+  expect(cheapest.status).toBe(200);
+  expect(cheapest.body.data.farePence).toBe(6_020);
+  const cheapestRecord = await env.TIS.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, cheapest.body.data.eticket.barcode233);
+  expect(cheapestRecord.ok && cheapestRecord.value).toMatchObject({
+    departureTime: "10:16",
+    ticketCode: "SSS",
+    travelClass: "standard",
+  });
 });

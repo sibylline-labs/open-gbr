@@ -13,7 +13,7 @@ const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { makeRealTisHarness } = await import("./support/tis.ts");
 const { soldFare } = await import("../src/booking.ts");
 const { createRailTwinSuite } = await import("../../../packages/rail-twins/src/index.ts");
-const { makeTestSignerTisPortsLayer } = await import("../../tis/src/index.ts");
+const { makeTestSignerTisPortsLayer, OPEN_GBR_DEFAULT_ORG_ID } = await import("../../tis/src/index.ts");
 const { buildDelayRepayScope, buildRailTicketScope, buildTicketChangeScope, buildTicketRefundScope, createGatewayFetch } = await import("../src/index.ts");
 
 const RP_ID = "open-gbr.example";
@@ -127,7 +127,17 @@ function open(services: readonly DepartureService[] = [], onRecord: Partial<Tick
     twins.rars2.setFault({ transientUnavailable: true });
     Reflect.set(ledger, "defaultPortsLayer", makeTestSignerTisPortsLayer(twins));
   };
-  return { post, buy, money, issueSeats, seats, verify: (barcode233: string) => real.verifyEticket(barcode233), loseNext: () => void (toLose = 1), loseRailway };
+  return {
+    post,
+    buy,
+    money,
+    issueSeats,
+    seats,
+    verify: (barcode233: string) => real.verifyEticket(barcode233),
+    record: (barcode233: string) => real.ticketRecord(OPEN_GBR_DEFAULT_ORG_ID, barcode233),
+    loseNext: () => void (toLose = 1),
+    loseRailway,
+  };
 }
 
 /** The seeded fares to Cardiff have no Advance. */
@@ -256,6 +266,30 @@ describe("refunds", () => {
       usedOutwardPence: 8_150,
       netPence: 5_060,
     });
+  });
+
+  // admits: integration: crosses JourneyEntrypoint, booking.ts, TisLedger, and aftercare.ts priceUsedOutward to prove omitting ticketCode on a return purchase persists its resolved code instead of failing outwardUsed refund quote with 409 used_fare_unknown.
+  test("records resolved ticketCode on a return issued without ticketCode so outwardUsed refund quote succeeds", async () => {
+    const { post, record } = open();
+    const mandate = await sign(buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(13_710) }));
+    const issued = await post("/v1/tickets/issue", {
+      from: "PAD",
+      to: "CDF",
+      date: DAY,
+      departAfter: "10:16",
+      couponType: "return",
+      farePence: 13_710,
+      mandate,
+    });
+    expect(issued.status).toBe(200);
+    const barcode233: string = issued.body.data.eticket.barcode233;
+    const stored = await record(barcode233);
+    expect(stored.ok && stored.value).toMatchObject({ ticketCode: "SVR", travelClass: "standard" });
+
+    at("2027-01-22T09:00:00Z");
+    const quote = await post(`${REFUND}/quote`, { barcode233, outwardUsed: true });
+    expect(quote.status).toBe(200);
+    expect(quote.body.data).toMatchObject({ usedOutwardPence: 8_150, netPence: 5_060 });
   });
 });
 
@@ -426,6 +460,13 @@ test("a change with no clear answer over MCP says what to ask about and collect 
 
 const option = (ticketCode: string, band: "advance" | "offPeak" | "anytime", partyTotalPence: number, kind = "single", validForDeparture = true) =>
   ({ ticketCode, band, partyTotalPence, kind, travelClass: "standard", validForDeparture }) as never;
+const classedOption = (
+  ticketCode: string,
+  band: "advance" | "offPeak" | "anytime",
+  partyTotalPence: number,
+  travelClass: "standard" | "first",
+  description: string,
+) => ({ ticketCode, band, partyTotalPence, kind: "single", travelClass, validForDeparture: true, description, routeDescription: "Any Permitted" }) as never;
 const bandOf = (...sale: Parameters<typeof soldFare>) => soldFare(...sale)?.band;
 const leg = (code: string, description: string) => ({ ticket: { code, description } }) as never;
 
@@ -456,6 +497,55 @@ test("a sale takes its band from a fare that matches the code and the price", ()
   expect(bandOf(party, { ...split, people: 2 })).toBeUndefined();
   const barred = { ...(flexible as object), ticketOptions: [option("SSS", "offPeak", 3_000, "single", false)] } as never;
   expect(bandOf(barred, { ...single, farePence: 3_000 })).toBeUndefined();
+});
+
+// admits: algorithmic: pins equal-price class tie-breaking (preferring standard over first when travelClass is omitted, including alongside a standard split) and same-class strictest-band option selection in soldFare, which no type or lint rule can express.
+test("soldFare prefers standard on equal-price class ties and keeps option metadata aligned with band", () => {
+  const classTie = {
+    ticketOptions: [
+      classedOption("FOS", "anytime", 10_000, "first", "First Anytime S"),
+      classedOption("SDS", "anytime", 10_000, "standard", "Anytime Day S"),
+    ],
+    splitTicket: { splitPence: null, legs: [] },
+  } as never;
+  expect(soldFare(classTie, { kind: "single", people: 1, farePence: 10_000 })).toMatchObject({
+    ticketCode: "SDS",
+    travelClass: "standard",
+    band: "anytime",
+    description: "Anytime Day S",
+  });
+  expect(soldFare(classTie, { kind: "single", people: 1, farePence: 10_000, travelClass: "first" })).toMatchObject({
+    ticketCode: "FOS",
+    travelClass: "first",
+    band: "anytime",
+    description: "First Anytime S",
+  });
+
+  const splitVsFirst = {
+    ticketOptions: [classedOption("FOS", "anytime", 5_000, "first", "First Anytime S")],
+    splitTicket: { splitPence: 5_000, legs: [leg("SDS", "ANYTIME DAY S")] },
+  } as never;
+  expect(soldFare(splitVsFirst, { kind: "single", people: 1, farePence: 5_000 })).toMatchObject({
+    ticketCode: "SDS",
+    travelClass: "standard",
+    band: "anytime",
+    description: "ANYTIME DAY S",
+    isSplit: true,
+  });
+
+  const bandTie = {
+    ticketOptions: [
+      classedOption("SVR", "offPeak", 8_000, "standard", "Off-Peak Single"),
+      classedOption("ADV", "advance", 8_000, "standard", "Advance Single"),
+    ],
+    splitTicket: { splitPence: null, legs: [] },
+  } as never;
+  expect(soldFare(bandTie, { kind: "single", people: 1, farePence: 8_000 })).toMatchObject({
+    ticketCode: "ADV",
+    travelClass: "standard",
+    band: "advance",
+    description: "Advance Single",
+  });
 });
 
 // admits: integration: verifies stored child party and dual return barcodes survive TicketExchange end to end across JourneyEntrypoint and TisLedger.

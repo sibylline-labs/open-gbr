@@ -40,8 +40,8 @@ These are the routes the web Worker calls over its service binding. The site ser
 
 * **Name the party.** Send `adults` (`0–9`, default 1), `children` (`0–9`, default 0) and `railcard` as they were in the search, since the total is checked against theirs (`adults + children >= 1`). For one-ticket-per-passenger issuance under a single Mandate, send `adults: 1, children: 0` (adult) or `adults: 0, children: 1` (child) with a distinct `passengerIndex` (`0–17`) per passenger.
 * **`farePence` has to be a fare that train sells them**: the `partyTotalPence` (or `childUnitPence * children` for a child-only ticket) of one of its `ticketOptions` with `validForDeparture`, or `groupPricing.totalPence` (or `groupPricing.childUnitPence * children`) for its split. `ticketCode`, `travelClass` and `couponType` have to be that fare's when they are sent. On open returns (`couponType: "return"`), the response carries both `eticket` (`OUT:`) and `returnEticket` (`RET:`, origin and destination swapped, sharing the same UTN).
-* **The train** is the first from `departAfter`. Without a time it is the first of the trains found that sells the fare.
-* **Without `farePence`** the ticket is the cheapest standard single for the party, split or not. A return or first class needs its price. A season ticket is not sold here.
+* **The train** is the first from `departAfter` (whether or not `farePence` is sent). Without `departAfter`, it is the first of the trains found that sells `farePence`, or the cheapest of the day's first few when `farePence` is omitted.
+* **Without `farePence`** the ticket is that train's cheapest standard single for the party, split or not. A return or first class needs its price. A season ticket is not sold here.
 
 Anything else is a `404` `no_such_fare`, before the Mandate is checked, so the same Mandate can still buy at the right price.
 
