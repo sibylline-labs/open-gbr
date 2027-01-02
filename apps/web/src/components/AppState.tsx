@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { setSkin } from "@/lib/sibylline-skin";
 import { isSkinName } from "@/lib/sibylline-skin-names";
-import { accountQuery, importTickets, type Passenger, sessionChanged, useSameSession, vaultTicketsQuery } from "../lib/account.ts";
+import { accountQuery, importTickets, type Passenger, sameHandover, sessionChanged, useSameSession, vaultTicketsQuery } from "../lib/account.ts";
 import type { Locale } from "../lib/i18n.ts";
 import {
   clearOfflineTickets,
@@ -88,13 +88,23 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const signedIn = account !== undefined && account !== null;
   const [replaced, setReplaced] = useState<unknown>(null);
   const forgetReplaced = useCallback(() => setReplaced(null), []);
-  const onReplaced = useCallback((refusal: unknown) => {
-    setReplaced(refusal);
-    // The button may have been at the foot of a long page, and what happened is said at the top.
-    window.scrollTo(0, 0);
-    return sessionChanged(queryClient);
-  }, [queryClient]);
-  const passengerFor = useCallback((shown: Passenger["userId"]): Passenger => ({ userId: shown, onReplaced, onSend: forgetReplaced }), [onReplaced, forgetReplaced]);
+  const passengerFor = useCallback(
+    (shown: Passenger["userId"]): Passenger => {
+      const unchanged = sameHandover(queryClient);
+      return {
+        userId: shown,
+        onReplaced: async (refusal) => {
+          if (!unchanged()) return;
+          setReplaced(refusal);
+          // The button may have been at the foot of a long page, and what happened is said at the top.
+          window.scrollTo(0, 0);
+          if (queryClient.getQueryData(accountQuery.queryKey)?.userId === shown) return sessionChanged(queryClient);
+        },
+        onSend: forgetReplaced,
+      };
+    },
+    [queryClient, forgetReplaced],
+  );
   const userId = account?.userId;
   const passenger = useMemo(() => (userId === undefined ? null : passengerFor(userId)), [userId, passengerFor]);
   // Bound to this render's session epoch so a checkout that outlives a switch, sign-out, or re-auth skips the upload,

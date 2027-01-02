@@ -13,6 +13,9 @@ const contact = { contactEmail: "ops@app.example" };
 const spa = { mode: "spa", name: "Cheap Trains", ...contact, origins: [ORIGIN], redirectUris: [BACK] };
 const TRIP = { kind: "ticket", redirectUri: BACK, from: "PAD", to: "CDF", date: "2027-01-12", departAfter: "09:00" };
 
+/** Seconds from now until the daily counts start again. */
+const toMidnight = () => 86_400 - (nowSeconds() % 86_400);
+
 describe("quotas and the operator, in workerd", () => {
   let topology: TopologyHandle;
   let ada: Ask;
@@ -83,11 +86,14 @@ describe("quotas and the operator, in workerd", () => {
   test("an app's day ends exactly, for reads and for purchases, and nobody else's does", async () => {
     const [popular, quiet] = [await browserApp("rail:read checkout:intent"), await serverApp()];
     await used(popular.clientId, "read", 9_999);
+    const before = toMidnight();
     const both = await Promise.all([read(popular.token), read(popular.token)]);
     expect(both.map(({ status }) => status).toSorted()).toEqual([200, 429]);
     const over = both.find(({ status }) => status === 429)!;
     const left = Number(over.headers.get("retry-after"));
-    expect(Math.abs(left - (86_400 - (nowSeconds() % 86_400)))).toBeLessThan(5);
+    // The wait is counted to midnight at some moment between asking and now, however long that took.
+    expect(left).toBeLessThanOrEqual(before);
+    expect(left).toBeGreaterThanOrEqual(toMidnight());
     expect(over.body.fields.selfHost).toContain("github.com/sibylline-labs/open-gbr");
 
     const buy = () => api("/v1/checkout/intents", { method: "POST", headers: { authorization: `Bearer ${popular.token}`, "content-type": "application/json" }, body: JSON.stringify(TRIP) });

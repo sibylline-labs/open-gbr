@@ -8,12 +8,12 @@ import {
   DrawerDescription,
   DrawerTitle,
 } from "@ui-sdk/react/drawer";
-import { X } from "lucide-react";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { parsePounds } from "../lib/departures.ts";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
-import { bandOf, delayText, minutesLateAt, refundsFor, stopsAhead, type LiveCall } from "../lib/live-trains.ts";
+import { bandOf, delayText, localiseDelayReason, minutesLateAt, refundsFor, stopsAhead, type LiveCall } from "../lib/live-trains.ts";
 import { operatorName } from "../lib/operators.ts";
 import { localiseStationName, stationName } from "../lib/stations.ts";
 import { useTrainDetail, type UsedFeed } from "../lib/use-live-feed.ts";
@@ -21,6 +21,7 @@ import { DEFAULT_FARE, FareFields } from "./FareFields.tsx";
 import { FeedBadge, FeedWarning } from "./FeedStatus.tsx";
 import { TrainButton } from "./LiveTrains.tsx";
 import { Problem } from "./Problem.tsx";
+import { ScrollFade, useHasMoreBelow } from "./ScrollFade.tsx";
 import { TrainMark } from "./TrainMark.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -264,6 +265,10 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
   const isWide = useIsWide();
   const top = useMastheadHeight();
   const bottom = useFooterOverlap();
+  const [collapsedFor, setCollapsedFor] = useState<string | null>(null);
+  const { ref: scrollRef, hasMore, measure } = useHasMoreBelow();
+  const panelKey = id ?? name ?? "";
+  const isCollapsed = !isWide && collapsedFor === panelKey;
   const only = named.length === 1 ? named[0]! : null;
   const { data, error, isPending } = useTrainDetail(live, id);
   // The picture is newer than the detail, which is read less often.
@@ -277,114 +282,145 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
     <Drawer open={name !== null} onOpenChange={(open) => !open && onClose()} side={isWide ? "right" : "bottom"} modal={false}>
       <DrawerContent
         data-train-panel=""
+        data-collapsed={isCollapsed ? "" : undefined}
         style={isWide ? { marginTop: top, height: `calc(100dvh - ${top + bottom}px)` } : {}}
         className={cn(
-          "m-0 flex max-w-none flex-col overflow-hidden border-hairline-strong bg-ground p-0 text-ink shadow-lift",
+          "z-30 m-0 flex max-w-none flex-col overflow-clip border-hairline-strong bg-ground p-0 text-ink shadow-lift",
           isWide
             ? // As wide as the list beside the map, so it covers that and never the map.
-              "max-h-none w-94 border-l"
-            : "h-[min(55dvh,var(--available-height,100dvh))] w-full rounded-t-lg border-t",
+              cn("max-h-none w-94 border-l", bottom > 0 && "border-b")
+            : cn("w-full rounded-t-lg border-t", isCollapsed ? "h-auto" : "h-[min(55dvh,var(--available-height,100dvh))]"),
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-hairline-strong py-3 pr-4 pl-5">
-          <div className="grid gap-0.5 py-1.5">
+        <div
+          className={cn(
+            "flex shrink-0 items-start justify-between gap-2 py-3 pr-4 pl-5",
+            !isCollapsed && "border-b border-hairline-strong",
+          )}
+        >
+          <div className="grid min-w-0 gap-0.5 py-1.5">
             <DrawerTitle className="type-h3 lining-nums">
               {summary ? t(locale, "train.title", { headcode: summary.headcode, to: destination }) : shownName}
             </DrawerTitle>
-            <DrawerDescription className="type-ui text-ink-2">
-              {summary?.operator && summary.origin
-                ? t(locale, "train.from", { operator: operatorName(summary.operator), from: localiseStationName(summary.origin, locale) })
-                : t(locale, "live.heading")}
-            </DrawerDescription>
-            {/* On a phone the panel hides the one on the page. */}
-            <div className="mt-1.5 flex">
-              <FeedBadge locale={locale} live={live} />
-            </div>
+            {!isCollapsed && (
+              <>
+                <DrawerDescription className="type-ui text-ink-2">
+                  {summary?.operator && summary.origin
+                    ? t(locale, "train.from", { operator: operatorName(summary.operator), from: localiseStationName(summary.origin, locale) })
+                    : t(locale, "live.heading")}
+                </DrawerDescription>
+                {/* On a phone the panel hides the one on the page. */}
+                <div className="mt-1.5 flex">
+                  <FeedBadge locale={locale} live={live} />
+                </div>
+              </>
+            )}
           </div>
-          <DrawerClose
-            aria-label={t(locale, "train.close")}
-            className={buttonVariants({ variant: "ghost", size: "icon", className: "focus-visible:-outline-offset-2" })}
-          >
-            <X aria-hidden="true" />
-          </DrawerClose>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {!isWide && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-expanded={!isCollapsed}
+                aria-label={t(locale, isCollapsed ? "train.expand" : "train.collapse")}
+                onClick={() => setCollapsedFor(isCollapsed ? null : panelKey)}
+                className="focus-visible:-outline-offset-2"
+              >
+                {isCollapsed ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+              </Button>
+            )}
+            <DrawerClose
+              aria-label={t(locale, "train.close")}
+              className={buttonVariants({ variant: "ghost", size: "icon", className: "focus-visible:-outline-offset-2" })}
+            >
+              <X aria-hidden="true" />
+            </DrawerClose>
+          </div>
         </div>
-        <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto overscroll-contain p-5">
-          <FeedWarning locale={locale} live={live} />
-          {named.length > 1 && (
-            <>
-              <p className="text-row text-ink">{t(locale, "trains.several", { headcode: shownName })}</p>
-              <ul className="grid list-none divide-y divide-hairline border-y border-hairline-strong p-0">
-                {named.map((each) => (
-                  <li key={each.id}>
-                    <TrainButton locale={locale} train={each} onChoose={onChoose} />
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {named.length <= 1 && !summary && isPending && <Status live tone="busy">{t(locale, "train.loading")}</Status>}
-          {!train && error && <Problem locale={locale} error={error} />}
-          {!summary && data === null && <Status live tone="quiet">{t(locale, "trains.notRunning", { headcode: shownName })}</Status>}
-          {summary && (
-            <div className="grid gap-3">
-              <p className="flex items-center gap-2 text-row font-semibold text-ink">
-                <TrainMark band={bandOf(summary)} />
-                {delayText(summary, locale)}
-                {summary.status === "part-cancelled" && ` · ${t(locale, "train.partCancelled")}`}
-              </p>
-              {summary.reason !== null && <p className="text-row text-ink-2">{summary.reason}.</p>}
-              <p className="text-row text-ink-2">{whereText(summary, locale)}</p>
-              <div className="flex flex-wrap gap-2">
-                {/* Both labels hold their room, so toggling the button never shifts the controls beside it. */}
-                <Button size="sm" variant={isFollowed ? "primary" : "secondary"} aria-pressed={isFollowed} onClick={() => onFollow(!isFollowed)}>
-                  <span className="grid">
-                    <span className={cn("col-start-1 row-start-1", isFollowed && "invisible")} aria-hidden={isFollowed}>
-                      {t(locale, "train.follow")}
+        <div className={cn("relative min-h-0 flex-1 flex-col", isCollapsed ? "hidden" : "flex")}>
+          <div
+            ref={scrollRef}
+            onScroll={measure}
+            className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto overscroll-contain p-5"
+          >
+            <FeedWarning locale={locale} live={live} />
+            {named.length > 1 && (
+              <>
+                <p className="text-row text-ink">{t(locale, "trains.several", { headcode: shownName })}</p>
+                <ul className="grid list-none divide-y divide-hairline border-y border-hairline-strong p-0">
+                  {named.map((each) => (
+                    <li key={each.id}>
+                      <TrainButton locale={locale} train={each} onChoose={onChoose} />
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {named.length <= 1 && !summary && isPending && <Status live tone="busy">{t(locale, "train.loading")}</Status>}
+            {!train && error && <Problem locale={locale} error={error} />}
+            {!summary && data === null && <Status live tone="quiet">{t(locale, "trains.notRunning", { headcode: shownName })}</Status>}
+            {summary && (
+              <div className="grid gap-3">
+                <p className="flex items-center gap-2 text-row font-semibold text-ink">
+                  <TrainMark band={bandOf(summary)} />
+                  {delayText(summary, locale)}
+                  {summary.status === "part-cancelled" && ` · ${t(locale, "train.partCancelled")}`}
+                </p>
+                {summary.reason !== null && <p className="text-row text-ink-2">{localiseDelayReason(summary.reason, locale)}.</p>}
+                <p className="text-row text-ink-2">{whereText(summary, locale)}</p>
+                <div className="flex flex-wrap gap-2">
+                  {/* Both labels hold their room, so toggling the button never shifts the controls beside it. */}
+                  <Button size="sm" variant={isFollowed ? "primary" : "secondary"} aria-pressed={isFollowed} onClick={() => onFollow(!isFollowed)}>
+                    <span className="grid">
+                      <span className={cn("col-start-1 row-start-1", isFollowed && "invisible")} aria-hidden={isFollowed}>
+                        {t(locale, "train.follow")}
+                      </span>
+                      <span className={cn("col-start-1 row-start-1", !isFollowed && "invisible")} aria-hidden={!isFollowed}>
+                        {t(locale, "train.following")}
+                      </span>
                     </span>
-                    <span className={cn("col-start-1 row-start-1", !isFollowed && "invisible")} aria-hidden={!isFollowed}>
-                      {t(locale, "train.following")}
-                    </span>
-                  </span>
-                </Button>
-                {!isOnMap && (
-                  <Button size="sm" onClick={() => onMap(summary)}>
-                    {t(locale, "train.onMap")}
                   </Button>
-                )}
-                {isOnMap && area !== undefined && (
-                  <Button size="sm" onClick={() => onSignals(area, summary)}>
-                    {t(locale, "train.signals")}
-                  </Button>
-                )}
-                <CopyButton
-                  size="sm"
-                  text={`${location.origin}/live?train=${encodeURIComponent(summary.rid ?? summary.headcode)}`}
-                  doneLabel={t(locale, "train.copied")}
-                  refusedLabel={t(locale, "train.copyRefused")}
-                >
-                  {t(locale, "train.share")}
-                </CopyButton>
+                  {!isOnMap && (
+                    <Button size="sm" onClick={() => onMap(summary)}>
+                      {t(locale, "train.onMap")}
+                    </Button>
+                  )}
+                  {isOnMap && area !== undefined && (
+                    <Button size="sm" onClick={() => onSignals(area, summary)}>
+                      {t(locale, "train.signals")}
+                    </Button>
+                  )}
+                  <CopyButton
+                    size="sm"
+                    text={`${location.origin}/live?train=${encodeURIComponent(summary.rid ?? summary.headcode)}`}
+                    doneLabel={t(locale, "train.copied")}
+                    refusedLabel={t(locale, "train.copyRefused")}
+                  >
+                    {t(locale, "train.share")}
+                  </CopyButton>
+                </div>
               </div>
-            </div>
-          )}
-          {train && (
-            <>
-              <Section title={t(locale, "train.ahead")}>
-                <InFront locale={locale} train={train} />
-              </Section>
-              {train.calls.length > 0 && (
-                <Section title={t(locale, "train.calls")}>
-                  <Calls locale={locale} train={train} />
+            )}
+            {train && (
+              <>
+                <Section title={t(locale, "train.ahead")}>
+                  <InFront locale={locale} train={train} />
                 </Section>
-              )}
-              <Section title={t(locale, "train.refund")}>
-                <DelayRepay locale={locale} train={train} />
-              </Section>
-              <Section title={t(locale, "train.coaches")}>
-                <Coaches locale={locale} train={train} />
-              </Section>
-            </>
-          )}
+                {train.calls.length > 0 && (
+                  <Section title={t(locale, "train.calls")}>
+                    <Calls locale={locale} train={train} />
+                  </Section>
+                )}
+                <Section title={t(locale, "train.refund")}>
+                  <DelayRepay locale={locale} train={train} />
+                </Section>
+                <Section title={t(locale, "train.coaches")}>
+                  <Coaches locale={locale} train={train} />
+                </Section>
+              </>
+            )}
+          </div>
+          {hasMore && <ScrollFade />}
         </div>
       </DrawerContent>
     </Drawer>

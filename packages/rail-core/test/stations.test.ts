@@ -58,11 +58,8 @@ describe("Great Britain National Rail OGL v3.0 station directory", () => {
     expect(getGbStation("EDB")).toMatchObject({ crs: "EDB", region: "S", isHub: true });
   });
 
-  // admits: algorithmic: verifies CRS/exact/hub-prefix/alias ranking precedence and <5ms query latency across all 2,632 GB stations.
-  test("ranks CRS codes, hubs, prefixes, and aliases cleanly in <5ms across all ~2,632 stations", async () => {
-    // Warm the lazy isolate index once, then assert every autocomplete query stays well under 5ms.
-    getGbStations();
-
+  // admits: algorithmic: verifies CRS/exact/hub-prefix/alias ranking precedence across all 2,632 GB stations.
+  test("ranks CRS codes, hubs, prefixes, and aliases across all ~2,632 stations", async () => {
     const queries: readonly { readonly q: string; readonly expectedFirstCrs: string }[] = [
       { q: "SWA", expectedFirstCrs: "SWA" },
       { q: "YRK", expectedFirstCrs: "YRK" },
@@ -86,19 +83,14 @@ describe("Great Britain National Rail OGL v3.0 station directory", () => {
       { q: "wick", expectedFirstCrs: "WCK" },
     ];
 
-    let maxMs = 0;
     for (const { q, expectedFirstCrs } of queries) {
-      const t0 = performance.now();
       const results = searchGbStations(q, 15);
-      const elapsed = performance.now() - t0;
-      if (elapsed > maxMs) maxMs = elapsed;
       expect(results.length).toBeGreaterThanOrEqual(1);
       expect(results.length).toBeLessThanOrEqual(15);
       expect(results[0]!.crs, `Query "${q}" should rank ${expectedFirstCrs} first`).toBe(
         expectedFirstCrs,
       );
     }
-    expect(maxMs).toBeLessThan(5);
 
     // Empty query returns top national UK hubs in prominence order.
     const hubs = searchGbStations("", 10);

@@ -91,6 +91,7 @@ const askRail = heraFn("Tis.reserveAndSign")(function* (input: RailOrder) {
     validDate: quote.validDate,
     ...(quote.travelClass === undefined ? {} : { travelClass: quote.travelClass }),
     ...(quote.ticketCode === undefined ? {} : { ticketCode: quote.ticketCode }),
+    ...(quote.party?.railcard == null ? {} : { railcard: quote.party.railcard }),
   });
 
   const rars2HoldId = seat?.holdId ?? null;

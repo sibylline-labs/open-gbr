@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { normalizePostcode, UkPostcode } from "../src/contract.ts";
+import { ListSignatories, normalizePostcode, SendMpEmail, SignOpenLetter, UkPostcode } from "../src/contract.ts";
 import { mailRoute } from "../src/mail.ts";
 import {
   clearParliamentCache,
@@ -127,5 +127,45 @@ describe("UK Parliament Members API lookup", () => {
         undefined,
       ),
     ).toEqual({ via: "caller" });
+  });
+});
+
+describe("campaign text validation", () => {
+  const token = "a".repeat(43);
+  const validSign = {
+    token,
+    displayName: "Sioned Davies",
+    roleOrOrg: "Commuter",
+    constituencyName: "Caerdydd Canolog",
+    mpName: "Jo Stevens",
+  };
+  const validEmail = {
+    token,
+    postcode: "SW1A 1AA",
+    senderName: "André Müller",
+    postalAddress: "10 Downing Road",
+    subject: "Open rail ticketing",
+    body: "Dear MP,\r\n\tPlease support open rail retail ticketing across Great Britain.\nThank you.",
+  };
+
+  // admits: boundary-io: campaign names and letters are shown publicly or emailed to MPs, so control characters and bidi overrides must be refused even as the sole non-whitespace character.
+  test("refuses control characters and bidi overrides while accepting ordinary names and letters", () => {
+    const single = ["\u0000", "\u001B", "\u0085", "\u202E"];
+    const lineBad = [...single, ...single.map((ch) => ` ${ch} `), ...single.map((ch) => `a${ch}b`), "   "];
+    for (const bad of lineBad) {
+      expect(() => HeraSchema.decodeSync(SignOpenLetter, { ...validSign, constituencyName: bad })).toThrow();
+      expect(() => HeraSchema.decodeSync(SignOpenLetter, { ...validSign, mpName: bad })).toThrow();
+    }
+    for (const ch of single) {
+      expect(() => HeraSchema.decodeSync(ListSignatories, { search: `a${ch}b` })).toThrow();
+      expect(() => HeraSchema.decodeSync(SignOpenLetter, { ...validSign, roleOrOrg: `a${ch}b` })).toThrow();
+      expect(() => HeraSchema.decodeSync(SignOpenLetter, { ...validSign, displayName: `a${ch}b` })).toThrow();
+      expect(() => HeraSchema.decodeSync(SendMpEmail, { ...validEmail, senderName: `a${ch}b` })).toThrow();
+      expect(() => HeraSchema.decodeSync(SendMpEmail, { ...validEmail, postalAddress: `10${ch}Rd` })).toThrow();
+      expect(() => HeraSchema.decodeSync(SendMpEmail, { ...validEmail, subject: `ab${ch}cd` })).toThrow();
+      expect(() => HeraSchema.decodeSync(SendMpEmail, { ...validEmail, body: `${"x".repeat(20)}${ch}${"y".repeat(20)}` })).toThrow();
+    }
+    expect(HeraSchema.decodeSync(SignOpenLetter, validSign).displayName).toBe("Sioned Davies");
+    expect(HeraSchema.decodeSync(SendMpEmail, validEmail).senderName).toBe("André Müller");
   });
 });

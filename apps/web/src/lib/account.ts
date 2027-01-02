@@ -56,10 +56,12 @@ const readAccount = async (init?: RequestInit) => (await callApi<{ readonly acco
 /**
  * Asked before a device prompt, which would be for the passkeys of whoever is signed in by now. Nobody signed in is for
  * the next request to refuse. The write still names its passenger, since the session can change during the prompt too.
+ * False once `stillHere` says that the page has moved on by itself: whoever it shows by then has nothing to be told.
  */
-export async function stillShown({ userId, onReplaced }: Passenger): Promise<void> {
+export async function stillShown({ userId, onReplaced }: Passenger, stillHere: () => boolean): Promise<boolean> {
   const account = await readAccount();
-  if (account === null || account.userId === userId) return;
+  if (!stillHere()) return false;
+  if (account === null || account.userId === userId) return true;
   const refusal = new ApiError(409, "passenger_changed", "Someone else is signed in now. Nothing was changed");
   await onReplaced(refusal);
   throw refusal;
@@ -77,6 +79,10 @@ const listenersOf = (client: QueryClient): Set<() => void> => {
   }
   return listeners;
 };
+
+/** Counts explicit session handovers separately from focus refetches, so a late 409 is silent after a handover. */
+const handovers = new WeakMap<QueryClient, number>();
+const handoverOf = (client: QueryClient): number => handovers.get(client) ?? 0;
 
 /** What the vault held belongs to the session that is over: the next one must not be shown it, or a reply still to come. */
 const dropVault = (client: QueryClient): void => {
@@ -122,6 +128,12 @@ export const useSameSession = (client: QueryClient): (() => boolean) => {
     () => 0,
   );
   return useCallback(() => sessionOf(client) === asked, [client, asked]);
+};
+
+/** Taken when a request is sent: whether no explicit session handover has run since. */
+export const sameHandover = (client: QueryClient) => {
+  const asked = handoverOf(client);
+  return () => handoverOf(client) === asked;
 };
 
 /**
@@ -178,6 +190,7 @@ export const sessionCheck = (client: QueryClient) => {
  * change. It never fails, since the change itself worked: the query keeps the failure.
  */
 export const sessionChanged = (client: QueryClient): Promise<void> => {
+  handovers.set(client, handoverOf(client) + 1);
   dropVault(client);
   return client.resetQueries({ queryKey: accountQuery.queryKey });
 };
@@ -291,9 +304,12 @@ export async function verifyEmail(email: string, code: string, attempt: string):
   }
 }
 
-export async function addPasskey(passenger: Passenger, name: string, label: string): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: the page is the next passenger's by then. */
+export async function addPasskey(passenger: Passenger, name: string, label: string, stillHere: () => boolean): Promise<void> {
   const creation = await writeAs<PasskeyCreation>(passenger, "POST", "/api/account/passkeys/start", {});
+  if (!stillHere()) return;
   const passkey = await makePasskey(creation, name);
+  if (!stillHere()) return;
   await writeAs(passenger, "POST", "/api/account/passkeys/finish", label === "" ? passkey : { ...passkey, label });
 }
 

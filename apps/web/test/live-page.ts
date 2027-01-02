@@ -2,6 +2,7 @@
 import { createWireEncoder, scopeDelta, snapBox, type LiveScope, type WireEncoder } from "@open-gbr/live-rail";
 import type { Browser, BrowserContext, BrowserContextOptions, Page, WebSocketRoute } from "playwright-core";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
+import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
 import { dismissBackfill, listen, watched } from "./browser.ts";
 import type { LiveService } from "./live-service.ts";
 
@@ -84,5 +85,9 @@ export async function openLivePage(
   const step = await connect(page, service, onStream);
   await page.goto(`${at}${path}`);
   await page.evaluate(() => document.fonts.ready);
+  // Wait for hydration and the first feed update on feed-backed views so clicks on SSR-rendered controls are not dropped.
+  if (liveView(parseLiveSearch(Object.fromEntries(new URL(path, at).searchParams))) !== "board") {
+    await badge(page).and(page.locator(':not([data-feed="connecting"])')).waitFor();
+  }
   return { context, page, noise, step };
 }

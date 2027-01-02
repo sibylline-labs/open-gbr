@@ -1,16 +1,16 @@
 import { Link } from "@tanstack/react-router";
 import { MAIN_LINES, type LiveTrain, type MainLine, type MainLineStop } from "@open-gbr/live-rail";
-import { ArrowRight, CircleX, Search } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { ArrowRight } from "lucide-react";
+import { useMemo, useState } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import { areaLabel, areaName, livePlacesByArea, stopSearchText, type AreaPlace } from "../lib/signal-areas.ts";
 import { stationName } from "../lib/stations.ts";
 import { ScrollRegion } from "./ScrollRegion.tsx";
+import { SearchBox } from "./SearchBox.tsx";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/sibylline-cn";
 
 /** Each signalling area with a train in it, and how many. A train near a boundary is in two. */
@@ -194,8 +194,6 @@ function matchingPlaceHint(places: readonly AreaPlace[] | undefined, query: stri
 export function SignalAreas({ locale, trains }: { readonly locale: Locale; readonly trains: readonly LiveTrain[] }) {
   const [query, setQuery] = useState("");
   const [codeFilter, setCodeFilter] = useState("");
-  const queryRef = useRef<HTMLInputElement>(null);
-  const codeRef = useRef<HTMLInputElement>(null);
 
   const counts = useMemo(() => trainsByArea(trains), [trains]);
   const corridors = useMemo(() => buildCorridors(locale), [locale]);
@@ -247,33 +245,14 @@ export function SignalAreas({ locale, trains }: { readonly locale: Locale; reado
       <div className="grid gap-4 sm:flex sm:items-end sm:justify-between sm:gap-6">
         <p className="max-w-copy text-body text-ink-2">{t(locale, "signals.lead")}</p>
         <Field label={t(locale, "signals.search")} className="w-full sm:max-w-sm">
-          <div className="flex items-center gap-1.5">
-            <div className="relative flex-1">
-              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" />
-              <Input
-                ref={queryRef}
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder={t(locale, "signals.searchPlaceholder")}
-                className="pl-10 [&::-webkit-search-cancel-button]:hidden"
-              />
-            </div>
-            {query !== "" && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t(locale, "search.clearStation")}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setQuery("");
-                  queryRef.current?.focus({ preventScroll: true });
-                }}
-              >
-                <CircleX aria-hidden="true" />
-              </Button>
-            )}
-          </div>
+          <SearchBox
+            withIcon
+            value={query}
+            onChange={setQuery}
+            clearLabel={t(locale, "search.clearStation")}
+            placeholder={t(locale, "signals.searchPlaceholder")}
+            inputClassName="px-2.5"
+          />
         </Field>
       </div>
 
@@ -359,33 +338,14 @@ export function SignalAreas({ locale, trains }: { readonly locale: Locale; reado
         <Disclosure defaultOpen={false} summary={t(locale, "signals.otherAreasCount", { count: others.length })}>
           <div className="grid gap-4 pt-2">
             <Field label={t(locale, "signals.filterCode")} className="max-w-xs">
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1">
-                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" />
-                  <Input
-                    ref={codeRef}
-                    type="search"
-                    value={codeFilter}
-                    onChange={(event) => setCodeFilter(event.currentTarget.value)}
-                    placeholder={t(locale, "signals.filterCodePlaceholder")}
-                    className="pl-10 font-mono [&::-webkit-search-cancel-button]:hidden"
-                  />
-                </div>
-                {codeFilter !== "" && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t(locale, "search.clearStation")}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      setCodeFilter("");
-                      codeRef.current?.focus({ preventScroll: true });
-                    }}
-                  >
-                    <CircleX aria-hidden="true" />
-                  </Button>
-                )}
-              </div>
+              <SearchBox
+                withIcon
+                value={codeFilter}
+                onChange={setCodeFilter}
+                clearLabel={t(locale, "search.clearStation")}
+                placeholder={t(locale, "signals.filterCodePlaceholder")}
+                inputClassName="px-2.5 font-mono"
+              />
             </Field>
             {filteredOthers.length > 0 ? (
               <AreaChipGrid locale={locale} areas={filteredOthers} counts={counts} />

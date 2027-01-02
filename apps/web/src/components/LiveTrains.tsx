@@ -1,16 +1,16 @@
 import type { LiveTrain } from "@open-gbr/live-rail";
-import { CircleX } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { t, type Locale } from "../lib/i18n.ts";
 import { BANDS, bandOf, byDelay, delayText, type Band, type TrainFilter } from "../lib/live-trains.ts";
 import { operatorName } from "../lib/operators.ts";
 import { localiseStationName } from "../lib/stations.ts";
 import { TRAIN_MARKS } from "../lib/train-marks.ts";
+import { ScrollFade, useHasMoreBelow } from "./ScrollFade.tsx";
+import { SearchBox } from "./SearchBox.tsx";
 import { TrainLookup } from "./TrainLookup.tsx";
 import { TrainMark } from "./TrainMark.tsx";
 import { Button } from "@/components/ui/button";
 import { Field, FieldRow } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 
 /** Initial rows shown at once, and how many more each click adds. */
@@ -49,29 +49,17 @@ export const TrainButton = ({ locale, train, isChosen = false, onChoose }: Train
 
 /** The list's rows, with a fade over the last of them while more lie below, so that a row cut off by the edge reads as the list going on. */
 function ScrollingList({ children }: { readonly children: ReactNode }) {
-  const list = useRef<HTMLUListElement>(null);
-  const [isMore, setIsMore] = useState(false);
-  const measure = (): void => {
-    const el = list.current;
-    if (el) setIsMore(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
-  };
-  useEffect(measure);
+  const { ref, hasMore, measure } = useHasMoreBelow();
   return (
     <div className="relative">
       <ul
-        ref={list}
+        ref={ref}
         onScroll={measure}
         className="grid max-h-96 list-none content-start divide-y divide-hairline overflow-y-auto border-y border-hairline-strong p-0 lg:max-h-[26rem]"
       >
         {children}
       </ul>
-      {isMore && (
-        <div
-          aria-hidden="true"
-          data-scroll-fade=""
-          className="pointer-events-none absolute inset-x-0 bottom-px h-12 bg-linear-to-t from-ground to-transparent"
-        />
-      )}
+      {hasMore && <ScrollFade className="bottom-px" />}
     </div>
   );
 }
@@ -91,7 +79,6 @@ export interface LiveTrainsProps {
 
 /** Everything on the map as a list, for the keyboard, for a screen reader and for a browser that cannot draw the map. */
 export function LiveTrains({ locale, trains, matching, isPart, filter, onFilter, chosen, onChoose }: LiveTrainsProps) {
-  const search = useRef<HTMLInputElement>(null);
   const [limit, setLimit] = useState(MOST_SHOWN);
   const updateFilter = (next: TrainFilter): void => {
     setLimit(MOST_SHOWN);
@@ -114,30 +101,12 @@ export function LiveTrains({ locale, trains, matching, isPart, filter, onFilter,
       />
       <div className="grid gap-4">
         <Field label={t(locale, "trains.search")}>
-          <div className="flex items-center gap-1.5">
-            <Input
-              ref={search}
-              type="search"
-              autoComplete="off"
-              value={filter.text}
-              onChange={(e) => updateFilter({ ...filter, text: e.currentTarget.value })}
-              className="flex-1 [&::-webkit-search-cancel-button]:hidden"
-            />
-            {filter.text !== "" && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t(locale, "search.clearStation")}
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  updateFilter({ ...filter, text: "" });
-                  search.current?.focus({ preventScroll: true });
-                }}
-              >
-                <CircleX aria-hidden="true" />
-              </Button>
-            )}
-          </div>
+          <SearchBox
+            value={filter.text}
+            onChange={(text) => updateFilter({ ...filter, text })}
+            clearLabel={t(locale, "search.clearStation")}
+            autoComplete="off"
+          />
         </Field>
         <FieldRow className="sm:grid-cols-2 lg:grid-cols-1">
           <Field label={t(locale, "trains.operator")}>

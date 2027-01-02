@@ -16,6 +16,7 @@ import {
   encodeRsps3001Type06,
   isoDateToRsps3001Days,
   mintPence,
+  normalizeRailcardCode,
   renderRsps3001AztecSvg,
   renderRsps3030Pdf,
   RspTestSigner,
@@ -130,12 +131,22 @@ export function makeTestSignerRspSigningLayer(
             ),
           );
 
+          const railcardCode = input.railcard === undefined ? null : normalizeRailcardCode(input.railcard);
+          if (input.railcard !== undefined && railcardCode === null) {
+            return yield* new RspSigningPortError({
+              reasonCode: "invalid_railcard",
+              retryable: false,
+            });
+          }
+          const discounted = railcardCode !== null;
+
           const origin = resolveStationMeta(input.originCrs);
           const destination = resolveStationMeta(input.destinationCrs);
 
           const payload: Rsps3001Type06Payload = {
             onPaperOrScreen: true,
             staticDynamicIndicator: 1,
+            hasDiscountCardNumber: discounted,
             utnSequence9: utn.slice(2),
             checksum: "0",
             versionNumber: 0,
@@ -147,7 +158,7 @@ export function makeTestSignerRspSigningLayer(
             sellingNlc: origin.nlc,
             passengerType: "adult",
             couponType: "single",
-            discountStatusCode: 0,
+            discountStatusCode: discounted ? 40 : 0,
             routeCode: 0,
             startDateDays,
             timeValidFromMinutes: 0,
@@ -157,7 +168,7 @@ export function makeTestSignerRspSigningLayer(
               purchaseDateDays: startDateDays,
               purchaseTimeMinutes: 0,
               purchasePricePence: farePence,
-              discounted: false,
+              discounted,
               validityCode: "01",
               purchaseReferenceCode: utn.slice(3),
               daysValid: 1,

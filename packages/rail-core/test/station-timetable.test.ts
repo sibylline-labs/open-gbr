@@ -336,6 +336,69 @@ describe("a terminal whose trains leave from another one", () => {
   });
 });
 
+const journeyShapes = (journeys: readonly Journey[]) =>
+  journeys.map(({ departure, arrival, legs }) => [departure, arrival, legs.map((l) => `${l.from}-${l.to}:${l.mode ?? l.toc}`).join(" ")]);
+
+describe("Tube operating hours across planner transfer paths", () => {
+  // 2027-01-01 is Friday (day 0), 2027-01-03 is Sunday (day 2).
+  const fri = mask([0]);
+  const sun = mask([2]);
+  const trips = [
+    // Daytime BGN -> RDG -> WAT -> PAD (Tube at 20:15 Fri) — valid.
+    service("DAY1", "GW", fri, [["BGN", 1000], ["RDG", 1120]]),
+    service("DAY2", "SW", fri, [["RDG", 1140], ["WAT", 1200]]),
+    // Live Jan-01 shape: BGN 19:53 -> RDG 21:55 -> WAT 00:19+1 -> PAD 00:54+1 (Tube dep 00:34 Sat) — shut.
+    service("LATE1", "GW", fri, [["BGN", 1193], ["RDG", 1315]]),
+    service("LATE2", "SW", fri, [["RDG", 1374], ["WAT", 1459]]),
+    // Mid-journey late transfer at WAT: AHT -> WAT arrives 23:50 (Tube dep 00:05 Sat) — shut.
+    service("MID_IN", "SW", fri, [["AHT", 1390], ["WAT", 1430]]),
+    service("MID_OUT_KGX", "GR", fri, [["KGX", 1490], ["EDB", 1740]]),
+    // Mid-journey overnight WALK: STP -> EUS (9m) stays available 24h.
+    service("WALK_IN", "EM", fri, [["LEI", 1390], ["STP", 1430]]),
+    service("WALK_OUT", "VT", fri, [["EUS", 1480], ["MAN", 1605]]),
+    // Sunday early origin transfer: PAD -> EUS (18m) + EUS MCT (15m) = 33m before train.
+    service("SUN_EARLY", "GW", sun, [["EUS", 440], ["BGN", 640]]), // Tube would depart 06:47 Sun (shut)
+    service("SUN_OPEN", "GW", sun, [["EUS", 455], ["BGN", 655]]), // Tube departs 07:02 Sun (open)
+  ];
+  const stations = new Set(trips.flatMap(([, , , , calls]) => calls.map(([crs]) => crs)));
+  const files = new Map<string, string | Uint8Array>([
+    [STATION_TIMETABLE_MANIFEST_KEY, JSON.stringify(makeManifest({ validFrom: "2027-01-01", validTo: "2027-01-07", horizonDays: 7, shardedStations: [] }))],
+    ...[...stations].map((crs): [string, Uint8Array] => [
+      `timetable/s/${crs}.json.gz`,
+      Bun.gzipSync(JSON.stringify(trips.filter(([, , , , calls]) => calls.some(([at]) => at === crs)))),
+    ]),
+  ]);
+  const planner = createStationTimetablePlanner(memoryStationTimetableStore(files));
+
+  // admits: integration: reproduces Jan-01 late BGN->PAD arriving 00:54+1 via WAT->PAD Tube, ensuring reversed end-link hours block the shut Tube and latest falls back to an open journey.
+  test("excludes shut post-midnight WAT->PAD Tube on Jan-01 late BGN->PAD and falls back latest to open Tube", async () => {
+    const result = (await Effect.runPromise(
+      planner.planJourneys({ from: "BGN", to: "PAD", date: toIsoDate("2027-01-01")!, departAfter: 1140, limit: 5 }),
+    ))!;
+    expect(result.journeys).toEqual([]);
+    expect(result.latest).toBeDefined();
+    expect(journeyShapes([result.latest!])).toEqual([[1000, 1235, "BGN-RDG:GW RDG-WAT:SW WAT-PAD:TUBE"]]);
+  });
+
+  // admits: algorithmic: verifies mid-journey shut Tube transfers are dropped while 24h walking links remain active overnight, and early Sunday origin Tube links wait until 07:00.
+  test("drops shut mid-journey and early-Sunday origin Tube links while keeping 24h WALK links open", async () => {
+    const midTube = (await Effect.runPromise(
+      planner.planJourneys({ from: "AHT", to: "EDB", date: toIsoDate("2027-01-01")!, departAfter: 1380, limit: 5 }),
+    ))!;
+    expect(midTube.journeys).toEqual([]);
+
+    const midWalk = (await Effect.runPromise(
+      planner.planJourneys({ from: "LEI", to: "MAN", date: toIsoDate("2027-01-01")!, departAfter: 1380, limit: 5 }),
+    ))!;
+    expect(journeyShapes(midWalk.journeys)).toEqual([[1390, 1605, "LEI-STP:EM STP-EUS:WALK EUS-MAN:VT"]]);
+
+    const sunOrigin = (await Effect.runPromise(
+      planner.planJourneys({ from: "PAD", to: "BGN", date: toIsoDate("2027-01-03")!, departAfter: 360, limit: 5 }),
+    ))!;
+    expect(journeyShapes(sunOrigin.journeys)).toEqual([[422, 655, "PAD-EUS:TUBE EUS-BGN:GW"]]);
+  });
+});
+
 const trip = (uid: string, bits: string, calls: StationShardTripWire[4]): StationShardTripWire => [uid, "GW", 0, bits, calls];
 
 describe("two cities", () => {
