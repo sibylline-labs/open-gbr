@@ -1,6 +1,7 @@
 /** What a ticket may be sold for, through the gateway, over the real journey service, Mandate verifier and ledger. */
 import "@sibylline-labs/hera/testing/bun-preload";
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
+import * as Effect from "effect/Effect";
 import { createMemoryReplayStore, exportPublicJwk, generateP256KeyPair, signHttpRequest } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import { pence } from "@open-gbr/rail-core";
@@ -8,9 +9,11 @@ import type { PlannableSearch } from "../../web/src/lib/journey-search.ts";
 import type { JourneyResults } from "../../web/src/lib/journeys.ts";
 import type { JourneyBinding } from "../src/index.ts";
 
+const { Hera } = await import("@sibylline-labs/hera");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { makeRealTisHarness } = await import("./support/tis.ts");
 const { buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
+const { openCheckout } = await import("../src/checkout.ts");
 const { toApiQuery } = await import("../../web/src/lib/journey-search.ts");
 const { fareChoices } = await import("../../web/src/lib/journeys.ts");
 const { issueRequest, toTrip } = await import("../../web/src/lib/booking.ts");
@@ -53,7 +56,7 @@ function open() {
   };
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     call(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
-  return { call, post, issueCalls };
+  return { call, post, issueCalls, env };
 }
 
 const ISSUE = "/v1/tickets/issue";
@@ -185,4 +188,97 @@ test("refuses Network Railcard discounted prices outside London & South East ove
     ]);
   }
   expect(issueCalls).toEqual([]);
+});
+
+// admits: integration: drives real JourneyEntrypoint and gateway handlers on PAD->EDB (2027-01-12), where splitTicket has no price, across MCP search, app checkout, no-price single sale, and change quote.
+test("search, checkout, no-price sale, and change quote work on split-less PAD->EDB", async () => {
+  const { post, env } = open();
+
+  const search = await post("/mcp", {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "rail_search_split_tickets", arguments: { from: "PAD", to: "EDB", date: "2027-01-12" } },
+  });
+  expect(search.status).toBe(200);
+  expect(search.body.result?.structuredContent).toMatchObject({
+    from: "PAD",
+    to: "EDB",
+    departureTime: "07:28",
+    operatorCode: "GR",
+    boardAt: { crs: "KGX" },
+    isSplit: false,
+    splitStations: [],
+    totalPence: 20_480,
+    throughPence: 20_480,
+    savingsPence: 0,
+    legs: [{ from: "PAD", to: "EDB", farePence: 20_480, ticketType: "SOS", tocCode: "GR" }],
+  });
+
+  const opened: unknown[] = [];
+  const checkout = await Effect.runPromise(
+    openCheckout(
+      {
+        env: { OAUTH_ISSUER: ORIGIN, API_ORIGIN: "https://api.open-gbr.example" },
+        clients: {
+          darwin: undefined,
+          journey: Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
+          tis: Hera.rpcClient(env.TIS, { service: "tis" }),
+          registry: {
+            openCheckout: (input: unknown) => {
+              opened.push(input);
+              return Effect.succeed({ intentId: "01JGBR0000000000000000000A", expiresAt: NOW + 600 });
+            },
+          } as never,
+        },
+      },
+      new Request("https://api.open-gbr.example/v1/checkout/intents", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "ticket",
+          from: "PAD",
+          to: "EDB",
+          date: "2027-01-12",
+          redirectUri: "https://app.example/callback",
+        }),
+      }),
+      { clientId: "01JGBR0000000000000000000C" as never, passenger: "01JGBR0000000000000000000B" as never },
+      Effect.void,
+    ),
+  );
+  expect(checkout.maxPence).toBe(pence(20_480));
+  expect(opened).toMatchObject([
+    {
+      maxPence: 20_480,
+      order: {
+        kind: "ticket",
+        from: "PAD",
+        to: "EDB",
+        departs: "07:28",
+        ticketBand: "anytime",
+        legs: [{ from: "PAD", to: "EDB", farePence: 20_480, ticketType: "SOS", tocCode: "GR" }],
+      },
+    },
+  ]);
+
+  const issued = await post(ISSUE, { from: "PAD", to: "EDB", date: "2027-01-12", mandate: await sign("PAD-EDB") });
+  expect([issued.status, issued.body.data?.farePence]).toEqual([200, 20_480]);
+  expect(issued.body.data?.legs).toMatchObject([
+    { from: "PAD", to: "EDB", farePence: 20_480, ticketType: "SOS", tocCode: "GR" },
+  ]);
+
+  try {
+    setSystemTime(new Date("2027-01-10T09:00:00Z"));
+    const quote = await post("/v1/tickets/change/quote", {
+      barcode233: issued.body.data.eticket.barcode233,
+      date: "2027-01-12",
+      departs: "07:55",
+      ticketCode: "SOS",
+    });
+    expect(quote.status).toBe(200);
+    expect(quote.body.data).toMatchObject({ newFarePence: 20_480 });
+  } finally {
+    setSystemTime();
+  }
 });
