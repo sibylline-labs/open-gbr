@@ -178,6 +178,32 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: what one conversation wrote down and what the next one offers meet only in the page's storage.
+  test(
+    "a purchase with no reply is written down, and a new conversation will not sell the same train again",
+    async () => {
+      const { page, context } = await visit(RESULTS);
+      await page.route("**/api/tickets/issue", async (route: Route) => {
+        await route.fetch();
+        return route.abort();
+      });
+      await openHelp(page);
+      const sheet = drawer(page);
+      const askBuy = () => sheet.getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
+      const offer = sheet.locator('[data-offer="rail:ticket_issue"]');
+      const buyButton = offer.getByRole("button", { name: /^Sign and buy for £/ });
+      await askBuy();
+      await buyButton.click();
+      await offer.getByText(EN["chat.sign.resendNote"]).waitFor();
+      await sheet.getByRole("button", { name: EN["chat.restart"] }).click();
+      await askBuy();
+      await offer.getByText(EN["order.held"]).waitFor();
+      expect(await buyButton.count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: an account's passkey, its vault, the barcode in the wallet and the claim meet only in a browser with an authenticator.
   test(
     "a signed-in passenger claims Delay Repay with the account's own passkey, and signing out ends the conversation",

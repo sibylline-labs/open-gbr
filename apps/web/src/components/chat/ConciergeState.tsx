@@ -14,6 +14,7 @@ import type { RouteContext } from "../../../../chat/src/contract.ts";
 import { ApiError } from "../../lib/api.ts";
 import type { ClaimReceipt } from "../../lib/booking.ts";
 import { askConcierge, messagesFor, type Mode, newTurn, type Turn, withEvent } from "../../lib/chat.ts";
+import { OrderOpenError } from "../../lib/orders.ts";
 import type { WalletTicket } from "../../lib/pwa-wallet.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import { useApp } from "../AppState.tsx";
@@ -32,7 +33,8 @@ export type Deal =
   | { readonly state: "refused"; readonly error: unknown; readonly signed: boolean }
   | { readonly state: "settled"; readonly receipt: Receipt };
 
-type Send = () => Promise<Receipt>;
+/** Sends what was signed. A ticket it buys goes to `keep` before the order is let go. */
+export type Send = (keep: (ticket: WalletTicket) => Promise<void>) => Promise<Receipt>;
 
 export interface Concierge {
   readonly turns: readonly Turn[];
@@ -64,7 +66,7 @@ export function useConcierge(): Concierge {
 const pending = () => ({ settling: new Set<string>(), unanswered: new Map<string, Send>() });
 
 /** The server may have acted on a request it did not answer. */
-const isUnanswered = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
+const isUnanswered = (error: unknown): boolean => error instanceof OrderOpenError || !(error instanceof ApiError) || error.status >= 500;
 
 export function ConciergeProvider({ children }: { readonly children: ReactNode }) {
   const { locale, saveTicket, passengerId } = useApp();
@@ -148,10 +150,9 @@ export function ConciergeProvider({ children }: { readonly children: ReactNode }
         // A passkey prompt can outlast the conversation, and what it signed is then not sent.
         if (held.current !== mine) return;
         mine.unanswered.set(offerId, send);
-        const receipt = await send();
-        mine.unanswered.delete(offerId);
         // Paid for, so the device keeps it whoever is here now. Only the passenger who bought it gets it in an account.
-        if (receipt.kind === "bought") await saveTicket(receipt.ticket, { deviceOnly: passenger.current !== asker });
+        const receipt = await send((ticket) => saveTicket(ticket, { deviceOnly: passenger.current !== asker }));
+        mine.unanswered.delete(offerId);
         become({ state: "settled", receipt });
       } catch (error) {
         if (!isUnanswered(error)) mine.unanswered.delete(offerId);

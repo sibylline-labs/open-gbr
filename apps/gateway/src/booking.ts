@@ -19,6 +19,9 @@ import {
   RSPS3001_BARCODE_LENGTH,
   RSPS3001_SPEC_VERSION,
   type Rsps3030PassJson,
+  orderPickupHash,
+  orderPickupSecret,
+  saleReconcileKey,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   TEST_UNACCREDITED_WATERMARK_SHORT,
   ticketBand,
@@ -36,6 +39,7 @@ import {
   type SplitLegSummary,
 } from "@open-gbr/rail-tools";
 import {
+  type CollectOrderRequest,
   OPEN_GBR_DEFAULT_ORG_ID,
   type SplitTicketLegInput,
   type TicketParty,
@@ -45,6 +49,7 @@ import { serveAtEdge } from "./edge.ts";
 import {
   formatCrsRoute,
   type PresentedMandate,
+  presentedSignatures,
   signGatewayAttestation,
   type VerifiedMandate,
   verifyMandate,
@@ -181,6 +186,8 @@ export interface IssuedTicketResponse {
 }
 
 export interface BookTicketOptions {
+  /** Told of the order just before it is sent, so that a caller with no clear answer can ask about it and collect its ticket. */
+  readonly onOrder?: (order: CollectOrderRequest) => void;
   readonly httpRequest?: Request;
   readonly rawBody?: Uint8Array;
   readonly replayStore?: ReplayStore;
@@ -409,7 +416,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
 
   const seed = `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}:${travelDate}`;
   const sequence9 = yield* deriveSequence9(seed);
-  const reconcileKey = `sale:${verified.chainDigest.slice(0, 24)}:${crsRoute}:${farePence}:${couponType}`;
+  const reconcileKey = saleReconcileKey({ chainDigest: verified.chainDigest, crsRoute, farePence, couponType });
 
   const tisLegs: readonly SplitTicketLegInput[] = legs.map((leg) => ({
     originCrs: leg.from,
@@ -426,9 +433,14 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
     seats: 1,
   };
 
+  const signatures = yield* presentedSignatures(presented, options.httpRequest);
+  const pickupSecret = yield* Effect.promise(() => orderPickupSecret(signatures, reconcileKey));
+  const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
+  options.onOrder?.({ reconcileKey, pickupSecret });
   const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
     quote: {
       reconcileKey,
+      pickupHash,
       sequence9,
       couponType,
       validDate: travelDate,

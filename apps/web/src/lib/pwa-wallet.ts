@@ -74,6 +74,9 @@ export function readOfflineTickets(): readonly WalletTicket[] {
   }
 }
 
+/** Whether the device really kept it. Saving to a full one fails with nothing said. */
+export const hasOfflineTicket = (utn: string): boolean => readOfflineTickets().some((ticket) => ticket.utn === utn);
+
 export async function saveOfflineTicket(
   ticket: WalletTicket,
 ): Promise<readonly WalletTicket[]> {

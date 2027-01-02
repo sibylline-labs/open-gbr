@@ -13,6 +13,8 @@ export interface AftercareProps {
   readonly ticket: WalletTicket & { readonly trip: StoredTrip };
   /** Marks the ticket as void in the wallet. */
   readonly end: (ended: NonNullable<WalletTicket["ended"]>) => Promise<void>;
+  /** Nothing about this ticket may be confirmed while a change to it is unanswered. */
+  readonly held?: boolean;
 }
 
 /** `useAction`, for work on a ticket that may turn out to be void already: then the wallet says so, and not an error. */

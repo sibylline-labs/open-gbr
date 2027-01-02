@@ -30,9 +30,11 @@ import {
   RefundTicketRequest,
   refundTicket,
 } from "./aftercare.ts";
+import type { CollectOrderRequest } from "../../tis/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
+import { collectOrder, type OrderLimitEnv, OrderQuestion, orderStatus } from "./orders.ts";
 import { MandateVerificationError } from "./mandate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -99,7 +101,13 @@ function toolSuccess(structuredContent: unknown) {
   };
 }
 
-function toolFailure(error: { readonly code: string; readonly status: number; readonly message: string }) {
+function toolFailure(error: {
+  readonly code: string;
+  readonly status: number;
+  readonly message: string;
+  readonly reconcileKey?: string;
+  readonly pickupSecret?: string;
+}) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
     structuredContent: { error },
@@ -177,11 +185,17 @@ function invalidArguments(request: Request, id: JsonRpcId, sessionId: string | u
 const decodeArgs = <S extends Schema.Decoder<unknown>>(schema: S, args: unknown) =>
   HeraSchema.decode(schema, args === undefined ? {} : args).pipe(Effect.mapError(() => new InvalidToolArgumentsError({})));
 
+/** A failure that may still end in a ticket says what to ask about and collect it with. After a clear no there is nothing to ask. */
+const openOrder = ({ code, status }: { readonly code: string; readonly status: number }, order: CollectOrderRequest | undefined) =>
+  order !== undefined && (status >= 500 || code === "order_reconciling") ? order : {};
+
 function runToolEffect<A, E>(
   request: Request,
   id: JsonRpcId,
   sessionId: string | undefined,
   eff: Effect.Effect<A, E>,
+  /** The order the call placed, if it got that far. */
+  order?: () => CollectOrderRequest | undefined,
 ) {
   return eff.pipe(
     Effect.map((data) => mcpResponse(request, jsonRpcResult(id, toolSuccess(data)), 200, sessionId)),
@@ -203,17 +217,17 @@ function runToolEffect<A, E>(
           ),
         );
       }
-      return Effect.succeed(mcpResponse(request, jsonRpcResult(id, toolFailure(info)), 200, sessionId));
+      return Effect.succeed(mcpResponse(request, jsonRpcResult(id, toolFailure({ ...info, ...openOrder(info, order?.()) })), 200, sessionId));
     }),
   );
 }
 
 /**
  * Streamable HTTP MCP server mounted at `/mcp` (`POST`, `GET` 405, `DELETE` 204).
- * Wires all 17 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
+ * Wires all 18 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  door: AftercareDoor & AssistDoor & { readonly clients: Pick<GatewayClients, "live"> },
+  door: AftercareDoor & AssistDoor & { readonly env: OrderLimitEnv } & { readonly clients: Pick<GatewayClients, "live"> },
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const ports: RailReadPorts = { ...door.clients, openBarcode: openBarcodeWithTis(door.clients) };
@@ -229,10 +243,24 @@ export function makeMcpHandler(
     const signed = { ...options, httpRequest: request, rawBody };
     const answer = <A, E>(eff: Effect.Effect<A, E>) => runToolEffect(request, id, sessionId, eff);
     if (isReadOnlyToolName(name)) return answer(runReadOnlyTool(ports, name, args));
+    /** A call that places an order says what to ask about and collect it with, if it fails with the order open. */
+    const placing = <A, E>(run: (options: BookTicketOptions) => Effect.Effect<A, E>) => {
+      let order: CollectOrderRequest | undefined;
+      const onOrder = (placed: CollectOrderRequest) => {
+        order = placed;
+      };
+      return runToolEffect(request, id, sessionId, run({ ...signed, onOrder }), () => order);
+    };
     switch (name) {
       case "rail_book_with_mandate":
+        return placing((placed) =>
+          Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, placed)),
+        );
+      case "rail_check_order_status":
         return answer(
-          Effect.flatMap(decodeArgs(IssueTicketRequest, args), (ticket) => bookTicketWithMandate(door, ticket, signed)),
+          Effect.flatMap(decodeArgs(OrderQuestion, args), ({ reconcileKey, pickupSecret }) =>
+            pickupSecret === undefined ? orderStatus(door, request, reconcileKey) : collectOrder(door, request, { reconcileKey, pickupSecret }),
+          ),
         );
       case "rail_claim_delay_repay":
         return answer(
@@ -247,7 +275,7 @@ export function makeMcpHandler(
       case "rail_quote_change":
         return answer(Effect.flatMap(decodeArgs(ChangeQuoteRequest, args), (asked) => quoteTicketChange(door, asked)));
       case "rail_change_ticket":
-        return answer(Effect.flatMap(decodeArgs(ChangeTicketRequest, args), (asked) => changeTicket(door, asked, signed)));
+        return placing((placed) => Effect.flatMap(decodeArgs(ChangeTicketRequest, args), (asked) => changeTicket(door, asked, placed)));
       case "rail_request_assist":
         return answer(
           Effect.flatMap(decodeArgs(AssistTicketAsk, args), ({ barcode233, utn, ...ask }) =>

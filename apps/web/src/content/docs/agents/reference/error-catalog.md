@@ -22,6 +22,10 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | `409` | `train_not_disrupted`, `other_train` | `/v1/tickets/{refund,change}` | The `serviceId` was on time, or is not the train the ticket was for. |
 | `409` | `sale_record_incomplete` | `/v1/tickets/{refund,change}` | The sale did not record the train or the passengers, as with tickets sold before this was kept. Claim Delay Repay for a late train instead. |
 | `404` | `no_such_fare` | `/v1/tickets/change` | No train at that time sells that ticket. |
+| `409` | `conflict` | `/v1/tickets/{issue,change}`, MCP | This order was placed with another signature. Send the Mandate it was first placed with, not one signed again. |
+| `409` | `order_reconciling` | `/v1/tickets/{issue,change}`, MCP | The railway has not confirmed the ticket yet. Do not pay again: read `GET /v1/orders/{reconcileKey}/status` or call `rail_check_order_status`. Sending the same order again gives the same answer and never a second ticket. |
+| `409` | `order_refunded` | `/v1/tickets/{issue,change}`, MCP | This order was refunded and will never have a ticket. Start a new order to buy again. |
+| `404` | `order_not_found` | `/v1/orders/{reconcileKey}/status`, `/v1/orders/pickup`, MCP | No order has this key, or the `pickupSecret` is not the order's. |
 | `404` | `assist_ticket_unknown` / `assist_not_found` | `/v1/assist*`, MCP | The ticket was not sold here or is not in this passenger's account, or it has no such request. |
 | `409` | `assist_exists` / `assist_closed` / `assist_departed` / `assist_limit` | `/v1/assist*`, MCP | The leg already has a live request (change or cancel it), the request went unanswered or was cancelled (cancel it and ask again), the train has left, or the ticket has had its 20 requests. |
 | `422` | `assist_wrong_journey` / `assist_nothing_needed` | `/v1/assist*`, MCP | `date` and `trains` must be the ticket's own journey, and at least one need or a note must be given. |
