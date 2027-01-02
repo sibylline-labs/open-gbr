@@ -261,8 +261,8 @@ describe("passenger sign-in routes", () => {
     }
   });
 
-  // admits: boundary-io: a path that names an app or a passkey would give each its own allowance.
-  test("counts revokes, removals and renames by network, whichever app or passkey they name", async () => {
+  // admits: boundary-io: a path that names an app, passkey, Railcard or commute would give each its own allowance.
+  test("counts revokes, removals and renames by network, whatever they name", async () => {
     const { ask, calls } = gateway();
     const revoke = (id: string) => ask(`/v1/account/apps/${id}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
     expect((await revoke(USER)).status).toBe(200);
@@ -274,6 +274,14 @@ describe("passenger sign-in routes", () => {
     const renames = gateway();
     const rename = (id: string, from = renames) => from.ask(`/v1/account/passkeys/${id}`, { method: "PATCH", bearer: BEARER, ip: "203.0.113.9", body: { label: "Old phone" } });
     expect([(await rename("AAAA")).status, (await rename("BBBB")).status]).toEqual([200, 429]);
+    for (const [collection, first, second] of [
+      ["railcards", "YNG", "DIS"],
+      ["commutes", "0b6f1c64-3b0d-4a0e-9d57-2f6a1d6c9a11", "7c1e8a2b-5d4f-4e19-8b30-9a6c2f0d4e55"],
+    ]) {
+      const removals = gateway();
+      const remove = (name: string) => removals.ask(`/v1/account/${collection}/${name}`, { method: "DELETE", bearer: BEARER, ip: "203.0.113.9" });
+      expect([(await remove(first!)).status, (await remove(second!)).status]).toEqual([200, 429]);
+    }
     const unlimited = gateway({ limited: false });
     expect((await unlimited.ask(`/v1/account/apps/${USER}`, { method: "DELETE", bearer: BEARER })).status).toBe(503);
     expect((await rename("AAAA", unlimited)).status).toBe(503);
