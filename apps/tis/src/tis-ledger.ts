@@ -596,12 +596,12 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     return this.answer(claimReviewAlert(this.db, eventId, this.now()));
   }
 
-  markReviewAlertSentRpc(eventId: string): Promise<HeraRpcResult<void>> {
-    return this.answer(markReviewAlertSent(this.db, eventId, this.now()));
+  markReviewAlertSentRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(markReviewAlertSent(this.db, eventId, leaseToken, this.now()));
   }
 
-  failReviewAlertRpc(eventId: string): Promise<HeraRpcResult<void>> {
-    return this.answer(failReviewAlert(this.db, eventId, this.now()));
+  failReviewAlertRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(failReviewAlert(this.db, eventId, leaseToken, this.now()));
   }
 
   /** Sells a ticket, or with `resume` finishes a sale that an earlier attempt opened. */

@@ -13,7 +13,7 @@ import { DELAY_REPAY_NEGATIVE_MUTANTS, runDelayRepayDst } from "./delay-repay-ds
 import { LENNON_NEGATIVE_MUTANTS, runLennonValueConservationDst } from "./lennon-dst.ts";
 import { RARS2_NEGATIVE_MUTANTS, runRars2QuotaDst } from "./rars2-twin.ts";
 import { RECOVERY_NEGATIVE_MUTANTS, runRecoveryDst } from "./recovery-dst.ts";
-import { runReviewAlertDst } from "./review-alert-dst.ts";
+import { REVIEW_ALERT_NEGATIVE_MUTANTS, runReviewAlertDst } from "./review-alert-dst.ts";
 
 export interface RailDstSuiteCatalogEntry {
   readonly id:
@@ -56,7 +56,7 @@ export const RAIL_DST_SUITE_CATALOG: readonly RailDstSuiteCatalogEntry[] = [
   {
     id: "review-alert-once-per-event",
     defaultSeeds: 1_000,
-    negativeMutants: [],
+    negativeMutants: REVIEW_ALERT_NEGATIVE_MUTANTS,
   },
 ];
 

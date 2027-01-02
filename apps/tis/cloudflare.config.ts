@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => {
         EMAIL: bindings.sendEmail(),
         EMAIL_FROM: bindings.text(vars.EMAIL_FROM),
       },
-      triggers: [triggers.queue({ name: "tis-events", deadLetterQueue: "tis-events-dlq" })],
+      triggers: [triggers.queue({ name: "tis-events", deadLetterQueue: "tis-events-dlq", retryDelay: 65 })],
     },
   };
 });

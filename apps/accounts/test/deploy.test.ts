@@ -118,5 +118,10 @@ describe("what a deploy refuses", () => {
     expect(formatOptionalSecretStatus({ name: "RDM_DARWIN_API_KEY" }, "open-gbr-darwin-ingest", false)).toBe(
       "  OK: optional secret RDM_DARWIN_API_KEY on open-gbr-darwin-ingest (unset; fixture mode)",
     );
+    const tis = DEPLOY_ORDER.find(({ workerName }) => workerName === "open-gbr-tis")!;
+    const alertEmail = tis.secrets.find(({ name }) => name === "OPERATOR_ALERT_EMAIL")!;
+    expect(formatOptionalSecretStatus(alertEmail, tis.workerName, false)).toBe(
+      "  OK: optional secret OPERATOR_ALERT_EMAIL on open-gbr-tis (unset; log-only alerts)",
+    );
   });
 });

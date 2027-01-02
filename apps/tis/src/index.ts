@@ -56,6 +56,7 @@ import {
   alertEmailRoute,
   handleReviewAlert,
   makeTisLogger,
+  REVIEW_ALERT_EMAIL_RETRY_SECONDS,
   reviewAlertsDoorSpec,
   TisEventEnvelope,
 } from "./review-alerts.ts";
@@ -129,6 +130,7 @@ function unwrapDoRpcResult<T>(
         httpStatus: result.status,
         publicMessage: result.message,
         ...(result.fields === undefined ? {} : { fields: result.fields }),
+        ...(result.retryAfter === undefined ? {} : { retryAfter: result.retryAfter }),
       });
     }
     return result.value;
@@ -234,13 +236,30 @@ const recoveryOperations = (env: TisEnv) => ({
 
 const tisLogger = makeTisLogger();
 
+const asRetryableQueueError = (error: HeraError): HeraError =>
+  error.httpStatus >= 500
+    ? new HeraError({
+        code: error.code,
+        httpStatus: error.httpStatus,
+        publicMessage: error.publicMessage,
+        fields: { ...error.fields, retryable: true },
+        retryAfter: error.retryAfter ?? REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+      })
+    : error;
+
 const reviewAlertLedger = (env: TisEnv) => ({
   claim: (eventId: string) =>
-    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.claimReviewAlertRpc(eventId))),
-  markSent: (eventId: string) =>
-    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.markReviewAlertSentRpc(eventId))),
-  markFailed: (eventId: string) =>
-    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.failReviewAlertRpc(eventId))),
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.claimReviewAlertRpc(eventId))).pipe(
+      Effect.mapError(asRetryableQueueError),
+    ),
+  markSent: (eventId: string, leaseToken: number) =>
+    Effect.flatMap(ledgerOf(env), (ledger) =>
+      unwrapDoRpcResult(() => ledger.markReviewAlertSentRpc(eventId, leaseToken)),
+    ).pipe(Effect.mapError(asRetryableQueueError)),
+  markFailed: (eventId: string, leaseToken: number) =>
+    Effect.flatMap(ledgerOf(env), (ledger) =>
+      unwrapDoRpcResult(() => ledger.failReviewAlertRpc(eventId, leaseToken)),
+    ).pipe(Effect.mapError(asRetryableQueueError)),
 });
 
 const tis = Hera.createWorker<TisEnv>()(
@@ -287,6 +306,12 @@ const reviewAlertsDoor = queueDoor<typeof reviewAlertsDoorSpec, typeof TisEventE
   door: reviewAlertsDoorSpec,
   service: service.name,
   decode: TisEventEnvelope,
+  retryDelaySeconds: REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+  onInvalid: (invalid) =>
+    tisLogger.warn("tis.review_alert_invalid", {
+      messageId: invalid.id,
+      reason: invalid.reason,
+    }),
   handle: ({ body }, env) =>
     tis.dispatch("reviewAlerts", { env, org: null }, body).pipe(Effect.catchTag("TenantIdentityError", Effect.die)),
 });
@@ -567,7 +592,7 @@ export default Hera.worker(
         { status: 200 },
       );
     },
-    queue: (batch: MessageBatch, env: TisEnv) => reviewAlertsDoor(batch, env),
+    queue: (batch: MessageBatch, env: TisEnv, ctx: ExecutionContext) => reviewAlertsDoor(batch, env, ctx),
   },
   { service: service.name },
 );

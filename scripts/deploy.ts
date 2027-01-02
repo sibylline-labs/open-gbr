@@ -39,6 +39,8 @@ export interface DeployTarget {
     readonly shared?: true;
     /** Printed as a warning when this optional secret is missing from both env and Cloudflare. */
     readonly missingNote?: string;
+    /** Label used in the OK status line when an optional secret is unset (defaults to "fixture mode"). */
+    readonly unsetLabel?: string;
   }[];
 }
 
@@ -83,7 +85,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     secrets: [
       { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
       // Where an order waiting for an operator is emailed. Without it, alerts go to logs only.
-      { name: "OPERATOR_ALERT_EMAIL", optional: true },
+      { name: "OPERATOR_ALERT_EMAIL", optional: true, unsetLabel: "log-only alerts" },
     ],
   },
   {
@@ -459,7 +461,7 @@ function readPasskeySite(): PasskeySite {
 
 /** Status line for an optional secret not supplied in the deploy environment. */
 export function formatOptionalSecretStatus(
-  spec: Pick<DeployTarget["secrets"][number], "name" | "missingNote">,
+  spec: Pick<DeployTarget["secrets"][number], "name" | "missingNote" | "unsetLabel">,
   workerName: string,
   alreadySet: boolean,
 ): string {
@@ -467,7 +469,7 @@ export function formatOptionalSecretStatus(
   if (spec.missingNote !== undefined) {
     return `  WARN: optional secret ${spec.name} on ${workerName} is unset — ${spec.missingNote}`;
   }
-  return `  OK: optional secret ${spec.name} on ${workerName} (unset; fixture mode)`;
+  return `  OK: optional secret ${spec.name} on ${workerName} (unset; ${spec.unsetLabel ?? "fixture mode"})`;
 }
 
 function ensureWorkerSecrets(

@@ -20,6 +20,8 @@ import { REVIEW_ALERTS } from "./lifecycle.ts";
 
 export const NEEDS_REVIEW_EVENT_TYPE = "tis.order.needs_review@1";
 export const REVIEW_ALERT_LEASE_MS = 60_000;
+export const REVIEW_ALERT_LEASE_SECONDS = Math.ceil(REVIEW_ALERT_LEASE_MS / 1000);
+export const REVIEW_ALERT_EMAIL_RETRY_SECONDS = 30;
 const ERROR_CODE_RE = /^[a-z0-9_]{1,64}$/;
 
 /** @pragma:obj srn:obj:tis/review-alert#raw (entry) */
@@ -55,7 +57,10 @@ export interface ReviewAlert {
   readonly errorCode: string;
 }
 
-export type ReviewAlertClaim = "claimed" | "already_sent" | "in_progress";
+export type ReviewAlertClaim =
+  | { readonly kind: "claimed"; readonly leaseToken: number }
+  | { readonly kind: "already_sent" }
+  | { readonly kind: "in_progress"; readonly retryAfterSeconds: number };
 
 export interface ReviewAlertEnv {
   readonly EMAIL?: SendEmail | undefined;
@@ -71,8 +76,8 @@ export interface ReviewAlertRoute {
 
 export interface ReviewAlertLedger {
   readonly claim: (eventId: string) => Effect.Effect<ReviewAlertClaim, HeraError>;
-  readonly markSent: (eventId: string) => Effect.Effect<void, HeraError>;
-  readonly markFailed: (eventId: string) => Effect.Effect<void, HeraError>;
+  readonly markSent: (eventId: string, leaseToken: number) => Effect.Effect<boolean, HeraError>;
+  readonly markFailed: (eventId: string, leaseToken: number) => Effect.Effect<boolean, HeraError>;
 }
 
 const LOG_EVENTS = [
@@ -93,6 +98,7 @@ export const REVIEW_ALERTS_MIGRATION: HeraMigration = {
     `CREATE TABLE tis_review_alerts (
       event_id TEXT PRIMARY KEY,
       status TEXT NOT NULL CHECK (status IN ('sending', 'failed', 'sent')),
+      lease_token INTEGER NOT NULL CHECK (lease_token > 0),
       updated_at INTEGER NOT NULL
     )`,
   ],
@@ -100,10 +106,14 @@ export const REVIEW_ALERTS_MIGRATION: HeraMigration = {
 
 interface AlertRow {
   readonly status: "sending" | "failed" | "sent";
+  readonly lease_token: number;
   readonly updated_at: number;
 }
 
-/** Claims delivery ownership for `eventId`. Only one live sender proceeds at a time. */
+/**
+ * Claims delivery ownership for `eventId` with a monotonic fencing token. Only the holder
+ * of the current `leaseToken` may transition its `sending` row to `sent` or `failed`.
+ */
 export const claimReviewAlert = (
   db: HeraSqlClient,
   eventId: string,
@@ -112,60 +122,83 @@ export const claimReviewAlert = (
   db.transactSync((tx) =>
     SyncTx.gen(function* () {
       const rows = yield* tx.query<AlertRow>(
-        "SELECT status, updated_at FROM tis_review_alerts WHERE event_id = ?",
+        "SELECT status, lease_token, updated_at FROM tis_review_alerts WHERE event_id = ?",
         [eventId],
       );
       const held = rows[0];
       if (held === undefined) {
-        yield* REVIEW_ALERTS.insert(tx, { event_id: eventId, status: "sending", updated_at: nowMs });
-        return "claimed" as const;
+        yield* REVIEW_ALERTS.insert(tx, {
+          event_id: eventId,
+          status: "sending",
+          lease_token: 1,
+          updated_at: nowMs,
+        });
+        return { kind: "claimed", leaseToken: 1 } as const;
       }
-      if (held.status === "sent") return "already_sent" as const;
+      if (held.status === "sent") return { kind: "already_sent" } as const;
+      const nextToken = held.lease_token + 1;
       if (held.status === "failed") {
         yield* REVIEW_ALERTS.transition(tx, eventId, {
           from: ["failed"],
           to: "sending",
-          set: { updated_at: nowMs },
+          set: { lease_token: nextToken, updated_at: nowMs },
         });
-        return "claimed" as const;
+        return { kind: "claimed", leaseToken: nextToken } as const;
       }
-      if (nowMs - held.updated_at >= REVIEW_ALERT_LEASE_MS) {
+      const elapsedMs = nowMs - held.updated_at;
+      if (elapsedMs >= REVIEW_ALERT_LEASE_MS) {
         yield* tx.exec(
-          "UPDATE tis_review_alerts SET updated_at = ? WHERE event_id = ? AND status = 'sending'",
-          [nowMs, eventId],
+          "UPDATE tis_review_alerts SET lease_token = ?, updated_at = ? WHERE event_id = ? AND status = 'sending' AND lease_token = ?",
+          [nextToken, nowMs, eventId, held.lease_token],
         );
-        return "claimed" as const;
+        return { kind: "claimed", leaseToken: nextToken } as const;
       }
-      return "in_progress" as const;
+      const remainingMs = REVIEW_ALERT_LEASE_MS - elapsedMs;
+      const retryAfterSeconds = Math.min(
+        REVIEW_ALERT_LEASE_SECONDS + 1,
+        Math.max(1, Math.ceil(remainingMs / 1000) + 1),
+      );
+      return { kind: "in_progress", retryAfterSeconds } as const;
     }),
   );
 
 const finishReviewAlert = (
   db: HeraSqlClient,
   eventId: string,
+  leaseToken: number,
   to: "sent" | "failed",
   nowMs: number,
-): Effect.Effect<void, unknown> =>
+): Effect.Effect<boolean, unknown> =>
   db.transactSync((tx) =>
     SyncTx.gen(function* () {
-      const rows = yield* tx.query<Pick<AlertRow, "status">>(
-        "SELECT status FROM tis_review_alerts WHERE event_id = ?",
+      const rows = yield* tx.query<Pick<AlertRow, "status" | "lease_token">>(
+        "SELECT status, lease_token FROM tis_review_alerts WHERE event_id = ?",
         [eventId],
       );
-      if (rows[0]?.status !== "sending") return;
+      const held = rows[0];
+      if (held?.status !== "sending" || held.lease_token !== leaseToken) return false;
       yield* REVIEW_ALERTS.transition(tx, eventId, {
         from: ["sending"],
         to,
         set: { updated_at: nowMs },
       });
+      return true;
     }),
   );
 
-export const markReviewAlertSent = (db: HeraSqlClient, eventId: string, nowMs: number) =>
-  finishReviewAlert(db, eventId, "sent", nowMs);
+export const markReviewAlertSent = (
+  db: HeraSqlClient,
+  eventId: string,
+  leaseToken: number,
+  nowMs: number,
+) => finishReviewAlert(db, eventId, leaseToken, "sent", nowMs);
 
-export const failReviewAlert = (db: HeraSqlClient, eventId: string, nowMs: number) =>
-  finishReviewAlert(db, eventId, "failed", nowMs);
+export const failReviewAlert = (
+  db: HeraSqlClient,
+  eventId: string,
+  leaseToken: number,
+  nowMs: number,
+) => finishReviewAlert(db, eventId, leaseToken, "failed", nowMs);
 
 /** Null when outbound review-alert email is not fully configured. */
 export function alertEmailRoute(env: ReviewAlertEnv): ReviewAlertRoute | null {
@@ -236,9 +269,12 @@ export const handleReviewAlert = ({
     };
 
     const claim = yield* ledger.claim(alert.eventId);
-    if (claim === "already_sent") return;
-    if (claim === "in_progress") {
-      return yield* HeraError.serviceUnavailable("Review alert delivery already in progress");
+    if (claim.kind === "already_sent") return;
+    if (claim.kind === "in_progress") {
+      return yield* HeraError.serviceUnavailable("Review alert delivery already in progress", {
+        fields: { retryable: true },
+        retryAfter: claim.retryAfterSeconds,
+      });
     }
 
     const route = alertEmailRoute(env);
@@ -250,23 +286,34 @@ export const handleReviewAlert = ({
         }),
       );
       if (!sent.ok) {
-        yield* ledger.markFailed(alert.eventId).pipe(Effect.ignore);
+        yield* ledger.markFailed(alert.eventId, claim.leaseToken).pipe(Effect.ignore);
         yield* log.error("tis.review_alert_email_failed", {
           eventId: alert.eventId,
           error_name: sent.error_name,
         });
-        return yield* HeraError.serviceUnavailable("Review alert email failed");
+        return yield* HeraError.serviceUnavailable("Review alert email failed", {
+          fields: { retryable: true },
+          retryAfter: REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+        });
       }
     }
 
-    yield* ledger.markSent(alert.eventId).pipe(
+    const marked = yield* ledger.markSent(alert.eventId, claim.leaseToken).pipe(
       Effect.catch((error) =>
-        log.error("tis.review_alert_mark_failed", {
-          eventId: alert.eventId,
-          error_name: errorName(error),
-        }),
+        log
+          .error("tis.review_alert_mark_failed", {
+            eventId: alert.eventId,
+            error_name: errorName(error),
+          })
+          .pipe(Effect.as(true)),
       ),
     );
+    if (!marked) {
+      yield* log.error("tis.review_alert_mark_failed", {
+        eventId: alert.eventId,
+        error_name: "stale_lease",
+      });
+    }
     yield* log.error("tis.order_needs_review", {
       eventId: alert.eventId,
       kind: alert.kind,

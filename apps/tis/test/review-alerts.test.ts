@@ -7,8 +7,15 @@ import type { TisEnv } from "../src/tis-ledger.ts";
 const { HeraError } = await import("@sibylline-labs/hera");
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { OPEN_GBR_DEFAULT_ORG_ID } = await import("../src/contract.ts");
-const { handleReviewAlert, makeTisLogger, REVIEW_ALERT_LEASE_MS } = await import("../src/review-alerts.ts");
-const { TisLedger } = await import("../src/index.ts");
+const {
+  handleReviewAlert,
+  makeTisLogger,
+  REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+  REVIEW_ALERT_LEASE_MS,
+} = await import("../src/review-alerts.ts");
+const tisIndex = await import("../src/index.ts");
+const { TisLedger } = tisIndex;
+const tisWorker = tisIndex.default;
 
 const SECRET_RECONCILE_KEY = "sale:sensitive-reconcile-key-987654321";
 
@@ -52,19 +59,63 @@ function setup(options: { readonly emailConfigured?: boolean; readonly send?: ()
       Effect.promise(() => doInstance.claimReviewAlertRpc(eventId)).pipe(
         Effect.flatMap((res) => (res.ok ? Effect.succeed(res.value) : Effect.fail(HeraError.serviceUnavailable(res.message)))),
       ),
-    markSent: (eventId: string) =>
-      Effect.promise(() => doInstance.markReviewAlertSentRpc(eventId)).pipe(
-        Effect.flatMap((res) => (res.ok ? Effect.void : Effect.fail(HeraError.serviceUnavailable(res.message)))),
+    markSent: (eventId: string, leaseToken: number) =>
+      Effect.promise(() => doInstance.markReviewAlertSentRpc(eventId, leaseToken)).pipe(
+        Effect.flatMap((res) => (res.ok ? Effect.succeed(res.value) : Effect.fail(HeraError.serviceUnavailable(res.message)))),
       ),
-    markFailed: (eventId: string) =>
-      Effect.promise(() => doInstance.failReviewAlertRpc(eventId)).pipe(
-        Effect.flatMap((res) => (res.ok ? Effect.void : Effect.fail(HeraError.serviceUnavailable(res.message)))),
+    markFailed: (eventId: string, leaseToken: number) =>
+      Effect.promise(() => doInstance.failReviewAlertRpc(eventId, leaseToken)).pipe(
+        Effect.flatMap((res) => (res.ok ? Effect.succeed(res.value) : Effect.fail(HeraError.serviceUnavailable(res.message)))),
       ),
   };
   const log = makeTisLogger((line) => logs.push(line));
   const deliver = (envelope: TisEventEnvelope) =>
     Effect.runPromise(handleReviewAlert({ env, envelope, ledger, log }));
-  return { sent, logs, harness, doInstance, deliver };
+  return { sent, logs, harness, doInstance, deliver, env };
+}
+
+function makeQueueBatch(bodies: readonly unknown[]) {
+  const outcomes: Array<Record<string, unknown>> = [];
+  const batch = {
+    queue: "tis-events",
+    messages: bodies.map((body, idx) => ({
+      id: `msg-${idx}`,
+      timestamp: new Date(),
+      attempts: 1,
+      body,
+    })),
+    ackAll() {
+      outcomes.push({ kind: "ackAll" });
+    },
+    retryAll(options?: QueueRetryOptions) {
+      outcomes.push(options === undefined ? { kind: "retryAll" } : { kind: "retryAll", ...options });
+    },
+  } as unknown as MessageBatch;
+  return { batch, outcomes };
+}
+
+function makeWorkerEnv(
+  stub: unknown,
+  mailer?: SendEmail,
+  options: { readonly emailConfigured?: boolean } = {},
+): TisEnv {
+  const namespace = {
+    jurisdiction: () => namespace,
+    idFromName: (name: string) => ({ toString: () => name }),
+    get: () => stub,
+  } as unknown as DurableObjectNamespace<InstanceType<typeof TisLedger>>;
+  return {
+    TisLedger: namespace,
+    HERA_LOCAL_WORKERD: "true",
+    TIS_ATTESTATION_KEY: "test-attestation-key",
+    ...(options.emailConfigured === false
+      ? {}
+      : {
+          EMAIL: mailer,
+          EMAIL_FROM: "opengbr@open-gbr.example",
+          OPERATOR_ALERT_EMAIL: "ops@open-gbr.example",
+        }),
+  } as unknown as TisEnv;
 }
 
 describe("tis-events review alerts", () => {
@@ -109,7 +160,7 @@ describe("tis-events review alerts", () => {
     // Simulate a sender that claimed the event and died before marking failed or sent.
     const staleId = "evt-stale-001";
     harness.sqliteDb.exec(
-      `INSERT INTO tis_review_alerts (event_id, status, updated_at) VALUES ('${staleId}', 'sending', ${0 - REVIEW_ALERT_LEASE_MS})`,
+      `INSERT INTO tis_review_alerts (event_id, status, lease_token, updated_at) VALUES ('${staleId}', 'sending', 1, ${0 - REVIEW_ALERT_LEASE_MS})`,
     );
     await deliver(makeEnvelope({ id: staleId }));
     expect(sent).toHaveLength(2);
@@ -169,5 +220,186 @@ describe("tis-events review alerts", () => {
     expect(logs[0]).toContain("tis.review_alert_invalid");
     expect(logs[0]).toContain("evt-bad-001");
     expect(logs[0]).not.toContain(SECRET_RECONCILE_KEY);
+  });
+
+  // admits: integration: exercises real tisWorker.queue settlement for in_progress, email failure, and DO unavailable so Hera attaches delaySeconds instead of 0s retryAll hot-looping to DLQ.
+  test("worker queue handler returns delayed retryAll for in-flight, email failure, and DO errors", async () => {
+    const baseTime = 1_700_000_000_000;
+    const { doInstance, harness } = setup();
+    harness.setClock(baseTime);
+    const failingMailer = {
+      async send() {
+        throw new Error("smtp_down");
+      },
+    } as unknown as SendEmail;
+    const env = makeWorkerEnv(doInstance, failingMailer);
+
+    // 1) In-flight sending row at t0 + 500ms waits past the remaining 60s lease.
+    const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+    await doInstance.claimReviewAlertRpc("evt-crashed-1");
+    harness.setClock(baseTime + 500);
+    const inFlight = makeQueueBatch([makeEnvelope({ id: "evt-crashed-1" })]);
+    await tisWorker.queue(inFlight.batch, env, ctx);
+    expect(inFlight.outcomes).toEqual([{ kind: "retryAll", delaySeconds: 61 }]);
+
+    // 2) Transient email failure retries after the email retry delay.
+    const smtpDown = makeQueueBatch([makeEnvelope({ id: "evt-smtp-down-1" })]);
+    await tisWorker.queue(smtpDown.batch, env, ctx);
+    expect(smtpDown.outcomes).toEqual([
+      { kind: "retryAll", delaySeconds: REVIEW_ALERT_EMAIL_RETRY_SECONDS },
+    ]);
+
+    // 3) DO RPC error retries with delay instead of burning retries immediately.
+    const brokenStub = {
+      claimReviewAlertRpc: async () => {
+        throw new Error("do_restarting");
+      },
+    };
+    const doErr = makeQueueBatch([makeEnvelope({ id: "evt-do-err-1" })]);
+    await tisWorker.queue(doErr.batch, makeWorkerEnv(brokenStub, failingMailer), ctx);
+    expect(doErr.outcomes).toEqual([
+      { kind: "retryAll", delaySeconds: REVIEW_ALERT_EMAIL_RETRY_SECONDS },
+    ]);
+  });
+
+  // admits: integration: replays stale sender A failing after B reclaims the expired lease; verifies monotonic fencing prevents A from clobbering B's lease and causing a double alert.
+  test("stale sender failure cannot clobber a newer sending lease or trigger a second alert", async () => {
+    const t0 = 1_000_000;
+    const sentBy: string[] = [];
+    const logs: string[] = [];
+    const log = makeTisLogger((line) => logs.push(line));
+    const { doInstance, harness } = setup();
+    harness.setClock(t0);
+
+    let aEnteredSend!: () => void;
+    const aSendStarted = new Promise<void>((resolve) => {
+      aEnteredSend = resolve;
+    });
+    let rejectASend!: (reason?: unknown) => void;
+    const aSendGate = new Promise<void>((_, reject) => {
+      rejectASend = reject;
+    });
+
+    let bEnteredMark!: () => void;
+    const bMarkStarted = new Promise<void>((resolve) => {
+      bEnteredMark = resolve;
+    });
+    let releaseBMark!: () => void;
+    const bMarkGate = new Promise<void>((resolve) => {
+      releaseBMark = resolve;
+    });
+
+    const baseLedger = {
+      claim: (id: string) =>
+        Effect.promise(() => doInstance.claimReviewAlertRpc(id)).pipe(
+          Effect.flatMap((res) =>
+            res.ok ? Effect.succeed(res.value) : Effect.fail(HeraError.serviceUnavailable(res.message)),
+          ),
+        ),
+      markSent: (id: string, leaseToken: number) =>
+        Effect.promise(() => doInstance.markReviewAlertSentRpc(id, leaseToken)).pipe(
+          Effect.flatMap((res) =>
+            res.ok ? Effect.succeed(res.value) : Effect.fail(HeraError.serviceUnavailable(res.message)),
+          ),
+        ),
+      markFailed: (id: string, leaseToken: number) =>
+        Effect.promise(() => doInstance.failReviewAlertRpc(id, leaseToken)).pipe(
+          Effect.flatMap((res) =>
+            res.ok ? Effect.succeed(res.value) : Effect.fail(HeraError.serviceUnavailable(res.message)),
+          ),
+        ),
+    };
+
+    const ledgerB = {
+      ...baseLedger,
+      markSent: (id: string, leaseToken: number) =>
+        Effect.promise(async () => {
+          bEnteredMark();
+          await bMarkGate;
+        }).pipe(Effect.andThen(baseLedger.markSent(id, leaseToken))),
+    };
+
+    const envA: ReviewAlertEnv = {
+      EMAIL: {
+        async send() {
+          aEnteredSend();
+          await aSendGate;
+          sentBy.push("A");
+          return { messageId: "msg-A" };
+        },
+      } as unknown as SendEmail,
+      EMAIL_FROM: "opengbr@open-gbr.example",
+      OPERATOR_ALERT_EMAIL: "ops@open-gbr.example",
+    };
+    const makeOkEnv = (actor: string): ReviewAlertEnv => ({
+      EMAIL: {
+        async send() {
+          sentBy.push(actor);
+          return { messageId: `msg-${actor}` };
+        },
+      } as unknown as SendEmail,
+      EMAIL_FROM: "opengbr@open-gbr.example",
+      OPERATOR_ALERT_EMAIL: "ops@open-gbr.example",
+    });
+
+    const eventId = "evt-fenced-001";
+    const envelope = makeEnvelope({ id: eventId });
+
+    // A claims at t0 and stalls inside SendEmail.
+    const runA = Effect.runPromise(handleReviewAlert({ env: envA, envelope, ledger: baseLedger, log }));
+    await aSendStarted;
+
+    // B re-claims after the 60s lease expires, sends, and pauses right before markSent.
+    harness.setClock(t0 + 61_000);
+    const runB = Effect.runPromise(handleReviewAlert({ env: makeOkEnv("B"), envelope, ledger: ledgerB, log }));
+    await bMarkStarted;
+
+    // A's delayed timeout rejects and tries to fail the row using its stale leaseToken (1).
+    harness.setClock(t0 + 61_500);
+    rejectASend(new Error("smtp_timeout"));
+    await expect(runA).rejects.toMatchObject({ httpStatus: 503, fields: { retryable: true } });
+    expect(
+      harness.sqliteDb.prepare("SELECT status, lease_token FROM tis_review_alerts WHERE event_id = ?").all(eventId),
+    ).toEqual([{ status: "sending", lease_token: 2 }]);
+
+    // B finishes markSent with its current leaseToken (2).
+    harness.setClock(t0 + 61_600);
+    releaseBMark();
+    await runB;
+
+    // Retry C sees already_sent and does not alert again.
+    harness.setClock(t0 + 61_700);
+    await Effect.runPromise(handleReviewAlert({ env: makeOkEnv("C"), envelope, ledger: baseLedger, log }));
+
+    expect(sentBy).toEqual(["B"]);
+    expect(logs.filter((line) => line.includes("tis.order_needs_review"))).toHaveLength(1);
+    expect(
+      harness.sqliteDb.prepare("SELECT status, lease_token FROM tis_review_alerts WHERE event_id = ?").all(eventId),
+    ).toEqual([{ status: "sent", lease_token: 2 }]);
+  });
+
+  // admits: boundary-io: verifies reviewAlertsDoor.onInvalid isolates a malformed outer envelope so valid alerts later in the same batch are delivered and acked.
+  test("malformed outer envelope does not abort valid alerts in the same queue batch", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const mailer = {
+      async send(message: Record<string, unknown>) {
+        sent.push(message);
+        return { messageId: `msg-${sent.length}` };
+      },
+    } as unknown as SendEmail;
+    const { doInstance } = setup();
+    const { batch, outcomes } = makeQueueBatch([
+      { broken: "envelope", reconcileKey: SECRET_RECONCILE_KEY },
+      makeEnvelope({ id: "evt-valid-after-bad-001" }),
+    ]);
+
+    const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+    await tisWorker.queue(batch, makeWorkerEnv(doInstance, mailer), ctx);
+
+    expect(outcomes).toEqual([{ kind: "ackAll" }]);
+    expect(sent).toHaveLength(1);
+    const serialized = JSON.stringify(sent[0]);
+    expect(serialized).toContain("evt-valid-after-bad-001");
+    expect(serialized).not.toContain(SECRET_RECONCILE_KEY);
   });
 });
