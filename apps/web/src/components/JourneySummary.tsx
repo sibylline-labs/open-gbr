@@ -68,13 +68,13 @@ export function JourneySummary({ locale, search, outward, inward, nameOf, childr
           </div>
         );
       })}
-      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-row text-ink-2">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-row text-ink-2">
         <dt>{t(locale, "summary.party")}</dt>
-        <dd className="text-right">{partyText(search, locale)}</dd>
+        <dd className="min-w-0 text-right">{partyText(search, locale)}</dd>
         <dt>{t(locale, "search.bookingFee")}</dt>
-        <dd className="text-right font-mono tabular-nums">{formatGbp(ZERO_PENCE)}</dd>
+        <dd className="whitespace-nowrap text-right font-mono tabular-nums">{formatGbp(ZERO_PENCE)}</dd>
         <dt className="pt-2 text-body font-semibold text-ink">{t(locale, "summary.total")}</dt>
-        <dd data-testid="total" className="pt-2 text-right font-mono text-body font-semibold tabular-nums text-ink">
+        <dd data-testid="total" className="pt-2 whitespace-nowrap text-right font-mono text-body font-semibold tabular-nums text-ink">
           {formatGbp(totalOf(inward ? [outward, inward] : [outward]))}
         </dd>
       </dl>

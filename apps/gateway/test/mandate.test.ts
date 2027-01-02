@@ -1,5 +1,6 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
+import { Effect } from "effect";
 import {
   attenuateOfflineProof,
   createMemoryReplayStore,
@@ -14,6 +15,7 @@ import {
 } from "@sibylline-labs/mandate";
 import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import {
+  CrsCode,
   RSPS3001_BARCODE_LENGTH,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   pence,
@@ -21,10 +23,12 @@ import {
 import type { TisBinding } from "../../tis/src/index.ts";
 import type { JourneyBinding } from "../src/index.ts";
 
+const { Hera, HeraSchema } = await import("@sibylline-labs/hera");
 const { DarwinEntrypoint } = await import("../../darwin-ingest/src/index.ts");
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { makeRealTisHarness } = await import("./support/tis.ts");
 const { buildDelayRepayScope, buildRailTicketScope, createGatewayFetch, RAIL_MANDATE_REGISTRY } = await import("../src/index.ts");
+const { sellQuoted } = await import("../src/booking.ts");
 
 const TEST_SIGNING_KEY = "test-gateway-session-signing-key-32bytes-min";
 const RP_ID = "open-gbr.example";
@@ -1044,5 +1048,114 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       duplicate: false,
       service: { serviceId: "DIVERTED_BGN_EUS_1", delayMinutes: 65 },
     });
+  });
+
+  // admits: integration: exercises real Mandate verification, signGatewayAttestation, attestTicketRequest, and callback ordering across yield* steps so recordOrder/onOrder can never fire before attestation succeeds.
+  test("sellQuoted never calls recordOrder or onOrder when TIS_ATTESTATION_KEY is unset or short", async () => {
+    const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+    const proof = await auth.signRootProof({
+      request_id: "req_sell_quoted_attest_guard",
+      iat: FIXED_NOW - 10,
+      exp: FIXED_NOW + 600,
+      max_depth: 1,
+      max_uses: 1,
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6020) })],
+      principal: { _tag: "member", member_id: "passenger_uk_8" },
+    });
+    const pad = HeraSchema.decodeSync(CrsCode, "PAD");
+    const cdf = HeraSchema.decodeSync(CrsCode, "CDF");
+    const quote = {
+      from: pad,
+      to: cdf,
+      travelDate: "2027-01-12",
+      farePence: pence(6020),
+      legs: [{ from: pad, to: cdf, farePence: pence(6020), fareDisplay: "£60.20", ticketType: "SDS", tocCode: "GW" }],
+      couponType: "single" as const,
+      scheme: "dr15" as const,
+      party: { adults: 1, children: 0, railcard: null },
+    };
+
+    for (const weak of [undefined, "", " ".repeat(32), "short", `${" ".repeat(16)}short`]) {
+      const events: string[] = [];
+      const { tis, issueCalls } = makeRealTisHarness();
+      const error = await Effect.runPromise(
+        Effect.flip(
+          sellQuoted(
+            {
+              env: {
+                SESSION_SIGNING_KEY: TEST_SIGNING_KEY,
+                ...(weak === undefined ? {} : { TIS_ATTESTATION_KEY: weak }),
+              },
+              clients: { darwin: undefined, journey: undefined, tis: Hera.rpcClient(tis, { service: "tis" }) },
+            },
+            quote,
+            proof,
+            {
+              now: FIXED_NOW,
+              expectedRpId: RP_ID,
+              expectedOrigin: ORIGIN,
+              recordOrder: () => Effect.sync(() => void events.push("recordOrder")),
+              onOrder: () => void events.push("onOrder"),
+            },
+          ),
+        ),
+      );
+      expect(error).toMatchObject({ httpStatus: 503, code: "secret_unconfigured" });
+      expect(events).toEqual([]);
+      expect(issueCalls).toHaveLength(0);
+    }
+
+    // Positive control: with a valid attestation key, callbacks run in order right before tis.issue.
+    const events: string[] = [];
+    const { tis } = makeRealTisHarness();
+    const tracedTis: TisBinding = {
+      ...tis,
+      issue(orgId, request, meta) {
+        events.push("tis.issue");
+        return tis.issue(orgId, request, meta);
+      },
+    };
+    const sold = await Effect.runPromise(
+      sellQuoted(
+        {
+          env: { SESSION_SIGNING_KEY: TEST_SIGNING_KEY, TIS_ATTESTATION_KEY: "test-tis-attestation-key" },
+          clients: { darwin: undefined, journey: undefined, tis: Hera.rpcClient(tracedTis, { service: "tis" }) },
+        },
+        quote,
+        proof,
+        {
+          now: FIXED_NOW,
+          expectedRpId: RP_ID,
+          expectedOrigin: ORIGIN,
+          recordOrder: () => Effect.sync(() => void events.push("recordOrder")),
+          onOrder: () => void events.push("onOrder"),
+        },
+      ),
+    );
+    expect(sold.issued.utn).toMatch(/^ZZ/);
+    expect(events).toEqual(["recordOrder", "onOrder", "tis.issue"]);
+  });
+
+  // admits: boundary-io: gateway /healthz reads env.TIS_ATTESTATION_KEY directly and must mirror isAttestationKeyConfigured's 16-trimmed-char floor rather than truthy Boolean().
+  test("reports attestationConfigured false on gateway /healthz for missing, blank, short, or whitespace-padded TIS_ATTESTATION_KEY", async () => {
+    const fetchGateway = createGatewayFetch();
+    const { tis } = makeRealTisHarness();
+    for (const [key, expected] of [
+      [null, false],
+      ["", false],
+      [" ".repeat(32), false],
+      ["short", false],
+      [`${" ".repeat(16)}short`, false],
+      ["test-tis-attestation-key", true],
+      [`  ${"a".repeat(16)}  `, true],
+    ] as const) {
+      const response = await fetchGateway(
+        new Request("https://gateway.test/healthz"),
+        makeEnv(tis, TEST_SIGNING_KEY, undefined, key),
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { attestationConfigured: boolean };
+      expect(body.attestationConfigured).toBe(expected);
+    }
   });
 });

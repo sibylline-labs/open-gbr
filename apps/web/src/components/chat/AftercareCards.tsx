@@ -19,7 +19,7 @@ import { accountQuery } from "../../lib/account.ts";
 import { formatLocaleWeekdayTime } from "../../lib/dates.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import { operatorName } from "../../lib/operators.ts";
-import { reportRefundedIntent, settleIssuedOrder } from "../../lib/order-recovery.ts";
+import { ORDER_TONES, orderStanding, reportRefundedIntent, settleIssuedOrder } from "../../lib/order-recovery.ts";
 import { fetchOrder, usePendingOrders } from "../../lib/orders.ts";
 import { QuoteLines } from "../AftercareParts.tsx";
 import { useApp } from "../AppState.tsx";
@@ -94,36 +94,6 @@ export function AssistStatusCard({ locale, result }: { readonly locale: Locale; 
   );
 }
 
-type OrderStanding = "checking" | "review" | "issued" | "refunded" | "refused" | "unknown";
-
-const ORDER_TONES = {
-  checking: "busy",
-  review: "ask",
-  issued: "good",
-  refunded: "quiet",
-  refused: "quiet",
-  unknown: "quiet",
-} as const satisfies Record<OrderStanding, StatusTone>;
-
-function standingFor(status: OrderStatusResult["status"]): OrderStanding {
-  switch (status) {
-    case "pending":
-    case "reconciling":
-      return "checking";
-    case "needs_review":
-      return "review";
-    case "issued":
-    case "resolved_retry":
-      return "issued";
-    case "resolved_refund":
-      return "refunded";
-    case "refused":
-      return "refused";
-    case "unknown":
-      return "unknown";
-  }
-}
-
 type OrderNoticeKey = "chat.order.storageFull" | "chat.order.pendingRecovery" | "chat.order.unavailable";
 
 export function OrderStatusCard({ locale, result }: { readonly locale: Locale; readonly result: OrderStatusResult }) {
@@ -140,7 +110,7 @@ export function OrderStatusCard({ locale, result }: { readonly locale: Locale; r
   const [notice, setNotice] = useState<{ readonly key: OrderNoticeKey; readonly tone: StatusTone } | null>(null);
   const [error, setError] = useState<unknown>(null);
 
-  const standing = standingFor(liveStatus);
+  const standing = orderStanding(liveStatus);
   const statusLabel =
     standing === "issued"
       ? t(locale, "chat.order.ready")

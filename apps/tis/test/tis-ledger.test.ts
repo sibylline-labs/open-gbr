@@ -24,6 +24,7 @@ const {
   TisLedger,
   attestTicketRequest,
   getTisLedgerStub,
+  makeTestSignerTisPortsLayer,
   usNamespace,
 } = await import("../src/index.ts");
 
@@ -61,12 +62,13 @@ const rawClaim: DelayRepayClaimRequest = {
   mandate: makeMandate(),
 };
 const claim: Attested<DelayRepayClaimRequest> = { ...rawClaim, attestation: "unsigned" };
-const batch: ExportNightlyLennonRequest = {
+const rawBatch: ExportNightlyLennonRequest = {
   batchId: "batch-shape-01",
   reconcileKey: "export-shape-01",
   businessDate: "2027-01-08",
   mandate: makeMandate(),
 };
+const batch: Attested<ExportNightlyLennonRequest> = { ...rawBatch, attestation: "unsigned" };
 
 const seatReservation = { holdId: "rars2:000000001", trainKey: "GW:2027-01-08:09:18:PAD-CDF", seats: 1 };
 const rawDarwinClaim: DarwinDelayEventClaimRequest = {
@@ -858,7 +860,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
   });
 
   // admits: boundary-io: RPC erases TypeScript types across Worker boundaries and HMAC verification is cryptographic runtime behaviour that no type or lint rule holds.
-  test("refuses unsigned, forged, cross-door, tampered, or weak-key calls on issue, delayRepay (both entrypoints), change, and refund before opening TisLedger", async () => {
+  test("refuses unsigned, forged, cross-door, tampered, or weak-key calls on issue, delayRepay (both entrypoints), exportNightlyLennon, change, and refund before opening TisLedger", async () => {
     let opened = 0;
     const TisLedgerNs = { jurisdiction: () => void opened++ } as unknown as TisEnv["TisLedger"];
     const key = "test-attestation-key";
@@ -868,10 +870,11 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     const ep = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
     const dr = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
 
-    const [signedSale, signedClaim, signedDarwin, signedChange, signedRefund] = await Promise.all([
+    const [signedSale, signedClaim, signedDarwin, signedBatch, signedChange, signedRefund] = await Promise.all([
       Effect.runPromise(attestTicketRequest(key, "issue", org, rawSale)),
       Effect.runPromise(attestTicketRequest(key, "delayRepay", org, rawClaim)),
       Effect.runPromise(attestTicketRequest(key, "delayRepay", org, rawDarwinClaim)),
+      Effect.runPromise(attestTicketRequest(key, "exportNightlyLennon", org, rawBatch)),
       Effect.runPromise(attestTicketRequest(key, "change", org, rawChange)),
       Effect.runPromise(attestTicketRequest(key, "refund", org, rawRefund)),
     ]);
@@ -880,30 +883,36 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       foreignSale,
       foreignClaim,
       foreignDarwin,
+      foreignBatch,
       foreignChange,
       foreignRefund,
       wrongDoorSale,
       wrongDoorClaim,
       wrongDoorDarwin,
+      wrongDoorBatch,
       wrongDoorChange,
       wrongDoorRefund,
       wrongTenantSale,
       wrongTenantClaim,
       wrongTenantDarwin,
+      wrongTenantBatch,
     ] = await Promise.all([
       Effect.runPromise(attestTicketRequest("another-attestation-key", "issue", org, rawSale)),
       Effect.runPromise(attestTicketRequest("another-attestation-key", "delayRepay", org, rawClaim)),
       Effect.runPromise(attestTicketRequest("another-attestation-key", "delayRepay", org, rawDarwinClaim)),
+      Effect.runPromise(attestTicketRequest("another-attestation-key", "exportNightlyLennon", org, rawBatch)),
       Effect.runPromise(attestTicketRequest("another-attestation-key", "change", org, rawChange)),
       Effect.runPromise(attestTicketRequest("another-attestation-key", "refund", org, rawRefund)),
       Effect.runPromise(attestTicketRequest(key, "change", org, rawSale as never)),
       Effect.runPromise(attestTicketRequest(key, "issue", org, rawClaim as never)),
       Effect.runPromise(attestTicketRequest(key, "issue", org, rawDarwinClaim as never)),
+      Effect.runPromise(attestTicketRequest(key, "issue", org, rawBatch as never)),
       Effect.runPromise(attestTicketRequest(key, "refund", org, rawChange as never)),
       Effect.runPromise(attestTicketRequest(key, "change", org, rawRefund as never)),
       Effect.runPromise(attestTicketRequest(key, "issue", stranger, rawSale)),
       Effect.runPromise(attestTicketRequest(key, "delayRepay", stranger, rawClaim)),
       Effect.runPromise(attestTicketRequest(key, "delayRepay", stranger, rawDarwinClaim)),
+      Effect.runPromise(attestTicketRequest(key, "exportNightlyLennon", stranger, rawBatch)),
     ]);
 
     // 1. Missing attestation field or non-object input -> 400 decode failure before ledger open.
@@ -912,13 +921,15 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       ep.delayRepay(org, rawClaim as never),
       ep.delayRepay(org, rawDarwinClaim as never),
       dr.delayRepay(org, rawDarwinClaim as never),
+      ep.exportNightlyLennon(org, rawBatch as never),
       ep.change(org, rawChange as never),
       ep.refund(org, rawRefund as never),
       ep.issue(org, null as never),
       ep.delayRepay(org, undefined as never),
       dr.delayRepay(org, "delay" as never),
+      ep.exportNightlyLennon(org, null as never),
     ]);
-    expect(missing.map((r) => !r.ok && r.status)).toEqual(Array(9).fill(400));
+    expect(missing.map((r) => !r.ok && r.status)).toEqual(Array(11).fill(400));
 
     // 2. Empty signature, wrong key, cross-door replay, wrong tenant, or tampered payload -> 403 before ledger open.
     const forbidden = await Promise.all([
@@ -938,6 +949,11 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       dr.delayRepay(org, wrongDoorDarwin as never),
       dr.delayRepay(org, wrongTenantDarwin),
       dr.delayRepay(org, { ...signedDarwin, delayMinutes: 120 }),
+      ep.exportNightlyLennon(org, { ...signedBatch, attestation: "" }),
+      ep.exportNightlyLennon(org, foreignBatch),
+      ep.exportNightlyLennon(org, wrongDoorBatch as never),
+      ep.exportNightlyLennon(org, wrongTenantBatch),
+      ep.exportNightlyLennon(org, { ...signedBatch, businessDate: "2027-01-09" }),
       ep.change(org, foreignChange),
       ep.change(org, wrongDoorChange as never),
       ep.change(org, { ...signedChange, departed: true }),
@@ -945,7 +961,7 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       ep.refund(org, wrongDoorRefund as never),
       ep.refund(org, { ...signedRefund, circumstance: "disruption" }),
     ]);
-    expect(forbidden.map((r) => !r.ok && r.status)).toEqual(Array(22).fill(403));
+    expect(forbidden.map((r) => !r.ok && r.status)).toEqual(Array(27).fill(403));
 
     // 3. Blank or short (< 16 trimmed chars) TIS_ATTESTATION_KEY -> 503 secret_unconfigured before ledger open.
     for (const weak of [undefined, "", " ".repeat(32), "k", `${" ".repeat(16)}short`]) {
@@ -955,11 +971,12 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
         weakEp.issue(org, signedSale),
         weakEp.delayRepay(org, signedClaim),
         weakDr.delayRepay(org, signedDarwin),
+        weakEp.exportNightlyLennon(org, signedBatch),
         weakEp.change(org, signedChange),
         weakEp.refund(org, signedRefund),
       ]);
       expect(weakReplies.map((r) => !r.ok && [r.status, r.code])).toEqual(
-        Array.from({ length: 5 }, () => [503, "secret_unconfigured"]),
+        Array.from({ length: 6 }, () => [503, "secret_unconfigured"]),
       );
     }
     expect(opened).toBe(0);
@@ -970,14 +987,163 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     const reorderedSale = { attestation: signedSale.attestation, mandate: signedSale.mandate, quote: signedSale.quote };
     const reorderedClaim = { attestation: signedClaim.attestation, ...Object.fromEntries(Object.entries(rawClaim).toReversed()) };
     const reorderedDarwin = { attestation: signedDarwin.attestation, ...Object.fromEntries(Object.entries(rawDarwinClaim).toReversed()) };
+    const reorderedBatch = { attestation: signedBatch.attestation, ...Object.fromEntries(Object.entries(rawBatch).toReversed()) };
     const passed = await Promise.all([
       noLedgerEp.issue(org, reorderedSale as never),
       noLedgerEp.delayRepay(org, reorderedClaim as never),
       noLedgerDr.delayRepay(org, reorderedDarwin as never),
+      noLedgerEp.exportNightlyLennon(org, reorderedBatch as never),
     ]);
     expect(passed.map((r) => !r.ok && [r.status, r.code])).toEqual(
-      Array.from({ length: 3 }, () => [503, "service_unavailable"]),
+      Array.from({ length: 4 }, () => [503, "service_unavailable"]),
     );
+  });
+
+  // admits: integration: spans TisEntrypoint, callAttestedLedger, TisLedger DO RPCs, and real SQLite tis_recovery_cases.payload_json under transient rail faults.
+  test("strips attestation before TisLedger RPC calls and never persists it in tis_recovery_cases.payload_json", async () => {
+    const key = "test-attestation-key";
+    const org = OPEN_GBR_DEFAULT_ORG_ID;
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 8 });
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: org,
+      env: { TIS_ATTESTATION_KEY: key } as unknown as TisEnv,
+    });
+    Reflect.set(harness.instance, "defaultPortsLayer", makeTestSignerTisPortsLayer(twins));
+
+    const forwarded = new Map<string, object>();
+    const spyLedger = new Proxy(harness.instance, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (
+          typeof value === "function" &&
+          (prop === "issueTicketRpc" ||
+            prop === "changeTicketRpc" ||
+            prop === "refundTicketRpc" ||
+            prop === "resolveOrderRpc" ||
+            prop === "exportNightlyLennonRpc")
+        ) {
+          return (arg: object) => {
+            forwarded.set(prop, arg);
+            return value.call(target, arg);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const fakeNs = {
+      jurisdiction: () => fakeNs,
+      idFromName: (name: string) => name,
+      get: () => spyLedger,
+    } as unknown as TisEnv["TisLedger"];
+    const ep = Reflect.construct(TisEntrypoint, [{}, { TIS_ATTESTATION_KEY: key, TisLedger: fakeNs }]) as InstanceType<typeof TisEntrypoint>;
+
+    const baseSale: IssueTicketRequest = {
+      quote: {
+        reconcileKey: "sale-strip-base",
+        sequence9: "STR000001",
+        couponType: "single",
+        validDate: "2030-06-15",
+        fulfilmentMethod: "tod",
+        retailerId: "open-gbr-gateway",
+        isReturnTicket: false,
+        delayRepayScheme: "dr15",
+        ticketBand: "anytime",
+        departureTime: "09:18",
+        party: { adults: 1, children: 0, railcard: null },
+        legs: [{ originCrs: "PAD", destinationCrs: "CDF", farePence: 6020, ticketType: "SDS", tocShares: [{ tocCode: "GW", weight: 1 }] }],
+      },
+      mandate: makeMandate(),
+    };
+    const issued = await ep.issue(org, await Effect.runPromise(attestTicketRequest(key, "issue", org, baseSale)));
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) throw new Error(issued.message);
+
+    // Force indeterminate TOD failures so both issue and change remain reconciling with non-null payload_json.
+    twins.tod.failNextCall("transient_unavailable");
+    const pendingSale: IssueTicketRequest = {
+      ...baseSale,
+      quote: { ...baseSale.quote, reconcileKey: "sale-strip-pending", sequence9: "STR000002" },
+    };
+    expect(
+      await ep.issue(org, await Effect.runPromise(attestTicketRequest(key, "issue", org, pendingSale))),
+    ).toMatchObject({ ok: false, code: "order_reconciling" });
+
+    twins.tod.failNextCall("transient_unavailable");
+    const pendingChange: ChangeTicketRequest = {
+      utn: issued.value.utn,
+      circumstance: "passenger_choice",
+      departed: false,
+      quote: { ...baseSale.quote, reconcileKey: "change-strip-pending", sequence9: "STR000003" },
+      mandate: { mandateId: "mnd_change_strip", maxPence: 25_000, ticketUtn: issued.value.utn, allowedOriginCrs: "PAD", allowedDestinationCrs: "CDF" },
+    };
+    expect(
+      await ep.change(org, await Effect.runPromise(attestTicketRequest(key, "change", org, pendingChange))),
+    ).toMatchObject({ ok: false, code: "order_reconciling" });
+
+    const caseRows = harness.sqliteDb
+      .prepare(
+        `SELECT reconcile_key, kind, status, payload_json
+         FROM tis_recovery_cases
+         WHERE reconcile_key IN ('sale-strip-pending', 'change-strip-pending')
+         ORDER BY reconcile_key`,
+      )
+      .all() as Array<{ reconcile_key: string; kind: string; status: string; payload_json: string | null }>;
+    expect(caseRows).toHaveLength(2);
+    for (const row of caseRows) {
+      expect(row.status).toBe("reconciling");
+      expect(row.payload_json).not.toBeNull();
+      expect(row.payload_json!).not.toContain("attestation");
+      const parsed = JSON.parse(row.payload_json!) as { readonly request: object };
+      expect("attestation" in parsed.request).toBe(false);
+    }
+
+    const exported = await ep.exportNightlyLennon(
+      org,
+      await Effect.runPromise(
+        attestTicketRequest(key, "exportNightlyLennon", org, {
+          batchId: "batch-strip-01",
+          reconcileKey: "export-strip-01",
+          businessDate: "2030-06-15",
+          mandate: makeMandate(),
+        }),
+      ),
+    );
+    expect(exported.ok).toBe(true);
+
+    await ep.refund(
+      org,
+      await Effect.runPromise(
+        attestTicketRequest(key, "refund", org, {
+          utn: issued.value.utn,
+          circumstance: "disruption",
+          refundReconcileKey: "refund-strip-01",
+          mandate: { mandateId: "mnd_refund_strip", maxPence: 25_000, ticketUtn: issued.value.utn },
+        }),
+      ),
+    );
+
+    await ep.resolveOrder(
+      org,
+      await Effect.runPromise(
+        attestTicketRequest(key, "recovery", org, {
+          reconcileKey: "sale-strip-missing",
+          action: "agreed_refund",
+          note: "Operator verified",
+        }),
+      ),
+    );
+
+    for (const method of [
+      "issueTicketRpc",
+      "changeTicketRpc",
+      "refundTicketRpc",
+      "resolveOrderRpc",
+      "exportNightlyLennonRpc",
+    ]) {
+      const arg = forwarded.get(method);
+      expect(arg).toBeDefined();
+      expect("attestation" in arg!).toBe(false);
+    }
   });
 
   // admits: boundary-io: a caller's extra key must be refused at every level of a money request, never dropped before the ledger.

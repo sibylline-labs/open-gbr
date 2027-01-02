@@ -127,24 +127,25 @@ function ServiceName({ locale, service, children }: { readonly locale: Locale; r
   );
 }
 
-function BoardCard({ locale, board }: { readonly locale: Locale; readonly board: Board }) {
-  if (board.services.length === 0) return <p>{t(locale, "live.none")}</p>;
+function ServiceRows<S extends Service>({ locale, services, detail }: { readonly locale: Locale; readonly services: readonly S[]; readonly detail: (service: S) => string | null }) {
+  if (services.length === 0) return <p>{t(locale, "live.none")}</p>;
   return (
     <Rows>
-      {board.services.slice(0, MOST_ROWS).map((service) => (
-        <Row
-          key={service.serviceId}
-          name={
-            <ServiceName locale={locale} service={service}>
-              {service.platform !== null && (
-                <span className="block text-ui text-ink-2">{t(locale, "chat.board.platform", { platform: service.platform })}</span>
-              )}
-            </ServiceName>
-          }
-        >
-          {running(service, locale)}
-        </Row>
-      ))}
+      {services.slice(0, MOST_ROWS).map((service) => {
+        const line = detail(service);
+        return (
+          <Row
+            key={service.serviceId}
+            name={
+              <ServiceName locale={locale} service={service}>
+                {line !== null && <span className="block text-ui text-ink-2">{line}</span>}
+              </ServiceName>
+            }
+          >
+            {running(service, locale)}
+          </Row>
+        );
+      })}
     </Rows>
   );
 }
@@ -162,24 +163,7 @@ function DelayCard({ locale, board }: { readonly locale: Locale; readonly board:
   return (
     <>
       <p>{t(locale, "chat.delay.band", { scheme: t(locale, `chat.delay.${scheme}`), amount: formatGbp(singleLegPence) })}</p>
-      {board.services.length === 0 ? (
-        <p>{t(locale, "live.none")}</p>
-      ) : (
-        <Rows>
-          {board.services.slice(0, MOST_ROWS).map((service) => (
-            <Row
-              key={service.serviceId}
-              name={
-                <ServiceName locale={locale} service={service}>
-                  <span className="block text-ui text-ink-2">{owed(service, locale)}</span>
-                </ServiceName>
-              }
-            >
-              {running(service, locale)}
-            </Row>
-          ))}
-        </Rows>
-      )}
+      <ServiceRows locale={locale} services={board.services} detail={(s) => owed(s, locale)} />
       <p className="text-ui">{t(locale, "chat.delay.note")}</p>
     </>
   );
@@ -191,7 +175,15 @@ function Found({ locale, result }: { readonly locale: Locale; readonly result: F
   const quote = foundBy(result, "rail_search_split_tickets");
   if (quote !== null) return <SplitCard locale={locale} quote={quote} />;
   const board = foundBy(result, "rail_live_departures");
-  if (board !== null) return <BoardCard locale={locale} board={board} />;
+  if (board !== null) {
+    return (
+      <ServiceRows
+        locale={locale}
+        services={board.services}
+        detail={(s) => (s.platform !== null ? t(locale, "chat.board.platform", { platform: s.platform }) : null)}
+      />
+    );
+  }
   const repay = foundBy(result, "rail_check_delay_repay");
   if (repay !== null) return <DelayCard locale={locale} board={repay} />;
   return null;

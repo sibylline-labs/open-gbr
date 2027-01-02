@@ -39,6 +39,7 @@ Stored on Worker `open-gbr-live-ingest` via `bunx cf workers secrets update <NAM
 
 | Setting | Role |
 |---|---|
+| `TIS_ATTESTATION_KEY` | Required shared HMAC signing secret (16+ trimmed characters, identical across `open-gbr-tis`, `open-gbr-darwin-ingest`, and `open-gbr-gateway`) used to attest queue-driven Delay Repay settlements sent to `TisDelayRepayEntrypoint`. Unset or weak keys fail closed and retry the queue batch. |
 | `RDM_DARWIN_API_KEY` | Optional secret (`x-apikey` for National Rail Darwin `LDBWS` JSON). Cached 30 s per isolate. |
 | `TIMETABLE_R2` | R2 bucket `open-gbr-rdm-snapshots` supplying scheduled boards when `RDM_DARWIN_API_KEY` is unset. |
 | `LIVE_INGEST` | Service binding to `open-gbr-live-ingest` for overlaying live delays and cancellations onto R2 schedules. |

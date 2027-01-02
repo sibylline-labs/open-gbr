@@ -1072,6 +1072,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         await button.scrollIntoViewIfNeeded();
         await page.waitForTimeout(40);
         const box = (await button.boundingBox())!;
+        const before = await button.evaluate((el) => getComputedStyle(el).color);
         await button.evaluate((el) => {
           const svg = el.querySelector("svg")!;
           const path = svg.querySelector("path")!;
@@ -1096,7 +1097,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
           expect(frame.svg, `${skin} svg stroke`).toBe(frame.btn);
           expect(frame.path, `${skin} path stroke`).toBe(frame.btn);
         }
-        expect(log.at(-1)?.btn, `${skin} hover changed colour`).not.toBe(log[0]?.btn);
+        expect(log.at(-1)?.btn, `${skin} hover changed colour`).not.toBe(before);
       };
 
       const passkeyBtn = main(page).getByRole("button", { name: cy["checkout.passkey"] });
@@ -1188,6 +1189,216 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         expect(await defects(page), `${locale} ${skin} layout/a11y defects`).toEqual([]);
       }
       await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: SSR hydrates in en-GB before localStorage switches to cy-GB, so desktop combobox query sync and reduced-motion button paint races during modal mount only manifest in a real browser.
+  test(
+    "Welsh search fields show Welsh names at desktop and phone widths, and clicking Get test ticket leaves Approve with a passkey unchanged",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const welshResults = `/results?from=PAD&to=BGN&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0&type=single`;
+
+      // 1. Desktop /results hydrated from saved cy-GB shows Welsh names in From and To inputs (and after live toggle).
+      const { page: deskPage, context: deskCtx } = await openPage(welshResults, VIEWPORTS[2], "cy-GB");
+      expect(await deskPage.getByRole("heading", { level: 1 }).innerText()).toBe("Llundain Paddington i Pen-y-bont");
+      await deskPage.getByText(cy["results.edit"]).click();
+      expect(await deskPage.getByRole("combobox", { name: cy["search.fromLabel"], exact: true }).inputValue()).toBe("Llundain Paddington (PAD)");
+      expect(await deskPage.getByRole("combobox", { name: cy["search.toLabel"], exact: true }).inputValue()).toBe("Pen-y-bont (BGN)");
+      await deskPage.getByRole("radio", { name: "EN", exact: true }).click();
+      expect(await deskPage.getByRole("combobox", { name: EN["search.fromLabel"], exact: true }).inputValue()).toBe("London Paddington (PAD)");
+      expect(await deskPage.getByRole("combobox", { name: EN["search.toLabel"], exact: true }).inputValue()).toBe("Bridgend (BGN)");
+      await deskPage.getByRole("radio", { name: "CY", exact: true }).click();
+      expect(await deskPage.getByRole("combobox", { name: cy["search.fromLabel"], exact: true }).inputValue()).toBe("Llundain Paddington (PAD)");
+      expect(await deskPage.getByRole("combobox", { name: cy["search.toLabel"], exact: true }).inputValue()).toBe("Pen-y-bont (BGN)");
+      await leave(deskCtx);
+
+      // 2. Phone /results shows Welsh names in the station picker buttons.
+      const phoneCtx = await browser!.newContext({ ...PHONE, reducedMotion: "reduce" });
+      await dismissBackfill(phoneCtx);
+      await phoneCtx.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "cy-GB"));
+      const phonePage = await watched(phoneCtx);
+      await phonePage.goto(`${topology.url}${welshResults}`, { waitUntil: "networkidle" });
+      await phonePage.getByText(cy["results.edit"]).click();
+      expect(await phoneField(phonePage, cy["search.fromLabel"]).locator("span").first().innerText()).toBe("Llundain Paddington (PAD)");
+      expect(await phoneField(phonePage, cy["search.toLabel"]).locator("span").first().innerText()).toBe("Pen-y-bont (BGN)");
+      await leave(phoneCtx);
+
+      // 3. Clicking Continue then Get test ticket under reduced motion must not leave Approve with a passkey solid black or hide its icon.
+      const { page: buyPage, context: buyCtx } = await openPage(
+        `/results?from=PAD&to=CDF&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0&type=single`,
+        VIEWPORTS[2],
+        "en-GB",
+      );
+      await main(buyPage).getByRole("link", { name: EN["results.continue"] }).click();
+      const testBtn = main(buyPage).getByRole("button", { name: EN["checkout.test"] });
+      const passkeyBtn = main(buyPage).getByRole("button", { name: EN["checkout.passkey"] });
+      await testBtn.waitFor();
+      await testBtn.click();
+      await buyPage.getByRole("dialog", { name: EN["demo.modalTitle"] }).waitFor({ state: "visible" });
+      const state = await passkeyBtn.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const svg = el.querySelector("svg")!;
+        const scs = getComputedStyle(svg);
+        return { bg: cs.backgroundColor, color: cs.color, svgStroke: scs.stroke, svgDisplay: scs.display };
+      });
+      expect(state).toEqual({ bg: "rgba(0, 0, 0, 0)", color: "rgb(10, 10, 10)", svgStroke: "rgb(10, 10, 10)", svgDisplay: "block" });
+      await leave(buyCtx);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: CSS Grid track sizing and webfont metrics decide whether summary <dt> labels wrap beside multi-passenger Railcard values and whether <dd> overflows; static checks and happy-dom compute no layout geometry.
+  test(
+    "Journey summary labels stay on one line with multi-passenger Railcard values in English and Welsh",
+    async () => {
+      const summaryPaths = [
+        `/results?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`,
+        `/checkout?${SEARCH}&type=single`,
+      ];
+      for (const locale of ["en-GB", "cy-GB"] as const) {
+        const expectedFee = DICTIONARIES[locale]["search.bookingFee"];
+        for (const path of summaryPaths) {
+          for (const viewport of VIEWPORTS) {
+            const { page, context } = await openPage(path, viewport, locale);
+            const dl = page.locator("aside dl").first();
+            await dl.waitFor();
+            for (const skin of SKIN_NAMES) {
+              await page.evaluate((id) => {
+                document.documentElement.dataset.skin = id;
+              }, skin);
+              await settled(page);
+              const report = await dl.evaluate((el) => {
+                const cells = [...el.querySelectorAll("dt, dd")].map((node) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(node);
+                  const lines = new Set(
+                    [...range.getClientRects()]
+                      .filter((rect) => rect.width > 0 && rect.height > 0)
+                      .map((rect) => Math.round(rect.top / 4)),
+                  ).size;
+                  return {
+                    tag: node.tagName.toLowerCase(),
+                    text: node.textContent?.trim() ?? "",
+                    lines,
+                    right: node.getBoundingClientRect().right,
+                  };
+                });
+                return {
+                  overflow: el.scrollWidth > el.clientWidth + 1,
+                  dlRight: el.getBoundingClientRect().right,
+                  dts: cells.filter((cell) => cell.tag === "dt"),
+                  dds: cells.filter((cell) => cell.tag === "dd"),
+                };
+              });
+              const where = `${locale} ${skin} ${viewport.width}px ${path.split("?")[0]}`;
+              expect(report.overflow, `${where} summary dl overflow`).toBe(false);
+              expect(
+                report.dts.find((dt) => dt.text === expectedFee)?.lines,
+                `${where} "${expectedFee}" line count`,
+              ).toBe(1);
+              expect(
+                report.dts.every((dt) => dt.lines === 1),
+                `${where} labels: ${JSON.stringify(report.dts)}`,
+              ).toBe(true);
+              expect(
+                report.dds.slice(1).every((dd) => dd.lines === 1),
+                `${where} currency values: ${JSON.stringify(report.dds.slice(1))}`,
+              ).toBe(true);
+              expect(
+                report.dds[0]!.right,
+                `${where} party value clips right edge`,
+              ).toBeLessThanOrEqual(report.dlRight + 1);
+            }
+            await leave(context);
+          }
+        }
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: real webfont metrics, CSS grid track sizing, and disclaimer box alignment across skins and breakpoints exist only in Chrome; happy-dom computes no layout geometry.
+  test(
+    "footer columns and monospace specs stay inside the container right edge in English and Welsh",
+    async () => {
+      for (const locale of ["en-GB", "cy-GB"] as const) {
+        for (const viewport of VIEWPORTS) {
+          const { page, context } = await openPage("/", viewport, locale);
+          for (const skin of SKIN_NAMES) {
+            await page.evaluate((id) => {
+              document.documentElement.dataset.skin = id;
+            }, skin);
+            await settled(page);
+
+            const report = await page.evaluate(() => {
+              const footer = document.querySelector<HTMLElement>("footer")!;
+              const container = footer.firstElementChild as HTMLElement;
+              const outerGrid = container.firstElementChild as HTMLElement;
+              const disclaimer = outerGrid.children[0]!.querySelector<HTMLElement>("p:last-of-type")!;
+              const columnsGrid = outerGrid.children[1] as HTMLElement;
+              const containerRect = container.getBoundingClientRect();
+              const contentRight = containerRect.right - parseFloat(getComputedStyle(container).paddingRight);
+              const disclaimerRight = disclaimer.getBoundingClientRect().right;
+              const disclaimerPaddingRight = parseFloat(getComputedStyle(disclaimer).paddingRight);
+              const disclaimerTextRight = disclaimerRight - disclaimerPaddingRight;
+              const columns = [...columnsGrid.children].map((col, index) => {
+                const colRect = col.getBoundingClientRect();
+                const items = [...col.querySelectorAll<HTMLElement>("h2, a, li")].map((el) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(el);
+                  const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+                  const maxRight = rects.length > 0 ? Math.max(...rects.map((r) => r.right)) : el.getBoundingClientRect().right;
+                  return {
+                    tag: el.tagName.toLowerCase(),
+                    text: el.textContent?.trim() ?? "",
+                    maxRight,
+                  };
+                });
+                return {
+                  index,
+                  right: colRect.right,
+                  scrollOverflow: col.scrollWidth > col.clientWidth + 1,
+                  items,
+                };
+              });
+              return {
+                docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+                footerOverflow: footer.scrollWidth - footer.clientWidth,
+                columnsGridOverflow: columnsGrid.scrollWidth > columnsGrid.clientWidth + 1,
+                contentRight,
+                disclaimerTextRight,
+                columns,
+              };
+            });
+
+            const where = `${locale} ${skin} ${viewport.width}px`;
+            expect(report.docOverflow, `${where} document overflow`).toBeLessThanOrEqual(0);
+            expect(report.footerOverflow, `${where} footer overflow`).toBeLessThanOrEqual(1);
+            expect(report.columnsGridOverflow, `${where} footer grid overflow`).toBe(false);
+            for (const col of report.columns) {
+              expect(col.scrollOverflow, `${where} col ${col.index} scroll overflow`).toBe(false);
+              expect(col.right, `${where} col ${col.index} right edge`).toBeLessThanOrEqual(report.contentRight + 0.5);
+              for (const item of col.items) {
+                expect(item.maxRight, `${where} col ${col.index} "${item.text}" past col`).toBeLessThanOrEqual(col.right + 0.5);
+                expect(item.maxRight, `${where} col ${col.index} "${item.text}" past container`).toBeLessThanOrEqual(report.contentRight + 0.5);
+              }
+            }
+            if (viewport.width === 768) {
+              const specs = report.columns[2]!.items.filter((item) => item.tag === "li");
+              expect(specs.length).toBe(5);
+              for (const item of specs) {
+                expect(
+                  item.maxRight,
+                  `${where} spec "${item.text}" crowds disclaimer right edge`,
+                ).toBeLessThanOrEqual(report.disclaimerTextRight);
+              }
+            }
+          }
+          await leave(context);
+        }
+      }
     },
     TIMEOUT_MS,
   );
