@@ -181,13 +181,14 @@ export const amendAssist = Hera.fn("Tis.amendAssist")(function* (
     const row = yield* requireRequest(tx, utn, requestId);
     // Nothing writes `pending_timeout` until somebody reads the request, so the deadline is read here too.
     const unanswered = row.status !== "confirmed" && nowMs >= row.sla_deadline_ms;
-    if (unanswered || row.status === "cancelled") return yield* AssistCodes.make("assist_closed");
+    if (row.status === "pending_timeout" || row.status === "cancelled" || unanswered) return yield* AssistCodes.make("assist_closed");
     if (asksFor(row, ask)) return view(row);
     const deadlineMs = yield* requireFits(tx, utn, { ...ask, leg: row.leg }, nowMs);
     const revision = row.revision + 1;
     if (revision > MAX_REVISIONS) return yield* AssistCodes.make("assist_limit");
     const changes = { revision, ...columnsOf(ask, deadlineMs, nowMs) };
-    yield* ASSISTS.transition(tx, requestId, { from: ["submitted", "confirmed", "amended"], to: "amended", set: changes });
+    const { matched } = yield* ASSISTS.transition(tx, requestId, { from: ["submitted", "confirmed", "amended"], to: "amended", set: changes });
+    if (!matched) return yield* AssistCodes.make("assist_closed");
     yield* oweMessage(tx, requestId, revision);
     return view({ ...row, ...changes, status: "amended" });
   });

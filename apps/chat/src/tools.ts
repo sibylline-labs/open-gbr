@@ -1,15 +1,20 @@
-/** Runs a tool for the concierge, and says how far its answer can be trusted. */
+/** The tools the concierge may run, and how far each answer can be trusted. */
 import { HeraError } from "@sibylline-labs/hera";
-import { type ReadOnlyToolName, type ReadOnlyToolResults, type RailReadPorts, runReadOnlyTool } from "@open-gbr/rail-tools";
+import type { PolicyResult } from "@open-gbr/rail-core";
+import { type ReadOnlyToolResults, type RailReadPorts, runReadOnlyTool } from "@open-gbr/rail-tools";
 import { Effect, Option, Schema } from "effect";
 import type { Provenance } from "./contract.ts";
+import { lookUpPolicy, POLICY_TOOL_NAME, type PolicyFacts } from "./policy-tool.ts";
+import type { ChatToolName } from "./tool-names.ts";
+
+type ToolResults = ReadOnlyToolResults & { readonly rail_lookup_policy: PolicyResult };
 
 /** What a page is sent of one answer, and what a model is. A whole map of Great Britain is neither's business. */
 const MAX_CARD_CHARS = 65_536;
 const MAX_MODEL_CHARS = 6_000;
 
-export type ToolAnswer<N extends ReadOnlyToolName = ReadOnlyToolName> =
-  | { readonly ok: true; readonly tool: N; readonly data: ReadOnlyToolResults[N]; readonly provenance: Provenance }
+export type ToolAnswer<N extends ChatToolName = ChatToolName> =
+  | { readonly ok: true; readonly tool: N; readonly data: ToolResults[N]; readonly provenance: Provenance }
   | { readonly ok: false; readonly tool: N; readonly code: string; readonly message: string };
 
 /** Hera's routes put an answer beside its own members. Only the answer is wanted. */
@@ -23,6 +28,8 @@ const TRUST: Readonly<Record<string, Provenance>> = {
   "published-timetable": "timetable",
   "exact-corridor-timetable": "timetable",
   "national-network-model": "estimate",
+  // The times are published and the fares are not, and it is the fare a card shows.
+  "published-timetable-modelled-fares": "estimate",
   fixture: "sample",
   simulated: "sample",
 };
@@ -31,12 +38,19 @@ const Sourced = Schema.Struct({
   dataSource: Schema.optionalKey(Schema.String),
   feed: Schema.optionalKey(Schema.Struct({ mode: Schema.String, health: Schema.String })),
 });
+/** The feed's own word for where an answer came from, or null when it does not say. */
+export function sourceOf(data: unknown): string | null {
+  const said = Option.getOrNull(Schema.decodeUnknownOption(Sourced)(data));
+  // A rule leaning on this must warn, as for any feed that is not live.
+  if (said?.feed?.mode === "live" && said.feed.health !== "fresh") return "stale";
+  return said?.feed?.mode ?? said?.dataSource ?? said?.source ?? null;
+}
 function provenanceOf(data: unknown): Provenance {
   const said = Option.getOrNull(Schema.decodeUnknownOption(Sourced)(data));
   if (said === null) return "unstated";
   // A live feed that has gone quiet is not showing trains as they are now.
   if (said.feed?.mode === "live") return said.feed.health === "fresh" ? "live" : "unstated";
-  return TRUST[said.feed?.mode ?? said.dataSource ?? said.source ?? ""] ?? "unstated";
+  return TRUST[sourceOf(data) ?? ""] ?? "unstated";
 }
 
 const refusal = (error: unknown): { readonly code: string; readonly message: string } =>
@@ -45,20 +59,23 @@ const refusal = (error: unknown): { readonly code: string; readonly message: str
     : { code: "internal_unavailable", message: "That could not be looked up" };
 
 /** Never fails: a tool that could not answer is an answer too. */
-export const useTool = <N extends ReadOnlyToolName>(ports: RailReadPorts, tool: N, args: unknown): Effect.Effect<ToolAnswer<N>> =>
-  runReadOnlyTool(ports, tool, args).pipe(
-    Effect.map((answer) => {
-      const data = unwrap(answer) as ReadOnlyToolResults[N];
-      return { ok: true as const, tool, data, provenance: provenanceOf(data) };
-    }),
-    Effect.catch((error) => Effect.succeed({ ok: false as const, tool, ...refusal(error) })),
-  );
+export const useTool = (ports: RailReadPorts, tool: ChatToolName, args: unknown, facts: PolicyFacts): Effect.Effect<ToolAnswer> =>
+  tool === POLICY_TOOL_NAME
+    ? // A rule has no feed of its own. What its answer leans on is said in its warnings.
+      Effect.map(lookUpPolicy(args, facts), (data) => ({ ok: true as const, tool, data, provenance: "unstated" as const }))
+    : runReadOnlyTool(ports, tool, args).pipe(
+        Effect.map((answer) => {
+          const data = unwrap(answer) as ReadOnlyToolResults[typeof tool];
+          return { ok: true as const, tool, data, provenance: provenanceOf(data) };
+        }),
+        Effect.catch((error) => Effect.succeed({ ok: false as const, tool, ...refusal(error) })),
+      );
 
 /** The answer for a page's card, or null when it is too large for one. */
 export const forCard = (data: unknown): unknown => (JSON.stringify(data).length > MAX_CARD_CHARS ? null : data);
 
-/** What identifies a ticket stays out of the model's sight. */
-const PRIVATE = new Set(["utn", "ubi", "sequence9", "barcode", "barcode233", "payload"]);
+/** What identifies a ticket, and what is known of a passenger's health, stay out of the model's sight. */
+const PRIVATE = new Set(["utn", "ubi", "sequence9", "barcode", "barcode233", "payload", "assistFlags"]);
 export function forModel(answer: ToolAnswer): string {
   if (!answer.ok) return JSON.stringify({ error: answer.message });
   const { data, provenance } = answer;

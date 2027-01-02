@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Hera, HeraError, HeraSchema } from "@sibylline-labs/hera";
 import { AssistAmend, AssistAsk, assistAskFields, AssistCodes, type AssistRequest, AssistRequestId, OPEN_GBR_DEFAULT_ORG_ID } from "../../tis/src/contract.ts";
-import { presentedSession } from "./accounts.ts";
+import { presentedSession } from "./session.ts";
 import { tisUnavailable } from "./booking.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";

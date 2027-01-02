@@ -110,7 +110,7 @@ export function formatThreatSimScorecard(report: ThreatSimReport): string {
  * Scenario 7: Live Scorecard, Browser Export & Fail-Closed Gate Integrity.
  *
  * Verifies that:
- *  - Every prior scenario (S1–S6) blocked its attacks and killed its negative mutant
+ *  - Every other scenario (S1–S6, S8) blocked its attacks and killed its negative mutant
  *  - A spoofed scorecard with an unblocked attack fails closed (`exitCode: 1`)
  *  - A security-theater scorecard with a surviving negative mutant fails closed (`exitCode: 1`)
  *  - An incomplete suite (missing scenarios) fails closed (`exitCode: 1`)
@@ -150,7 +150,7 @@ export function runScenario7ScorecardIntegrity(
 
   const vectors: AttackVectorCheck[] = [
     {
-      name: "prior-scenarios-6-of-6-green",
+      name: "every-other-scenario-green",
       blocked: priorGate.passed && priorGate.exitCode === 0,
       defenseLayer: "Fail-Closed Scorecard Gate",
       evidence: `${priorGate.attacksBlocked}/${expectedPrior} prior attacks blocked, ${priorGate.mutantsKilled}/${expectedPrior} mutants killed`,

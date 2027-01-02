@@ -240,6 +240,31 @@ test("a session lives 30 days from its last use", async () => {
   }
 });
 
+/**
+ * An enrolment whose second claim on the passkey's id goes to `rival`, so its row is taken back. `beforeDrop` runs once
+ * before the rollback lands; a `refuse` answer stands in for a vault that will not take the rollback as sent.
+ */
+const lostRace = (world: World, rival: string, beforeDrop: () => Promise<void>, refuse?: (input: unknown) => unknown) => {
+  let added = false;
+  let answered = false;
+  world.onCall(async (object, method, input) => {
+    if (method === "addPasskey") added = true;
+    if (added && !answered && method === "claim" && object.startsWith("passkey:")) {
+      answered = true;
+      return { ok: true, value: rival };
+    }
+    if (method === "dropPasskey") {
+      const refused = refuse?.(input);
+      if (refused !== undefined) return refused;
+      world.onCall(() => undefined);
+      await beforeDrop();
+    }
+  });
+};
+
+/** Whether a rollback carries more than the credential id, which a vault from before the fence refuses. */
+const fenced = (input: unknown) => Object.keys(input as object).some((key) => key !== "id");
+
 describe("a passkey", () => {
   // admits: integration: a challenge opened for one flow or one user must be worthless in any other.
   test("needs a live challenge opened for the same flow, user and site", async () => {
@@ -323,6 +348,91 @@ describe("a passkey", () => {
     await world.settle(MINUTE);
     const { challenge } = value(await world.accounts.startPasskeySignIn());
     expect((await world.accounts.verifyPasskeySignIn(await passkey.assert(challenge, 1))).ok).toBe(true);
+  });
+
+  // admits: integration: an erasure can purge the vault between the add and its rollback, and the rollback must not bring it back.
+  test("that loses its id's claim leaves a purged vault purged", async () => {
+    const world = makeWorld();
+    const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const vault = `user:${ada.userId}`;
+    const claim = await presented(ada);
+    lostRace(world, ben.userId, async () => {
+      await world.accounts.deleteAccount(claim);
+      await world.settle(MINUTE);
+      await world.settle(MINUTE);
+      expect(world.stored()).not.toContain(vault);
+    });
+    expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+    expect(world.stored()).not.toContain(vault);
+  });
+
+  // admits: integration: a rollback that lands after the same credential id was removed and enrolled again in the same millisecond must not take the new row.
+  test("that loses its id's claim does not take a passkey enrolled again under its id in the same millisecond", async () => {
+    const world = makeWorld();
+    const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const first = await softPasskey(SITE);
+    const again = await softPasskey(SITE, first.id);
+    const vault = `user:${ada.userId}`;
+    let reenrolled: Awaited<ReturnType<typeof enrol>> | undefined;
+    lostRace(world, ben.userId, async () => {
+      expect((await remove(world, ada, first)).ok).toBe(true);
+      reenrolled = await enrol(world, ada, again);
+    });
+    expect(await enrol(world, ada, first)).toMatchObject({ ok: false, code: "already_linked" });
+    expect(reenrolled).toEqual({ ok: true, value: { enrolled: true } });
+    expect(world.rows(vault, "SELECT id FROM passkeys")).toEqual([{ id: first.id }]);
+    expect(value(await signInWith(world, again)).userId).toBe(ada.userId);
+  });
+
+  describe("across releases", () => {
+    const refused = { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" };
+
+    // admits: integration: a vault from before the fence refuses the whole input, and the refused rollback must be asked again with the id alone or its row strands.
+    test("is taken back by a vault that refuses the fence, and asked again with the id alone", async () => {
+      const world = makeWorld();
+      const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+      let refusals = 0;
+      lostRace(world, ben.userId, async () => {}, (input) => {
+        if (!fenced(input)) return undefined;
+        refusals += 1;
+        return refused;
+      });
+      expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+      expect(refusals).toBe(1);
+      expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
+    });
+
+    // admits: integration: a vault from before the fence gives none to send, and the rollback must then carry the id alone.
+    test("is taken back by a vault that does not give a fence, asked with the id alone", async () => {
+      const world = makeWorld();
+      const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+      const asked: string[][] = [];
+      lostRace(world, ben.userId, async () => {});
+      world.reshape({
+        output: (_object, method, reply) => {
+          if (method !== "addPasskey") return undefined;
+          const { createdAt: _, ...older } = (reply as { value: object }).value as { createdAt: number };
+          return { ...(reply as object), value: older };
+        },
+        input: (_object, method, input) => {
+          if (method === "dropPasskey") asked.push(Object.keys(input as object));
+          return undefined;
+        },
+      });
+      expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+      expect(asked).toEqual([["id"]]);
+      expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
+    });
+
+    // admits: integration: a Worker from before the fence sends the id alone, and a vault with the fence must still take the row back.
+    test("is taken back by a vault from the fence's release when a Worker from before it asks with the id alone", async () => {
+      const world = makeWorld();
+      const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+      lostRace(world, ben.userId, async () => {});
+      world.reshape({ input: (_object, method, input) => (method === "dropPasskey" ? { id: (input as { id: string }).id } : undefined) });
+      expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+      expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
+    });
   });
 });
 

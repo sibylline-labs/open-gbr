@@ -110,4 +110,4 @@ curl -s -o /dev/null -w "%{http_code}\n" -X DELETE https://opengbr.sibylline.gro
 ## Next Steps
 
 - Learn how WebAuthn passkey Mandates bound agent bookings in [Cap Agent Rail Spend](/docs/guides/cap-agent-rail-spend).
-- Run the 7-vector adversarial suite locally in [Run Threat Simulation](/docs/guides/run-threat-sim).
+- Run the 8-vector adversarial suite locally in [Run Threat Simulation](/docs/guides/run-threat-sim).

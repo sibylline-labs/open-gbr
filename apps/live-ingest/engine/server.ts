@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { publicRoute, router } from "@sibylline-labs/hera/routes";
-import { createWireEncoder, scopeDelta, scopeSearch, type LiveRail, type LiveScope, type WireEncoder } from "@open-gbr/live-rail";
+import { createWireEncoder, scopeDelta, scopeSearch, type FrameFormat, type LiveRail, type LiveScope, type WireEncoder } from "@open-gbr/live-rail";
 import {
   AreaId,
   FALLBACK_HEADER,
@@ -45,7 +45,6 @@ const VIEWER_BACKLOG_BYTES = 8 * MEGABYTE;
 interface Topic {
   readonly scope: LiveScope;
   readonly isGzip: boolean;
-  readonly isCompact: boolean;
   readonly encoder: WireEncoder | null;
 }
 
@@ -53,8 +52,7 @@ interface Viewer {
   readonly ip: string;
   readonly topic: string;
   readonly scope: LiveScope;
-  readonly isGzip: boolean;
-  readonly isCompact: boolean;
+  readonly frames: FrameFormat | undefined;
 }
 
 export interface EngineOptions {
@@ -105,10 +103,10 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
     return body;
   };
 
-  const compactSnapshotOf = (topic: string, held: Topic): Uint8Array<ArrayBuffer> => {
+  const compactSnapshotOf = (topic: string, scope: LiveScope, encoder: WireEncoder): Uint8Array<ArrayBuffer> => {
     let packed = compactSnapshots.get(topic);
     if (packed === undefined) {
-      packed = Bun.gzipSync(JSON.stringify(held.encoder!.snapshot(rail.snapshot(now(), held.scope))));
+      packed = Bun.gzipSync(JSON.stringify(encoder.snapshot(rail.snapshot(now(), scope))));
       compactSnapshots.set(topic, packed);
     }
     return packed;
@@ -144,14 +142,7 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
           return HeraError.toResponse(LiveErrors.make("live_stream_full"), { headers: { [FALLBACK_HEADER]: "poll" } });
         }
         const { frames } = query;
-        const isCompact = frames === "gzip-compact";
-        const data: Viewer = {
-          ip,
-          scope,
-          isGzip: frames === "gzip" || isCompact,
-          isCompact,
-          topic: `live${streamSearch(scope, frames)}`,
-        };
+        const data: Viewer = { ip, scope, frames, topic: `live${streamSearch(scope, frames)}` };
         if (!server.upgrade(request, { data })) {
           return yield* Effect.fail(HeraError.badRequest("Open this address as a WebSocket"));
         }
@@ -220,16 +211,16 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
       backpressureLimit: VIEWER_BACKLOG_BYTES,
       closeOnBackpressureLimit: true,
       open(socket) {
-        const { ip, topic, scope, isGzip, isCompact } = socket.data;
+        const { ip, topic, scope, frames } = socket.data;
         viewers.add(socket);
         viewersByIp.set(ip, (viewersByIp.get(ip) ?? 0) + 1);
         let held = topics.get(topic);
         if (held) held.viewers++;
         else {
-          held = { scope, isGzip, isCompact, encoder: isCompact ? createWireEncoder() : null, viewers: 1 };
+          held = { scope, isGzip: frames !== undefined, encoder: frames === "gzip-compact" ? createWireEncoder() : null, viewers: 1 };
           topics.set(topic, held);
         }
-        socket.send(isCompact ? compactSnapshotOf(topic, held) : frameOf(snapshotOf(scope), isGzip));
+        socket.send(held.encoder !== null ? compactSnapshotOf(topic, scope, held.encoder) : frameOf(snapshotOf(scope), held.isGzip));
         socket.subscribe(topic);
         buffered += socket.getBufferedAmount();
       },
@@ -257,10 +248,10 @@ export function serveEngine({ rail, log, port, now = Date.now, limits: given }: 
       const delta = rail.drain(now());
       snapshots.clear();
       compactSnapshots.clear();
-      for (const [topic, { scope, isGzip, isCompact, encoder }] of topics) {
+      for (const [topic, { scope, isGzip, encoder }] of topics) {
         const scoped = scopeDelta(delta, scope);
-        const frame = isCompact
-          ? Bun.gzipSync(JSON.stringify(encoder!.delta(scoped)))
+        const frame = encoder !== null
+          ? Bun.gzipSync(JSON.stringify(encoder.delta(scoped)))
           : frameOf(JSON.stringify(scoped), isGzip);
         server.publish(topic, frame);
       }

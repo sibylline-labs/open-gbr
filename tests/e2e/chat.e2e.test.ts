@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { freePort, startTopology, type OutboundHandler, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { namedIn } from "./support/site.ts";
@@ -29,6 +30,7 @@ async function site(chat: { vars?: Record<string, string>; secrets?: Record<stri
       },
       { appDir: "apps/journey" },
       { appDir: "apps/darwin-ingest" },
+      { appDir: "apps/tis", vars: { HERA_LOCAL_WORKERD: "1" }, secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
       {
         appDir: "apps/accounts",
         vars: { HERA_LOCAL_WORKERD: "1", EMAIL_FROM: "", PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: origin },
@@ -57,7 +59,7 @@ async function site(chat: { vars?: Record<string, string>; secrets?: Record<stri
     const { data } = (await (await send("/api/auth/passkey/register/start", {})).json()) as { data: { challenge: string } };
     expect((await send("/api/auth/passkey/register/finish", await phone.register(data.challenge))).status).toBe(200);
   };
-  return { ask, send, signUp };
+  return { ask, send, signUp, origin };
 }
 
 const sse = (chunk: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`);
@@ -100,6 +102,39 @@ describe("the concierge in workerd", () => {
     }
     expect(statuses.at(0)).toBe(200);
     expect(statuses.at(-1)).toBe(429);
+  }, 120_000);
+
+  // admits: integration: the rules tool, the vault and the ticket route are in five Workers, and the chat Worker is in none of the last.
+  test("cites the rules or hands over, and sells only what the passenger signs themselves", async () => {
+    const { ask, send, origin } = await site({ vars: { CHAT_MODE: "deterministic" } });
+    const policyIn = async (question: string) =>
+      framesIn(await (await ask(question)).text()).find(({ type }) => type === "tool_result");
+    expect(await policyIn("What are my rights if my train is cancelled?")).toMatchObject({
+      tool: "rail_lookup_policy",
+      data: { abstained: false, citations: [{ clause: "28.3" }, { clause: "30.1" }] },
+    });
+    expect(await policyIn("Is my off-peak ticket valid on the 17:00?")).toMatchObject({
+      data: { abstained: true, reason: "unverified_restriction", escalation: { conversationSummary: "Policy question: restriction." } },
+    });
+
+    // The runtime has no Welsh date names of its own.
+    const welsh = await (await ask("Prynu tocyn PAD i CDF 2027-01-12", { locale: "cy-GB" })).text();
+    expect(framesIn(welsh).flatMap((frame) => (frame.type === "text" ? [frame.delta] : [])).join("")).toContain("Dydd Mawrth, 12 Ionawr");
+
+    const offer = offerIn(await (await ask("Buy the cheapest ticket from London Paddington to Cardiff on 2027-01-12 at 11:00")).text());
+    const passkey = await createSoftAuthenticator({ rpId: "localhost", origin });
+    const now = Math.floor(Date.now() / 1000);
+    const mandate = await passkey.signRootProof({
+      request_id: "req_e2e_chat_offer_001",
+      iat: now - 10,
+      exp: now + 600,
+      max_depth: 0,
+      max_uses: 1,
+      scopes: [offer.scope],
+      principal: { _tag: "member", member_id: "passenger_e2e_chat" },
+    });
+    const bought = await send(offer.submitTo, { from: offer.from, to: offer.to, date: offer.date, departAfter: offer.departAfter, farePence: offer.maxPence, mandate });
+    expect(bought.status).toBe(200);
   }, 120_000);
 
   // admits: integration: three Workers pass the stream on, and any one of them that waited for its end would still pass every other test.

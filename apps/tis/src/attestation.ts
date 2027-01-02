@@ -18,8 +18,11 @@ interface AttestedDoors {
 const MIN_KEY_CHARS = 16;
 
 /** The same floor the gateway holds its own signing key to. Spaces do not count towards it. */
+export const isAttestationKeyConfigured = (key: string | undefined): key is string =>
+  typeof key === "string" && key.trim().length >= MIN_KEY_CHARS;
+
 const attestationKey = (key: string | undefined): Effect.Effect<string, HeraError> =>
-  typeof key === "string" && key.trim().length >= MIN_KEY_CHARS
+  isAttestationKeyConfigured(key)
     ? Effect.succeed(key)
     : Effect.fail(
         new HeraError({

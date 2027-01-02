@@ -24,7 +24,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 - **Fares & Ticketing** (https://opengbr.sibylline.group/docs/ticketing): All 2,632 GB stations, RSPS5045/5046/5047 fares and Routeing Guide, £0-fee NRCoT Condition 19 split-ticketing, 7 Railcards, RSPS3001 Type 06 Aztec + RSPS3030 PDF/Apple/Google Wallet fulfilment, and Darwin-verified DR15/DR30 Delay Repay.
 - **Live Rail & Signals** (https://opengbr.sibylline.group/docs/live-rail): Memory-only 1 Hz live GB train engine (\`WS /v1/live/stream?frames=gzip\`), Traksy-style TD signalling berth schematics, explicit \`FeedHealth\` provenance, and 2-minute National Rail / Network Rail feed setup.
 - **Build & OAuth Apps** (https://opengbr.sibylline.group/docs/developers): OAuth 2.1 public API (\`https://api.opengbr.sibylline.group\`) with PKCE (\`S256\`) for browser apps (\`spa\`), \`private_key_jwt\` / workload OIDC for server apps (\`bff\`), exact-origin CORS, and EU-resident passwordless passenger vaults.
-- **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (17 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 7-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
+- **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (17 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 8-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
 
 ## High-Signal Starting Points
 
@@ -83,7 +83,7 @@ git clone https://github.com/sibylline-labs/open-gbr.git && cd open-gbr
 bun install --frozen-lockfile
 bun run dev                    # local journey & split-ticket API on http://localhost:8788
 bun run --cwd apps/web dev     # passenger UI, live replay & interactive proof labs
-bun run threat-sim             # 7/7 attacks blocked · 7/7 bug mutants caught
+bun run threat-sim             # 8/8 attacks blocked · 8/8 bug mutants caught
 bun run lint:pragma            # Pragma 2.0 static boundary verification (--strict)
 bun run ci                     # full verification gate suite
 \`\`\`
@@ -170,7 +170,7 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
   - Verification inputs: pass an offline \`mandate-proof@1\` JSON object in the \`mandate\` field (e.g. \`{ "from": "PAD", "to": "CDF", "farePence": 12910, "mandate": { "version": "mandate-proof@1", ... } }\`) OR HTTP Edge PoP headers (\`x-mandate-proof\`, \`signature\`, \`signature-input\`, \`content-digest\`). Fails closed HTTP \`403\` / JSON-RPC \`-32003\` at \`open-gbr-gateway\` before touching \`open-gbr-tis\` on over-budget (+1p), wrong-route, expired, revoked, or replayed proofs; hosted deployments pin \`PASSKEY_RP_ID\` and \`PASSKEY_ORIGIN\`. Test live on https://opengbr.sibylline.group/proofs.
   - Guide: https://opengbr.sibylline.group/docs/guides/cap-agent-rail-spend
 - **Adversarial verification (\`bun run threat-sim\` & Pragma 2.0):**
-  - 7 vectors (S1 forged barcode, S2 \`RARS2\` seat oversell race across 1,000 DST seeds, S3 double Delay Repay drain across 1,000 seeds, S4 AI agent spend-cap escape, S5 float GBP salami drift catching £13.75 leak, S6 boundary/secret leak, S7 scorecard tampering) — proves \`7/7 attacks blocked · 7/7 bug mutants caught\`.
+  - 8 vectors (S1 forged barcode, S2 \`RARS2\` seat oversell race across 1,000 DST seeds, S3 double Delay Repay drain across 1,000 seeds, S4 AI agent spend-cap escape, S5 float GBP salami drift catching £13.75 leak, S6 boundary/secret leak, S7 scorecard tampering, S8 concierge prompt injection) — proves \`8/8 attacks blocked · 8/8 bug mutants caught\`.
   - Static boundary verification: \`bunx pragma lint . --strict\`, \`bunx pragma inspect <service>\`, \`bun run graph\`, \`bun run lint:rules\`.
   - Guide: https://opengbr.sibylline.group/docs/guides/run-threat-sim
 - **Self-hosting all 10 Workers with GA \`cf\` CLI (zero \`wrangler\`):**

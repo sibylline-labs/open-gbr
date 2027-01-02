@@ -284,7 +284,7 @@ Each event is one `data:` line of JSON:
 |---|---|
 | `open` | `mode` (`model` or `deterministic`) and `signedIn` |
 | `text` | `delta`, the next words of the answer |
-| `tool_call` & `tool_result` | A rail tool that ran, and its answer |
+| `tool_call` & `tool_result` | A tool that ran, and its answer. For `rail_lookup_policy`, `data` is rail-core's `PolicyResult`: cited clauses, or `abstained` with a `reason` and an `escalation` packet. Split searches carry Journey's `dataSource` |
 | `action_proposal` | `proposal`: a ticket or Delay Repay claim to sign, with its Mandate `scope`, `maxPence` and where to submit it. Nothing is bought until the passenger signs |
 | `done` | `finish` and `turnsLeft` |
 

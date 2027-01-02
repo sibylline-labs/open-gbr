@@ -33,7 +33,7 @@ x-content-type-options: nosniff
 
 ---
 title: Quickstart
-description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
+description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 8-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
 pillar: Start Here
 tier: quickstart
 ---

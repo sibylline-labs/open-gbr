@@ -397,58 +397,32 @@ export function createWireEncoder(): WireEncoder {
     const localPlaceIds = shared ? null : new Map<string, number>();
     const localNameIds = shared ? null : new Map<string, number>();
 
-    const placeRef = (wp: Waypoint): WireWaypoint => {
-      const key = placeKey(wp);
-      let idx = placeIds.get(key) ?? localPlaceIds?.get(key);
-      if (idx === undefined) {
-        const entry: WirePlace = [wp.tiploc, wp.crs, wp.name, wp.lat, wp.lon];
-        if (shared) {
-          idx = places.length;
-          places.push(entry);
-          placeIds.set(key, idx);
-        } else {
-          idx = places.length + addedPlaces.length;
-          localPlaceIds!.set(key, idx);
-        }
-        addedPlaces.push(entry);
-      }
-      return [idx, wp.at];
-    };
-
-    const nameRef = (name: string): number => {
-      let idx = nameIds.get(name) ?? localNameIds?.get(name);
+    const intern = <T>(
+      table: T[], ids: Map<string, number>, localIds: Map<string, number> | null, added: T[], key: string, value: T,
+    ): number => {
+      let idx = ids.get(key) ?? localIds?.get(key);
       if (idx === undefined) {
         if (shared) {
-          idx = names.length;
-          names.push(name);
-          nameIds.set(name, idx);
+          idx = table.length;
+          table.push(value);
+          ids.set(key, idx);
         } else {
-          idx = names.length + addedNames.length;
-          localNameIds!.set(name, idx);
+          idx = table.length + added.length;
+          localIds!.set(key, idx);
         }
-        addedNames.push(name);
+        added.push(value);
       }
       return idx;
     };
 
+    const placeRef = (wp: Waypoint): WireWaypoint => [
+      intern(places, placeIds, localPlaceIds, addedPlaces, placeKey(wp), [wp.tiploc, wp.crs, wp.name, wp.lat, wp.lon]),
+      wp.at,
+    ];
+    const nameRef = (name: string): number => intern(names, nameIds, localNameIds, addedNames, name, name);
+
     const packed = trains.map((train): CompactTrain => {
-      const out: {
-        id: string;
-        headcode: string;
-        rid?: string;
-        uid?: string;
-        runDate?: string;
-        operator?: string;
-        isPassenger?: true;
-        origin?: number;
-        destination?: number;
-        status?: "part-cancelled" | "cancelled";
-        minutesLate?: number;
-        isDelayUnknown?: true;
-        reason?: string;
-        berths: LiveTrain["berths"];
-        segment?: WireSegment;
-      } = {
+      const out: { -readonly [K in keyof CompactTrain]: CompactTrain[K] } = {
         id: train.id,
         headcode: train.headcode,
         berths: train.berths,

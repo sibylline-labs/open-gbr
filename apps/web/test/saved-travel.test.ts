@@ -44,7 +44,7 @@ async function signIn(page: Page, locale: Locale, email: string) {
   await main(page).getByRole("heading", { name: text["account.signedIn"], exact: true }).waitFor();
 }
 
-/** Waits for the needs form to load on a page that `act` signs in, since loading clears what was typed before it. */
+/** Waits for the needs form to load on a page that `act` signs in, so that what a test fills in next is not against a form still reading. */
 async function needsLoaded(page: Page, act: () => Promise<void>) {
   const read = page.waitForResponse((reply) => reply.url().endsWith("/api/account/assist-profile") && reply.request().method() === "GET");
   await act();
@@ -327,6 +327,9 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
       expect(await region(page, EN["saved.assist.heading"]).getByLabel(EN["saved.assist.notes"]).inputValue()).toBe("");
       expect(await region(page, EN["saved.delay.heading"]).getByRole("radio", { name: EN["live.from30"], exact: true }).getAttribute("aria-checked")).toBe("false");
       await Promise.all(reads.map((release) => release()));
+      // The first passenger's late replies must not have stopped this passenger's own reads: both forms load and can be saved.
+      await region(page, EN["saved.assist.heading"]).getByRole("button", { name: EN["saved.assist.save"], exact: true }).click({ trial: true });
+      await region(page, EN["saved.delay.heading"]).getByRole("button", { name: EN["saved.delay.save"], exact: true }).click({ trial: true });
       await leave(context);
     },
     TIMEOUT_MS,
