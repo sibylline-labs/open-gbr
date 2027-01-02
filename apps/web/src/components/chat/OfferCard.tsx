@@ -10,6 +10,7 @@ import { Link } from "@tanstack/react-router";
 import { PenLine } from "lucide-react";
 import { useRef, useState } from "react";
 import { formatGbp, normalizeRailcardCode } from "@open-gbr/rail-core";
+import { signForChatChange, signForRefund } from "../../lib/aftercare.ts";
 import { sameSession } from "../../lib/account.ts";
 import { signForClaim, signForTrip } from "../../lib/booking.ts";
 import type { Item } from "../../lib/chat.ts";
@@ -53,11 +54,59 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
   }
   const ticket = tickets?.find(({ utn, ended }) => utn === offer.ticketUtn && ended === undefined);
   const trip = ticket?.trip;
-  // The cap shown has to be the cap signed.
-  if (ticket === undefined || trip === undefined || trip.farePence !== offer.maxPence) return null;
+  if (ticket === undefined || trip === undefined) return null;
+
+  if (offer.kind === "rail:delay_repay") {
+    // The cap shown has to be the cap signed.
+    if (trip.farePence !== offer.maxPence) return null;
+    return async (signer, stillHere) => {
+      const send = await signForClaim({ ...ticket, trip }, offer.leg, offer.serviceId, signer, stillHere);
+      return async () => ({ kind: "claimed", claim: await send() });
+    };
+  }
+
+  if (offer.kind === "rail:ticket_refund") {
+    // A refund cap can never exceed the fare originally paid.
+    if (offer.maxPence > trip.farePence || offer.maxPence !== offer.netRefundPence) return null;
+    const ask = {
+      ...(offer.outwardUsed ? { outwardUsed: true as const } : {}),
+      ...(offer.serviceId === null ? {} : { serviceId: offer.serviceId }),
+    };
+    return async (signer, stillHere) => {
+      const send = await signForRefund(ticket, ask, offer.maxPence, signer, stillHere);
+      return async (keep) => {
+        const receipt = await send();
+        await keep({ ...ticket, ended: { how: "refunded", paidBackPence: receipt.netRefundPence } });
+        return { kind: "refunded", utn: ticket.utn, netRefundPence: receipt.netRefundPence };
+      };
+    };
+  }
+
+  if (trip.from !== offer.from || trip.to !== offer.to || offer.maxPence !== offer.totalDuePence) return null;
   return async (signer, stillHere) => {
-    const send = await signForClaim({ ...ticket, trip }, offer.leg, offer.serviceId, signer, stillHere);
-    return async () => ({ kind: "claimed", claim: await send() });
+    const send = await signForChatChange(
+      { ...ticket, trip },
+      {
+        date: offer.date,
+        departs: offer.departs,
+        arrives: offer.arrives,
+        ticketCode: offer.ticketCode,
+        ticketName: offer.ticketName,
+        travelClass: offer.travelClass,
+        newFarePence: offer.newFarePence,
+        serviceId: offer.serviceId,
+        ...(offer.restrictionCode === undefined ? {} : { restrictionCode: offer.restrictionCode }),
+        ...(offer.legs === undefined ? {} : { legs: offer.legs }),
+      },
+      offer.maxPence,
+      signer,
+      stillHere,
+    );
+    return async (keep) => {
+      const next = await send(keep);
+      await keep({ ...ticket, ended: { how: "changed", replacedBy: next.utn } });
+      return { kind: "changed", oldUtn: ticket.utn, ticket: next, totalDuePence: offer.totalDuePence };
+    };
   };
 }
 
@@ -70,6 +119,32 @@ function Settled({ locale, receipt }: { readonly locale: Locale; readonly receip
       </Link>
     </>
   );
+}
+
+function titleKey(offer: OfferItem["offer"], settled: boolean) {
+  switch (offer.kind) {
+    case "rail:ticket_issue":
+      return settled ? "chat.sign.boughtTitle" : "chat.sign.buy";
+    case "rail:delay_repay":
+      return settled ? "chat.sign.claimedTitle" : "chat.sign.claim";
+    case "rail:ticket_refund":
+      return settled ? "chat.sign.refundedTitle" : "chat.sign.refund";
+    case "rail:ticket_change":
+      return settled ? "chat.sign.changedTitle" : "chat.sign.change";
+  }
+}
+
+function actionLabel(offer: OfferItem["offer"], locale: Locale): string {
+  switch (offer.kind) {
+    case "rail:ticket_issue":
+      return t(locale, "chat.sign.buyButton", { amount: formatGbp(offer.maxPence) });
+    case "rail:delay_repay":
+      return t(locale, "chat.sign.claimButton");
+    case "rail:ticket_refund":
+      return t(locale, "chat.sign.refundButton", { amount: formatGbp(offer.netRefundPence) });
+    case "rail:ticket_change":
+      return t(locale, "chat.sign.changeButton", { amount: formatGbp(offer.totalDuePence) });
+  }
 }
 
 export function OfferCard({ locale, item }: { readonly locale: Locale; readonly item: OfferItem }) {
@@ -89,26 +164,51 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
   // The button pressed is soon gone, and the focus with it, so the card takes it first.
   const card = useRef<HTMLDivElement>(null);
   const resending = deal?.state === "refused" && deal.signed;
-  // A second signature for a train whose order is unanswered could pay twice. Sending the first again cannot.
+  // A second signature for a train or ticket whose order is unanswered could pay twice. Sending the first again cannot.
   const pendingOrders = usePendingOrders();
   const trip = buying ? tripOf(offer, quote) : null;
-  const held = trip !== null && !resending && deal?.state !== "signing" && pendingOrders.some((order) => isForTrain(order, trip));
+  const held =
+    !resending &&
+    deal?.state !== "signing" &&
+    (buying
+      ? trip !== null && pendingOrders.some((order) => isForTrain(order, trip))
+      : offer.kind !== "rail:delay_repay" && pendingOrders.some((order) => order.replaces === offer.ticketUtn));
 
   const facts: readonly (readonly [string, string])[] = [
     [t(locale, "chat.sign.journey"), t(locale, "home.route", { from: stationName(offer.from, locale), to: stationName(offer.to, locale) })],
-    ...(buying
+    ...(offer.kind === "rail:ticket_issue"
       ? [
           [t(locale, "chat.sign.train"), [longDate(offer.date, locale), quote?.departureTime].filter(Boolean).join(", ")] as const,
           ...(offer.railcard === null ? [] : [[t(locale, "chat.sign.railcard"), offer.railcard] as const]),
         ]
+      : offer.kind === "rail:delay_repay"
+        ? [
+            [t(locale, "chat.sign.ticket"), offer.ticketUtn] as const,
+            [t(locale, "chat.sign.train"), `${offer.scheduledDeparture}, ${t(locale, "darwin.late", { minutes: offer.delayMinutes })}`] as const,
+            [t(locale, "chat.sign.estimate"), formatGbp(offer.estimatedRefundPence)] as const,
+          ]
+        : offer.kind === "rail:ticket_refund"
+          ? [
+              [t(locale, "chat.sign.ticket"), offer.ticketUtn] as const,
+              [t(locale, "aftercare.fee"), formatGbp(offer.adminFeePence)] as const,
+              [t(locale, "refund.youGet"), formatGbp(offer.netRefundPence)] as const,
+            ]
+          : [
+              [t(locale, "chat.sign.ticket"), offer.ticketUtn] as const,
+              [t(locale, "chat.sign.newTrain"), `${longDate(offer.date, locale)}, ${offer.departs} \u2013 ${offer.arrives}`] as const,
+              [t(locale, "chat.sign.fare"), `${offer.ticketName} (${formatGbp(offer.newFarePence)})`] as const,
+              [t(locale, "aftercare.fee"), formatGbp(offer.adminFeePence)] as const,
+            ]),
+    ...(settled
+      ? []
       : [
-          [t(locale, "chat.sign.ticket"), offer.ticketUtn] as const,
-          [t(locale, "chat.sign.train"), `${offer.scheduledDeparture}, ${t(locale, "darwin.late", { minutes: offer.delayMinutes })}`] as const,
-          [t(locale, "chat.sign.estimate"), formatGbp(offer.estimatedRefundPence)] as const,
+          [
+            t(locale, offer.kind === "rail:ticket_issue" || offer.kind === "rail:ticket_change" ? "chat.sign.most" : "chat.sign.limit"),
+            formatGbp(offer.maxPence),
+          ] as const,
         ]),
-    ...(settled ? [] : [[t(locale, buying ? "chat.sign.most" : "chat.sign.limit"), formatGbp(offer.maxPence)] as const]),
   ];
-  const title = settled ? (buying ? "chat.sign.boughtTitle" : "chat.sign.claimedTitle") : buying ? "chat.sign.buy" : "chat.sign.claim";
+  const title = titleKey(offer, settled);
 
   return (
     <div ref={card} tabIndex={-1} data-offer={offer.kind} className="scroll-my-6 rounded-sm">
@@ -125,18 +225,22 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
           <Settled locale={locale} receipt={deal.receipt} />
         ) : held ? (
           <>
-            <Status tone="busy">{t(locale, "order.held")}</Status>
+            <Status tone="busy">{t(locale, buying ? "order.held" : "aftercare.held")}</Status>
             <Link to="/tickets" className={buttonVariants({ className: "justify-self-start" })}>
               {t(locale, "order.heldLink")}
             </Link>
           </>
         ) : sign === null ? (
-          <p className="text-ink">{t(locale, buying ? "chat.sign.noQuote" : "chat.sign.noTicket")}</p>
+          <p className="text-ink">
+            {t(locale, buying ? "chat.sign.noQuote" : offer.kind === "rail:delay_repay" ? "chat.sign.noTicket" : "chat.sign.noTicketAction")}
+          </p>
         ) : (
           <>
-            {bought !== undefined && !buying && bought.departure !== offer.scheduledDeparture && (
+            {bought !== undefined && offer.kind === "rail:delay_repay" && bought.departure !== offer.scheduledDeparture && (
               <p className="text-ink">{t(locale, "chat.sign.otherTrain", { time: bought.departure, date: longDate(bought.date, locale) })}</p>
             )}
+            {offer.kind === "rail:ticket_refund" && <p className="text-ink">{t(locale, "refund.warning")}</p>}
+            {offer.kind === "rail:ticket_change" && <p className="text-ink">{t(locale, "change.warning")}</p>}
             <p className="text-ui font-semibold text-danger">{t(locale, "chat.sign.test")}</p>
             {!resending && (
               <>
@@ -165,11 +269,7 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
               }}
             >
               <PenLine aria-hidden="true" />
-              {resending
-                ? t(locale, "chat.sign.resend")
-                : buying
-                  ? t(locale, "chat.sign.buyButton", { amount: formatGbp(offer.maxPence) })
-                  : t(locale, "chat.sign.claimButton")}
+              {resending ? t(locale, "chat.sign.resend") : actionLabel(offer, locale)}
             </Button>
           </>
         )}

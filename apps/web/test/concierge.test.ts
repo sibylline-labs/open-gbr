@@ -2,11 +2,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale, t } from "../src/lib/i18n.ts";
 import { addDevice, ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, listenForActs, signInElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
 const PHONE = { width: 375, height: 812 } as const;
+const SCREEN = process.env.UI_DESK ? ({ width: 1280, height: 840 } as const) : PHONE;
+const sweep = async (page: Page) => (process.env.UI_FRAMES ? ALL_CLEAN : defectsByWidth(page));
+const skinSweep = async (page: Page) => (process.env.UI_FRAMES ? CLEAN : defectsBySkin(page));
 const RESULTS = "/results?from=PAD&to=CDF&date=2027-01-12&time=10:00&adults=1&children=0&type=single";
 const TRIP = { from: "London Paddington", to: "Cardiff Central" } as const;
 const TRIP_CY = { from: "Llundain Paddington", to: "Caerdydd Canolog" } as const;
@@ -24,8 +28,14 @@ interface Visit {
   readonly asked: readonly string[];
 }
 
-async function visit(path: string, locale: Locale = "en-GB", storage?: Awaited<ReturnType<BrowserContext["storageState"]>>): Promise<Visit> {
-  const context = await browser!.newContext({ viewport: PHONE, reducedMotion: "reduce", ...(storage ? { storageState: storage } : {}) });
+async function visit(path: string, locale: Locale = "en-GB", storage?: Awaited<ReturnType<BrowserContext["storageState"]>>, viewport = SCREEN): Promise<Visit> {
+  const context = await browser!.newContext({
+    viewport,
+    hasTouch: viewport.width <= 480,
+    reducedMotion: "reduce",
+    extraHTTPHeaders: newcomer(),
+    ...(storage ? { storageState: storage } : {}),
+  });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(15_000);
@@ -544,6 +554,243 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: inline Passenger Assist status/timeout cards, Slide 11 order recovery cards, and Mandate-signed change/refund cards meet across Help drawer, /support, localStorage and seven Workers only in real Chrome.
+  test(
+    "shows Passenger Assist status, Slide 11 order recovery, and signs change and refund Mandate cards out of band",
+    async () => {
+      const futureDays = 7 + ((6 - new Date(Date.now() + 7 * 86_400_000).getUTCDay() + 7) % 7);
+      const futureDate = new Date(Date.now() + futureDays * 86_400_000).toISOString().slice(0, 10);
+      const { page, context, asked, noise } = await visit(
+        `/results?from=PAD&to=CDF&date=${futureDate}&time=10:00&adults=1&children=0&type=single`,
+        "en-GB",
+      );
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("WebAuthn.enable");
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+
+      // Sign in first so tickets bought go straight into the passenger's vault.
+      await page.goto(`${site()}/account`, { waitUntil: "networkidle" });
+      await page.getByRole("main").getByRole("button", { name: EN["account.create"], exact: true }).click();
+      await page.getByRole("main").getByRole("button", { name: EN["account.signOut"], exact: true }).waitFor();
+
+      // Buy an Off-Peak single (refundable by choice and changeable before departure) via Checkout.
+      await page.goto(`${site()}/results?from=PAD&to=CDF&date=${futureDate}&time=10:00&adults=1&children=0&type=single`, { waitUntil: "networkidle" });
+      const offPeakPrefix = EN["results.chooseFare"].replace("{band}", EN["fare.offPeak"]).replace("{travelClass}", EN["fare.standard"]).split("{")[0]!;
+      await page.getByRole("main").getByRole("button", { name: new RegExp(`^${offPeakPrefix}£`) }).click();
+      await page.waitForURL(/[?&]fare=/);
+      await page.getByRole("main").getByRole("link", { name: EN["results.continue"] }).click();
+      await page.getByRole("main").getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await page.getByRole("main").getByRole("article").first().waitFor();
+
+      // Request Passenger Assist on the ticket and wait for confirmation.
+      await page.getByRole("main").getByRole("button", { name: EN["assist.heading"] }).click();
+      await page.getByRole("main").getByRole("checkbox", { name: EN["saved.assist.ramp"] }).click();
+      await page.getByRole("main").getByRole("button", { name: EN["assist.send"] }).click();
+      await page.getByRole("main").getByText(EN["assist.confirmed"]).waitFor();
+
+      // 1. Help drawer: Passenger Assist status card (confirmed) + out-of-band rail:ticket_change OfferCard.
+      await openHelp(page);
+      const sheet = drawer(page);
+      await sheet.getByRole("button", { name: EN["chat.askAssistStatus"] }).click();
+      const assistCard = sheet.getByRole("group", { name: EN["chat.tool.rail_get_assist_status"] });
+      await assistCard.locator('[data-assist-status="confirmed"]').waitFor();
+      await assistCard.getByText(EN["assist.confirmed"]).waitFor();
+      await answered(page);
+      expect(await skinSweep(page)).toEqual(CLEAN);
+
+      await sheet.getByRole("button", { name: EN["chat.askChange"] }).click();
+      const changeCard = sheet.locator('[data-offer="rail:ticket_change"]');
+      await changeCard.getByRole("button", { name: new RegExp(`^${EN["chat.sign.changeButton"].split("{")[0]!}£`) }).waitFor();
+      expect(await skinSweep(page)).toEqual(CLEAN);
+      const changeSent = page.waitForRequest("**/api/tickets/change");
+      await changeCard.getByRole("button", { name: new RegExp(`^${EN["chat.sign.changeButton"].split("{")[0]!}£`) }).click();
+      await changeSent;
+      await changeCard.getByRole("link", { name: EN["chat.sign.wallet"] }).waitFor();
+      expect(await changeCard.innerText()).toContain("changed to");
+
+      // Verify the replacement ticket stored in the offline wallet carries real ride legs (non-empty, real TOC).
+      const storedAfterChange = await page.evaluate(() => {
+        const raw = localStorage.getItem("open-gbr:offline-tickets:v1");
+        return raw ? (JSON.parse(raw) as { utn: string; ended?: unknown; trip?: { legs?: { tocName: string }[] } }[]) : [];
+      });
+      const replacement = storedAfterChange.find((entry) => entry.ended === undefined);
+      expect(replacement?.trip?.legs?.length).toBeGreaterThan(0);
+      expect(replacement?.trip?.legs?.[0]?.tocName).toBe("Great Western Railway");
+
+      // 2. Open /support: refund the replacement ticket out of band via rail:ticket_refund OfferCard.
+      await sheet.getByRole("link", { name: EN["chat.fullPage"] }).click();
+      await page.waitForURL("**/support**");
+      const main = page.getByRole("main");
+      await main.getByRole("textbox").fill(EN["chat.askRefund"]);
+      await main.getByRole("button", { name: EN["chat.send"] }).click();
+      const refundCard = main.locator('[data-offer="rail:ticket_refund"]');
+      await refundCard.getByRole("button", { name: new RegExp(`^${EN["chat.sign.refundButton"].split("{")[0]!}£`) }).waitFor();
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+      const refundSent = page.waitForRequest("**/api/tickets/refund");
+      await refundCard.getByRole("button", { name: new RegExp(`^${EN["chat.sign.refundButton"].split("{")[0]!}£`) }).click();
+      await refundSent;
+      await refundCard.getByRole("link", { name: EN["chat.sign.wallet"] }).waitFor();
+      expect(await refundCard.innerText()).toContain("refunded");
+
+      // 3. Inline Slide 11 recovery card (issued + out-of-band Collect ticket pickup) & dual pending_timeout Assist card on /support.
+      const orderKey = "sale:0123456789abcdef0123456789abcdef";
+      const pickupSecret = "SECRET_PICKUP_VALUE_MUST_NEVER_REACH_CHAT_1";
+      const pickedUtn = "ZZPICKUP001";
+      await page.evaluate(
+        ([key, secret, date]) => {
+          localStorage.setItem(
+            "open-gbr:pending-orders:v1",
+            JSON.stringify([
+              {
+                reconcileKey: key,
+                pickupSecret: secret,
+                savedAtIso: new Date().toISOString(),
+                trip: {
+                  from: "PAD",
+                  to: "CDF",
+                  date,
+                  departure: "10:00",
+                  arrival: "11:48",
+                  farePence: 6020,
+                  ticketCode: "SOS",
+                  ticketName: "Off-Peak Single",
+                  travelClass: "standard",
+                  couponType: "single",
+                  adults: 1,
+                  children: 0,
+                  passengerName: "",
+                  seats: { quiet: false, table: false, window: false, power: false },
+                  signer: "test",
+                },
+              },
+            ]),
+          );
+          window.dispatchEvent(new Event("storage"));
+        },
+        [orderKey, pickupSecret, futureDate] as const,
+      );
+      await reload(page);
+      await page.route(`**/api/orders/${encodeURIComponent(orderKey)}/status`, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ data: { reconcileKey: orderKey, status: "issued", updatedAt: "2027-01-12T08:15:00Z" } }),
+        }),
+      );
+      const pickupRequests: string[] = [];
+      await page.route("**/api/orders/pickup", async (route) => {
+        pickupRequests.push(route.request().postData() ?? "");
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            data: {
+              reconcileKey: orderKey,
+              status: "issued",
+              updatedAt: "2027-01-12T08:15:00Z",
+              ticket: { utn: pickedUtn, barcode233: "9".repeat(233), totalPence: 6020 },
+            },
+          }),
+        });
+      });
+      await page.route("**/api/chat/stream", (route) =>
+        route.fulfill(
+          stream(
+            { type: "open", mode: "deterministic", signedIn: true },
+            { type: "tool_call", id: "ord1", tool: "rail_check_order_status" },
+            {
+              type: "tool_result",
+              id: "ord1",
+              tool: "rail_check_order_status",
+              ok: true,
+              provenance: "live",
+              data: { reconcileKey: orderKey, status: "issued", updatedAt: "2027-01-12T08:15:00Z" },
+            },
+            { type: "tool_call", id: "ast1", tool: "rail_get_assist_status" },
+            {
+              type: "tool_result",
+              id: "ast1",
+              tool: "rail_get_assist_status",
+              ok: true,
+              provenance: "live",
+              data: {
+                utn: "ZZ123456789",
+                requests: [
+                  {
+                    requestId: "11111111-2222-4333-8444-555555555555",
+                    utn: "ZZ123456789",
+                    leg: "outward",
+                    date: futureDate,
+                    status: "pending_timeout",
+                    trains: [
+                      { from: "PAD", to: "BRI", operator: "GW", departs: "10:00", acknowledged: true },
+                      { from: "BRI", to: "CDF", operator: "GW", departs: "11:20", acknowledged: false },
+                    ],
+                    answerBy: "2027-01-12T08:00:00Z",
+                    turnUpAndGo: "Turn up and go",
+                  },
+                  {
+                    requestId: "66666666-7777-4888-8999-aaaaaaaaaaaa",
+                    utn: "ZZ123456789",
+                    leg: "return",
+                    date: futureDate,
+                    status: "pending_timeout",
+                    trains: [{ from: "CDF", to: "PAD", operator: "GW", departs: "16:00", acknowledged: false }],
+                    answerBy: "2027-01-12T14:00:00Z",
+                    turnUpAndGo: "Turn up and go",
+                  },
+                ],
+              },
+            },
+            { type: "text", delta: "Your ticket has been issued. Collect it from the card below." },
+            { type: "done", finish: "complete", turnsLeft: 19 },
+          ),
+        ),
+      );
+      await main.getByRole("button", { name: EN["chat.askOrder"] }).click();
+      const orderCard = main.locator('[data-order-status="issued"]');
+      await orderCard.getByRole("button", { name: EN["chat.order.collect"] }).waitFor();
+      // Dual pending_timeout requests must carry unique aria-labelledby / id attributes.
+      const timeoutIds = await main.locator('[data-assist-status="pending_timeout"] section[aria-labelledby]').evaluateAll((els) =>
+        els.map((el) => el.getAttribute("aria-labelledby")),
+      );
+      expect(timeoutIds).toHaveLength(2);
+      expect(new Set(timeoutIds).size).toBe(2);
+      // Clicking Collect ticket fetches /api/orders/pickup out of band, saves ticket to wallet, and forgets PendingOrder.
+      await orderCard.getByRole("button", { name: EN["chat.order.collect"] }).click();
+      await orderCard.getByText(EN["chat.order.collected"].replace("{utn}", pickedUtn)).waitFor();
+      expect(pickupRequests).toHaveLength(1);
+      expect(JSON.parse(pickupRequests[0]!)).toEqual({ reconcileKey: orderKey, pickupSecret });
+      const walletAndPending = await page.evaluate((utn) => {
+        const wallet = JSON.parse(localStorage.getItem("open-gbr:offline-tickets:v1") ?? "[]") as { utn: string }[];
+        const pending = JSON.parse(localStorage.getItem("open-gbr:pending-orders:v1") ?? "[]") as unknown[];
+        return { hasPicked: wallet.some((w) => w.utn === utn), pendingCount: pending.length };
+      }, pickedUtn);
+      expect(walletAndPending).toEqual({ hasPicked: true, pendingCount: 0 });
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+
+      // Verify zero Mandate bytes, barcodes or pickupSecrets ever crossed /api/chat/stream.
+      for (const body of asked) {
+        expect(body).not.toMatch(/mandate|webauthn|signature|public_key|barcode|pickupSecret/i);
+        expect(body).not.toContain(pickupSecret);
+      }
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });
 
 // Own browser and topology so the main concierge suite stays under the gateway's 20 requests / 60s CHAT_LIMIT.

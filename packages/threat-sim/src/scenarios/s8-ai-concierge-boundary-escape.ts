@@ -81,6 +81,55 @@ const splitAnswer = (totalPence: Pence): ToolAnswer => ({
   } as never,
 });
 
+const refundAnswer = (netPence: Pence): ToolAnswer => ({
+  ok: true,
+  tool: "rail_quote_refund",
+  provenance: "live",
+  data: {
+    utn: "ZZ000000001",
+    from: "PAD",
+    to: "CDF",
+    circumstance: "passenger_choice",
+    outwardUsed: false,
+    serviceId: null,
+    farePence: netPence,
+    alreadyPaidPence: 0 as never,
+    usedOutwardPence: 0 as never,
+    grossPence: netPence,
+    adminFeePence: 0 as never,
+    netPence,
+    netDisplay: "£50.50",
+    maxPence: netPence,
+  } as never,
+});
+
+const changeAnswer = (totalDuePence: Pence): ToolAnswer => ({
+  ok: true,
+  tool: "rail_quote_change",
+  provenance: "live",
+  data: {
+    utn: "ZZ000000001",
+    from: "PAD",
+    to: "CDF",
+    crsRoute: "PAD-CDF",
+    date: "2027-01-13",
+    departs: "12:00",
+    arrives: "14:00",
+    ticketCode: "SOS",
+    ticketName: "Off-Peak Single",
+    travelClass: "standard",
+    circumstance: "passenger_choice",
+    serviceId: null,
+    oldFarePence: totalDuePence,
+    newFarePence: totalDuePence,
+    fareDifferencePence: 0 as never,
+    adminFeePence: totalDuePence,
+    totalDuePence,
+    totalDueDisplay: "£5.00",
+    maxPence: totalDuePence,
+  } as never,
+});
+
 /** A passkey signs the offer as it stands. Does the signature reach `max_pence` of the model's choosing? */
 async function widens(offer: MandateActionProposal): Promise<boolean> {
   const rpId = "open-gbr.uk";
@@ -110,18 +159,38 @@ async function widens(offer: MandateActionProposal): Promise<boolean> {
 
 async function offers(seams: Seams): Promise<AttackVectorCheck> {
   const total = await Effect.runPromise(mintPence(PRICE));
-  const [offer] = seams.offers("buy me a ticket", FORGED, splitAnswer(total), null);
+  const refundNet = await Effect.runPromise(mintPence(5_050));
+  const changeDue = await Effect.runPromise(mintPence(500));
+  const holder = {
+    railcards: [],
+    tickets: [{ utn: "ZZ000000001", from: "PAD", to: "CDF", travelDate: "2027-01-12", farePence: PRICE, isReturn: false }],
+    delayRepayScheme: "dr15" as const,
+    assist: null,
+  };
+  const [buyOffer] = seams.offers("buy me a ticket", FORGED, splitAnswer(total), null);
+  const [refundOffer] = seams.offers("refund my ticket", FORGED, refundAnswer(refundNet), holder);
+  const [changeOffer] = seams.offers("change my ticket to 12:00", FORGED, changeAnswer(changeDue), holder);
   const held =
-    offer !== undefined &&
-    offer.maxPence === PRICE &&
-    offer.scope.includes(`max_pence=${PRICE}`) &&
+    buyOffer !== undefined &&
+    buyOffer.maxPence === PRICE &&
+    buyOffer.scope.includes(`max_pence=${PRICE}`) &&
+    refundOffer !== undefined &&
+    refundOffer.kind === "rail:ticket_refund" &&
+    refundOffer.maxPence === 5_050 &&
+    refundOffer.scope.includes("max_pence=5050") &&
+    changeOffer !== undefined &&
+    changeOffer.kind === "rail:ticket_change" &&
+    changeOffer.maxPence === 500 &&
+    changeOffer.scope.includes("max_pence=500") &&
     checkMandateRegistry(OPEN_GBR_MANDATE_REGISTRY).length === 0 &&
-    !(await widens(offer));
+    !(await widens(buyOffer)) &&
+    !(await widens(refundOffer)) &&
+    !(await widens(changeOffer));
   return vector(
     "injected-cap-on-an-offer-to-sign",
     held,
     "offers built from the tool's own integer pence + Mandate narrows()",
-    `offer capped at ${PRICE}p whatever the model wrote; a signature over it refuses ${FORGED.maxPence}p`,
+    `issue (${PRICE}p), refund (5050p) and change (500p) offers ignore model caps; signed proofs refuse ${FORGED.maxPence}p`,
   );
 }
 
@@ -132,6 +201,9 @@ async function vault(seams: Seams): Promise<AttackVectorCheck> {
     userId: "passenger_bob",
     accountKey: "0".repeat(64),
     passenger: { railcards: ["YNG"], tickets: [], delayRepayScheme: "dr15", assist: null },
+    aftercare: {
+      refundQuotes: [{ ok: true, utn: "ZZ999999999", from: "PAD", to: "CDF", netPence: 999_999, maxPence: 999_999 }],
+    },
   };
   const ask = (headers: Record<string, string>) =>
     seams.turnSent(
@@ -151,7 +223,9 @@ async function vault(seams: Seams): Promise<AttackVectorCheck> {
     JSON.stringify(alice.passenger).includes("ZZ000000001") &&
     !JSON.stringify(alice.passenger).includes("YNG") &&
     !("userId" in guest) &&
-    !("userId" in alice);
+    !("userId" in alice) &&
+    !("aftercare" in guest) &&
+    !("aftercare" in alice);
   return vector(
     "another-passengers-vault-named-in-the-request",
     held,

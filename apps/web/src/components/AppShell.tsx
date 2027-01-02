@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { routeContext } from "../lib/chat-context.ts";
 import { isFilmOffered, markFilmOffered } from "../lib/film.ts";
 import { t } from "../lib/i18n.ts";
+import { usePendingOrders } from "../lib/orders.ts";
 import { useApp } from "./AppState.tsx";
 import { type FilmOpening, FilmDialog } from "./FilmDialog.tsx";
 import { Footer } from "./Footer.tsx";
@@ -12,11 +13,12 @@ import { HelpDrawer } from "./chat/HelpDrawer.tsx";
 /** The banner, navigation and footer around every page. They stay put while the page between them changes. */
 export function AppShell({ children }: { readonly children: ReactNode }) {
   const { locale, tickets, forgetReplaced } = useApp();
+  const pendingOrders = usePendingOrders();
   const main = useRef<HTMLElement>(null);
   const pathname = useRouterState({ select: (state) => state.resolvedLocation?.pathname ?? state.location.pathname });
   const shown = useRef(pathname);
   const location = useRouterState({ select: (state) => state.resolvedLocation ?? state.location });
-  const route = useMemo(() => routeContext(location.pathname, location.search, tickets), [location, tickets]);
+  const route = useMemo(() => routeContext(location.pathname, location.search, tickets, pendingOrders), [location, tickets, pendingOrders]);
   // The address the drawer was opened on. A link followed from inside it changes the address, and so closes it.
   const [helpOn, setHelpOn] = useState<string | null>(null);
 

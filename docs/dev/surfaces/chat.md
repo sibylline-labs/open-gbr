@@ -103,3 +103,24 @@ money with no signature.
 **Typical severity:** critical.
 
 **Check mode:** deterministic. `bun run typecheck` and `bun run threat-sim` (`S8`).
+
+## H8: Aftercare lookup leaks notes, pickup secrets, or trusts untrusted quotes
+
+**Shape:** an Aftercare read-only lookup (`rail_get_assist_status`, `rail_check_order_status`,
+`rail_quote_refund`, `rail_quote_change`) opens a direct `open-gbr-tis` binding from `apps/chat`,
+accepts `aftercare` from `ChatRequest`, forwards Passenger Assist `notes`/`needs` or an order's
+`pickupSecret` to `apps/chat` or the model, or emits a `rail:ticket_refund` / `rail:ticket_change`
+`MandateActionProposal` whose cap is not read from the gateway-verified integer-pence quote.
+
+**Why it kills:** prompt injection or a forged request body could leak health notes, steal an order's
+ticket pickup secret, or trick a passenger into signing an inflated change/refund cap.
+
+**Fingerprint:** `apps/chat/pragma.ts` or `apps/chat/cloudflare.config.ts` gaining a `TIS` binding,
+`ChatRequest` adding `aftercare`, `ChatAssistItem` adding `notes`/`needs`, `PRIVATE` in
+`apps/chat/src/tools.ts` dropping `requestId`/`reconcileKey`/`notes`/`needs`, or `proposal.ts` /
+`OfferCard.tsx` trusting model arguments or `offer.scope`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `bunx pragma lint . --strict`, `bun run threat-sim` (`S8`),
+`apps/chat/test/turn.test.ts`, and `tests/e2e/chat.e2e.test.ts`.

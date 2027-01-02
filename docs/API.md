@@ -295,8 +295,8 @@ Each event is one `data:` line of JSON:
 |---|---|
 | `open` | `mode` (`model` or `deterministic`) and `signedIn` |
 | `text` | `delta`, the next words of the answer |
-| `tool_call` & `tool_result` | A tool that ran, and its answer. For `rail_lookup_policy`, `data` is rail-core's `PolicyResult`: cited clauses, or `abstained` with a `reason` and an `escalation` packet. Split searches carry Journey's `dataSource` |
-| `action_proposal` | `proposal`: a ticket or Delay Repay claim to sign, with its Mandate `scope`, `maxPence` and where to submit it. Nothing is bought until the passenger signs |
+| `tool_call` & `tool_result` | A tool that ran, and its answer. For `rail_lookup_policy`, `data` is rail-core's `PolicyResult`: cited clauses, or `abstained` with a `reason` and an `escalation` packet. Read-only Aftercare lookups (`rail_get_assist_status`, `rail_check_order_status`, `rail_quote_refund`, `rail_quote_change`) are resolved by the gateway and stripped of barcodes, notes, health needs and pickup secrets. Split searches carry Journey's `dataSource` |
+| `action_proposal` | `proposal`: a ticket purchase, Delay Repay claim, ticket refund (`rail:ticket_refund`), or booking change (`rail:ticket_change`) to sign, with its Mandate `scope`, `maxPence` and where to submit it. Nothing moves until the passenger signs |
 | `done` | `finish` and `turnsLeft` |
 
 The stream ends with `data: [DONE]`, or with `{"error":{"code","message"}}` if it failed part-way.

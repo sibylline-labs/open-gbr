@@ -82,20 +82,26 @@ const lookUp = Hera.fn("Chat.lookUp")(function* (turn: Turn, id: string, tool: C
   const { emit, ports, question, input, tally, today, read } = turn;
   tally.tools.push(tool);
   yield* emit({ type: "tool_call", id, tool });
-  const answer: ToolAnswer = yield* useTool(ports, tool, args, {
-    passenger: input.passenger,
-    route: input.route,
-    today,
-    feedSources: read.sources,
-    ...(read.board === undefined ? {} : { board: read.board }),
-  });
+  const answer: ToolAnswer = yield* useTool(
+    ports,
+    tool,
+    args,
+    {
+      passenger: input.passenger,
+      route: input.route,
+      today,
+      feedSources: read.sources,
+      ...(read.board === undefined ? {} : { board: read.board }),
+    },
+    input.aftercare,
+  );
   if (answer.ok) noteRead(read, answer);
   yield* emit(
     answer.ok
       ? { type: "tool_result", id, tool, ok: true, provenance: answer.provenance, data: forCard(answer.data) }
       : { type: "tool_result", id, tool, ok: false, code: answer.code, message: answer.message },
   );
-  const offers = proposalsFrom(question, args, answer, input.passenger);
+  const offers = proposalsFrom(question, args, answer, input.passenger, input.messages);
   for (const proposal of offers) yield* emit({ type: "action_proposal", proposal });
   return { answer, offers: offers.length };
 });
