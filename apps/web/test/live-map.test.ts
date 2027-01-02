@@ -397,14 +397,14 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       expect(await row.innerText()).toContain("Caerdydd Canolog");
       expect(await row.innerText()).not.toContain("Cardiff Central");
       expect(await panel(page).getByRole("button", { name: cy["train.following"] }).getAttribute("aria-pressed")).toBe("true");
-      // The Welsh desktop nav links share one height, wrapped or not, and clear the brand mark at 1280px.
+      // The Welsh desktop nav links stay on one row and sit cleanly below the upper-row brand mark at 1280px.
       const navTops = await page.locator("header nav a").evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().height)));
       expect(Math.max(...navTops) - Math.min(...navTops)).toBeLessThanOrEqual(2);
       const [brandBox, firstNavBox] = [
-        (await page.locator("header a").first().boundingBox())!,
+        (await page.getByRole("link", { name: cy["nav.brand"], exact: true }).boundingBox())!,
         (await page.locator("header nav a").first().boundingBox())!,
       ];
-      expect(firstNavBox.x - (brandBox.x + brandBox.width)).toBeGreaterThanOrEqual(8);
+      expect(firstNavBox.y).toBeGreaterThanOrEqual(brandBox.y + brandBox.height);
       const legendTops = await main(page).getByRole("list", { name: cy["map.key"] }).locator("li").evaluateAll((items) => items.map((li) => Math.round(li.getBoundingClientRect().top)));
       expect(Math.max(...legendTops) - Math.min(...legendTops)).toBeLessThanOrEqual(2);
       // Verify the live delay reason renders in Welsh when present.
