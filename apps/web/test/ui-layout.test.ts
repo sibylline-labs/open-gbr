@@ -14,7 +14,7 @@ import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.ts
 import { SKIN_LABELS, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { NAV_ROUTES } from "../src/lib/nav.ts";
 import { createWebFetchHandler } from "../src/server/gateway.ts";
-import { CLEAN, defects, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, settled, startWebTopology, watched } from "./browser.ts";
+import { addDevice, CLEAN, defects, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, settled, startWebTopology, watched } from "./browser.ts";
 
 const VIEWPORTS = [
   { width: 375, height: 812 },
@@ -452,18 +452,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       const context = await browser!.newContext();
       await dismissBackfill(context);
       const page = await watched(context);
-      const cdp = await context.newCDPSession(page);
-      await cdp.send("WebAuthn.enable");
-      await cdp.send("WebAuthn.addVirtualAuthenticator", {
-        options: {
-          protocol: "ctap2",
-          transport: "internal",
-          hasResidentKey: true,
-          hasUserVerification: true,
-          isUserVerified: true,
-          automaticPresenceSimulation: true,
-        },
-      });
+      await addDevice(context, page);
       // A passkey needs a host name, and an IP address is not one.
       const { port } = new URL(topology.url);
       await page.goto(
