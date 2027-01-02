@@ -1,8 +1,7 @@
 import { type ReactNode, useEffect } from "react";
-import { t } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
+import { Problem } from "./Problem.tsx";
 import { cn } from "@/lib/sibylline-cn";
-import { Status } from "@/components/ui/status";
 
 export interface PageProps {
   readonly title: string;
@@ -21,10 +20,10 @@ export function Page({ title, lead, className, children }: PageProps) {
       <h1 className="type-h2 text-ink">{title}</h1>
       {lead !== undefined && <p className="mt-3 max-w-copy text-lead text-ink-2">{lead}</p>}
       <div className="mt-8">
-        {replaced && (
-          <Status live tone="ask" className="mb-6">
-            {t(locale, "refusal.passenger_changed")}
-          </Status>
+        {replaced !== null && (
+          <div className="mb-6">
+            <Problem locale={locale} error={replaced} />
+          </div>
         )}
         {children}
       </div>

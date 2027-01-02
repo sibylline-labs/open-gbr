@@ -27,8 +27,8 @@ const ES256 = -7;
 /** Who a page is showing. Taken when they start something, and kept for every request it takes. */
 export interface Passenger {
   readonly userId: Account["userId"];
-  /** The browser is signed in as someone else by now, so the page has to show them. */
-  readonly onReplaced: () => Promise<void>;
+  /** The browser is signed in as someone else by now, so the page has to show them and say what was refused. */
+  readonly onReplaced: (refusal: unknown) => Promise<void>;
 }
 
 /** Sends a write in a passenger's name. The service refuses it when the session is no longer theirs. */
@@ -41,7 +41,7 @@ async function writeAs<T>({ userId, onReplaced }: Passenger, method: "POST" | "P
     });
     return data;
   } catch (reason) {
-    if (reason instanceof ApiError && reason.code === "passenger_changed") await onReplaced();
+    if (reason instanceof ApiError && reason.code === "passenger_changed") await onReplaced(reason);
     throw reason;
   }
 }

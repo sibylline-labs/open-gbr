@@ -40,10 +40,10 @@ export interface AppState {
   readonly tickets: readonly WalletTicket[] | null;
   /** Whether a passenger is signed in. `false` until that is known. */
   readonly signedIn: boolean;
-  /** Something was refused because the browser was signed in as someone else than the page showed. */
-  readonly replaced: boolean;
+  /** What was refused because the browser was signed in as someone else than the page showed, or `null`. */
+  readonly replaced: unknown;
   /** Shows who is signed in now, and says why the page changed. */
-  readonly onReplaced: () => Promise<void>;
+  readonly onReplaced: Passenger["onReplaced"];
   /** What `replaced` says has been read, or is no longer so. */
   readonly forgetReplaced: () => void;
   /** How many of this device's tickets the account does not hold yet. Zero while signed out. */
@@ -78,10 +78,10 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const queryClient = useQueryClient();
   const { data: account } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
-  const [replaced, setReplaced] = useState(false);
-  const forgetReplaced = useCallback(() => setReplaced(false), []);
-  const onReplaced = useCallback(() => {
-    setReplaced(true);
+  const [replaced, setReplaced] = useState<unknown>(null);
+  const forgetReplaced = useCallback(() => setReplaced(null), []);
+  const onReplaced = useCallback((refusal: unknown) => {
+    setReplaced(refusal);
     // The button may have been at the foot of a long page, and what happened is said at the top.
     window.scrollTo(0, 0);
     return sessionChanged(queryClient);
