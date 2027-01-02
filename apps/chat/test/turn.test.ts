@@ -906,6 +906,193 @@ describe("what a claim is worth", () => {
     });
     expect(model.sent[0]!.body.reasoning_effort).toBe("low");
   });
+
+  // admits: integration: spans ChatTurnInput decode, runAftercareTool, proposalsFrom, and answerTurn across chat modules to prove diverted refund and change offers carry validated boardAt/alightAt while unlinked terminals and outwardUsed mismatches fail closed.
+  test("carries validated diverted boardAt/alightAt through refund and change offers while failing closed on unlinked terminals and outwardUsed mismatch", async () => {
+    const divertedOrigin = { utn: "ZZDIVERT001", from: "PAD", to: "BGN", boardAt: "EUS", travelDate: "2027-01-12", farePence: 5_460, isReturn: false };
+    const divertedDest = { utn: "ZZDIVERT002", from: "BGN", to: "PAD", alightAt: "EUS", travelDate: "2027-01-12", farePence: 5_460, isReturn: false };
+    const divertedBoth = { utn: "ZZDIVERT003", from: "PAD", to: "MAN", boardAt: "EUS", alightAt: "MCV", travelDate: "2027-01-12", farePence: 8_000, isReturn: false };
+    const holder = { railcards: [], tickets: [divertedOrigin, divertedDest, divertedBoth], delayRepayScheme: "dr15", assist: null } as const;
+
+    const aftercare = {
+      refundQuotes: [
+        {
+          ok: true as const,
+          utn: divertedOrigin.utn,
+          from: "PAD",
+          to: "BGN",
+          boardAt: "EUS",
+          circumstance: "disruption" as const,
+          outwardUsed: false,
+          serviceId: "DIVERTED_EUS_BGN_1036",
+          farePence: 5_460,
+          alreadyPaidPence: 0,
+          usedOutwardPence: 0,
+          grossPence: 5_460,
+          adminFeePence: 0,
+          netPence: 5_460,
+          maxPence: 5_460,
+        },
+        {
+          ok: true as const,
+          utn: divertedDest.utn,
+          from: "BGN",
+          to: "PAD",
+          alightAt: "EUS",
+          circumstance: "disruption" as const,
+          outwardUsed: false,
+          serviceId: "DIVERTED_BGN_EUS_1640",
+          farePence: 5_460,
+          alreadyPaidPence: 0,
+          usedOutwardPence: 0,
+          grossPence: 5_460,
+          adminFeePence: 0,
+          netPence: 5_460,
+          maxPence: 5_460,
+        },
+      ],
+      changeQuotes: [
+        {
+          ok: true as const,
+          utn: divertedBoth.utn,
+          from: "PAD",
+          to: "MAN",
+          boardAt: "EUS",
+          alightAt: "MCV",
+          crsRoute: "PAD-MAN",
+          date: "2027-01-19",
+          departs: "10:48",
+          arrives: "13:02",
+          ticketCode: "ADV",
+          ticketName: "Advance Single",
+          travelClass: "standard" as const,
+          circumstance: "disruption" as const,
+          serviceId: "DIVERTED_EUS_MCV_1036",
+          oldFarePence: 8_000,
+          newFarePence: 8_000,
+          fareDifferencePence: 0,
+          adminFeePence: 0,
+          totalDuePence: 0,
+          maxPence: 0,
+        },
+      ],
+    };
+
+    // Diverted origin refund through full deterministic turn: emits boardAt: "EUS", omits alightAt, keeps Mandate scope on sold UTN.
+    const originRefundFrames = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "My train from London Euston to Bridgend is disrupted, refund my ticket",
+        accountKey: ACCOUNT,
+        passenger: holder,
+        aftercare,
+      }),
+    );
+    const [originRefundOffer] = ofType(originRefundFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(originRefundOffer).toMatchObject({
+      kind: "rail:ticket_refund",
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      ticketUtn: divertedOrigin.utn,
+      serviceId: "DIVERTED_EUS_BGN_1036",
+      circumstance: "disruption",
+      adminFeePence: 0,
+      netRefundPence: 5_460,
+      maxPence: 5_460,
+    });
+    expect(originRefundOffer).not.toHaveProperty("alightAt");
+    expect(originRefundOffer!.scope).toBe(buildTicketRefundScope({ utn: divertedOrigin.utn, maxPence: originRefundOffer!.maxPence }));
+
+    // Diverted destination refund: emits alightAt: "EUS" without boardAt.
+    const destRefundFrames = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "My train from Bridgend to London Euston was cancelled, refund my ticket",
+        accountKey: ACCOUNT,
+        passenger: holder,
+        aftercare,
+      }),
+    );
+    const [destRefundOffer] = ofType(destRefundFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(destRefundOffer).toMatchObject({
+      kind: "rail:ticket_refund",
+      from: "BGN",
+      to: "PAD",
+      alightAt: "EUS",
+      ticketUtn: divertedDest.utn,
+      adminFeePence: 0,
+    });
+    expect(destRefundOffer).not.toHaveProperty("boardAt");
+
+    // Diverted both-ends change: emits boardAt and alightAt, keeps Mandate scope on sold PAD-MAN.
+    const bothChangeFrames = await framesOf(
+      await makeWorld(RULES).send({
+        ask: "My train from London Euston to Manchester Victoria was delayed, change my ticket to 2027-01-19",
+        accountKey: ACCOUNT,
+        passenger: holder,
+        aftercare,
+      }),
+    );
+    const [bothChangeOffer] = ofType(bothChangeFrames, "action_proposal").map(({ proposal }) => proposal);
+    expect(bothChangeOffer).toMatchObject({
+      kind: "rail:ticket_change",
+      from: "PAD",
+      to: "MAN",
+      boardAt: "EUS",
+      alightAt: "MCV",
+      crsRoute: "PAD-MAN",
+      ticketUtn: divertedBoth.utn,
+      serviceId: "DIVERTED_EUS_MCV_1036",
+      circumstance: "disruption",
+      adminFeePence: 0,
+      totalDuePence: 0,
+      maxPence: 0,
+    });
+    expect(bothChangeOffer!.scope).toBe(buildTicketChangeScope({ utn: divertedBoth.utn, crsRoute: "PAD-MAN", maxPence: bothChangeOffer!.maxPence }));
+
+    // Unlinked terminals fail closed at both ChatTurnInput decode (HTTP 400) and direct proposalsFrom ([]).
+    const badRefundSnap = { refundQuotes: [{ ...aftercare.refundQuotes[0]!, boardAt: "MAN" }] };
+    const badChangeSnap = { changeQuotes: [{ ...aftercare.changeQuotes[0]!, boardAt: "EDB" }] };
+    const badOutwardUsedSnap = { refundQuotes: [{ ...aftercare.refundQuotes[0]!, outwardUsed: true, boardAt: "EUS" }] };
+    expect((await makeWorld(RULES).send({ ask: "Refund my ticket", accountKey: ACCOUNT, passenger: holder, aftercare: badRefundSnap })).status).toBe(400);
+    expect((await makeWorld(RULES).send({ ask: "Change my ticket", accountKey: ACCOUNT, passenger: holder, aftercare: badChangeSnap })).status).toBe(400);
+    expect((await makeWorld(RULES).send({ ask: "Refund my ticket, outward used", accountKey: ACCOUNT, passenger: holder, aftercare: badOutwardUsedSnap })).status).toBe(400);
+
+    const directRefund = {
+      ok: true as const,
+      tool: "rail_quote_refund" as const,
+      provenance: "live" as const,
+      data: {
+        ...aftercare.refundQuotes[0]!,
+        farePence: pence(5_460),
+        alreadyPaidPence: pence(0),
+        usedOutwardPence: pence(0),
+        grossPence: pence(5_460),
+        adminFeePence: pence(0),
+        netPence: pence(5_460),
+        netDisplay: "£54.60",
+        maxPence: pence(5_460),
+      },
+    };
+    expect(proposalsFrom("Refund my ticket", {}, { ...directRefund, data: { ...directRefund.data, boardAt: "MAN" } }, holder)).toEqual([]);
+    expect(proposalsFrom("Refund my ticket, outward used", {}, { ...directRefund, data: { ...directRefund.data, outwardUsed: true, boardAt: "EUS" } }, holder)).toEqual([]);
+
+    const directChange = {
+      ok: true as const,
+      tool: "rail_quote_change" as const,
+      provenance: "live" as const,
+      data: {
+        ...aftercare.changeQuotes[0]!,
+        oldFarePence: pence(8_000),
+        newFarePence: pence(8_000),
+        fareDifferencePence: pence(0),
+        adminFeePence: pence(0),
+        totalDuePence: pence(0),
+        totalDueDisplay: "£0.00",
+        maxPence: pence(0),
+      },
+    };
+    expect(proposalsFrom("Change my ticket", {}, { ...directChange, data: { ...directChange.data, boardAt: "EDB" } }, holder)).toEqual([]);
+  });
 });
 
 // The dispatcher's type is a closed set. This line stops compiling if a tool that changes something joins it.

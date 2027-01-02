@@ -172,7 +172,7 @@ function addClockMinutes(clock: string, deltaMinutes: number): string | null {
  * to `soldFrom`, a planned `startWithLink` ticket records the link-start time (`train - lead`)
  * while an unplanned diversion records the train's own departure time.
  */
-function matchesBookedDeparture(
+export function matchesBookedDeparture(
   soldFrom: CrsCode,
   boardFrom: CrsCode,
   booked: string,

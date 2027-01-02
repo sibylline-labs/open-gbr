@@ -226,4 +226,103 @@ describe("what the page asks the concierge", () => {
       else Reflect.set(globalThis, "window", prevWindow);
     }
   });
+
+  // admits: boundary-io: verifies the HTTP POST body sent by signForChatChange to /api/tickets/change forwards old-ticket diverted boardAt/alightAt while keeping replacement train legs on the new WalletTicket.
+  test("signForChatChange forwards diverted boardAt and alightAt on /api/tickets/change without overwriting replacement legs", async () => {
+    const kept = new Map<string, string>();
+    const postedBodies: Array<Record<string, unknown>> = [];
+    const prevWindow = Reflect.get(globalThis, "window");
+    const prevFetch = globalThis.fetch;
+    Reflect.set(globalThis, "window", {
+      location: { hostname: "localhost", origin: "http://localhost" },
+      localStorage: {
+        getItem: (key: string) => kept.get(key) ?? null,
+        setItem: (key: string, value: string) => void kept.set(key, value),
+        removeItem: (key: string) => void kept.delete(key),
+      },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    });
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      postedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({
+          data: {
+            ticket: {
+              utn: "ZZDIVCHG001",
+              barcode233: "3".repeat(233),
+              watermarkBanner: "TEST / UNACCREDITED ISSUER",
+              farePence: 5_460,
+              fareDisplay: "£54.60",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    try {
+      const oldTrip: StoredTrip = {
+        from: "PAD",
+        to: "BGN",
+        date: "2027-01-12",
+        departure: "10:03",
+        arrival: "13:57",
+        farePence: pence(5_460),
+        ticketCode: "ADV",
+        ticketName: "Advance Single",
+        travelClass: "standard",
+        couponType: "single",
+        legs: [{ departureTime: "10:36", tocName: "Great Western Railway", fromName: "London Euston", toName: "Bridgend", fromCrs: "EUS", toCrs: "BGN", arrivalTime: "13:57" }],
+        adults: 1,
+        children: 0,
+        passengerName: "",
+        seats: { quiet: false, table: false, window: false, power: false },
+        signer: "test",
+      };
+      const oldTicket = {
+        utn: "ZZDIVOLD001",
+        corridorLabel: "PAD -> BGN",
+        fareDisplay: "£54.60",
+        watermark: "TEST",
+        payloadHex: "1".repeat(233),
+        savedAtIso: "2027-01-02T00:00:00Z",
+        trip: oldTrip,
+      };
+      const send = await signForChatChange(
+        oldTicket,
+        {
+          date: "2027-01-19",
+          departs: "10:48",
+          arrives: "12:58",
+          ticketCode: "ADV",
+          ticketName: "Advance Single",
+          travelClass: "standard",
+          newFarePence: pence(5_460),
+          serviceId: "DIVERTED_EUS_BGN_1036",
+          boardAt: "EUS",
+          legs: [{ from: "PAD", to: "BGN", operator: "GW", departs: "10:48", arrives: "12:58" }],
+        },
+        pence(0),
+        "test",
+        () => true,
+      );
+      const created = await send(async (next) => {
+        kept.set("open-gbr:offline-tickets:v1", JSON.stringify([next]));
+      });
+      expect(postedBodies[0]).toMatchObject({
+        barcode233: oldTicket.payloadHex,
+        date: "2027-01-19",
+        departs: "10:48",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+        boardAt: "EUS",
+      });
+      expect(postedBodies[0]).not.toHaveProperty("alightAt");
+      expect(created.trip?.legs).toMatchObject([{ fromCrs: "PAD", toCrs: "BGN", departureTime: "10:48" }]);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevWindow === undefined) Reflect.deleteProperty(globalThis, "window");
+      else Reflect.set(globalThis, "window", prevWindow);
+    }
+  });
 });

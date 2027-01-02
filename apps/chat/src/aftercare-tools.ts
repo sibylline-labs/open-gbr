@@ -95,6 +95,8 @@ export interface RefundQuoteResult {
   readonly utn: string;
   readonly from: string;
   readonly to: string;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
   readonly circumstance: "passenger_choice" | "disruption" | "abandoned_journey";
   readonly outwardUsed: boolean;
   readonly serviceId: string | null;
@@ -112,6 +114,8 @@ export interface ChangeQuoteResult {
   readonly utn: string;
   readonly from: string;
   readonly to: string;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
   readonly crsRoute: string;
   readonly date: string;
   readonly departs: string;
@@ -246,6 +250,8 @@ function refundQuoteTool(args: unknown, aftercare: AftercareSnapshot | undefined
       utn: matched.utn,
       from: matched.from,
       to: matched.to,
+      ...(matched.boardAt === undefined ? {} : { boardAt: matched.boardAt }),
+      ...(matched.alightAt === undefined ? {} : { alightAt: matched.alightAt }),
       circumstance: matched.circumstance,
       outwardUsed: matched.outwardUsed,
       serviceId: matched.serviceId,
@@ -283,6 +289,8 @@ function changeQuoteTool(args: unknown, aftercare: AftercareSnapshot | undefined
       utn: matched.utn,
       from: matched.from,
       to: matched.to,
+      ...(matched.boardAt === undefined ? {} : { boardAt: matched.boardAt }),
+      ...(matched.alightAt === undefined ? {} : { alightAt: matched.alightAt }),
       crsRoute: matched.crsRoute,
       date: matched.date,
       departs: matched.departs,

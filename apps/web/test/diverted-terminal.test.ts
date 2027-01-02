@@ -320,4 +320,87 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: crosses Chromium OfferCard, open-gbr-web, open-gbr-gateway, open-gbr-accounts, open-gbr-chat, open-gbr-darwin-ingest, open-gbr-journey, and open-gbr-tis to settle diverted concierge disruption refund and fee-waived change offers with £0 admin fee.
+  test(
+    "concierge offers and settles a disruption refund and fee-waived change for diverted PAD to BGN Advance tickets",
+    async () => {
+      const copy = DICTIONARIES["en-GB"];
+      const origin = `http://localhost:${new URL(topology.url).port}`;
+      const context = await browser!.newContext({
+        ...SCREENS.desktop,
+        reducedMotion: "reduce",
+        extraHTTPHeaders: newcomer(),
+      });
+      await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), "en-GB");
+      const page = await watched(context);
+      await addDevice(context, page);
+
+      // Sign in with a virtual passkey so tickets save to the passenger vault read by open-gbr-gateway.
+      await page.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: copy["account.create"], exact: true }).click();
+      await main(page).getByRole("heading", { name: copy["account.signedIn"], exact: true }).waitFor();
+
+      const buyDiverted = async () => {
+        await page.goto(`${origin}/results?${SEARCH}&time=08:00&type=single`, { waitUntil: "networkidle" });
+        await main(page).getByRole("link", { name: copy["results.continue"] }).first().click();
+        await main(page).getByRole("heading", { level: 1, name: copy["checkout.heading"] }).waitFor();
+        const imported = page.waitForResponse((res) => res.url().endsWith("/api/account/tickets/import") && res.status() === 200);
+        await main(page).getByRole("button", { name: copy["checkout.test"] }).click();
+        const dialog = page.getByRole("dialog", { name: copy["demo.modalTitle"] });
+        await dialog.getByRole("button", { name: copy["demo.confirm"] }).click();
+        await page.waitForURL("**/tickets");
+        await imported;
+      };
+
+      // 1. Disruption refund on a diverted PAD -> BGN Advance ticket via concierge OfferCard.
+      await buyDiverted();
+      await page.getByRole("button", { name: copy["chat.help"], exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: copy["chat.title"] });
+      await sheet.waitFor();
+      await settled(page);
+      const composer = sheet.getByRole("textbox", { name: copy["chat.message"] });
+      await composer.fill("My train from London Euston to Bridgend is disrupted, refund my ticket");
+      await sheet.getByRole("button", { name: copy["chat.send"] }).click();
+
+      const refundOffer = sheet.locator('[data-offer="rail:ticket_refund"]').first();
+      await refundOffer.waitFor();
+      await sheet.getByText(copy["aftercare.noFee"]).first().waitFor();
+      await refundOffer.getByText("£0.00").waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+
+      const refundReq = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/tickets/refund");
+      await refundOffer.getByRole("button", { name: new RegExp(`^${until(copy["chat.sign.refundButton"])}£`) }).click();
+      expect((await refundReq).postDataJSON()).toMatchObject({
+        boardAt: "EUS",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await refundOffer.getByText(/^Ticket [A-Z0-9]{11} refunded \(£[\d.]+\)\.$/).waitFor();
+
+      // 2. Fee-waived disruption change on a second diverted PAD -> BGN Advance ticket via concierge OfferCard.
+      await buyDiverted();
+      await page.getByRole("button", { name: copy["chat.help"], exact: true }).click();
+      await sheet.waitFor();
+      await settled(page);
+      const changeDate = dayAfter(OTHER_WEEKS[0]!);
+      await composer.fill(`My train from London Euston to Bridgend was delayed, change my ticket to ${changeDate}`);
+      await sheet.getByRole("button", { name: copy["chat.send"] }).click();
+
+      const changeOffer = sheet.locator('[data-offer="rail:ticket_change"]').first();
+      await changeOffer.waitFor();
+      await changeOffer.getByText("£0.00").first().waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+
+      const changeReq = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/tickets/change");
+      await changeOffer.getByRole("button", { name: new RegExp(`^${until(copy["chat.sign.changeButton"])}£`) }).click();
+      expect((await changeReq).postDataJSON()).toMatchObject({
+        boardAt: "EUS",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await changeOffer.getByText(/^Ticket [A-Z0-9]{11} changed to [A-Z0-9]{11}\.$/).waitFor();
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

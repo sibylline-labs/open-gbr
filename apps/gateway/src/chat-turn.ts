@@ -45,6 +45,11 @@ const TicketLegs = Schema.Array(
   }),
 );
 
+export interface DivertedRoute {
+  readonly boardAt?: CrsCode;
+  readonly alightAt?: CrsCode;
+}
+
 /**
  * Extracts validated diverted outward boarding/alighting stations from `trip.legs`.
  * Malformed, identical-to-sold, self-loop, or unlinked stations fail closed to `{}`.
@@ -53,7 +58,7 @@ function readDivertedRoute(
   rawLegs: unknown,
   originCrs: string,
   destCrs: string,
-): { readonly boardAt?: string; readonly alightAt?: string } {
+): DivertedRoute {
   const parsed = Schema.decodeUnknownOption(TicketLegs)(rawLegs);
   if (Option.isNone(parsed) || parsed.value.length === 0) return {};
   const firstRaw = parsed.value[0]?.fromCrs;
@@ -75,6 +80,14 @@ function readDivertedRoute(
     ...(boardAt === undefined ? {} : { boardAt }),
     ...(alightAt === undefined ? {} : { alightAt }),
   };
+}
+
+/** Validated outward diverted boarding/alighting stations from saved ticket notes, or `{}`. */
+export function divertedRouteOf(meta: string, originCrs: string, destCrs: string): DivertedRoute {
+  return Option.match(Schema.decodeUnknownOption(TicketNotes)(meta), {
+    onNone: () => ({}),
+    onSome: ({ trip }) => readDivertedRoute(trip.legs, originCrs, destCrs),
+  });
 }
 
 /** Notes that cannot be read count as a return, since half a fare never promises too much. */

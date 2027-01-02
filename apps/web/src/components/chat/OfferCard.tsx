@@ -73,11 +73,13 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
   }
 
   if (offer.kind === "rail:ticket_refund") {
-    // A refund cap can never exceed the fare originally paid.
-    if (offer.maxPence > trip.farePence || offer.maxPence !== offer.netRefundPence) return null;
+    // The sold route and cap shown have to be what is signed, and a refund cap can never exceed the fare originally paid.
+    if (trip.from !== offer.from || trip.to !== offer.to || offer.maxPence > trip.farePence || offer.maxPence !== offer.netRefundPence) return null;
     const ask = {
       ...(offer.outwardUsed ? { outwardUsed: true as const } : {}),
       ...(offer.serviceId === null ? {} : { serviceId: offer.serviceId }),
+      ...(offer.boardAt === undefined ? {} : { boardAt: offer.boardAt }),
+      ...(offer.alightAt === undefined ? {} : { alightAt: offer.alightAt }),
     };
     return async (signer, stillHere) => {
       const send = await signForRefund(ticket, ask, offer.maxPence, signer, stillHere);
@@ -102,6 +104,8 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
         travelClass: offer.travelClass,
         newFarePence: offer.newFarePence,
         serviceId: offer.serviceId,
+        ...(offer.boardAt === undefined ? {} : { boardAt: offer.boardAt }),
+        ...(offer.alightAt === undefined ? {} : { alightAt: offer.alightAt }),
         ...(offer.restrictionCode === undefined ? {} : { restrictionCode: offer.restrictionCode }),
         ...(offer.legs === undefined ? {} : { legs: offer.legs }),
       },

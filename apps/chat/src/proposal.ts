@@ -115,6 +115,16 @@ function toRefund(answer: ToolAnswer<"rail_quote_refund">, passenger: PassengerC
   const ticket = passenger.tickets.find(({ utn }) => utn === quote.utn);
   if (ticket === undefined || !isPence(ticket.farePence) || ticket.from !== quote.from || ticket.to !== quote.to) return [];
   if (quote.maxPence !== quote.netPence || quote.maxPence > ticket.farePence) return [];
+  if (
+    !isValidDivertedRoute({
+      from: quote.outwardUsed ? ticket.to : ticket.from,
+      to: quote.outwardUsed ? ticket.from : ticket.to,
+      ...(quote.boardAt === undefined ? {} : { boardAt: quote.boardAt }),
+      ...(quote.alightAt === undefined ? {} : { alightAt: quote.alightAt }),
+    })
+  ) {
+    return [];
+  }
   return [
     {
       kind: "rail:ticket_refund",
@@ -131,6 +141,8 @@ function toRefund(answer: ToolAnswer<"rail_quote_refund">, passenger: PassengerC
       }),
       from: ticket.from,
       to: ticket.to,
+      ...(quote.boardAt === undefined ? {} : { boardAt: quote.boardAt }),
+      ...(quote.alightAt === undefined ? {} : { alightAt: quote.alightAt }),
       ticketUtn: ticket.utn,
       circumstance: quote.circumstance,
       outwardUsed: quote.outwardUsed,
@@ -152,6 +164,16 @@ function toChange(answer: ToolAnswer<"rail_quote_change">, passenger: PassengerC
   if (ticket === undefined || ticket.from !== quote.from || ticket.to !== quote.to) return [];
   const crsRoute = `${ticket.from}-${ticket.to}`;
   if (quote.crsRoute !== crsRoute || quote.maxPence !== quote.totalDuePence) return [];
+  if (
+    !isValidDivertedRoute({
+      from: ticket.from,
+      to: ticket.to,
+      ...(quote.boardAt === undefined ? {} : { boardAt: quote.boardAt }),
+      ...(quote.alightAt === undefined ? {} : { alightAt: quote.alightAt }),
+    })
+  ) {
+    return [];
+  }
   return [
     {
       kind: "rail:ticket_change",
@@ -169,6 +191,8 @@ function toChange(answer: ToolAnswer<"rail_quote_change">, passenger: PassengerC
       }),
       from: ticket.from,
       to: ticket.to,
+      ...(quote.boardAt === undefined ? {} : { boardAt: quote.boardAt }),
+      ...(quote.alightAt === undefined ? {} : { alightAt: quote.alightAt }),
       ticketUtn: ticket.utn,
       crsRoute,
       date: quote.date,

@@ -813,4 +813,446 @@ describe("the concierge's route", () => {
     expect(received[1].passenger.tickets[0]).not.toHaveProperty("boardAt");
     expect(received[1].passenger.tickets[0]).toMatchObject({ from: "PAD", to: "BGN" });
   });
+
+  // admits: integration: spans makeChatRoutes, divertedRouteOf, selectTicket, findDisruptedService with matchesBookedDeparture, quoteTicketRefund, and quoteTicketChange across gateway modules.
+  test("resolves diverted-terminal disruption refund and change quotes on linked boards, omits outward diversion on outwardUsed, and leaves ordinary tickets unchanged", async () => {
+    const darwinQueries: Array<{ readonly crs: string; readonly to?: string; readonly rows?: number }> = [];
+    const sent: any[] = [];
+    const barcode1 = SECRETS[1]!;
+    const records: Record<string, any> = {
+      [barcode1]: {
+        utn: "ZZDIVERT001",
+        status: "issued",
+        originCrs: "PAD",
+        destinationCrs: "BGN",
+        totalPence: 5_460,
+        isReturn: false,
+        band: "advance",
+        delayRepayScheme: "dr15",
+        ticketCode: "ADV",
+        travelClass: "standard",
+        travelDate: "2027-01-12",
+        departureTime: "10:03",
+        party: { adults: 1, children: 0, railcard: null },
+        paidBackPence: 0,
+      },
+      ["B".repeat(233)]: {
+        utn: "ZZDIVERT002",
+        status: "issued",
+        originCrs: "BGN",
+        destinationCrs: "PAD",
+        totalPence: 5_460,
+        isReturn: false,
+        band: "advance",
+        delayRepayScheme: "dr15",
+        ticketCode: "ADV",
+        travelClass: "standard",
+        travelDate: "2027-01-12",
+        departureTime: "16:40",
+        party: { adults: 1, children: 0, railcard: null },
+        paidBackPence: 0,
+      },
+      ["C".repeat(233)]: {
+        utn: "ZZDIVRET003",
+        status: "issued",
+        originCrs: "PAD",
+        destinationCrs: "BGN",
+        totalPence: 9_000,
+        isReturn: true,
+        band: "offPeak",
+        delayRepayScheme: "dr15",
+        ticketCode: "SVR",
+        travelClass: "standard",
+        travelDate: "2027-01-12",
+        departureTime: "10:03",
+        party: { adults: 1, children: 0, railcard: null },
+        paidBackPence: 0,
+      },
+      ["D".repeat(233)]: {
+        utn: "ZZORD000004",
+        status: "issued",
+        originCrs: "PAD",
+        destinationCrs: "CDF",
+        totalPence: 6_020,
+        isReturn: false,
+        band: "offPeak",
+        delayRepayScheme: "dr15",
+        ticketCode: "SOS",
+        travelClass: "standard",
+        travelDate: "2027-01-12",
+        departureTime: "11:00",
+        party: { adults: 1, children: 0, railcard: null },
+        paidBackPence: 0,
+      },
+      ["E".repeat(233)]: {
+        utn: "ZZUNLINK005",
+        status: "issued",
+        originCrs: "PAD",
+        destinationCrs: "BGN",
+        totalPence: 6_020,
+        isReturn: false,
+        band: "offPeak",
+        delayRepayScheme: "dr15",
+        ticketCode: "SOS",
+        travelClass: "standard",
+        travelDate: "2027-01-12",
+        departureTime: "11:00",
+        party: { adults: 1, children: 0, railcard: null },
+        paidBackPence: 0,
+      },
+    };
+    const vaultTickets = [
+      { ...savedTicket("ZZDIVERT001", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("EUS", "BGN")] } })), barcode233: SECRETS[1], farePence: 5_460 },
+      { ...savedTicket("ZZDIVERT002", "BGN", "PAD", JSON.stringify({ trip: { couponType: "single", legs: [leg("BGN", "EUS")] } })), barcode233: "B".repeat(233), farePence: 5_460 },
+      { ...savedTicket("ZZDIVRET003", "PAD", "BGN", JSON.stringify({ trip: { couponType: "return", legs: [leg("EUS", "BGN")] } })), barcode233: "C".repeat(233), farePence: 9_000 },
+      { ...savedTicket("ZZORD000004", "PAD", "CDF", JSON.stringify({ trip: { couponType: "single", legs: [leg("PAD", "CDF")] } })), barcode233: "D".repeat(233), farePence: 6_020 },
+      { ...savedTicket("ZZUNLINK005", "PAD", "BGN", JSON.stringify({ trip: { couponType: "single", legs: [leg("MAN", "BGN")] } })), barcode233: "E".repeat(233), farePence: 6_020 },
+    ];
+    const vault = new Proxy({} as AccountsBinding, {
+      get: (_target, method) => async () => ({
+        ok: true,
+        value: String(method) === "tickets" ? vaultTickets : VAULT[String(method)],
+      }),
+    });
+    const darwinStub = {
+      board: async (query: { crs: string; to?: string }) => {
+        darwinQueries.push(query);
+        const services =
+          query.crs === "EUS" && query.to === "BGN"
+            ? [
+                {
+                  serviceId: "DIVERTED_EUS_BGN_0936",
+                  operator: "GWR",
+                  operatorCode: "GW",
+                  origin: "London Euston",
+                  destination: "Bridgend",
+                  alightingCrs: "BGN",
+                  platform: "1",
+                  scheduledDeparture: "09:36",
+                  expectedDeparture: null,
+                  cancelled: true,
+                  delay: null,
+                  reason: "Earlier disruption",
+                },
+                {
+                  serviceId: "DIVERTED_EUS_BGN_1036",
+                  operator: "GWR",
+                  operatorCode: "GW",
+                  origin: "London Euston",
+                  destination: "Bridgend",
+                  alightingCrs: "BGN",
+                  platform: "1",
+                  scheduledDeparture: "10:36",
+                  expectedDeparture: "11:11",
+                  cancelled: false,
+                  delay: { minutes: 35, basis: "arrival" },
+                  reason: null,
+                },
+              ]
+            : query.crs === "BGN" && query.to === "EUS"
+              ? [
+                  {
+                    serviceId: "DIVERTED_BGN_EUS_1640",
+                    operator: "GWR",
+                    operatorCode: "GW",
+                    origin: "Bridgend",
+                    destination: "London Euston",
+                    alightingCrs: "EUS",
+                    platform: "2",
+                    scheduledDeparture: "16:40",
+                    expectedDeparture: null,
+                    cancelled: true,
+                    delay: null,
+                    reason: "Signal failure",
+                  },
+                ]
+              : query.crs === "PAD" && query.to === "CDF"
+                ? [
+                    {
+                      serviceId: "ORD_PAD_CDF_1100",
+                      operator: "GWR",
+                      operatorCode: "GW",
+                      origin: "London Paddington",
+                      destination: "Cardiff Central",
+                      alightingCrs: "CDF",
+                      platform: "3",
+                      scheduledDeparture: "11:00",
+                      expectedDeparture: null,
+                      cancelled: true,
+                      delay: null,
+                      reason: "Points failure",
+                    },
+                  ]
+                : [];
+        return {
+          ok: true,
+          value: { source: "live", attribution: "", generatedAt: "2027-01-12T12:00:00Z", crs: query.crs, stationName: query.crs, services },
+        };
+      },
+    };
+    const tisStub = {
+      ticketRecord: async (_org: string, barcode233: string) => ({ ok: true, value: records[barcode233] }),
+      quoteRefund: async (_org: string, req: { utn: string; circumstance: string; usedOutwardFarePence?: number }) => {
+        const rec = Object.values(records).find((r) => r.utn === req.utn)!;
+        if (rec.band === "advance" && req.circumstance !== "disruption") {
+          return { ok: true, value: { refundable: false, reason: "advance_not_refundable" } };
+        }
+        const used = req.usedOutwardFarePence ?? 0;
+        const gross = Math.max(0, rec.totalPence - used);
+        const adminFeePence = req.circumstance === "disruption" ? 0 : 500;
+        return {
+          ok: true,
+          value: {
+            refundable: true,
+            farePence: rec.totalPence,
+            alreadyPaidPence: 0,
+            grossPence: gross,
+            adminFeePence,
+            netPence: Math.max(0, gross - adminFeePence),
+          },
+        };
+      },
+      quoteChange: async (_org: string, req: { utn: string; newFarePence: number; circumstance: string }) => {
+        const rec = Object.values(records).find((r) => r.utn === req.utn)!;
+        const adminFeePence = req.circumstance === "disruption" ? 0 : 500;
+        const diff = Math.max(0, req.newFarePence - rec.totalPence);
+        return {
+          ok: true,
+          value: {
+            changeable: true,
+            utn: req.utn,
+            oldFarePence: rec.totalPence,
+            newFarePence: req.newFarePence,
+            fareDifferencePence: diff,
+            adminFeePence,
+            totalDuePence: diff + adminFeePence,
+          },
+        };
+      },
+    };
+    const journeyStub = {
+      handle: async (req: { url: string }) => {
+        const url = new URL(req.url);
+        const from = url.searchParams.get("from") ?? "PAD";
+        const to = url.searchParams.get("to") ?? "BGN";
+        return {
+          status: 200,
+          headers: [["content-type", "application/json"]],
+          body: new TextEncoder().encode(
+            JSON.stringify({
+              from: { crs: from, name: from },
+              to: { crs: to, name: to },
+              date: url.searchParams.get("date") ?? "2027-01-19",
+              journeys: [
+                {
+                  departure: { time: "10:48", dayOffset: 0 },
+                  arrival: { time: "12:58", dayOffset: 0 },
+                  legs: [{ toc: "GW", from: { crs: from, name: from }, to: { crs: to, name: to }, departure: { time: "10:48", dayOffset: 0 }, arrival: { time: "12:58", dayOffset: 0 } }],
+                  splitTicket: {
+                    throughPence: 5_460,
+                    splitPence: 5_460,
+                    savingsPence: 0,
+                    bookingFeePence: 0,
+                    isSplit: false,
+                    splitStations: [],
+                    routeing: { permitted: true, reason: "direct", matchedMaps: [] },
+                    legs: [{ from: { crs: from, name: from }, to: { crs: to, name: to }, amountPence: 5_460, ticket: { code: "ADV", description: "Advance Single" }, toc: "GW" }],
+                  },
+                  ticketOptions: [
+                    { id: "adv-std", ticketCode: "ADV", description: "Advance Single", band: "advance", kind: "single", travelClass: "standard", amountPence: 5_460, partyTotalPence: 5_460, undiscountedPartyTotalPence: 5_460, railcardExclusion: null, restrictionCode: null, validForDeparture: true },
+                    { id: "sos-std", ticketCode: "SOS", description: "Off-Peak Single", band: "offPeak", kind: "single", travelClass: "standard", amountPence: 5_000, partyTotalPence: 5_000, undiscountedPartyTotalPence: 5_000, railcardExclusion: null, restrictionCode: null, validForDeparture: true },
+                    { id: "svr-std", ticketCode: "SVR", description: "Off-Peak Return", band: "offPeak", kind: "return", travelClass: "standard", amountPence: 9_000, partyTotalPence: 9_000, undiscountedPartyTotalPence: 9_000, railcardExclusion: null, restrictionCode: null, validForDeparture: true },
+                  ],
+                },
+              ],
+            }),
+          ).buffer,
+        };
+      },
+    };
+    const route = makeChatRoutes({
+      env: { CHAT_LIMIT: { limit: async () => ({ success: true }) } },
+      clients: {
+        accounts: clients.accounts({ ACCOUNTS: vault }),
+        darwin: clients.darwin({ DARWIN: darwinStub as never }),
+        tis: clients.tis({ TIS: tisStub as never }),
+        journey: clients.journey({ JOURNEY: journeyStub as never }),
+        chat: {
+          fetch: async (request) => {
+            sent.push(await request.json());
+            return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+          },
+        },
+      },
+    });
+    const send = (content: string, routeCtx?: object) =>
+      route(
+        new Request("https://gateway/v1/chat/stream", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${BEARER}` },
+          body: JSON.stringify({
+            sessionId: TURN.sessionId,
+            messages: [{ role: "user", content }],
+            ...(routeCtx === undefined ? {} : { route: routeCtx }),
+          }),
+        }),
+      );
+
+    // 1. Diverted origin Advance ticket (10:03 startWithLink -> 10:36 EUS): disruption refund matches 10:36 (not 09:36) via matchesBookedDeparture & sets boardAt: "EUS", adminFeePence: 0.
+    expect((await send("My train from London Euston to Bridgend is disrupted, refund my ticket")).status).toBe(200);
+    expect(darwinQueries).toContainEqual({ crs: "EUS", to: "BGN", rows: 20 });
+    expect(sent[0].aftercare.refundQuotes[0]).toMatchObject({
+      ok: true,
+      utn: "ZZDIVERT001",
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      circumstance: "disruption",
+      serviceId: "DIVERTED_EUS_BGN_1036",
+      adminFeePence: 0,
+      netPence: 5_460,
+    });
+    expect(sent[0].aftercare.refundQuotes[0]).not.toHaveProperty("alightAt");
+
+    // 2. Diverted origin Advance ticket: disruption change waives fee and surfaces boardAt: "EUS".
+    expect((await send("My train from London Euston to Bridgend was delayed, change my ticket to 2027-01-19")).status).toBe(200);
+    expect(sent[1].aftercare.changeQuotes[0]).toMatchObject({
+      ok: true,
+      utn: "ZZDIVERT001",
+      from: "PAD",
+      to: "BGN",
+      boardAt: "EUS",
+      crsRoute: "PAD-BGN",
+      circumstance: "disruption",
+      serviceId: "DIVERTED_EUS_BGN_1036",
+      adminFeePence: 0,
+      totalDuePence: 0,
+      maxPence: 0,
+    });
+    expect(sent[1].aftercare.changeQuotes[0]).not.toHaveProperty("alightAt");
+
+    // 3. Diverted destination Advance ticket (BGN -> PAD, alightAt: EUS): disruption refund queries BGN -> EUS and surfaces alightAt: "EUS".
+    expect((await send("My train from Bridgend to London Euston was cancelled, refund my ticket")).status).toBe(200);
+    expect(darwinQueries).toContainEqual({ crs: "BGN", to: "EUS", rows: 20 });
+    expect(sent[2].aftercare.refundQuotes[0]).toMatchObject({
+      ok: true,
+      utn: "ZZDIVERT002",
+      from: "BGN",
+      to: "PAD",
+      alightAt: "EUS",
+      circumstance: "disruption",
+      serviceId: "DIVERTED_BGN_EUS_1640",
+      adminFeePence: 0,
+    });
+    expect(sent[2].aftercare.refundQuotes[0]).not.toHaveProperty("boardAt");
+
+    // 4. Diverted open return with outwardUsed: true omits outward boardAt so return-half refund succeeds without station_not_linked.
+    darwinQueries.length = 0;
+    expect((await send("My train was cancelled, refund ticket ZZDIVRET003, outward used")).status).toBe(200);
+    expect(darwinQueries).toEqual([{ crs: "BGN", to: "PAD", rows: 20 }]);
+    expect(sent[3].aftercare.refundQuotes[0]).toMatchObject({
+      ok: true,
+      utn: "ZZDIVRET003",
+      from: "PAD",
+      to: "BGN",
+      outwardUsed: true,
+    });
+    expect(sent[3].aftercare.refundQuotes[0]).not.toHaveProperty("boardAt");
+    expect(sent[3].aftercare.refundQuotes[0]).not.toHaveProperty("alightAt");
+
+    // 5. Ordinary ticket and unlinked diverted meta omit boardAt/alightAt and query sold boards only.
+    darwinQueries.length = 0;
+    expect((await send("My train was cancelled, refund ticket ZZORD000004")).status).toBe(200);
+    expect(sent[4].aftercare.refundQuotes[0]).toMatchObject({
+      ok: true,
+      utn: "ZZORD000004",
+      from: "PAD",
+      to: "CDF",
+      circumstance: "disruption",
+      serviceId: "ORD_PAD_CDF_1100",
+      adminFeePence: 0,
+    });
+    expect(sent[4].aftercare.refundQuotes[0]).not.toHaveProperty("boardAt");
+    expect(sent[4].aftercare.refundQuotes[0]).not.toHaveProperty("alightAt");
+
+    darwinQueries.length = 0;
+    expect((await send("My train was cancelled, refund ticket ZZUNLINK005")).status).toBe(200);
+    expect(darwinQueries).toEqual([{ crs: "PAD", to: "BGN", rows: 20 }]);
+    expect(sent[5].aftercare.refundQuotes[0]).toMatchObject({ ok: true, utn: "ZZUNLINK005", from: "PAD", to: "BGN" });
+    expect(sent[5].aftercare.refundQuotes[0]).not.toHaveProperty("boardAt");
+    expect(sent[5].aftercare.refundQuotes[0]).not.toHaveProperty("alightAt");
+  });
+
+  // admits: boundary-io: simulates deploy/rollback skew where an older closed-struct chat Worker refuses diverted boardAt/alightAt on aftercare refundQuotes with HTTP 400.
+  test("retries without aftercare when an older chat Worker rejects diverted refund quote boardAt with 400", async () => {
+    const received: any[] = [];
+    const divertedMeta = JSON.stringify({ trip: { couponType: "single", legs: [leg("EUS", "BGN")] } });
+    const vault = new Proxy({} as AccountsBinding, {
+      get: (_target, method) => async () => ({
+        ok: true,
+        value:
+          String(method) === "tickets"
+            ? [{ utn: "ZZDIVERT001", originCrs: "PAD", destCrs: "BGN", travelDate: "2027-01-12", farePence: 5_460, barcode233: SECRETS[1], meta: divertedMeta }]
+            : VAULT[String(method)],
+      }),
+    });
+    const tisStub = {
+      ticketRecord: async () => ({
+        ok: true,
+        value: {
+          utn: "ZZDIVERT001",
+          status: "issued",
+          originCrs: "PAD",
+          destinationCrs: "BGN",
+          totalPence: 5_460,
+          isReturn: false,
+          band: "offPeak",
+          delayRepayScheme: "dr15",
+          ticketCode: "SOS",
+          travelClass: "standard",
+          travelDate: "2027-01-12",
+          departureTime: "10:03",
+          party: { adults: 1, children: 0, railcard: null },
+          paidBackPence: 0,
+        },
+      }),
+      quoteRefund: async () => ({
+        ok: true,
+        value: { refundable: true, farePence: 5_460, alreadyPaidPence: 0, grossPence: 5_460, adminFeePence: 500, netPence: 4_960 },
+      }),
+    };
+    const route = makeChatRoutes({
+      env: { CHAT_LIMIT: { limit: async () => ({ success: true }) } },
+      clients: {
+        accounts: clients.accounts({ ACCOUNTS: vault }),
+        tis: clients.tis({ TIS: tisStub as never }),
+        chat: {
+          fetch: async (request) => {
+            const body = (await request.json()) as any;
+            received.push(body);
+            if (body.aftercare?.refundQuotes?.some((q: Record<string, unknown>) => "boardAt" in q || "alightAt" in q)) {
+              return Response.json({ code: "invalid_request" }, { status: 400 });
+            }
+            return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+          },
+        },
+      },
+    });
+    const res = await route(
+      new Request("https://gateway/v1/chat/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${BEARER}` },
+        body: JSON.stringify({
+          sessionId: TURN.sessionId,
+          messages: [{ role: "user", content: "Refund my ticket" }],
+          route: { page: "tickets", utn: "ZZDIVERT001" },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(received).toHaveLength(2);
+    expect(received[0].aftercare.refundQuotes[0]).toMatchObject({ ok: true, utn: "ZZDIVERT001", boardAt: "EUS" });
+    expect(received[1]).not.toHaveProperty("aftercare");
+    expect(received[1].passenger.tickets[0]).not.toHaveProperty("boardAt");
+  });
 });
