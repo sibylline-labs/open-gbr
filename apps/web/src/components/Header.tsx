@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { MessageCircleQuestionMark, Wallet } from "lucide-react";
+import { MessageCircleQuestionMark, Play, Wallet } from "lucide-react";
 import { t } from "../lib/i18n.ts";
 import { currentNav, NAV_ROUTES } from "../lib/nav.ts";
 import { useApp } from "./AppState.tsx";
@@ -13,9 +13,10 @@ import { Status } from "@/components/ui/status";
 export interface HeaderProps {
   readonly pathname: string;
   readonly onHelp: () => void;
+  readonly onFilm: () => void;
 }
 
-export function Header({ pathname, onHelp }: HeaderProps) {
+export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
   const { locale, setLocale, tickets, isOffline } = useApp();
   const preferences = (
     <>
@@ -46,43 +47,56 @@ export function Header({ pathname, onHelp }: HeaderProps) {
       </Button>
     );
 
+  const film = (className: string) => (
+    <Button variant="primary" aria-haspopup="dialog" onClick={onFilm} className={className}>
+      <Play aria-hidden="true" />
+      {t(locale, "film.watch")}
+    </Button>
+  );
+
   return (
-    <div className="site-masthead sticky top-0 z-40">
-      {/* Navigation links and preference controls stay cleanly separated on desktop. */}
-      <div className="reg-masthead hidden border-b-0 xl:block">
-        <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">
-          {preferences}
-          {help("sm", "")}
+    <>
+      <div className="site-masthead sticky top-0 z-40">
+        {/* Navigation links and preference controls stay cleanly separated on desktop. */}
+        <div className="reg-masthead hidden border-b-0 xl:block">
+          <div className="mx-auto flex max-w-site items-center justify-end gap-3 px-6 pt-2">
+            {preferences}
+            {help("sm", "")}
+          </div>
         </div>
-      </div>
-      <NavHeader
-        brand={
-          <Link
-            to="/"
-            className="flex shrink-0 items-center gap-2.5 font-display text-lead font-medium whitespace-nowrap text-ink no-underline"
-          >
-            <BrandMark />
-            {t(locale, "nav.brand")}
-          </Link>
-        }
-        items={NAV_ROUTES.map(({ href, labelKey, quiet = false }) => ({ href, label: t(locale, labelKey), quiet }))}
-        renderLink={({ href, ...props }) => <Link to={href} {...props} />}
-        current={currentNav(pathname)}
-        navLabel={t(locale, "a11y.primaryNav")}
-        menuLabel={t(locale, "a11y.menu")}
-        closeLabel={t(locale, "a11y.closeMenu")}
-        preferences={<div className="grid gap-3 xl:hidden">{preferences}</div>}
-        actions={
-          <>
-            {help("md", "max-sm:px-3 xl:hidden")}
-            <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "max-sm:px-3" })}>
-              <Wallet aria-hidden="true" className="text-accent" />
-              <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
-              <span className="font-mono text-micro tabular-nums">{tickets?.filter(({ ended }) => ended === undefined).length ?? 0}</span>
+        <NavHeader
+          brand={
+            <Link
+              to="/"
+              className="flex shrink-0 items-center gap-2.5 font-display text-lead font-medium whitespace-nowrap text-ink no-underline"
+            >
+              <BrandMark />
+              {t(locale, "nav.brand")}
             </Link>
-          </>
-        }
-      />
-    </div>
+          }
+          items={NAV_ROUTES.map(({ href, labelKey, quiet = false }) => ({ href, label: t(locale, labelKey), quiet }))}
+          renderLink={({ href, ...props }) => <Link to={href} {...props} />}
+          current={currentNav(pathname)}
+          navLabel={t(locale, "a11y.primaryNav")}
+          menuLabel={t(locale, "a11y.menu")}
+          closeLabel={t(locale, "a11y.closeMenu")}
+          preferences={<div className="grid gap-3 xl:hidden">{preferences}</div>}
+          actions={
+            <>
+              {help("md", "max-sm:px-3 xl:hidden")}
+              {film("max-md:hidden xl:px-3.5")}
+              <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "max-sm:px-3 xl:px-3.5" })}>
+                <Wallet aria-hidden="true" className="text-accent" />
+                <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
+                <span className="font-mono text-micro tabular-nums">{tickets?.filter(({ ended }) => ended === undefined).length ?? 0}</span>
+              </Link>
+            </>
+          }
+        />
+      </div>
+      {/* A phone's bar has no room for a fifth control, so there the film has a strip of its own that scrolls away with the page.
+          The help page goes without: with the keyboard open it needs the height for its conversation. */}
+      {!isHelpPage && film("w-full rounded-none md:hidden")}
+    </>
   );
 }

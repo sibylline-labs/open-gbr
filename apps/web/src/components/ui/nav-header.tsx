@@ -69,7 +69,7 @@ export function NavHeader({
                   "aria-current": mark(href),
                   className: cn(
                     LINK,
-                    "border-y-3 border-transparent px-2 type-ui whitespace-nowrap aria-[current=page]:border-b-accent 2xl:px-3",
+                    "border-y-3 border-transparent px-2 type-ui aria-[current=page]:border-b-accent",
                     quiet && "font-normal text-ink-3",
                   ),
                   children: label,

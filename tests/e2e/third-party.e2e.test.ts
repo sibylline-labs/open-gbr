@@ -67,7 +67,7 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
       return new Response(text === "" ? null : text, { status: reply.status, headers: sent });
     };
     open.push(
-      Bun.serve({ port: apiPort, hostname: "localhost", fetch: api }),
+      Bun.serve({ port: apiPort, hostname: "localhost", idleTimeout: 30, fetch: api }),
       servePage(pagePort, () => ({ api: API, clientId: apps.page })),
       servePage(strangerPort, () => ({ api: API, clientId: apps.page })),
       serveServer(serverPort, () => ({ api: API, clientId: apps.server, sign: key.sign })),
@@ -193,10 +193,14 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
       const documented = path.replace(/:(\w+)/g, "{$1}");
       const bare = await fetch(`${API}${asked[documented]}`);
       expect([path, bare.status]).toEqual([path, 401]);
+      await bare.body?.cancel();
       const answer = await fetch(`${API}${asked[documented]}`, { headers: { authorization: `Bearer ${token}` } });
       expect(Object.keys(document.paths[documented]!.get!.responses)).toContain(String(answer.status));
       got[path] = answer.status;
-      if (scope === "account:read") continue;
+      if (scope === "account:read") {
+        await answer.body?.cancel();
+        continue;
+      }
       const body = (await answer.json()) as Record<string, unknown>;
       // The document says that these are here twice.
       if (body.ok === true) for (const member of Object.keys(body.data as object)) delete body[member];
@@ -216,7 +220,9 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
       const addresses = new Set([...text.matchAll(/http:\/\/localhost:\d+[^\s)`,]*/g)].map(([address]) => address.replace(/[.:]$/, "")));
       expect(addresses.size).toBeGreaterThan(3);
       for (const address of addresses) {
-        const { status } = await fetch(address, { redirect: "manual" });
+        const probe = await fetch(address, { redirect: "manual" });
+        const { status } = probe;
+        await probe.body?.cancel();
         // The API's own root serves nothing without a token, and the token endpoint wants a POST.
         expect([address, status]).toEqual([address, address === API ? 401 : address.endsWith("/oauth/token") ? 405 : address.endsWith("/oauth/authorize") ? 302 : 200]);
       }

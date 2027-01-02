@@ -67,6 +67,7 @@ import { handleCampaign, isCampaignRoute } from "./campaign.ts";
 import { handleChat, isChatRoute } from "./chat.ts";
 import { handleOAuth, isOAuthPath } from "./oauth.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
+import { FILM_ORIGIN } from "../lib/film.ts";
 import { getDocMarkdownByPath, getLlmsFullTxt, getLlmsOverviewText, getLlmsTxt } from "../lib/docs/registry.ts";
 
 export type { WebEnv };
@@ -130,7 +131,7 @@ export function withSecurityHeaders(response: Response): Response {
   if (!headers.has("content-security-policy")) {
     headers.set(
       "content-security-policy",
-      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+      `default-src 'self'; img-src 'self' data:; media-src 'self' ${FILM_ORIGIN}; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'`,
     );
   }
   return new Response(response.body, {

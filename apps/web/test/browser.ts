@@ -7,7 +7,8 @@ import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page, type Request, type Route } from "playwright-core";
 import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
+import { FILM_OFFERED_KEY } from "../src/lib/film.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
@@ -136,11 +137,11 @@ export function listen(page: Page): string[] {
   return noise;
 }
 
-/** Opens the site as someone who has already read its notice about missing data. */
+/** Opens the site as someone who has already been offered its film. */
 export async function dismissBackfill(context: BrowserContext): Promise<void> {
   await context.addInitScript((key) => {
     localStorage.setItem(key, "1");
-  }, BACKFILL_DISMISSED_KEY);
+  }, FILM_OFFERED_KEY);
 }
 
 /** The largest radius any skin gives. `watch` reads `UI_FRAMES` itself and gives each page its own directory. */
@@ -269,8 +270,9 @@ export const cookiesOf = async (page: Page): Promise<string> =>
 /** Signs someone else in to the same browser, as another tab would, without the page being told. */
 export async function signInUnseen(page: Page, email: string): Promise<void> {
   const origin = new URL(page.url()).origin;
+  const ip = newcomer();
   const post = async (path: string, data: object) => {
-    const reply = await page.request.post(`${origin}${path}`, { data, headers: { origin } });
+    const reply = await page.request.post(`${origin}${path}`, { data, headers: { origin, ...ip } });
     expect(reply.ok()).toBe(true);
     return (await reply.json()) as { readonly data?: { readonly devCode: string } };
   };

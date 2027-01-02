@@ -594,7 +594,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       method: "tools/call",
       params: {
         name: "rail_book_with_mandate",
-        arguments: { from: "PAD", to: "CDF", farePence: 5000, mandate: underBudgetProof },
+        arguments: { from: "PAD", to: "CDF", farePence: 6020, mandate: underBudgetProof },
       },
     });
     expect(expired.status).toBe(403);
@@ -734,19 +734,19 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
     const call = (id: number, name: string, args: unknown) =>
       rpc(fetchGateway, env, { id, method: "tools/call", params: { name, arguments: args } });
 
-    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: pence(10_000) });
+    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: pence(30_380) });
     const booked = await call(80, "rail_book_with_mandate", {
       from: "PAD",
       to: "PNZ",
-      farePence: 10_000,
+      farePence: 30_380,
       mandate: await sign(issueScope),
     });
     expect(booked.body.result.isError).toBe(false);
     const { barcode233, utn } = booked.body.result.structuredContent.eticket;
 
     const claim = { barcode233, from: "PAD", to: "PNZ", leg: "outward", serviceId: "1000003PADTON__" };
-    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(10_000) });
-    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: pence(10_000) }));
+    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(30_380) });
+    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: pence(30_380) }));
 
     const refused: ReadonlyArray<readonly [string, unknown]> = [
       ["no Mandate", claim],
@@ -761,7 +761,7 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
 
     const supplied = await call(82, "rail_claim_delay_repay", { ...claim, delayMinutes: 120, mandate: await sign(claimScope) });
     expect(supplied.body.error.code).toBe(-32602);
-    expect((await spy.ledger.getLedgerSummary()).totalDebitPence).toBe(10_000);
+    expect((await spy.ledger.getLedgerSummary()).totalDebitPence).toBe(30_380);
 
     const mandate = await sign(claimScope);
     const paid = await call(83, "rail_claim_delay_repay", { ...claim, mandate });
@@ -770,11 +770,11 @@ describe("gateway Streamable HTTP MCP server (/mcp)", () => {
       utn,
       service: { delayMinutes: 39 },
       eligible: true,
-      deltaPence: 5_000,
+      deltaPence: 15_190,
       duplicate: false,
     });
 
     const replay = await call(84, "rail_claim_delay_repay", { ...claim, mandate });
-    expect(replay.body.result.structuredContent).toMatchObject({ duplicate: true, cumulativePaidPence: 5_000 });
+    expect(replay.body.result.structuredContent).toMatchObject({ duplicate: true, cumulativePaidPence: 15_190 });
   });
 });

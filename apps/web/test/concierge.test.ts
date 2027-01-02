@@ -35,9 +35,18 @@ async function visit(path: string, locale: Locale = "en-GB", storage?: Awaited<R
   page.on("request", (request) => {
     if (request.url().endsWith("/api/chat/stream")) asked.push(request.postData() ?? "");
   });
+  const hydrated = page.waitForResponse("**/api/account");
   await page.goto(`${site()}${path}`, { waitUntil: "networkidle" });
+  await hydrated;
   return { context, page, noise, asked };
 }
+
+/** Reloads and waits for React hydration (signalled by `AppStateProvider`'s mount `/api/account` read). */
+const reload = async (page: Page) => {
+  const hydrated = page.waitForResponse("**/api/account");
+  await page.reload({ waitUntil: "networkidle" });
+  await hydrated;
+};
 
 const drawer = (page: Page, locale: Locale = "en-GB") => page.getByRole("dialog", { name: DICTIONARIES[locale]["chat.title"] });
 const openHelp = async (page: Page, locale: Locale = "en-GB") => {
@@ -318,7 +327,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
         await read;
       };
-      await page.reload({ waitUntil: "networkidle" });
+      await reload(page);
       await openHelp(page);
       const sheet = drawer(page);
       await sheet.getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
@@ -386,7 +395,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await context.route("**/api/account/tickets/import", (route) =>
         route.fulfill({ status: 409, contentType: "application/problem+json", json: { code: "passenger_changed", title: "Passenger changed", status: 409 } }),
       );
-      await page.reload({ waitUntil: "networkidle" });
+      await reload(page);
       await openHelp(page);
       const sheet = drawer(page);
       await sheet.getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
