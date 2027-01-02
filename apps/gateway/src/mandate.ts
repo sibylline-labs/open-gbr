@@ -22,7 +22,6 @@ import { type CrsCode, mintPence, type Pence } from "@open-gbr/rail-core";
 import type { PasskeySigner } from "../../accounts/src/contract.ts";
 import {
   RAIL_DELAY_REPAY_ACTION,
-  RAIL_DELAY_REPAY_DOMAIN,
   RAIL_DELAY_REPAY_VERB,
   RAIL_TICKET_CHANGE_VERB,
   RAIL_TICKET_ISSUE_ACTION,
@@ -130,30 +129,28 @@ export function buildRailTicketScope(input: {
   });
 }
 
+function ticketScope(
+  action: "delay_repay" | "ticket_refund" | "ticket_change",
+  input: { readonly utn: string; readonly maxPence: Pence },
+  crsRoute?: string,
+): string {
+  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
+  if (crsRoute !== undefined && !CRS_ROUTE_RE.test(crsRoute)) {
+    throw new RangeError("crsRoute must be a CRS-CRS station pair");
+  }
+  const params: Array<readonly [string, string]> = [["max_pence", String(input.maxPence)], ["ticket_utn", input.utn]];
+  if (crsRoute !== undefined) params.unshift(["crs_route", crsRoute]);
+  return printScope({ domain: RAIL_TICKET_ISSUE_DOMAIN, action, params });
+}
+
 /** The Mandate v1 scope a passenger signs to claim Delay Repay on one ticket. */
 export function buildDelayRepayScope(input: { readonly utn: string; readonly maxPence: Pence }): string {
-  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
-  return printScope({
-    domain: RAIL_DELAY_REPAY_DOMAIN,
-    action: RAIL_DELAY_REPAY_ACTION,
-    params: [
-      ["max_pence", String(input.maxPence)],
-      ["ticket_utn", input.utn],
-    ],
-  });
+  return ticketScope(RAIL_DELAY_REPAY_ACTION, input);
 }
 
 /** The Mandate v1 scope a passenger signs to refund one ticket. `maxPence` is the most they expect to be paid. */
 export function buildTicketRefundScope(input: { readonly utn: string; readonly maxPence: Pence }): string {
-  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
-  return printScope({
-    domain: "rail",
-    action: "ticket_refund",
-    params: [
-      ["max_pence", String(input.maxPence)],
-      ["ticket_utn", input.utn],
-    ],
-  });
+  return ticketScope("ticket_refund", input);
 }
 
 /** The Mandate v1 scope a passenger signs to change one ticket. `maxPence` is the most they agree to pay. */
@@ -162,17 +159,7 @@ export function buildTicketChangeScope(input: {
   readonly crsRoute: string;
   readonly maxPence: Pence;
 }): string {
-  if (!UTN_RE.test(input.utn)) throw new RangeError("utn must be 11 uppercase alphanumeric characters");
-  if (!CRS_ROUTE_RE.test(input.crsRoute)) throw new RangeError("crsRoute must be a CRS-CRS station pair");
-  return printScope({
-    domain: "rail",
-    action: "ticket_change",
-    params: [
-      ["crs_route", input.crsRoute],
-      ["max_pence", String(input.maxPence)],
-      ["ticket_utn", input.utn],
-    ],
-  });
+  return ticketScope("ticket_change", input, input.crsRoute);
 }
 
 /** Closed HTTP 403 refusal raised whenever cryptographic Mandate verification fails. */
@@ -233,6 +220,10 @@ function requiredScopeOf({ onTicket, crsRoute }: VerifyRailMandateInput, maxPenc
 }
 
 const defaultReplayStore = createMemoryReplayStore();
+
+function decodePresentedProof(proof: PresentedMandate): PresentedMandate {
+  return typeof proof === "string" ? decodeProofHeader(proof, DEFAULT_MAX_PROOF_HEADER_BYTES) : proof;
+}
 
 function extractPresentedRpId(proof: unknown): string | undefined {
   if (typeof proof !== "object" || proof === null || Array.isArray(proof)) return undefined;
@@ -301,12 +292,9 @@ export const verifyMandate = verifier(
 
       if (hasPopHeader && input.httpRequest !== undefined) {
         const headerProofRaw = input.httpRequest.headers.get(MANDATE_PROOF_HEADER);
-        const presentedProof =
-          input.proof !== undefined
-            ? input.proof
-            : headerProofRaw !== null
-              ? decodeProofHeader(headerProofRaw, DEFAULT_MAX_PROOF_HEADER_BYTES)
-              : undefined;
+        const presentedProof = decodePresentedProof(
+          input.proof !== undefined ? input.proof : (headerProofRaw ?? undefined),
+        );
         const effectiveRpId = input.expectedRpId ?? extractPresentedRpId(presentedProof);
 
         const result = yield* Effect.tryPromise({
@@ -433,7 +421,7 @@ const readSignatures = Schema.decodeUnknownOption(SignedParts);
 /** The signatures of the proof that `verifyMandate` took, from the body or else from the header it reads. */
 export const presentedSignatures = Hera.fn("Gateway.presentedSignatures")(function* (proof: PresentedMandate, request: Request | undefined) {
   const header = request?.headers.get(MANDATE_PROOF_HEADER) ?? null;
-  const presented = proof ?? (header === null ? undefined : decodeProofHeader(header, DEFAULT_MAX_PROOF_HEADER_BYTES));
+  const presented = decodePresentedProof(proof !== undefined ? proof : (header ?? undefined));
   const parts = readSignatures(presented);
   return Option.isSome(parts) ? parts.value : yield* failMandate("missing_proof", "format");
 });

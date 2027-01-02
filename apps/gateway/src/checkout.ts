@@ -24,9 +24,9 @@ import {
   RailcardQuerySchema,
   TEST_UNACCREDITED_WATERMARK_BANNER,
 } from "@open-gbr/rail-core";
-import type { Presented, SavedTicket, UserId } from "../../accounts/src/contract.ts";
+import { type Presented, type SavedTicket, type UserId } from "../../accounts/src/contract.ts";
 import { type CheckoutOrder, type ClientId, IntentId, RedirectUri } from "../../clients/src/contract.ts";
-import type { IssuedTicketPayload } from "../../tis/src/contract.ts";
+import { type IssuedTicketPayload, OPEN_GBR_DEFAULT_ORG_ID } from "../../tis/src/contract.ts";
 import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
 import { type AccountsEnv, count, namedSession, presentedSession } from "./accounts.ts";
 import {
@@ -49,6 +49,7 @@ import { serveAtEdge } from "./edge.ts";
 import { log } from "./log.ts";
 import { buildDelayRepayScope, buildRailTicketScope, checkCeremonyProof, gatewaySigningKey } from "./mandate.ts";
 import { type OAuthEnv, oauthSite } from "./oauth.ts";
+import { type OrderLimitEnv, PickupSecret } from "./orders.ts";
 
 const SERVICE = "open-gbr-gateway";
 const MAX_BODY_BYTES = 65_536;
@@ -213,7 +214,7 @@ export type CheckoutReceipt =
     };
 
 interface CeremonyDoor {
-  readonly env: AccountsEnv & BookingDoor["env"];
+  readonly env: AccountsEnv & BookingDoor["env"] & OrderLimitEnv;
   readonly clients: Pick<GatewayClients, "accounts" | "darwin" | "journey" | "registry" | "tis">;
 }
 type CeremonyOptions = Omit<BookTicketOptions, "httpRequest" | "rawBody">;
@@ -331,13 +332,78 @@ const approve = Hera.fn("Gateway.approveCheckout")(function* (
       ? buildRailTicketScope({ crsRoute: `${order.from}-${order.to}`, maxPence })
       : buildDelayRepayScope({ utn: order.utn, maxPence });
   yield* checkCeremonyProof(mandate, { intentId, scope, signers });
-  const receipt = yield* settleOrder(door, { order, maxPence, mandate, session, options });
+  let orderBound = false;
+  const recordOrder = (reconcileKey: string) =>
+    orderBound
+      ? Effect.void
+      : registry.recordCheckoutOrder({ intentId, passenger, reconcileKey }).pipe(
+          Effect.retry({ times: 2, schedule: AGAIN }),
+          Effect.tap(() => Effect.sync(() => { orderBound = true; })),
+          Effect.catch(({ code }) => log.warn("gateway.checkout_unsaved", { step: "order", code })),
+        );
+  const receipt = yield* settleOrder(door, { order, maxPence, mandate, session, options: { ...options, recordOrder } });
   yield* log.info("gateway.checkout_issued", { client_id: clientId, kind: receipt.kind });
   yield* registry.settleCheckout({ intentId, passenger, utn: receipt.utn }).pipe(
     Effect.retry({ times: 2, schedule: AGAIN }),
     Effect.catch(({ code }) => log.warn("gateway.checkout_unsaved", { step: "intent", code })),
   );
   return receipt;
+});
+
+/** Re-reads a spent intent whose sale did not finish inline, and settles or refunds it once the ledger answers. */
+const recover = Hera.fn("Gateway.recoverCheckout")(function* (
+  { env, clients }: CeremonyDoor,
+  request: Request,
+  { session, intentId, pickupSecret }: {
+    readonly session: Presented;
+    readonly intentId: IntentId;
+    readonly pickupSecret: string;
+  },
+) {
+  const { userId: passenger } = yield* clients.accounts.account(session);
+  const linked = yield* clients.registry.checkoutOrder({ intentId, passenger });
+  if (linked.status !== "spent" || linked.reconcileKey === null) {
+    return yield* clients.registry.checkoutView({ intentId, passenger });
+  }
+  const { tis } = clients;
+  if (tis === undefined) return yield* tisUnavailable();
+  yield* count(request, env.ORDER_LIMIT, "/v1/orders/");
+  const collected = yield* tis.collectOrder(OPEN_GBR_DEFAULT_ORG_ID, { reconcileKey: linked.reconcileKey, pickupSecret });
+  if ((collected.status === "issued" || collected.status === "resolved_retry") && collected.ticket !== null) {
+    yield* clients.registry.settleCheckout({ intentId, passenger, utn: collected.ticket.utn }).pipe(
+      Effect.retry({ times: 2, schedule: AGAIN }),
+    );
+  } else if (collected.status === "resolved_refund") {
+    yield* clients.registry.refundCheckout({ intentId, passenger }).pipe(
+      Effect.retry({ times: 2, schedule: AGAIN }),
+    );
+  }
+  return yield* clients.registry.checkoutView({ intentId, passenger });
+});
+
+/** Closes a spent intent as refunded when the ledger says so, without needing the buyer's pickup secret. */
+const checkRefunded = Hera.fn("Gateway.checkRefundedCheckout")(function* (
+  { env, clients }: CeremonyDoor,
+  request: Request,
+  intentId: IntentId,
+  passenger: UserId,
+) {
+  const view = yield* clients.registry.checkoutView({ intentId, passenger });
+  if (view.kind !== "closed" || view.reason !== "used" || clients.tis === undefined) return view;
+  const linked = yield* clients.registry.checkoutOrder({ intentId, passenger }).pipe(
+    Effect.catch(() => Effect.succeed(null)),
+  );
+  if (linked === null || linked.status !== "spent" || linked.reconcileKey === null) return view;
+  const order = yield* count(request, env.ORDER_LIMIT, "/v1/orders/").pipe(
+    Effect.andThen(clients.tis.orderStatus(OPEN_GBR_DEFAULT_ORG_ID, linked.reconcileKey)),
+    Effect.catch(() => Effect.succeed(null)),
+  );
+  if (order?.status !== "resolved_refund") return view;
+  yield* clients.registry.refundCheckout({ intentId, passenger }).pipe(
+    Effect.retry({ times: 2, schedule: AGAIN }),
+    Effect.catch(({ code }) => log.warn("gateway.checkout_unsaved", { step: "intent", code })),
+  );
+  return yield* clients.registry.checkoutView({ intentId, passenger });
 });
 
 export function makeCheckoutRoutes(door: CeremonyDoor, options: CeremonyOptions) {
@@ -355,7 +421,7 @@ export function makeCheckoutRoutes(door: CeremonyDoor, options: CeremonyOptions)
           Effect.gen(function* () {
             yield* count(request, env.SIGN_IN_LIMIT, "ceremony");
             const { userId: passenger } = yield* clients.accounts.account(yield* presentedSession(request));
-            return yield* clients.registry.checkoutView({ intentId, passenger });
+            return yield* checkRefunded(door, request, intentId, passenger);
           }),
       }),
       Hera.publicRoute({
@@ -371,6 +437,21 @@ export function makeCheckoutRoutes(door: CeremonyDoor, options: CeremonyOptions)
             yield* count(request, env.SIGN_IN_LIMIT, "ceremony");
             const session = yield* namedSession(request);
             return yield* approve(door, { session, intentId, mandate, options });
+          }),
+      }),
+      Hera.publicRoute({
+        name: "Gateway.recoverCheckout",
+        method: "POST",
+        path: `${CHECKOUT_PATH}/:id/recover`,
+        service: SERVICE,
+        params,
+        maxBodyBytes: MAX_BODY_BYTES,
+        body: HeraSchema.closedStruct({ pickupSecret: PickupSecret }),
+        handler: ({ request, body: { pickupSecret }, params: { id: intentId } }) =>
+          Effect.gen(function* () {
+            yield* count(request, env.SIGN_IN_LIMIT, "ceremony");
+            const session = yield* namedSession(request);
+            return yield* recover(door, request, { session, intentId, pickupSecret });
           }),
       }),
     ]),

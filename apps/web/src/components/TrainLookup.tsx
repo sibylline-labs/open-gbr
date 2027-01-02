@@ -11,6 +11,7 @@ import {
   type TrainLookupMatch,
 } from "../lib/live-trains.ts";
 import { operatorName } from "../lib/operators.ts";
+import { localiseStationName } from "../lib/stations.ts";
 import { StationField } from "./StationField.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,10 +44,10 @@ function statusTone(match: TrainLookupMatch): string {
 
 function matchPlaceText(match: TrainLookupMatch, direction: LookupDirection, locale: Locale): string {
   if (direction === "arrival") {
-    const from = match.origin ?? t(locale, "trains.noRoute");
+    const from = match.origin ? localiseStationName(match.origin, locale) : t(locale, "trains.noRoute");
     return match.operator ? t(locale, "train.from", { operator: operatorName(match.operator), from }) : from;
   }
-  return match.destination ?? t(locale, "trains.noRoute");
+  return match.destination ? localiseStationName(match.destination, locale) : t(locale, "trains.noRoute");
 }
 
 /** Reverse-lookup a train's headcode from a station, direction, and optional scheduled time. */

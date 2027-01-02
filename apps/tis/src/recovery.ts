@@ -12,8 +12,8 @@
  *  - The stored request is erased once the order is settled and the rail has back what it gave.
  */
 import { Cause, Effect, Exit } from "effect";
-import { Hera, HeraError, type HeraMigration, type HeraSqlClient, type HeraSyncTx } from "@sibylline-labs/hera";
-import { SyncTx, type HeraJobScheduler } from "@sibylline-labs/hera/durable-object";
+import { Hera, HeraError, type HeraMigration, type HeraSqlClient, type HeraSyncTx, type OrgId } from "@sibylline-labs/hera";
+import { type HeraJobScheduler, type HeraSqlValue, type HeraStateSetColumns, type HeraStateSources, type HeraStateTargets, SyncTx } from "@sibylline-labs/hera/durable-object";
 import { verifier } from "@sibylline-labs/hera/v1";
 import { mintPence, orderPickupHash } from "../../../packages/rail-core/src/index.ts";
 import type { LennonJournalLine, RspSignedBarcode } from "../../../packages/rail-twins/src/index.ts";
@@ -170,9 +170,16 @@ const audit = (tx: HeraSyncTx, { reconcileKey, actor, from, to, action, note, no
     [reconcileKey, actor, from, to, action, note, nowMs],
   );
 
-/** Writes the audit row of a transition that happened, and refuses the whole transaction when it did not. */
-const moved = (tx: HeraSyncTx, { matched }: { readonly matched: boolean }, move: Move) =>
-  matched ? audit(tx, move) : tx.fail(new TisLedgerError({ reason: "order_moved" }));
+/** Moves an order's status and writes its audit row together, refusing the transaction when it did not. */
+const moveOrder = <To extends HeraStateTargets<typeof RECOVERY.transitions> & string, Set extends Readonly<Record<string, HeraSqlValue>> = {}>(
+  tx: HeraSyncTx,
+  move: Omit<Move, "from" | "to"> & { readonly from: HeraStateSources<typeof RECOVERY.transitions, To>; readonly to: To },
+  set?: Set & HeraStateSetColumns<Set, "status" | "reconcile_key">,
+) =>
+  SyncTx.gen(function* () {
+    const done = yield* RECOVERY.transition<OrgId, To, never, Set>(tx, move.reconcileKey, set === undefined ? { from: [move.from], to: move.to } : { from: [move.from], to: move.to, set });
+    return yield* done.matched ? audit(tx, move) : tx.fail(new TisLedgerError({ reason: "order_moved" }));
+  });
 
 /**
  * Refuses to answer a repeat with a ticket that another proof bought. A key covers what was asked for and not who signed
@@ -217,8 +224,7 @@ export const openOrder = (book: OrderBook, key: Omit<ReconcileKeyInput, "created
       } else {
         // The rail still has something of the attempt before, and only that attempt's request says what.
         if (held.next_retry_at_ms !== null) return yield* new TisLedgerError({ reason: "previous_attempt_closing" });
-        const move = { reconcileKey, actor: "ledger", from: "refused", to: "pending", action: "tried_again", note: "", nowMs } as const;
-        yield* moved(tx, yield* RECOVERY.transition(tx, reconcileKey, { from: ["refused"], to: "pending", set: watch }), move);
+        yield* moveOrder(tx, { reconcileKey, actor: "ledger", from: "refused", to: "pending", action: "tried_again", note: "", nowMs }, watch);
       }
       yield* book.jobs.schedule("recover", watch.next_retry_at_ms);
     }),
@@ -226,32 +232,12 @@ export const openOrder = (book: OrderBook, key: Omit<ReconcileKeyInput, "created
 };
 
 /** Marks an order as having its ticket, in the transaction that makes the ticket. */
-export const settleOrder = (tx: HeraSyncTx, reconcileKey: string, resume: Resume | undefined, nowMs: number) =>
-  SyncTx.gen(function* () {
-    const set = { next_retry_at_ms: null, payload_json: null, resolved_at_ms: nowMs, updated_at: nowMs };
-    const move = { reconcileKey, actor: "ledger", to: "issued", note: "", nowMs } as const;
-    if (resume === undefined) {
-      const done = yield* RECOVERY.transition(tx, reconcileKey, { from: ["pending"], to: "issued", set });
-      return yield* moved(tx, done, { ...move, from: "pending", action: "issue" });
-    }
-    if (resume.from === "reconciling") {
-      const done = yield* RECOVERY.transition(tx, reconcileKey, { from: ["reconciling"], to: "issued", set });
-      return yield* moved(tx, done, { ...move, from: "reconciling", action: "retry" });
-    }
-    const done = yield* RECOVERY.transition(tx, reconcileKey, {
-      from: ["needs_review"],
-      to: "resolved_retry",
-      set: { ...set, resolution_action: "safe_retry" },
-    });
-    return yield* moved(tx, done, {
-      ...move,
-      actor: "operator",
-      from: "needs_review",
-      to: "resolved_retry",
-      action: "safe_retry",
-      note: resume.note,
-    });
-  });
+export const settleOrder = (tx: HeraSyncTx, reconcileKey: string, resume: Resume | undefined, nowMs: number) => {
+  const set = { next_retry_at_ms: null, payload_json: null, resolved_at_ms: nowMs, updated_at: nowMs };
+  if (resume === undefined) return moveOrder(tx, { reconcileKey, actor: "ledger", from: "pending", to: "issued", action: "issue", note: "", nowMs }, set);
+  if (resume.from === "reconciling") return moveOrder(tx, { reconcileKey, actor: "ledger", from: "reconciling", to: "issued", action: "retry", note: "", nowMs }, set);
+  return moveOrder(tx, { reconcileKey, actor: "operator", from: "needs_review", to: "resolved_retry", action: "safe_retry", note: resume.note, nowMs }, { ...set, resolution_action: "safe_retry" });
+};
 
 /**
  * What a failed first attempt leaves behind. After a clear no, the rail gets back what it gave, and the error stands.
@@ -269,12 +255,7 @@ export const closeFirstAttempt = Hera.fn("Tis.closeFirstAttempt")(function* <E>(
       .transactSync(function* (tx) {
         const nowMs = now();
         const at = nowMs + RECOVERY_WAITS_MS[0];
-        const done = yield* RECOVERY.transition(tx, reconcileKey, {
-          from: ["pending"],
-          to: "reconciling",
-          set: { next_retry_at_ms: at, last_error_code: code, updated_at: nowMs },
-        });
-        yield* moved(tx, done, { reconcileKey, actor: "ledger", from: "pending", to: "reconciling", action: "rail_unclear", note: code, nowMs });
+        yield* moveOrder(tx, { reconcileKey, actor: "ledger", from: "pending", to: "reconciling", action: "rail_unclear", note: code, nowMs }, { next_retry_at_ms: at, last_error_code: code, updated_at: nowMs });
         yield* jobs.schedule("recover", at);
       })
       // Left `pending`, it is found all the same.
@@ -286,12 +267,7 @@ export const closeFirstAttempt = Hera.fn("Tis.closeFirstAttempt")(function* <E>(
     db.transactSync(function* (tx) {
       const nowMs = now();
       const at = released ? null : nowMs + RELEASE_AGAIN_MS;
-      const done = yield* RECOVERY.transition(tx, reconcileKey, {
-        from: ["pending"],
-        to: "refused",
-        set: { next_retry_at_ms: at, last_error_code: code, updated_at: nowMs, ...(released ? { payload_json: null } : {}) },
-      });
-      yield* moved(tx, done, { reconcileKey, actor: "ledger", from: "pending", to: "refused", action: "rail_refused", note: code, nowMs });
+      yield* moveOrder(tx, { reconcileKey, actor: "ledger", from: "pending", to: "refused", action: "rail_refused", note: code, nowMs }, { next_retry_at_ms: at, last_error_code: code, updated_at: nowMs, ...(released ? { payload_json: null } : {}) });
       if (at !== null) yield* jobs.schedule("recover", at);
     }),
   );
@@ -307,12 +283,7 @@ const postpone = ({ db, now }: OrderBook, reconcileKey: string, waitMs: number) 
 
 const escalate = (tx: HeraSyncTx, { reconcile_key: reconcileKey, kind }: CaseRow, code: string, nowMs: number) =>
   SyncTx.gen(function* () {
-    const done = yield* RECOVERY.transition(tx, reconcileKey, {
-      from: ["reconciling"],
-      to: "needs_review",
-      set: { next_retry_at_ms: null, last_error_code: code, updated_at: nowMs },
-    });
-    yield* moved(tx, done, { reconcileKey, actor: "ledger", from: "reconciling", to: "needs_review", action: "retries_exhausted", note: code, nowMs });
+    yield* moveOrder(tx, { reconcileKey, actor: "ledger", from: "reconciling", to: "needs_review", action: "retries_exhausted", note: code, nowMs }, { next_retry_at_ms: null, last_error_code: code, updated_at: nowMs });
     yield* tx.enqueueOutbox({ type: "tis.order.needs_review@1", payload: { reconcileKey, kind, errorCode: code } });
   });
 
@@ -323,8 +294,7 @@ const claimAttempt = ({ db, now }: OrderBook, reconcileKey: string) =>
     const held = yield* readCase(tx, reconcileKey);
     if (held === null || (held.status !== "pending" && held.status !== "reconciling")) return null;
     if (held.status === "pending") {
-      const done = yield* RECOVERY.transition(tx, reconcileKey, { from: ["pending"], to: "reconciling", set: { updated_at: nowMs } });
-      yield* moved(tx, done, { reconcileKey, actor: "ledger", from: "pending", to: "reconciling", action: "cut_off", note: "", nowMs });
+      yield* moveOrder(tx, { reconcileKey, actor: "ledger", from: "pending", to: "reconciling", action: "cut_off", note: "", nowMs }, { updated_at: nowMs });
     }
     if (held.attempt_count >= MAX_ATTEMPTS) {
       yield* escalate(tx, held, held.last_error_code ?? "cut_off", nowMs);
@@ -516,13 +486,8 @@ const refundOrder = Hera.fn("Tis.refundOrder")(function* ({ db, jobs, now }: Ord
   });
   yield* db.transactWithOutbox(function* (tx) {
     const nowMs = now();
-    const done = yield* RECOVERY.transition(tx, reconcileKey, {
-      from: ["needs_review"],
-      to: "resolved_refund",
-      // The stored request stays until the alarm has given the rail back what it holds.
-      set: { next_retry_at_ms: nowMs, resolution_action: "agreed_refund", resolved_at_ms: nowMs, updated_at: nowMs },
-    });
-    yield* moved(tx, done, { reconcileKey, actor: "operator", from: "needs_review", to: "resolved_refund", action: "agreed_refund", note, nowMs });
+    // The stored request stays until the alarm has given the rail back what it holds.
+    yield* moveOrder(tx, { reconcileKey, actor: "operator", from: "needs_review", to: "resolved_refund", action: "agreed_refund", note, nowMs }, { next_retry_at_ms: nowMs, resolution_action: "agreed_refund", resolved_at_ms: nowMs, updated_at: nowMs });
     yield* insertJournalLines(tx, reconcileKey, refund.lines, nowMs);
     yield* tx.exec("UPDATE tis_reconcile_keys SET status = 'closed' WHERE reconcile_key = ?", [reconcileKey]);
     yield* jobs.schedule("recover", nowMs);

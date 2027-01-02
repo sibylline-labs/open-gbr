@@ -90,6 +90,111 @@ describe("an emailed code", () => {
     expect(await ask("203.0.113.7")).toMatchObject({ ok: true });
   });
 
+  // admits: algorithmic: three counts share one table, and a stranger's or a neighbour's read from the wrong one says that somebody has signed in.
+  test("keeps five more for a browser that has signed in, and tells nobody else", async () => {
+    const world = makeWorld();
+    const [home, nobody] = ["203.0.113.7", "ben@example.com"];
+    const known = (await signIn(world)).known!;
+    world.pass(HOUR);
+    const ask = async (network: string, email = EMAIL, token?: typeof known) => {
+      const answer = await world.accounts.startEmail({ email, network, ...(token === undefined ? {} : { known: token }) });
+      return { ...answer, requestId: null, value: null, sent: answer.ok ? answer.value : null };
+    };
+    /** What somebody without the token is told, which is what they are told of an address nobody has signed in to. */
+    const without = async (network: string) => {
+      const [used, unused] = [await ask(network), await ask(network, nobody)];
+      expect({ ...used, sent: null }).toEqual({ ...unused, sent: null });
+      return used;
+    };
+    for (let sent = 0; sent < 20; sent += 1) {
+      expect(await without(`198.51.100.${sent % 4}`)).toMatchObject({ ok: true });
+      world.pass(MINUTE);
+    }
+    const full = { status: 429, retryAfter: 40 * 60 };
+    for (const network of [home, "192.0.2.44"]) expect(await without(network)).toMatchObject(full);
+
+    const { sent } = await ask(home, EMAIL, known);
+    const code = world.mail.at(-1)!.subject.slice(0, 6);
+    for (const network of [home, "192.0.2.44"]) expect(await without(network)).toMatchObject(full);
+    // Without its id the code is out of reach, also of a neighbour who guesses.
+    expect(await world.accounts.verifyEmail({ email: EMAIL, network: home, code })).toMatchObject(REFUSED);
+    expect(await world.accounts.verifyEmail({ email: EMAIL, network: home, code, attempt: sent!.attempt })).toMatchObject({ ok: true });
+    for (let more = 2; more <= 5; more += 1) expect(await ask(home, EMAIL, known)).toMatchObject({ ok: true });
+    expect(await ask(home, EMAIL, known)).toMatchObject(full);
+    expect(world.mail.filter(({ to }) => to === EMAIL)).toHaveLength(1 + 25);
+
+    // As places free up, the kept codes hold none of them, in the address's count or in the network's.
+    world.pass(44 * MINUTE);
+    for (let freed = 1; freed <= 5; freed += 1) expect(await without(home)).toMatchObject({ ok: true });
+    expect(await without(home)).toMatchObject({ status: 429, retryAfter: 60 * 60 });
+    expect(await without("192.0.2.44")).toMatchObject({ status: 429, retryAfter: 60 });
+  });
+
+  // admits: algorithmic: a wait is the earlier of two, and the wrong one keeps a passenger away after a code has come free.
+  test("tells a known browser to wait for a kept code when that frees first", async () => {
+    const world = makeWorld();
+    const { known } = await signIn(world);
+    const ask = () => world.accounts.startEmail({ email: EMAIL, known: known! });
+    world.pass(HOUR);
+    for (let sent = 1; sent <= 5; sent += 1) await ask();
+    world.pass(10 * MINUTE);
+    for (let kept = 1; kept <= 5; kept += 1) expect(await ask()).toMatchObject({ ok: true });
+    expect(await ask()).toMatchObject({ status: 429, retryAfter: 50 * 60 });
+    world.pass(50 * MINUTE);
+    for (let sent = 1; sent <= 5; sent += 1) expect(await ask()).toMatchObject({ ok: true });
+    expect(await ask()).toMatchObject({ status: 429, retryAfter: 10 * 60 });
+  });
+
+  // admits: algorithmic: the signature binds an address, an account and an end, and a token works elsewhere if one is left out.
+  test("knows a browser for 90 days, at one address and one account", async () => {
+    const world = makeWorld();
+    const known = (await signIn(world)).known!;
+    const other = (await signIn(world, "ben@example.com")).known!;
+    const later = `${Number(known.slice(0, 13)) + 1}${known.slice(13)}` as typeof known;
+    /** Whether `token` gets a code after this network's five. */
+    const works = async (token: typeof known) => {
+      world.pass(HOUR);
+      for (let sent = 1; sent <= 5; sent += 1) await mailedCode(world);
+      return (await world.accounts.startEmail({ email: EMAIL, known: token })).ok;
+    };
+    expect(await works(known)).toBe(true);
+    expect(await works(other)).toBe(false);
+    // Were both addresses one passenger's, a token would still be for one of them.
+    const held = (address: string, sql: string) => world.rows(address, sql);
+    const [adas, bens] = world.stored().filter((name) => name.startsWith("email:"));
+    const [ben] = held(bens!, "SELECT user_id FROM owner");
+    const [ada] = held(adas!, "SELECT user_id FROM owner");
+    held(adas!, `UPDATE owner SET user_id = '${ben!.user_id}'`);
+    expect(await works(other)).toBe(false);
+    held(adas!, `UPDATE owner SET user_id = '${ada!.user_id}'`);
+    expect(await works(later)).toBe(false);
+    world.pass(90 * DAY - 5 * HOUR - 1);
+    expect(await works(known)).toBe(true);
+    expect(await works(known)).toBe(false);
+
+    world.pass(HOUR);
+    const user = await signIn(world);
+    expect(value(await world.accounts.deleteAccount(await presented(user)))).toEqual({ erasing: true });
+    await world.settle(HOUR);
+    await signIn(world);
+    expect(await works(user.known!)).toBe(false);
+
+    // An object still on the release before this one refuses a field it does not know, and a code is still sent.
+    world.pass(HOUR);
+    world.onCall((_object, method, input) =>
+      method === "issueCode" && Object.hasOwn(input as object, "known")
+        ? { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" }
+        : undefined,
+    );
+    expect(await world.accounts.startEmail({ email: EMAIL, known })).toEqual(SENT);
+    // Nor has it this method, and the code is spent by then.
+    world.pass(HOUR);
+    world.onCall((_object, method) => {
+      if (method === "knownBrowser") throw new Error("no such method");
+    });
+    expect(await signIn(world)).not.toHaveProperty("known");
+  });
+
   // admits: boundary-io: a code that was never sent must not count against the hour.
   test("does not count when the mail fails", async () => {
     const world = makeWorld();
@@ -589,6 +694,107 @@ describe("saved tickets", () => {
     const over = Array.from({ length: 12 }, (_, i) => ticket(numbered(1000 + i)));
     expect(await world.accounts.importTickets({ presented: claim, import: { tickets: over } })).toMatchObject({ ok: false, code: "too_many_tickets" });
     expect(value(await world.accounts.tickets(claim))).toHaveLength(192);
+  });
+
+  // admits: integration: exercises SAVED_TICKETS.transition, ticketOf, and SQLite immutability triggers across real DO storage.
+  test("moves a live ticket to ended once, never back, and refuses direct SQL mutations on an ended row", async () => {
+    const world = makeWorld();
+    const user = await signIn(world);
+    const claim = await presented(user);
+    const original = ticket("ABCDEFGH123");
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [original] } })).toEqual({
+      ok: true,
+      value: { added: 1, total: 1 },
+    });
+
+    const ended = {
+      ...original,
+      ended: { how: "refunded" as const, paidBackPence: 4020 },
+      meta: JSON.stringify({ corridorLabel: "Rewritten" }),
+    };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [ended] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 1 },
+    });
+    const [stored] = value(await world.accounts.tickets(claim));
+    expect(stored).toEqual({
+      ...original,
+      ended: { how: "refunded", paidBackPence: 4020 },
+    });
+
+    // Sending a live copy or a different ended copy leaves the ended row unchanged.
+    const changed = { ...original, ended: { how: "changed" as const, replacedBy: "ZZZZZZZZZ99" } };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [original] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 1 },
+    });
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [changed] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 1 },
+    });
+    expect(value(await world.accounts.tickets(claim))).toEqual([
+      { ...original, ended: { how: "refunded", paidBackPence: 4020 } },
+    ]);
+
+    // consentedTickets still omits both meta and ended.
+    const { meta: _, ...consented } = original;
+    expect(await world.accounts.consentedTickets({ userId: claim.userId })).toEqual({ ok: true, value: [consented] });
+
+    // SQLite triggers abort direct UPDATE or INSERT OR REPLACE against an ended row.
+    expect(() =>
+      world.rows(`user:${user.userId}`, "UPDATE saved_tickets SET status = 'live', ended_how = NULL WHERE utn = 'ABCDEFGH123'"),
+    ).toThrow(/final/);
+    expect(() =>
+      world.rows(
+        `user:${user.userId}`,
+        "INSERT OR REPLACE INTO saved_tickets (utn, barcode233, origin_crs, dest_crs, travel_date, fare_pence, meta_json, status) VALUES ('ABCDEFGH123', 'x', 'PAD', 'CDF', '2027-01-12', 4520, '{}', 'live')",
+      ),
+    ).toThrow(/final/);
+  });
+
+  // admits: algorithmic: order-independent deduplication when one batch carries both live and ended copies of a UTN.
+  test("prefers an ended copy in the same batch and allows ending an existing ticket at the 200-ticket cap", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    const live = ticket("ABCDEFGH123");
+    const ended = { ...live, ended: { how: "changed" as const, replacedBy: "ABCDEFGH124" } };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [ended, live] } })).toEqual({
+      ok: true,
+      value: { added: 1, total: 1 },
+    });
+    expect(value(await world.accounts.tickets(claim))).toEqual([ended]);
+
+    // Fill to the 200-ticket cap, then mark one existing live ticket as ended.
+    const existingLive = ticket("TKT00000000");
+    for (let from = 0; from < 192; from += 12) {
+      const tickets = Array.from({ length: 12 }, (_, i) => ticket(numbered(from + i)));
+      value(await world.accounts.importTickets({ presented: claim, import: { tickets } }));
+    }
+    const rest = Array.from({ length: 7 }, (_, i) => ticket(numbered(200 + i)));
+    expect(value(await world.accounts.importTickets({ presented: claim, import: { tickets: rest } })).total).toBe(200);
+    const endedExisting = { ...existingLive, ended: { how: "ended" as const } };
+    expect(await world.accounts.importTickets({ presented: claim, import: { tickets: [endedExisting] } })).toEqual({
+      ok: true,
+      value: { added: 0, total: 200 },
+    });
+    expect(value(await world.accounts.tickets(claim)).find(({ utn }) => utn === existingLive.utn)).toEqual(endedExisting);
+  });
+
+  // admits: boundary-io: closed TicketEnded schema guards stored refund pence and replacement UTN at the RPC boundary.
+  test("refuses malformed ended payloads", async () => {
+    const world = makeWorld();
+    const claim = await presented(await signIn(world));
+    for (const badEnded of [
+      { how: "cancelled" },
+      { how: "refunded", paidBackPence: 10.5 },
+      { how: "refunded", paidBackPence: -1 },
+      { how: "changed", replacedBy: "short" },
+      { how: "ended", extra: true },
+    ]) {
+      const bad = ticket("ABCDEFGH123", { ended: badEnded as never });
+      expect((await world.accounts.importTickets({ presented: claim, import: { tickets: [bad] } })).ok).toBe(false);
+    }
+    expect(value(await world.accounts.tickets(claim))).toEqual([]);
   });
 });
 

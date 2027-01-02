@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -241,6 +241,35 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await press(page, EN["account.add"]);
       await main(page).getByText(EN["refusal.unauthenticated"]).waitFor();
       await heading(page, EN["account.signIn"]).waitFor();
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the refusals are about a session the browser no longer holds, and what they would cost is typed on the page.
+  test(
+    "refusals that arrive after a passenger signed out do not empty the next one's form",
+    async () => {
+      const { context, page } = await open();
+      await addDevice(context, page);
+      await press(page, EN["account.create"]);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      const adding = await holdReply(page, "**/api/account/passkeys/start", "POST", SESSION_OVER);
+      const renaming = await holdReply(page, "**/api/account/passkeys/*", "PATCH", SESSION_OVER);
+      await press(page, EN["account.add"]);
+      await adding.asked;
+      await press(page, EN["account.passkeyRenameNamed"].replace("{name}", "Passkey"));
+      await press(page, EN["account.passkeySave"]);
+      await renaming.asked;
+
+      await handOver(page);
+      await heading(page, EN["account.signedIn"]).waitFor();
+      const label = page.getByLabel(EN["account.label"]);
+      await label.fill("My phone");
+      for (const [refusal, reply] of Object.entries({ adding, renaming })) {
+        await reply.release();
+        expect({ refusal, typed: await label.inputValue() }).toEqual({ refusal, typed: "My phone" });
+      }
       await leave(context);
     },
     TIMEOUT_MS,

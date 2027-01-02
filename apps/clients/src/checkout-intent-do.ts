@@ -20,7 +20,7 @@ import {
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Effect, Schema } from "effect";
 import { UserId } from "../../accounts/src/contract.ts";
-import { CheckoutOrder, ClientId, ClientsCodes, NewCheckout, Utn } from "./contract.ts";
+import { CheckoutOrder, ClientId, ClientsCodes, NewCheckout, OrderKey, Utn } from "./contract.ts";
 import { type ClientsEnv, SERVICE } from "./env.ts";
 import { CHECKOUTS } from "./lifecycle.ts";
 import { intentKey } from "./namer.ts";
@@ -33,6 +33,7 @@ const KEPT_MS = 24 * 60 * 60 * 1000;
 
 const ByPassenger = HeraSchema.closedStruct({ passenger: UserId });
 const Settlement = HeraSchema.closedStruct({ passenger: UserId, utn: Utn });
+const BoundOrder = HeraSchema.closedStruct({ passenger: UserId, reconcileKey: OrderKey });
 
 type Tx = HeraKeyedSyncTx<string>;
 type Row = {
@@ -43,6 +44,7 @@ type Row = {
   order_json: string;
   expires_at: number;
   utn: string | null;
+  reconcile_key: string | null;
 };
 
 const StoredOrder = Schema.fromJsonString(CheckoutOrder);
@@ -52,7 +54,7 @@ const writeOrder = HeraSchema.encodeSync(StoredOrder);
 const heldBy = (tx: Tx, passenger: UserId) =>
   tx.gen(function* () {
     const [row] = yield* tx.query<Row>(
-      "SELECT status, client_id, redirect_uri, max_pence, order_json, expires_at, utn FROM checkout WHERE id = 1 AND user_id = ?",
+      "SELECT status, client_id, redirect_uri, max_pence, order_json, expires_at, utn, reconcile_key FROM checkout WHERE id = 1 AND user_id = ?",
       [passenger],
     );
     if (row === undefined) return yield* ClientsCodes.make("intent_not_found");
@@ -64,6 +66,7 @@ const heldBy = (tx: Tx, passenger: UserId) =>
       order: readOrder(row.order_json),
       expiresAt: row.expires_at,
       utn: row.utn,
+      reconcileKey: row.reconcile_key,
     };
   });
 
@@ -122,7 +125,36 @@ export class CheckoutIntentDO extends Base {
       ), meta);
   }
 
-  /** Repeating it changes nothing: the first reference stands. */
+  /** Binds the ticketing order key once while spent. Repeats with the same key or after ending change nothing. */
+  recordOrder(input: typeof BoundOrder.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("intent.recordOrder", BoundOrder, input, ({ passenger, reconcileKey }) =>
+      this.#held((tx) =>
+        tx.gen(function* () {
+          const { status, reconcileKey: kept } = yield* heldBy(tx, passenger);
+          if (status === "open") return yield* ClientsCodes.make("intent_not_found");
+          if (kept !== null && kept !== reconcileKey) return yield* ClientsCodes.make("intent_used");
+          if (status === "spent" && kept === null) {
+            yield* tx.exec("UPDATE checkout SET reconcile_key = ? WHERE id = 1 AND status = 'spent' AND reconcile_key IS NULL", [
+              reconcileKey,
+            ]);
+          }
+          return { recorded: true as const };
+        }),
+      ), meta);
+  }
+
+  /** Reads the intent's lifecycle status and bound order key for its owner alone. */
+  order(input: typeof ByPassenger.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("intent.order", ByPassenger, input, ({ passenger }) =>
+      this.#held((tx) =>
+        tx.gen(function* () {
+          const { status, reconcileKey } = yield* heldBy(tx, passenger);
+          return { status, reconcileKey };
+        }),
+      ), meta);
+  }
+
+  /** Repeating it changes nothing: the first reference stands, and a refunded intent stays refunded. */
   settle(input: typeof Settlement.Encoded, meta?: HeraRpcInvokeMeta) {
     return answer("intent.settle", Settlement, input, ({ passenger, utn }) =>
       this.#held((tx) =>
@@ -135,8 +167,21 @@ export class CheckoutIntentDO extends Base {
       ), meta);
   }
 
+  /** Marks a spent intent as refunded. Repeating it or calling it after settlement changes nothing. */
+  refund(input: typeof ByPassenger.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("intent.refund", ByPassenger, input, ({ passenger }) =>
+      this.#held((tx) =>
+        tx.gen(function* () {
+          const { status } = yield* heldBy(tx, passenger);
+          if (status === "open") return yield* ClientsCodes.make("intent_not_found");
+          yield* CHECKOUTS.transition(tx, 1, { from: ["spent"], to: "refunded" });
+          return { refunded: true as const };
+        }),
+      ), meta);
+  }
+
   #held<A, E>(decide: (tx: Tx) => SyncEffect<A, E>) {
     return this.isInitialized() ? this.db.transactSync(decide) : Effect.fail(ClientsCodes.make("intent_not_found"));
   }
 }
-export type IntentMethods = Pick<CheckoutIntentDO, "open" | "read" | "spend" | "settle">;
+export type IntentMethods = Pick<CheckoutIntentDO, "open" | "read" | "spend" | "recordOrder" | "order" | "settle" | "refund">;

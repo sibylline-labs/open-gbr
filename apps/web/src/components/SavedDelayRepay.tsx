@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { DELAY_REPAY_PAYOUTS, type DelayRepayPreference } from "../../../accounts/src/contract.ts";
-import { delayRepayQuery, type Passenger, saveDelayRepay, vaultWriter } from "../lib/account.ts";
+import { delayRepayQuery, type Passenger, saveDelayRepay, vaultReplacer } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -20,22 +20,26 @@ export function SavedDelayRepay({ locale, passenger }: { readonly locale: Locale
   const queryClient = useQueryClient();
   const { data: kept, error } = useQuery(delayRepayQuery);
   const action = useAction();
-  const [draft, setDraft] = useState<DelayRepayPreference>(STARTING);
+  // Only what the passenger has changed is held here; the rest shows what is kept, so a late read never replaces a choice.
+  const [edits, setEdits] = useState<Partial<DelayRepayPreference>>({});
   const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    if (kept !== undefined) setDraft(kept ?? STARTING);
-  }, [kept]);
+  const draft: DelayRepayPreference = { ...(kept ?? STARTING), ...edits };
 
   const set = (change: Partial<DelayRepayPreference>) => {
     setSaved(false);
-    setDraft((now) => ({ ...now, ...change }));
+    setEdits((now) => ({ ...now, ...change }));
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const write = vaultWriter(queryClient, delayRepayQuery.queryKey);
+    // Until what is kept has been read, the form cannot say what the passenger left alone.
+    if (kept === undefined) return;
+    const sent = draft;
+    const write = vaultReplacer(queryClient, delayRepayQuery.queryKey);
     void action.run(async () => {
-      if (!write(await saveDelayRepay(passenger, draft))) return;
+      const reply = await saveDelayRepay(passenger, sent);
+      if (!(await write(reply))) return;
+      // What was changed while it was being sent is still the passenger's to save.
+      setEdits((now) => Object.fromEntries(Object.entries(now).filter(([key, value]) => sent[key as keyof DelayRepayPreference] !== value)));
       setSaved(true);
     });
   };
@@ -74,12 +78,12 @@ export function SavedDelayRepay({ locale, passenger }: { readonly locale: Locale
           onCheckedChange={(next) => set({ autoClaim: next === true })}
         />
         {action.refusal !== null && <Problem locale={locale} error={action.refusal} />}
-        {saved && (
+        {saved && Object.keys(edits).length === 0 && (
           <Status live tone="good">
             {t(locale, "saved.delay.saved")}
           </Status>
         )}
-        <Button type="submit" disabled={action.busy}>
+        <Button type="submit" disabled={action.busy || kept === undefined}>
           {t(locale, "saved.delay.save")}
         </Button>
       </form>

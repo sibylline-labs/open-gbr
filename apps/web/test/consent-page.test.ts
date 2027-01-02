@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey, s256 } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, saysReplaced, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -159,6 +159,36 @@ describe.skipIf(browser === null)("the consent page in Chrome", () => {
       // The next answer is the new passenger's own.
       await button(page, en["consent.deny"]).click();
       expect(Object.fromEntries(await arrival(page))).toMatchObject({ error: "access_denied", state: "s1" });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: an answer or a refusal that outlives its session acts on the tab, which the next passenger has by then.
+  test.each([
+    ["an answer", undefined],
+    ["a refusal", SESSION_OVER],
+  ] as const)(
+    "%s that arrives after its passenger signed out leaves the next one on their own question",
+    async (kind, instead) => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await addDevice(context, page);
+      await page.goto(`${site}/developers`, { waitUntil: "networkidle" });
+      await signIn(page, `first-${kind.slice(-6)}@example.com`, "en-GB");
+      await said(page, en["developers.none"]);
+      await authorize(page, await register(page, "Cheap Trains"));
+      const decision = await holdReply(page, "**/api/oauth/decision", "POST", instead);
+      await button(page, en["consent.allow"]).click();
+      await decision.asked;
+
+      await handOver(page);
+      await said(page, en["ceremony.signedInPasskey"]);
+      const asked: string[] = [];
+      page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+      await decision.release();
+      expect(new URL(page.url()).origin).toBe(site);
+      expect(asked).not.toContain("/api/account");
       await leave(context);
     },
     TIMEOUT_MS,

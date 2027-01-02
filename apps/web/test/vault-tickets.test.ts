@@ -38,7 +38,23 @@ describe("moving a ticket between the wallet and the vault", () => {
     expect(row).toMatchObject({ utn: "ABCDEFGH123", originCrs: "PAD", destCrs: "CDF", travelDate: "2027-01-12", farePence: 4520 });
     expect(fromSaved(row)).toEqual(original);
     const ended: WalletTicket = { ...original, ended: { how: "refunded", paidBackPence: pence(4020) } };
-    expect(fromSaved(toSaved(ended)!)).toEqual(ended);
+    const endedRow = toSaved(ended)!;
+    expect(endedRow.ended).toEqual({ how: "refunded", paidBackPence: 4020 });
+    expect(JSON.parse(endedRow.meta)).not.toHaveProperty("ended");
+    expect(fromSaved(endedRow)).toEqual(ended);
+    // An ended claim hidden inside meta text is ignored unless the vault row carries ended.
+    expect(fromSaved({ ...toSaved(original)!, meta: JSON.stringify({ ...JSON.parse(toSaved(original)!.meta), ended: { how: "ended" } }) })).toEqual(original);
+  });
+
+  // admits: algorithmic: merge must upgrade a live device copy to ended from the vault, and never revert an ended device copy back to live.
+  test("merges ended state monotonically in either direction", () => {
+    const live = ticket("AAAAAAAAAA1", "2027-01-02T00:00:00.000Z");
+    const changed: NonNullable<WalletTicket["ended"]> = { how: "changed", replacedBy: "BBBBBBBBBB2" };
+    const endedOnVault: WalletTicket = { ...live, savedAtIso: "2027-01-05T00:00:00.000Z", ended: changed };
+    expect(mergeTickets([live], [endedOnVault])).toEqual([{ ...live, ended: changed }]);
+
+    const endedOnDevice: WalletTicket = { ...live, ended: { how: "refunded", paidBackPence: pence(4020) } };
+    expect(mergeTickets([endedOnDevice], [live])).toEqual([endedOnDevice]);
   });
 
   // admits: algorithmic: a ticket the vault cannot hold must be left out, not sent to be refused with the rest of its batch.

@@ -7,9 +7,13 @@ import { splitBerthKey, type BerthKey } from "./berth-graph.ts";
 import { FeedHealth } from "./feed-health.ts";
 import type { SignalBit } from "./reference.ts";
 import type { RailState, Told } from "./state.ts";
-import { isRunning, LiveTrain, readSignal, viewTrain } from "./view.ts";
+import { isRunning, LiveTrain, readSignal, viewTrain, BerthRef, type Waypoint } from "./view.ts";
 
 export const WIRE_VERSION = 1;
+
+/** How stream frames travel. Without it, frames are plain JSON; `gzip` packs that JSON; `gzip-compact` adds per-stream place and name tables. */
+export const FrameFormat = Schema.Literals(["gzip", "gzip-compact"]);
+export type FrameFormat = typeof FrameFormat.Type;
 
 /** What a client wants to hear about. The whole country carries trains only; an area adds its berths. */
 export const LiveScope = Schema.Union([
@@ -60,8 +64,8 @@ export function scopeSearch(scope: LiveScope): string {
   }
 }
 
-/** What the stream is asked for. With `gzip`, each frame is a binary message holding the packed JSON. */
-export function streamSearch(scope: LiveScope, frames?: "gzip"): string {
+/** What the stream is asked for. With `gzip` or `gzip-compact`, each frame is a binary message holding packed JSON. */
+export function streamSearch(scope: LiveScope, frames?: FrameFormat): string {
   const search = scopeSearch(scope);
   return frames === undefined ? search : `${search}${search === "" ? "?" : "&"}frames=${frames}`;
 }
@@ -121,6 +125,67 @@ export type LiveDelta = typeof LiveDelta.Type;
 
 export const LiveEnvelope = Schema.Union([LiveSnapshot, LiveDelta]);
 export type LiveEnvelope = typeof LiveEnvelope.Type;
+
+const NullableText = Schema.NullOr(Schema.String);
+/** `[tiploc, crs, name, lat, lon]`, sent once per stream and referred to by index. */
+export const WirePlace = Schema.Tuple([Schema.String, NullableText, NullableText, Schema.Finite, Schema.Finite]);
+export type WirePlace = typeof WirePlace.Type;
+/** `[placeIndex, at]` pointing into the stream's place table. */
+export const WireWaypoint = Schema.Tuple([Schema.Int, Schema.Int]);
+export type WireWaypoint = typeof WireWaypoint.Type;
+export const WireSegment = Schema.Struct({
+  from: WireWaypoint,
+  to: Schema.optionalKey(WireWaypoint),
+});
+export type WireSegment = typeof WireSegment.Type;
+
+/** A running train with default fields omitted and places and station names referred to by table index. */
+export const CompactTrain = Schema.Struct({
+  id: Schema.String,
+  headcode: Schema.String,
+  rid: Schema.optionalKey(Schema.String),
+  uid: Schema.optionalKey(Schema.String),
+  runDate: Schema.optionalKey(Schema.String),
+  operator: Schema.optionalKey(Schema.String),
+  isPassenger: Schema.optionalKey(Schema.Literal(true)),
+  origin: Schema.optionalKey(Schema.Int),
+  destination: Schema.optionalKey(Schema.Int),
+  status: Schema.optionalKey(Schema.Literals(["part-cancelled", "cancelled"])),
+  minutesLate: Schema.optionalKey(Schema.Int),
+  isDelayUnknown: Schema.optionalKey(Schema.Literal(true)),
+  reason: Schema.optionalKey(Schema.String),
+  berths: Schema.Array(BerthRef),
+  segment: Schema.optionalKey(WireSegment),
+});
+export type CompactTrain = typeof CompactTrain.Type;
+
+const compactContents = {
+  v: Schema.Literal(WIRE_VERSION),
+  at: Schema.Int,
+  seq: Schema.Int,
+  scope: LiveScope,
+  feed: FeedHealth,
+  places: Schema.optionalKey(Schema.Array(WirePlace)),
+  names: Schema.optionalKey(Schema.Array(Schema.String)),
+  trains: Schema.Array(CompactTrain),
+  berths: Schema.optionalKey(Schema.Array(LiveBerth)),
+  signals: Schema.optionalKey(Schema.Array(LiveSignal)),
+  routes: Schema.optionalKey(Schema.Array(LiveRoute)),
+};
+
+export const CompactSnapshot = Schema.Struct({ kind: Schema.Literal("snapshot"), ...compactContents });
+export type CompactSnapshot = typeof CompactSnapshot.Type;
+
+export const CompactDelta = Schema.Struct({
+  kind: Schema.Literal("delta"),
+  ...compactContents,
+  base: Schema.Int,
+  gone: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type CompactDelta = typeof CompactDelta.Type;
+
+export const CompactEnvelope = Schema.Union([CompactSnapshot, CompactDelta]);
+export type CompactEnvelope = typeof CompactEnvelope.Type;
 
 function inScope(scope: LiveScope, train: LiveTrain): boolean {
   switch (scope.kind) {
@@ -299,5 +364,271 @@ export function applyDelta(held: LiveSnapshot, delta: LiveDelta): LiveSnapshot |
     berths: merge(held.berths, delta.berths, berthId).filter((berth) => berth.description !== null),
     signals: merge(held.signals, delta.signals, signalId),
     routes: merge(held.routes, delta.routes, routeId),
+  };
+}
+
+export interface WireEncoder {
+  /** Encodes a snapshot carrying the full accumulated place and name tables. */
+  readonly snapshot: (snapshot: LiveSnapshot) => CompactSnapshot;
+  /** Encodes one delta carrying only newly seen places and names since the last call. */
+  readonly delta: (delta: LiveDelta) => CompactDelta;
+}
+
+const placeKey = (wp: Waypoint): string => JSON.stringify([wp.tiploc, wp.crs, wp.name, wp.lat, wp.lon]);
+
+/** Packs snapshots and deltas for one stream topic using append-only place and station-name tables. */
+export function createWireEncoder(): WireEncoder {
+  const places: WirePlace[] = [];
+  const placeIds = new Map<string, number>();
+  const names: string[] = [];
+  const nameIds = new Map<string, number>();
+  let seeded = false;
+
+  const packTrains = (
+    trains: readonly LiveTrain[],
+    shared: boolean,
+  ): {
+    readonly trains: CompactTrain[];
+    readonly addedPlaces: WirePlace[];
+    readonly addedNames: string[];
+  } => {
+    const addedPlaces: WirePlace[] = [];
+    const addedNames: string[] = [];
+    const localPlaceIds = shared ? null : new Map<string, number>();
+    const localNameIds = shared ? null : new Map<string, number>();
+
+    const placeRef = (wp: Waypoint): WireWaypoint => {
+      const key = placeKey(wp);
+      let idx = placeIds.get(key) ?? localPlaceIds?.get(key);
+      if (idx === undefined) {
+        const entry: WirePlace = [wp.tiploc, wp.crs, wp.name, wp.lat, wp.lon];
+        if (shared) {
+          idx = places.length;
+          places.push(entry);
+          placeIds.set(key, idx);
+        } else {
+          idx = places.length + addedPlaces.length;
+          localPlaceIds!.set(key, idx);
+        }
+        addedPlaces.push(entry);
+      }
+      return [idx, wp.at];
+    };
+
+    const nameRef = (name: string): number => {
+      let idx = nameIds.get(name) ?? localNameIds?.get(name);
+      if (idx === undefined) {
+        if (shared) {
+          idx = names.length;
+          names.push(name);
+          nameIds.set(name, idx);
+        } else {
+          idx = names.length + addedNames.length;
+          localNameIds!.set(name, idx);
+        }
+        addedNames.push(name);
+      }
+      return idx;
+    };
+
+    const packed = trains.map((train): CompactTrain => {
+      const out: {
+        id: string;
+        headcode: string;
+        rid?: string;
+        uid?: string;
+        runDate?: string;
+        operator?: string;
+        isPassenger?: true;
+        origin?: number;
+        destination?: number;
+        status?: "part-cancelled" | "cancelled";
+        minutesLate?: number;
+        isDelayUnknown?: true;
+        reason?: string;
+        berths: LiveTrain["berths"];
+        segment?: WireSegment;
+      } = {
+        id: train.id,
+        headcode: train.headcode,
+        berths: train.berths,
+      };
+      if (train.rid !== null) out.rid = train.rid;
+      if (train.uid !== null) out.uid = train.uid;
+      if (train.runDate !== null) out.runDate = train.runDate;
+      if (train.operator !== null) out.operator = train.operator;
+      if (train.isPassenger) out.isPassenger = true;
+      if (train.origin !== null) out.origin = nameRef(train.origin);
+      if (train.destination !== null) out.destination = nameRef(train.destination);
+      if (train.status !== "running") out.status = train.status;
+      if (train.minutesLate !== null) out.minutesLate = train.minutesLate;
+      if (train.isDelayUnknown) out.isDelayUnknown = true;
+      if (train.reason !== null) out.reason = train.reason;
+      if (train.segment !== null) {
+        const from = placeRef(train.segment.from);
+        out.segment = train.segment.to === null ? { from } : { from, to: placeRef(train.segment.to) };
+      }
+      return out;
+    });
+
+    return { trains: packed, addedPlaces, addedNames };
+  };
+
+  return {
+    snapshot: (snapshot) => {
+      // Only the first snapshot on a fresh topic may seed the shared tables; later snapshots never mutate
+      // shared indices so already-connected subscribers cannot observe an index they were never sent.
+      const seedShared = !seeded && places.length === 0 && names.length === 0;
+      const { trains, addedPlaces, addedNames } = packTrains(snapshot.trains, seedShared);
+      seeded = true;
+      const allPlaces = seedShared ? places.slice() : addedPlaces.length > 0 ? [...places, ...addedPlaces] : places.slice();
+      const allNames = seedShared ? names.slice() : addedNames.length > 0 ? [...names, ...addedNames] : names.slice();
+      return {
+        kind: "snapshot",
+        v: snapshot.v,
+        at: snapshot.at,
+        seq: snapshot.seq,
+        scope: snapshot.scope,
+        feed: snapshot.feed,
+        ...(allPlaces.length > 0 ? { places: allPlaces } : {}),
+        ...(allNames.length > 0 ? { names: allNames } : {}),
+        trains,
+        ...(snapshot.berths.length > 0 ? { berths: snapshot.berths } : {}),
+        ...(snapshot.signals.length > 0 ? { signals: snapshot.signals } : {}),
+        ...(snapshot.routes.length > 0 ? { routes: snapshot.routes } : {}),
+      };
+    },
+    delta: (delta) => {
+      seeded = true;
+      const { trains, addedPlaces, addedNames } = packTrains(delta.trains, true);
+      return {
+        kind: "delta",
+        v: delta.v,
+        at: delta.at,
+        base: delta.base,
+        seq: delta.seq,
+        scope: delta.scope,
+        feed: delta.feed,
+        ...(addedPlaces.length > 0 ? { places: addedPlaces } : {}),
+        ...(addedNames.length > 0 ? { names: addedNames } : {}),
+        trains,
+        ...(delta.berths.length > 0 ? { berths: delta.berths } : {}),
+        ...(delta.signals.length > 0 ? { signals: delta.signals } : {}),
+        ...(delta.routes.length > 0 ? { routes: delta.routes } : {}),
+        ...(delta.gone.length > 0 ? { gone: delta.gone } : {}),
+      };
+    },
+  };
+}
+
+export interface WireDecoder {
+  /** Applies a compact snapshot or delta. Returns `null` on a sequence gap or invalid index without mutating its tables. */
+  readonly apply: (held: LiveSnapshot | null, frame: CompactEnvelope) => LiveSnapshot | null;
+}
+
+function resolveTrains(
+  trains: readonly CompactTrain[],
+  places: readonly WirePlace[],
+  names: readonly string[],
+): LiveTrain[] | null {
+  const placeAt = ([idx, at]: WireWaypoint): Waypoint | null => {
+    const place = idx >= 0 && idx < places.length ? places[idx] : undefined;
+    return place === undefined ? null : { tiploc: place[0], crs: place[1], name: place[2], lat: place[3], lon: place[4], at };
+  };
+  const nameAt = (idx: number | undefined): { readonly ok: true; readonly value: string | null } | { readonly ok: false } => {
+    if (idx === undefined) return { ok: true, value: null };
+    const value = idx >= 0 && idx < names.length ? names[idx] : undefined;
+    return value === undefined ? { ok: false } : { ok: true, value };
+  };
+
+  const decoded: LiveTrain[] = [];
+  for (const train of trains) {
+    const origin = nameAt(train.origin);
+    if (!origin.ok) return null;
+    const destination = nameAt(train.destination);
+    if (!destination.ok) return null;
+    let segment: LiveTrain["segment"] = null;
+    if (train.segment !== undefined) {
+      const from = placeAt(train.segment.from);
+      if (from === null) return null;
+      let to: Waypoint | null = null;
+      if (train.segment.to !== undefined) {
+        to = placeAt(train.segment.to);
+        if (to === null) return null;
+      }
+      segment = { from, to };
+    }
+    decoded.push({
+      id: train.id,
+      headcode: train.headcode,
+      rid: train.rid ?? null,
+      uid: train.uid ?? null,
+      runDate: train.runDate ?? null,
+      operator: train.operator ?? null,
+      isPassenger: train.isPassenger ?? false,
+      origin: origin.value,
+      destination: destination.value,
+      status: train.status ?? "running",
+      minutesLate: train.minutesLate ?? null,
+      isDelayUnknown: train.isDelayUnknown ?? false,
+      reason: train.reason ?? null,
+      berths: train.berths,
+      segment,
+    });
+  }
+  return decoded;
+}
+
+/** Unpacks compact stream frames back into hydrated snapshots, failing closed to `null` on missing indices or gaps. */
+export function createWireDecoder(): WireDecoder {
+  let places: WirePlace[] = [];
+  let names: string[] = [];
+
+  return {
+    apply: (held, frame) => {
+      if (frame.kind === "snapshot") {
+        const nextPlaces = frame.places ? [...frame.places] : [];
+        const nextNames = frame.names ? [...frame.names] : [];
+        const trains = resolveTrains(frame.trains, nextPlaces, nextNames);
+        if (trains === null) return null;
+        places = nextPlaces;
+        names = nextNames;
+        return {
+          kind: "snapshot",
+          v: frame.v,
+          at: frame.at,
+          seq: frame.seq,
+          scope: frame.scope,
+          feed: frame.feed,
+          trains,
+          berths: frame.berths ?? [],
+          signals: frame.signals ?? [],
+          routes: frame.routes ?? [],
+        };
+      }
+      if (held === null) return null;
+      if (frame.seq <= held.seq) return held;
+      if (frame.base !== held.seq) return null;
+      const nextPlaces = frame.places && frame.places.length > 0 ? [...places, ...frame.places] : places;
+      const nextNames = frame.names && frame.names.length > 0 ? [...names, ...frame.names] : names;
+      const trains = resolveTrains(frame.trains, nextPlaces, nextNames);
+      if (trains === null) return null;
+      places = nextPlaces;
+      names = nextNames;
+      return applyDelta(held, {
+        kind: "delta",
+        v: frame.v,
+        at: frame.at,
+        base: frame.base,
+        seq: frame.seq,
+        scope: frame.scope,
+        feed: frame.feed,
+        trains,
+        berths: frame.berths ?? [],
+        signals: frame.signals ?? [],
+        routes: frame.routes ?? [],
+        gone: frame.gone ?? [],
+      });
+    },
   };
 }

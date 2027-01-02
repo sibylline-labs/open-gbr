@@ -6,6 +6,7 @@ import {
   type HeraErrorStatus,
   type HeraMigration,
   type HeraRpcResult,
+  type HeraSqlClient,
   type HeraWireErrorCode,
 } from "@sibylline-labs/hera";
 import { HeraOperation } from "@sibylline-labs/hera/durable-object";
@@ -14,13 +15,12 @@ import {
   addPence,
   calculateDelayRepay,
   mintPence,
+  type Pence,
 } from "../../../packages/rail-core/src/index.ts";
 import {
   createRailTwinSuite,
   type LennonJournalLine,
   type LennonSettledBatch,
-  type RspSignedBarcode,
-  type TocRevenueAllocation,
 } from "../../../packages/rail-twins/src/index.ts";
 import {
   changeTicket,
@@ -68,6 +68,7 @@ import type {
 import { makeTestSignerTisPortsLayer } from "./eticket.ts";
 import { checkSellable, reserveAndSign } from "./fulfilment.ts";
 import {
+  allocationsOf,
   completeReconcileKey,
   insertIssuedTicket,
   insertJournalLines,
@@ -78,6 +79,7 @@ import {
   requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
+  ticketRowToPayload,
   writeReconcileKey,
   type JournalRow,
   type TicketRow,
@@ -120,6 +122,13 @@ import {
   settleOrder,
   type StoredOrder,
 } from "./recovery.ts";
+import {
+  claimReviewAlert,
+  failReviewAlert,
+  markReviewAlertSent,
+  REVIEW_ALERTS_MIGRATION,
+  type ReviewAlertClaim,
+} from "./review-alerts.ts";
 
 export type {
   DarwinDelayEventClaimRequest,
@@ -224,6 +233,10 @@ export interface TisEnv {
   readonly TIS_ATTESTATION_KEY: string;
   readonly TisLedger: DurableObjectNamespace<TisLedger>;
   readonly EVENTS?: Queue;
+  readonly EMAIL?: SendEmail;
+  readonly EMAIL_FROM?: string;
+  /** @pragma:key srn:secret:open-gbr-tis/OPERATOR_ALERT_EMAIL */
+  readonly OPERATOR_ALERT_EMAIL?: string;
 }
 
 const DATE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -465,6 +478,7 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
     ],
   },
   RECOVERY_MIGRATION,
+  REVIEW_ALERTS_MIGRATION,
 ];
 
 interface ClaimRow {
@@ -481,6 +495,110 @@ interface BatchRow {
   readonly business_date: string;
   readonly status: string;
   readonly external_ref: string | null;
+}
+
+interface DelayRepayPayout {
+  readonly bandMinutes: 0 | 15 | 30 | 60 | 120;
+  readonly deltaPence: Pence;
+  readonly cumulativePaidPence: Pence;
+  readonly priorTotalPaid: number;
+  readonly refundedPence: number;
+}
+
+/** Looks up a previously committed Delay Repay claim and maps it to a duplicate receipt. */
+function findDuplicateDelayRepayClaim(db: HeraSqlClient, claimReconcileKey: string) {
+  return Effect.gen(function* () {
+    const existingClaims = yield* db.query<ClaimRow>(
+      `SELECT claim_reconcile_key, utn, band_minutes, delta_pence, cumulative_paid_pence
+       FROM tis_delay_repay_claims WHERE claim_reconcile_key = ?`,
+      [claimReconcileKey],
+    );
+    const existingClaim = existingClaims[0];
+    if (!existingClaim) return null;
+    const delta = yield* mintPence(existingClaim.delta_pence);
+    const cumulative = yield* mintPence(existingClaim.cumulative_paid_pence);
+    return {
+      claimReconcileKey: existingClaim.claim_reconcile_key,
+      utn: existingClaim.utn,
+      eligible: delta > 0,
+      bandMinutes: existingClaim.band_minutes as 0 | 15 | 30 | 60 | 120,
+      deltaPence: delta,
+      cumulativePaidPence: cumulative,
+      duplicate: true,
+    } satisfies DelayRepayClaimReceipt;
+  });
+}
+
+/** Computes the capped incremental Delay Repay payout for a ticket leg after prior claims and refunds. */
+function computeDelayRepayPayout(db: HeraSqlClient, ticket: TicketRow, legIndex: 0 | 1, delayMinutes: number) {
+  return Effect.gen(function* () {
+    const isReturn = ticket.is_return === 1;
+    const singleLegPence = yield* mintPence(isReturn ? Math.floor((ticket.total_pence + 1) / 2) : ticket.total_pence);
+    const calc = calculateDelayRepay({
+      delayMinutes,
+      singleLegPence,
+      isReturnTicket: isReturn,
+      scheme: ticket.delay_repay_scheme === "dr30" ? "dr30" : "dr15",
+    });
+    const priorRows = yield* db.query<{ readonly total_paid: number | null; readonly leg_paid: number | null }>(
+      `SELECT
+         COALESCE(SUM(delta_pence), 0) AS total_paid,
+         COALESCE(SUM(CASE WHEN leg_index = ? THEN delta_pence ELSE 0 END), 0) AS leg_paid
+       FROM tis_delay_repay_claims WHERE utn = ?`,
+      [legIndex, ticket.utn],
+    );
+    const priorTotalPaid = priorRows[0]?.total_paid ?? 0;
+    const priorLegPaid = priorRows[0]?.leg_paid ?? 0;
+    const { refundedPence } = yield* readPayouts(db, ticket.utn);
+    const maxCapPence = Math.max(0, ticket.total_pence - refundedPence);
+    const rawDelta = !calc.eligible
+      ? 0
+      : calc.bandMinutes === 120
+        ? Math.max(0, maxCapPence - priorTotalPaid)
+        : Math.min(Math.max(0, calc.refundPence - priorLegPaid), Math.max(0, maxCapPence - priorTotalPaid));
+    const deltaPence = yield* mintPence(rawDelta);
+    const cumulativePaidPence = yield* mintPence(priorTotalPaid + deltaPence);
+    return { bandMinutes: calc.bandMinutes, deltaPence, cumulativePaidPence, priorTotalPaid, refundedPence };
+  });
+}
+
+/** Atomically commits a settled Delay Repay claim, its LENNON journal lines, reconcile key, and outbox event. */
+function commitDelayRepayClaim(
+  db: HeraSqlClient,
+  input: DelayRepayPayout & {
+    readonly claimReconcileKey: string;
+    readonly utn: string;
+    readonly legIndex: 0 | 1;
+    readonly delayMinutes: number;
+    readonly delayedToc: string;
+    readonly journalLines: readonly LennonJournalLine[];
+    readonly nowMs: number;
+    readonly eventId?: string;
+  },
+) {
+  return db.transactWithOutbox(function* (tx) {
+    yield* requireUnmoved(tx, input.utn, { delayRepayPence: input.priorTotalPaid, refundedPence: input.refundedPence });
+    yield* tx.exec(
+      `INSERT INTO tis_delay_repay_claims
+       (claim_reconcile_key, utn, leg_index, delay_minutes, band_minutes, delta_pence,
+        cumulative_paid_pence, delayed_toc, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [input.claimReconcileKey, input.utn, input.legIndex, input.delayMinutes, input.bandMinutes, input.deltaPence, input.cumulativePaidPence, input.delayedToc, input.nowMs],
+    );
+    yield* insertJournalLines(tx, input.claimReconcileKey, input.journalLines, input.nowMs);
+    yield* completeReconcileKey(tx, input.claimReconcileKey);
+    yield* tx.enqueueOutbox({
+      type: "tis.delay_repay.settled@1",
+      payload: {
+        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+        utn: input.utn,
+        claimReconcileKey: input.claimReconcileKey,
+        deltaPence: input.deltaPence,
+        cumulativePaidPence: input.cumulativePaidPence,
+        bandMinutes: input.bandMinutes,
+      },
+    });
+  });
 }
 
 /**
@@ -580,6 +698,18 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
     return this.answer(resolveOrder(this.book, this.runner, request).pipe(Effect.provide(this.resolvePortsLayer())));
   }
 
+  claimReviewAlertRpc(eventId: string): Promise<HeraRpcResult<ReviewAlertClaim>> {
+    return this.answer(claimReviewAlert(this.db, eventId, this.now()));
+  }
+
+  markReviewAlertSentRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(markReviewAlertSent(this.db, eventId, leaseToken, this.now()));
+  }
+
+  failReviewAlertRpc(eventId: string, leaseToken: number): Promise<HeraRpcResult<boolean>> {
+    return this.answer(failReviewAlert(this.db, eventId, leaseToken, this.now()));
+  }
+
   /** Sells a ticket, or with `resume` finishes a sale that an earlier attempt opened. */
   private sell(request: IssueTicketRequest, resume?: Resume) {
     const { db, book } = this;
@@ -602,18 +732,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           const existing = existingRows[0];
           if (existing) {
             yield* requireSameBuyer(db, quote);
-            const mintedTotal = yield* mintPence(existing.total_pence);
-            return {
-              utn: existing.utn,
-              reconcileKey: existing.reconcile_key,
-              originCrs: existing.origin_crs,
-              destinationCrs: existing.destination_crs,
-              totalPence: mintedTotal,
-              tocAllocations: JSON.parse(existing.allocations_json) as readonly TocRevenueAllocation[],
-              rars2HoldId: existing.rars2_hold_id,
-              todCtr: existing.tod_ctr,
-              barcode: JSON.parse(existing.barcode_json) as RspSignedBarcode,
-            } satisfies IssuedTicketPayload;
+            return yield* ticketRowToPayload(existing);
           }
         }
 
@@ -722,12 +841,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   issueTicketRpc(request: IssueTicketRequest): Promise<HeraRpcResult<IssuedTicketPayload>> {
-    return this.runWithTenantCtx(
-      this.issueTicketEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<IssuedTicketPayload> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.issueTicketEffect(request));
   }
 
   refundTicket(request: RefundTicketRequest): Promise<TicketRefundReceipt> {
@@ -810,25 +924,8 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         }
 
         // Idempotent replay by claimReconcileKey.
-        const existingClaims = yield* db.query<ClaimRow>(
-          `SELECT claim_reconcile_key, utn, band_minutes, delta_pence, cumulative_paid_pence
-           FROM tis_delay_repay_claims WHERE claim_reconcile_key = ?`,
-          [request.claimReconcileKey],
-        );
-        const existingClaim = existingClaims[0];
-        if (existingClaim) {
-          const delta = yield* mintPence(existingClaim.delta_pence);
-          const cumulative = yield* mintPence(existingClaim.cumulative_paid_pence);
-          return {
-            claimReconcileKey: existingClaim.claim_reconcile_key,
-            utn: existingClaim.utn,
-            eligible: delta > 0,
-            bandMinutes: existingClaim.band_minutes as 0 | 15 | 30 | 60 | 120,
-            deltaPence: delta,
-            cumulativePaidPence: cumulative,
-            duplicate: true,
-          } satisfies DelayRepayClaimReceipt;
-        }
+        const existingClaim = yield* findDuplicateDelayRepayClaim(db, request.claimReconcileKey);
+        if (existingClaim) return existingClaim;
 
         const ticketRows = yield* db.query<TicketRow>(
           `SELECT ${TICKET_COLUMNS} FROM tis_tickets WHERE utn = ?`,
@@ -857,47 +954,15 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           return yield* new TisMandateError({ reason: "claim route is not the ticket's route for that leg" });
         }
 
-        const singleLegBase = isReturn ? Math.floor((ticket.total_pence + 1) / 2) : ticket.total_pence;
-        const singleLegPence = yield* mintPence(singleLegBase);
-        const calc = calculateDelayRepay({
-          delayMinutes: request.delayMinutes,
-          singleLegPence,
-          isReturnTicket: isReturn,
-          scheme: ticket.delay_repay_scheme === "dr30" ? "dr30" : "dr15",
-        });
-
-        const priorRows = yield* db.query<{ readonly total_paid: number | null; readonly leg_paid: number | null }>(
-          `SELECT
-             COALESCE(SUM(delta_pence), 0) AS total_paid,
-             COALESCE(SUM(CASE WHEN leg_index = ? THEN delta_pence ELSE 0 END), 0) AS leg_paid
-           FROM tis_delay_repay_claims WHERE utn = ?`,
-          [request.legIndex, ticket.utn],
-        );
-        const priorTotalPaid = priorRows[0]?.total_paid ?? 0;
-        const priorLegPaid = priorRows[0]?.leg_paid ?? 0;
-
-        const { refundedPence } = yield* readPayouts(db, ticket.utn);
-        const maxCapPence = Math.max(0, ticket.total_pence - refundedPence);
-        let rawDelta: number;
-        if (!calc.eligible) {
-          rawDelta = 0;
-        } else if (calc.bandMinutes === 120) {
-          rawDelta = Math.max(0, maxCapPence - priorTotalPaid);
-        } else {
-          const legRemaining = Math.max(0, calc.refundPence - priorLegPaid);
-          const ticketRemaining = Math.max(0, maxCapPence - priorTotalPaid);
-          rawDelta = Math.min(legRemaining, ticketRemaining);
-        }
-
-        const deltaPence = yield* mintPence(rawDelta);
-        const cumulativePaidPence = yield* mintPence(priorTotalPaid + deltaPence);
+        const payout = yield* computeDelayRepayPayout(db, ticket, request.legIndex, request.delayMinutes);
+        const { bandMinutes, deltaPence, cumulativePaidPence } = payout;
 
         if (deltaPence === 0) {
           return {
             claimReconcileKey: request.claimReconcileKey,
             utn: ticket.utn,
             eligible: false,
-            bandMinutes: calc.bandMinutes,
+            bandMinutes,
             deltaPence,
             cumulativePaidPence,
             duplicate: false,
@@ -922,50 +987,26 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           reconcileKey: request.claimReconcileKey,
           kind: "delay_repay",
           amountPence: deltaPence,
-          payloadJson: JSON.stringify({ utn: ticket.utn, legIndex: request.legIndex, bandMinutes: calc.bandMinutes }),
+          payloadJson: JSON.stringify({ utn: ticket.utn, legIndex: request.legIndex, bandMinutes }),
           createdAtMs: nowMs,
         });
 
-        yield* db.transactWithOutbox(function* (tx) {
-          yield* requireUnmoved(tx, ticket.utn, { delayRepayPence: priorTotalPaid, refundedPence });
-          yield* tx.exec(
-            `INSERT INTO tis_delay_repay_claims
-             (claim_reconcile_key, utn, leg_index, delay_minutes, band_minutes, delta_pence,
-              cumulative_paid_pence, delayed_toc, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              request.claimReconcileKey,
-              ticket.utn,
-              request.legIndex,
-              request.delayMinutes,
-              calc.bandMinutes,
-              deltaPence,
-              cumulativePaidPence,
-              request.delayedToc,
-              nowMs,
-            ],
-          );
-
-          yield* insertJournalLines(tx, request.claimReconcileKey, drJournal.lines, nowMs);
-          yield* completeReconcileKey(tx, request.claimReconcileKey);
-
-          yield* tx.enqueueOutbox({
-            type: "tis.delay_repay.settled@1",
-            payload: {
-              utn: ticket.utn,
-              claimReconcileKey: request.claimReconcileKey,
-              deltaPence,
-              cumulativePaidPence,
-              bandMinutes: calc.bandMinutes,
-            },
-          });
+        yield* commitDelayRepayClaim(db, {
+          ...payout,
+          claimReconcileKey: request.claimReconcileKey,
+          utn: ticket.utn,
+          legIndex: request.legIndex,
+          delayMinutes: request.delayMinutes,
+          delayedToc: request.delayedToc,
+          journalLines: drJournal.lines,
+          nowMs,
         });
 
         return {
           claimReconcileKey: request.claimReconcileKey,
           utn: ticket.utn,
           eligible: true,
-          bandMinutes: calc.bandMinutes,
+          bandMinutes,
           deltaPence,
           cumulativePaidPence,
           duplicate: false,
@@ -978,12 +1019,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   }
 
   claimDelayRepayRpc(request: DelayRepayClaimRequest): Promise<HeraRpcResult<DelayRepayClaimReceipt>> {
-    return this.runWithTenantCtx(
-      this.claimDelayRepayEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<DelayRepayClaimReceipt> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.claimDelayRepayEffect(request));
   }
 
   private processDarwinDelayEventEffect(request: DarwinDelayEventClaimRequest) {
@@ -1047,70 +1083,22 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
       for (const ticket of matchingTickets) {
         const claimReconcileKey = `${request.eventId}:${ticket.utn}`;
 
-        const existingClaims = yield* db.query<ClaimRow>(
-          `SELECT claim_reconcile_key, utn, band_minutes, delta_pence, cumulative_paid_pence
-           FROM tis_delay_repay_claims WHERE claim_reconcile_key = ?`,
-          [claimReconcileKey],
-        );
-        const existingClaim = existingClaims[0];
+        const existingClaim = yield* findDuplicateDelayRepayClaim(db, claimReconcileKey);
         if (existingClaim) {
-          const delta = yield* mintPence(existingClaim.delta_pence);
-          const cumulative = yield* mintPence(existingClaim.cumulative_paid_pence);
           duplicateCount += 1;
-          receipts.push({
-            claimReconcileKey: existingClaim.claim_reconcile_key,
-            utn: existingClaim.utn,
-            eligible: delta > 0,
-            bandMinutes: existingClaim.band_minutes as 0 | 15 | 30 | 60 | 120,
-            deltaPence: delta,
-            cumulativePaidPence: cumulative,
-            duplicate: true,
-          });
+          receipts.push(existingClaim);
           continue;
         }
 
-        const isReturn = ticket.is_return === 1;
-        const singleLegBase = isReturn ? Math.floor((ticket.total_pence + 1) / 2) : ticket.total_pence;
-        const singleLegPence = yield* mintPence(singleLegBase);
-        const calc = calculateDelayRepay({
-          delayMinutes: request.delayMinutes,
-          singleLegPence,
-          isReturnTicket: isReturn,
-          scheme: ticket.delay_repay_scheme === "dr30" ? "dr30" : "dr15",
-        });
-
-        const priorRows = yield* db.query<{ readonly total_paid: number | null; readonly leg_paid: number | null }>(
-          `SELECT
-             COALESCE(SUM(delta_pence), 0) AS total_paid,
-             COALESCE(SUM(CASE WHEN leg_index = 0 THEN delta_pence ELSE 0 END), 0) AS leg_paid
-           FROM tis_delay_repay_claims WHERE utn = ?`,
-          [ticket.utn],
-        );
-        const priorTotalPaid = priorRows[0]?.total_paid ?? 0;
-        const priorLegPaid = priorRows[0]?.leg_paid ?? 0;
-
-        const { refundedPence } = yield* readPayouts(db, ticket.utn);
-        const maxCapPence = Math.max(0, ticket.total_pence - refundedPence);
-        let rawDelta: number;
-        if (!calc.eligible) {
-          rawDelta = 0;
-        } else if (calc.bandMinutes === 120) {
-          rawDelta = Math.max(0, maxCapPence - priorTotalPaid);
-        } else {
-          const legRemaining = Math.max(0, calc.refundPence - priorLegPaid);
-          const ticketRemaining = Math.max(0, maxCapPence - priorTotalPaid);
-          rawDelta = Math.min(legRemaining, ticketRemaining);
-        }
-
-        const deltaPence = yield* mintPence(rawDelta);
-        const cumulativePaidPence = yield* mintPence(priorTotalPaid + deltaPence);
+        const payout = yield* computeDelayRepayPayout(db, ticket, 0, request.delayMinutes);
+        const { bandMinutes, deltaPence, cumulativePaidPence } = payout;
 
         if (deltaPence === 0) {
           receipts.push({
             claimReconcileKey,
             utn: ticket.utn,
             eligible: false,
-            bandMinutes: calc.bandMinutes,
+            bandMinutes,
             deltaPence,
             cumulativePaidPence,
             duplicate: false,
@@ -1118,7 +1106,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           continue;
         }
 
-        const allocations = JSON.parse(ticket.allocations_json) as readonly TocRevenueAllocation[];
+        const allocations = allocationsOf(ticket);
         const fallbackToc = allocations[0]?.tocCode ?? "ZZ";
         const candidateToc = request.delayedToc?.toUpperCase() ?? "";
         const delayedToc = TOC_CODE_RE.test(candidateToc) ? candidateToc : fallbackToc;
@@ -1139,44 +1127,21 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             eventId: request.eventId,
             utn: ticket.utn,
             legIndex: 0,
-            bandMinutes: calc.bandMinutes,
+            bandMinutes,
           }),
           createdAtMs: nowMs,
         });
 
-        yield* db.transactWithOutbox(function* (tx) {
-          yield* requireUnmoved(tx, ticket.utn, { delayRepayPence: priorTotalPaid, refundedPence });
-          yield* tx.exec(
-            `INSERT INTO tis_delay_repay_claims
-             (claim_reconcile_key, utn, leg_index, delay_minutes, band_minutes, delta_pence,
-              cumulative_paid_pence, delayed_toc, created_at)
-             VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)`,
-            [
-              claimReconcileKey,
-              ticket.utn,
-              request.delayMinutes,
-              calc.bandMinutes,
-              deltaPence,
-              cumulativePaidPence,
-              delayedToc,
-              nowMs,
-            ],
-          );
-
-          yield* insertJournalLines(tx, claimReconcileKey, drJournal.lines, nowMs);
-          yield* completeReconcileKey(tx, claimReconcileKey);
-
-          yield* tx.enqueueOutbox({
-            type: "tis.delay_repay.settled@1",
-            payload: {
-              eventId: request.eventId,
-              utn: ticket.utn,
-              claimReconcileKey,
-              deltaPence,
-              cumulativePaidPence,
-              bandMinutes: calc.bandMinutes,
-            },
-          });
+        yield* commitDelayRepayClaim(db, {
+          ...payout,
+          claimReconcileKey,
+          utn: ticket.utn,
+          legIndex: 0,
+          delayMinutes: request.delayMinutes,
+          delayedToc,
+          journalLines: drJournal.lines,
+          nowMs,
+          eventId: request.eventId,
         });
 
         settledCount += 1;
@@ -1185,7 +1150,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           claimReconcileKey,
           utn: ticket.utn,
           eligible: true,
-          bandMinutes: calc.bandMinutes,
+          bandMinutes,
           deltaPence,
           cumulativePaidPence,
           duplicate: false,
@@ -1213,12 +1178,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   processDarwinDelayEventRpc(
     request: DarwinDelayEventClaimRequest,
   ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>> {
-    return this.runWithTenantCtx(
-      this.processDarwinDelayEventEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<DarwinDelayRepayBatchReceipt> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.processDarwinDelayEventEffect(request));
   }
 
   private exportNightlyLennonEffect(
@@ -1367,12 +1327,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
   exportNightlyLennonRpc(
     request: ExportNightlyLennonRequest,
   ): Promise<HeraRpcResult<LennonNightlyExport>> {
-    return this.runWithTenantCtx(
-      this.exportNightlyLennonEffect(request).pipe(
-        Effect.map((value): HeraRpcResult<LennonNightlyExport> => ({ ok: true, value })),
-        Effect.catch((err) => Effect.succeed(toTisRpcFailure(err))),
-      ),
-    );
+    return this.answer(this.exportNightlyLennonEffect(request));
   }
 
   getLedgerSummary(): Promise<TisLedgerSummary> {

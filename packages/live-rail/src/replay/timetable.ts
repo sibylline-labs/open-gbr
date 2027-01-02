@@ -12,6 +12,12 @@ export const ACTIVATION_LEAD_MS = 60 * MINUTE_MS;
 const PLATFORM_LEAD_MS = 10 * MINUTE_MS;
 const DWELL_MS = MINUTE_MS;
 const HOLD_MS = 12 * MINUTE_MS;
+const LONG_DELAY_EVERY = 12;
+const SEVERE_DELAY_EVERY = 3;
+const LONG_DELAY_MIN = 17;
+const LONG_DELAY_SPAN = 8;
+const SEVERE_DELAY_MIN = 31;
+const SEVERE_DELAY_SPAN = 5;
 /** A held train moves off this long after its signal clears. */
 const HELD_CLEAR_MS = 5 * SECOND_MS;
 /** A berth is free this long after the train ahead has left it. */
@@ -95,8 +101,16 @@ function moveTrain(route: Route, number: number, departs: number, freeAt: Map<st
     leaveBooked[i] = enterBooked[i]! + (stands(slots[i]!, i) ? DWELL_MS : 0);
   }
 
-  const lateStart = number % 6 === 2 ? (4 + (hash(`${route.index}/${number}`) % 9)) * MINUTE_MS : 0;
-  const heldAt = number % 9 === 4 ? Math.floor(slots.length * 0.4) : -1;
+  const isLongDelay = route.corridor === "ECML" && number % LONG_DELAY_EVERY === (route.direction === "down" ? 1 : 7);
+  const isSevereDelay =
+    isLongDelay && Math.floor(number / LONG_DELAY_EVERY) % SEVERE_DELAY_EVERY === (route.direction === "down" ? 0 : 1);
+  const spread = hash(`${route.index}/${number}`);
+  const lateStart = isLongDelay
+    ? (isSevereDelay ? SEVERE_DELAY_MIN + (spread % SEVERE_DELAY_SPAN) : LONG_DELAY_MIN + (spread % LONG_DELAY_SPAN)) * MINUTE_MS
+    : number % 6 === 2
+      ? (4 + (spread % 9)) * MINUTE_MS
+      : 0;
+  const heldAt = !isLongDelay && number % 9 === 4 ? Math.floor(slots.length * 0.4) : -1;
   const berths = slots.map((slot, i) => chooseBerth(slot, number, enterBooked[i]!));
   const key = (i: number): string => `${slots[i]!.area}:${berths[i]}`;
   const enter = [toSecond(Math.max(enterBooked[0]!, freeAt.get(key(0)) ?? 0))];

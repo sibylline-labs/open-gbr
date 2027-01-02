@@ -7,6 +7,7 @@
  *    and never from the body.
  *  - Every public POST is counted against its caller's network before the accounts Worker hears of it. With no
  *    limiter, it is refused.
+ *  - What makes a browser known to an address comes in a header. One that is not well formed is left out, and refuses nobody.
  *  - A request that names a passenger other than its bearer's is refused before any Worker hears of it. The web Worker
  *    sends no write in a session without a name.
  *  - A deleted account takes its apps with it.
@@ -24,6 +25,8 @@ import {
   DelayRepayPreference,
   EmailStart,
   EmailVerify,
+  KnownBrowser,
+  offerKnown,
   PasskeyAssertion,
   PasskeyName,
   PasskeyRegistration,
@@ -46,6 +49,8 @@ const CLOSE_AGAIN = Schedule.exponential("100 millis");
 
 /** @pragma:obj srn:obj:accounts/session#presented (entry) */
 export type PresentedBearer = string;
+/** Holds the `known` of an earlier sign-in by email. */
+const KNOWN_BROWSER_HEADER = "x-open-gbr-known";
 
 export interface AccountsEnv {
   readonly SIGN_IN_LIMIT?: HeraRateLimitBinding;
@@ -68,6 +73,11 @@ export function clientNetwork(address: string | null): string {
 }
 
 export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
+
+const knownBrowser = (request: Request): KnownBrowser | undefined => {
+  const known = request.headers.get(KNOWN_BROWSER_HEADER);
+  return Schema.is(KnownBrowser)(known) ? known : undefined;
+};
 
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
 export const count = (
@@ -108,13 +118,14 @@ export function makeAccountsRoutes({
   const counted = (request: Request) => count(request, env.SIGN_IN_LIMIT);
 
   /**
-   * Runs `use` for the member behind the request's bearer. A `counted` route is counted against the caller's network
-   * first, under `route` when the path names a thing, so that a refusal comes before the bearer is read.
+   * Runs `use` for the member behind the request's bearer. A route with a `limit` is counted against the caller's
+   * network first, so that a refusal comes before the bearer is read. Its `route` is fixed, never the request's path:
+   * a path that names a thing would give each thing its own allowance.
    */
   const asMember = <A, E, R>(
     request: Request,
     use: (claim: Claim) => Effect.Effect<A, E, R>,
-    limit?: { readonly counted: true; readonly route?: string },
+    limit?: { readonly route: string },
   ) => {
     const member = Effect.flatMap(namedSession(request), use);
     return limit === undefined ? member : Effect.andThen(count(request, env.SIGN_IN_LIMIT, limit.route), member);
@@ -180,7 +191,12 @@ export function makeAccountsRoutes({
       path: "/v1/auth/email/start",
       body: EmailStart,
       handler: ({ request, body }) =>
-        Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail({ ...body, network: networkOf(request) })),
+        Effect.andThen(
+          count(request, env.EMAIL_LIMIT),
+          offerKnown(knownBrowser(request), (offered) =>
+            accounts.startEmail({ ...body, network: networkOf(request), ...offered }),
+          ),
+        ),
     }),
     Hera.publicRoute({
       ...post,
@@ -222,10 +238,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/passkeys/:id",
       params: Schema.Struct({ id: CredentialId }),
       handler: ({ request, params }) =>
-        asMember(request, (claim) => accounts.removePasskey({ presented: claim, id: params.id }), {
-          counted: true,
-          route: "/v1/account/passkeys",
-        }),
+        asMember(request, (claim) => accounts.removePasskey({ presented: claim, id: params.id }), { route: "/v1/account/passkeys" }),
     }),
     Hera.publicRoute({
       ...patch,
@@ -234,10 +247,7 @@ export function makeAccountsRoutes({
       params: Schema.Struct({ id: CredentialId }),
       body: PasskeyName,
       handler: ({ request, params, body }) =>
-        asMember(request, (claim) => accounts.renamePasskey({ presented: claim, id: params.id, label: body.label }), {
-          counted: true,
-          route: "/v1/account/passkeys",
-        }),
+        asMember(request, (claim) => accounts.renamePasskey({ presented: claim, id: params.id, label: body.label }), { route: "/v1/account/passkeys" }),
     }),
     Hera.publicRoute({
       ...get,
@@ -252,13 +262,13 @@ export function makeAccountsRoutes({
       path: "/v1/account/tickets/import",
       body: TicketImport,
       handler: ({ request, body }) =>
-        asMember(request, (claim) => accounts.importTickets({ presented: claim, import: body }), { counted: true }),
+        asMember(request, (claim) => accounts.importTickets({ presented: claim, import: body }), { route: "/v1/account/tickets/import" }),
     }),
     Hera.publicRoute({
       ...del,
       name: "Gateway.deleteAccount",
       path: "/v1/account",
-      handler: ({ request }) => asMember(request, deleteAccount, { counted: true }),
+      handler: ({ request }) => asMember(request, deleteAccount, { route: "/v1/account" }),
     }),
     Hera.publicRoute({
       ...get,
@@ -282,7 +292,7 @@ export function makeAccountsRoutes({
           request,
           (claim) =>
             Effect.flatMap(passengerOf(claim), (passenger) => registry.revokeGrant({ passenger, clientId: params.clientId })),
-          { counted: true, route: "/v1/account/apps" },
+          { route: "/v1/account/apps" },
         ),
     }),
     Hera.publicRoute({
@@ -297,7 +307,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/consents",
       body: ConsentChange,
       handler: ({ request, body }) =>
-        asMember(request, (claim) => accounts.recordConsent({ presented: claim, change: body }), { counted: true }),
+        asMember(request, (claim) => accounts.recordConsent({ presented: claim, change: body }), { route: "/v1/account/consents" }),
     }),
     Hera.publicRoute({
       ...get,
@@ -311,7 +321,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/railcards",
       body: RailcardInput,
       handler: ({ request, body }) =>
-        asMember(request, (claim) => accounts.saveRailcard({ presented: claim, railcard: body }), { counted: true }),
+        asMember(request, (claim) => accounts.saveRailcard({ presented: claim, railcard: body }), { route: "/v1/account/railcards" }),
     }),
     Hera.publicRoute({
       ...del,
@@ -319,7 +329,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/railcards/:code",
       params: Schema.Struct({ code: RailcardCode }),
       handler: ({ request, params }) =>
-        asMember(request, (claim) => accounts.removeRailcard({ presented: claim, code: params.code }), { counted: true }),
+        asMember(request, (claim) => accounts.removeRailcard({ presented: claim, code: params.code }), { route: "/v1/account/railcards" }),
     }),
     Hera.publicRoute({
       ...get,
@@ -333,7 +343,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/commutes",
       body: CommuteInput,
       handler: ({ request, body }) =>
-        asMember(request, (claim) => accounts.saveCommute({ presented: claim, commute: body }), { counted: true }),
+        asMember(request, (claim) => accounts.saveCommute({ presented: claim, commute: body }), { route: "/v1/account/commutes" }),
     }),
     Hera.publicRoute({
       ...del,
@@ -341,7 +351,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/commutes/:id",
       params: Schema.Struct({ id: Schema.String }),
       handler: ({ request, params }) =>
-        asMember(request, (claim) => accounts.removeCommute({ presented: claim, id: params.id }), { counted: true }),
+        asMember(request, (claim) => accounts.removeCommute({ presented: claim, id: params.id }), { route: "/v1/account/commutes" }),
     }),
     Hera.publicRoute({
       ...get,
@@ -355,7 +365,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/assist-profile",
       body: AssistProfile,
       handler: ({ request, body }) =>
-        asMember(request, (claim) => accounts.saveAssistProfile({ presented: claim, profile: body }), { counted: true }),
+        asMember(request, (claim) => accounts.saveAssistProfile({ presented: claim, profile: body }), { route: "/v1/account/assist-profile" }),
     }),
     Hera.publicRoute({
       ...get,
@@ -369,7 +379,7 @@ export function makeAccountsRoutes({
       path: "/v1/account/delay-repay",
       body: DelayRepayPreference,
       handler: ({ request, body }) =>
-        asMember(request, (claim) => accounts.saveDelayRepay({ presented: claim, preference: body }), { counted: true }),
+        asMember(request, (claim) => accounts.saveDelayRepay({ presented: claim, preference: body }), { route: "/v1/account/delay-repay" }),
     }),
     Hera.publicRoute({
       ...get,

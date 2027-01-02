@@ -105,8 +105,8 @@ The request shapes are the Effect schemas in [`apps/accounts/src/contract.ts`](.
 | `POST /v1/auth/passkey/register/finish` | the new passkey | a session |
 | `POST /v1/auth/passkey/start` | | `{ challenge, rpId }`, to sign in with a passkey the device finds by itself |
 | `POST /v1/auth/passkey/verify` | the signed challenge | a session |
-| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }`, whether or not the address has an account. `attempt` names the code that was sent |
-| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | a session, in a new account if the address had none. Without `attempt`, only the network that asked for the code can use it |
+| `POST /v1/auth/email/start` | `{ email }` | `{ sent: true, attempt }`, whether or not the address has an account. `attempt` names the code that was sent. A `known` from an earlier sign-in, sent as `X-Open-GBR-Known`, still gets one when the hour's codes are gone, 5 an hour at most |
+| `POST /v1/auth/email/verify` | `{ email, code, attempt? }` | a session, in a new account if the address had none. Without `attempt`, only the network that asked for the code can use it, and one of the 5 sent for `known` cannot be used at all. The session comes with `known`, good for 90 days |
 | `POST /v1/auth/sign-out` | bearer | `{ signedOut: true }` |
 | `GET /v1/account` | bearer | `{ userId, email, passkeys }` |
 | `POST /v1/account/passkeys/start` & `/finish` | bearer, signed in within 15 minutes | as `register`, then `{ enrolled: true }` |
@@ -300,7 +300,7 @@ Served by `open-gbr-live-ingest`. The shapes are the Effect schemas in [`package
 
 | Path | Returns |
 |---|---|
-| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again. With `frames=gzip`, each frame is a binary message holding the same JSON in gzip, about a fifth of the size |
+| `WS /v1/live/stream` | A `LiveSnapshot`, then one `LiveDelta` a second. Apply each with `applyDelta`. If it returns `null`, a delta was missed: read the snapshot again. With `frames=gzip`, each frame is a binary message holding the same JSON in gzip, about a fifth of the size. With `frames=gzip-compact`, frames also deduplicate places and station names per stream and omit default fields (`CompactEnvelope`, read with `createWireDecoder`) |
 | `GET /v1/live/snapshot` | A `LiveSnapshot` |
 | `GET /v1/live/areas/:areaId` | `{ at, feed, schematic }`: the berth diagram of a signalling area such as `D1`. Every berth, and every way out to another area, has its own place on a grid. `404` until a train has been seen there |
 | `GET /v1/live/trains/:id` | A `LiveTrainDetail` with `at` and `feed`: calling points, coaches, delay reason, and what is in front |

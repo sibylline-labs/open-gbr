@@ -4,6 +4,8 @@ import {
   applyDelta,
   buildReference,
   createLiveRail,
+  createWireDecoder,
+  createWireEncoder,
   LiveEnvelope,
   positionAt,
   scopeDelta,
@@ -304,6 +306,66 @@ describe("snapshots and deltas", () => {
     expect(applyDelta(start, second)).toBeNull();
     const moved = applyDelta(start, first)!;
     expect(applyDelta(moved, first)).toBe(moved);
+  });
+
+  // admits: algorithmic: duplicate, gapped, or corrupted compact indices must never mutate decoder tables or emit partial coordinates.
+  test("compact wire decoder fails closed on bad indices and leaves tables untouched on repeats or gaps", () => {
+    darwin({ schedule: schedule(RID, "1A23", "PADTON", "RDNGSTN") }, T0 - MIN);
+    put("D3", "0001", "1A23", T0);
+    rail.drain(T0);
+    const encoder = createWireEncoder();
+    const decoder = createWireDecoder();
+    const start = decoder.apply(null, encoder.snapshot(rail.snapshot(T0)));
+    expect(start?.trains).toHaveLength(1);
+
+    step("D3", "0001", "0003", "1A23", T0 + MIN);
+    const first = encoder.delta(scopeDelta(rail.drain(T0 + MIN), { kind: "gb" }));
+    const moved = decoder.apply(start, first)!;
+    // Repeat delta must not double-append its places/names.
+    expect(decoder.apply(moved, first)).toBe(moved);
+
+    // Gap delta with a new place must be rejected before mutating tables.
+    const gapped = {
+      ...first,
+      base: moved.seq + 5,
+      seq: moved.seq + 6,
+      places: [["BADTPL", "BAD", "Bad", 51, -1] as const],
+    };
+    expect(decoder.apply(moved, gapped)).toBeNull();
+
+    // Out-of-range place and name indices must fail closed without mutating tables.
+    const badPlace = {
+      ...first,
+      base: moved.seq,
+      seq: moved.seq + 1,
+      places: [["NEWPLC", "NEW", "New Place", 51.5, -0.5] as const],
+      trains: [{ id: "bad", headcode: "1Z99", berths: [], segment: { from: [999, T0] as const } }],
+    };
+    expect(decoder.apply(moved, badPlace)).toBeNull();
+    const badName = {
+      ...first,
+      base: moved.seq,
+      seq: moved.seq + 1,
+      names: ["Ghost Station"],
+      trains: [{ id: "bad", headcode: "1Z99", berths: [], origin: 999 }],
+    };
+    expect(decoder.apply(moved, badName)).toBeNull();
+
+    // A place whose coordinates or name change for the same tiploc gets a new dictionary index.
+    const nextDelta = {
+      ...scopeDelta(rail.drain(T0 + 2 * MIN), { kind: "gb" }),
+      trains: moved.trains.map((train) => ({
+        ...train,
+        segment: {
+          from: { ...train.segment!.from, name: "London Paddington Updated", lat: 51.5155 },
+          to: train.segment!.to,
+        },
+      })),
+    };
+    const refreshed = encoder.delta(nextDelta);
+    expect(refreshed.places).toEqual([["PADTON", "PAD", "London Paddington Updated", 51.5155, -0.1762]]);
+    const afterRefresh = decoder.apply(moved, refreshed);
+    expect(afterRefresh?.trains[0]?.segment?.from).toMatchObject({ name: "London Paddington Updated", lat: 51.5155 });
   });
 });
 

@@ -18,6 +18,7 @@ import type {
   RspSigningTwin,
   TodIssueInput,
   TodRecord,
+  TwinResult,
 } from "../../../packages/rail-twins/src/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -225,22 +226,28 @@ export class PassengerAssistPort extends Context.Service<PassengerAssistPort, Pa
 
 export type TisPorts = Rars2Port | RcsPort | TodPort | RspSigningPort | LennonExportPort | PassengerAssistPort;
 
+type TwinErrorFields = { readonly reasonCode: string; readonly retryable: boolean };
+
+const callTwin = <T, E>(
+  run: () => TwinResult<T>,
+  fail: (fields: TwinErrorFields) => E,
+): Effect.Effect<T, E> =>
+  Effect.suspend(() => {
+    const res = run();
+    return res.ok ? Effect.succeed(res.value) : Effect.fail(fail({ reasonCode: res.code, retryable: res.retryable }));
+  });
+
 /** The hotlist half of `RspSigningPort`, shared by every signer. */
 export const twinHotlist = (
   twin: Pick<RspSigningTwin, "hotlistBarcode" | "isHotlisted">,
 ): Pick<RspSigningPortShape, "hotlistBarcode" | "isHotlisted"> => ({
   hotlistBarcode: (utn, reason) =>
-    Effect.suspend(() => {
-      const res = twin.hotlistBarcode(utn, reason);
-      return res.ok
-        ? Effect.void
-        : Effect.fail(new RspSigningPortError({ reasonCode: res.code, retryable: res.retryable }));
-    }),
+    callTwin(
+      () => twin.hotlistBarcode(utn, reason),
+      (fields) => new RspSigningPortError(fields),
+    ).pipe(Effect.asVoid),
   isHotlisted: (utn) => Effect.sync(() => twin.isHotlisted(utn)),
 });
-
-const assistFailure = (res: { readonly code: string; readonly retryable: boolean }) =>
-  Effect.fail(new PassengerAssistPortError({ reasonCode: res.code, retryable: res.retryable }));
 
 /**
  * Wires all six typed Pragma external rail ports to deterministic fault-injected Rail Twins
@@ -253,20 +260,8 @@ export function makeTwinBackedTisPortsLayer(
   const rars2Layer = Layer.succeed(
     Rars2Port,
     Rars2Port.of({
-      reserveSeat: (input) =>
-        Effect.suspend(() => {
-          const res = twins.rars2.reserve(input);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new Rars2PortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
-      releaseSeat: (holdId) =>
-        Effect.suspend(() => {
-          const res = twins.rars2.release(holdId);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new Rars2PortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
+      reserveSeat: (input) => callTwin(() => twins.rars2.reserve(input), (fields) => new Rars2PortError(fields)),
+      releaseSeat: (holdId) => callTwin(() => twins.rars2.release(holdId), (fields) => new Rars2PortError(fields)),
       getHold: (holdId) => Effect.sync(() => twins.rars2.getHold(holdId)),
     }),
   );
@@ -275,32 +270,16 @@ export function makeTwinBackedTisPortsLayer(
     RcsPort,
     RcsPort.of({
       checkFulfilmentEligibility: (input) =>
-        Effect.suspend(() => {
-          const res = twins.rcs.checkFulfilment(input);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new RcsPortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
+        callTwin(() => twins.rcs.checkFulfilment(input), (fields) => new RcsPortError(fields)),
     }),
   );
 
   const todLayer = Layer.succeed(
     TodPort,
     TodPort.of({
-      issueCollectionRef: (input) =>
-        Effect.suspend(() => {
-          const res = twins.tod.issueCtr(input);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new TodPortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
+      issueCollectionRef: (input) => callTwin(() => twins.tod.issueCtr(input), (fields) => new TodPortError(fields)),
       cancelCollectionRef: (reconcileKey) =>
-        Effect.suspend(() => {
-          const res = twins.tod.cancelCtr(reconcileKey);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new TodPortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
+        callTwin(() => twins.tod.cancelCtr(reconcileKey), (fields) => new TodPortError(fields)),
       lookupCollectionRef: (reconcileKey) => Effect.sync(() => twins.tod.lookupCtr(reconcileKey)),
     }),
   );
@@ -311,12 +290,7 @@ export function makeTwinBackedTisPortsLayer(
       RspSigningPort,
       RspSigningPort.of({
         signType06Barcode: (input) =>
-          Effect.suspend(() => {
-            const res = twins.rspSigning.signType06(input);
-            return res.ok
-              ? Effect.succeed(res.value)
-              : Effect.fail(new RspSigningPortError({ reasonCode: res.code, retryable: res.retryable }));
-          }),
+          callTwin(() => twins.rspSigning.signType06(input), (fields) => new RspSigningPortError(fields)),
         ...twinHotlist(twins.rspSigning),
       }),
     );
@@ -325,12 +299,7 @@ export function makeTwinBackedTisPortsLayer(
     LennonExportPort,
     LennonExportPort.of({
       submitSettlementBatch: (input) =>
-        Effect.suspend(() => {
-          const res = twins.lennon.submitBatch(input);
-          return res.ok
-            ? Effect.succeed(res.value)
-            : Effect.fail(new LennonExportPortError({ reasonCode: res.code, retryable: res.retryable }));
-        }),
+        callTwin(() => twins.lennon.submitBatch(input), (fields) => new LennonExportPortError(fields)),
       findBatchByReconcileKey: (reconcileKey) =>
         Effect.sync(() => twins.lennon.findBatchByReconcileKey(reconcileKey)),
     }),
@@ -340,20 +309,17 @@ export function makeTwinBackedTisPortsLayer(
     PassengerAssistPort,
     PassengerAssistPort.of({
       book: (input) =>
-        Effect.suspend(() => {
-          const res = twins.passengerAssist.book(input, Date.now());
-          return res.ok ? Effect.succeed(res.value) : assistFailure(res);
-        }),
+        callTwin(() => twins.passengerAssist.book(input, Date.now()), (fields) => new PassengerAssistPortError(fields)),
       lookup: (requestId) =>
-        Effect.suspend(() => {
-          const res = twins.passengerAssist.lookup(requestId, Date.now());
-          return res.ok ? Effect.succeed(res.value) : assistFailure(res);
-        }),
+        callTwin(
+          () => twins.passengerAssist.lookup(requestId, Date.now()),
+          (fields) => new PassengerAssistPortError(fields),
+        ),
       cancel: (requestId) =>
-        Effect.suspend(() => {
-          const res = twins.passengerAssist.cancel(requestId);
-          return res.ok ? Effect.void : assistFailure(res);
-        }),
+        callTwin(
+          () => twins.passengerAssist.cancel(requestId),
+          (fields) => new PassengerAssistPortError(fields),
+        ).pipe(Effect.asVoid),
     }),
   );
 

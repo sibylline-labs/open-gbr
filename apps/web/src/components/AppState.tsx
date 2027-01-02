@@ -113,16 +113,25 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
     }
   }, [batches, passenger, queryClient]);
 
-  // A new device keeps the newest of the account's tickets for when there is no signal. Never while the device holds
-  // one the account does not, since the device keeps only twelve.
+  // A new device keeps the newest of the account's tickets for when there is no signal. Never adds missing ones while
+  // the device holds tickets the account does not, since the device keeps only twelve; updating an already-held ticket
+  // to ended replaces in place and uses no extra slot.
   useEffect(() => {
-    if (tickets === null || !signedIn || saved === undefined || unsaved > 0) return;
-    const held = new Set(tickets.map(({ utn }) => utn));
-    const missing = vaultTickets.filter(({ utn }) => !held.has(utn)).slice(0, 12 - Math.min(12, tickets.length));
-    if (missing.length === 0) return;
+    if (tickets === null || !signedIn || saved === undefined) return;
+    const byUtn = new Map(tickets.map((held) => [held.utn, held]));
+    const endedOnVault = vaultTickets.flatMap((fromVault) => {
+      const held = byUtn.get(fromVault.utn);
+      return held !== undefined && held.ended === undefined && fromVault.ended !== undefined
+        ? [{ ...held, ended: fromVault.ended }]
+        : [];
+    });
+    const missing =
+      unsaved > 0 ? [] : vaultTickets.filter(({ utn }) => !byUtn.has(utn)).slice(0, 12 - Math.min(12, tickets.length));
+    const updates = [...endedOnVault, ...missing];
+    if (updates.length === 0) return;
     void (async () => {
       let latest: readonly WalletTicket[] = tickets;
-      for (const ticket of missing) latest = await saveOfflineTicket(ticket);
+      for (const ticket of updates) latest = await saveOfflineTicket(ticket);
       setTickets(latest);
     })();
   }, [tickets, signedIn, saved, unsaved, vaultTickets]);

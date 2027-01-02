@@ -121,3 +121,20 @@ write's session from `presentedSession` and not `namedSession`. GitHub's redirec
 
 **Check mode:** deterministic. `apps/web/test/account.test.ts`, `apps/gateway/test/accounts.test.ts`,
 `apps/gateway/test/checkout.test.ts`, and the oauth, developers and checkout suites in `tests/e2e/`.
+
+## W8: Known-browser token exposed or sent too widely
+
+**Shape:** `__Host-open-gbr-known` drops `HttpOnly`, `Secure`, `SameSite=Lax` or `Path=/`, adds a
+`Domain` attribute, is set by anything but a sign-in, reaches a response body, or is sent on by any route
+but `/api/auth/email/start`.
+
+**Why it kills:** whoever reads the token learns that the address was signed in to from this browser, and
+can use up the codes kept for its passenger.
+
+**Fingerprint:** `apps/web/src/server/account.ts` writing an upstream `known` that `KNOWN_RE` has not
+matched, setting `x-open-gbr-known` outside `EMAIL_START`, or keeping the cookie after the account is
+deleted.
+
+**Typical severity:** medium.
+
+**Check mode:** deterministic. `apps/web/test/` and `tests/e2e/accounts.e2e.test.ts`.

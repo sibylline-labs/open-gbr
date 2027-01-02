@@ -9,9 +9,9 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 
 ## Topological Deploy Order
 
-`scripts/deploy.ts` builds all 10 Workers, runs preflight domain and secret checks, ensures US-jurisdiction queues (`rail-events-dlq`, `rail-events`, `tis-events`), deploys in dependency order, uploads missing required secrets via stdin, and runs live HTTPS smoke verification:
+`scripts/deploy.ts` builds all 10 Workers, runs preflight domain and secret checks, ensures US-jurisdiction queues (`rail-events-dlq`, `rail-events`, `tis-events-dlq`, `tis-events`), deploys in dependency order, uploads missing required secrets via stdin, and runs live HTTPS smoke verification:
 
-1. `open-gbr-tis` (`TIS_ATTESTATION_KEY`)
+1. `open-gbr-tis` (`TIS_ATTESTATION_KEY`, optional `OPERATOR_ALERT_EMAIL`)
 2. `open-gbr-journey` (no secrets)
 3. `open-gbr-live-ingest` (container image + optional `RDM_KAFKA_DARWIN`, `RDM_KAFKA_TD`, `RDM_KAFKA_TRUST`, `NROD_STOMP`)
 4. `open-gbr-darwin-ingest` (optional `RDM_DARWIN_API_KEY`)
@@ -27,8 +27,9 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 | Worker | Secret | Required | Format / Behaviour When Unset |
 |---|---|---|---|
 | `open-gbr-tis` and `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | One value on both, 16 characters or more. `scripts/deploy.ts` gives both a new random one when either has none. It takes the old one off the gateway before it changes either, so if a deploy stops half way, the next one repairs it. If they differ, `tis` refuses refunds, changes and what an operator decides about an order. |
+| `open-gbr-tis` | `OPERATOR_ALERT_EMAIL` | Optional | Recipient for `tis.order.needs_review@1` operator alerts sent by the `tis-events` queue consumer (without `reconcileKey`). Unset logs `tis.order_needs_review` without emailing. |
 | `open-gbr-gateway` | `SESSION_SIGNING_KEY` | Yes | Random key auto-generated on first deploy; signs gateway attestations to `tis`. |
-| `open-gbr-gateway` | `OPERATOR_ADMIN_TOKEN` | Optional | Minimum 32 characters. Opens `/v1/operator/*`: app suspension, and the queue of orders the railway never confirmed. Unset refuses everyone (`403`). |
+| `open-gbr-gateway` | `OPERATOR_ADMIN_TOKEN` | Optional | Minimum 32 characters. Opens `/v1/operator/*`: app suspension, and the queue of orders the railway never confirmed. Unset refuses everyone (`403`); `scripts/deploy.ts` warns that orders in review cannot be settled. |
 | `open-gbr-gateway` | `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY` | Optional | Without both, `POST /v1/tickets/google-wallet` returns `configured: false` and `saveUrl: null` with full unsigned pass JSON. |
 | `open-gbr-accounts` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes email sign-in codes. Blank disables email OTP (`503`) while passkeys continue working. |
 | `open-gbr-clients` | `OTP_PEPPER` | Yes | Minimum 32 characters; hashes 6-digit developer app contact verification codes. |

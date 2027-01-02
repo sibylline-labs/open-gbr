@@ -32,3 +32,14 @@ export const VAULTS = HeraStateMachine.define({
   terminal: ["erasing"],
   transitions: { active: ["erasing"] },
 });
+
+/** One saved ticket. `ended` has no way back: a ticket refunded or changed never becomes live again. */
+export const SAVED_TICKETS = HeraStateMachine.define({
+  table: "saved_tickets",
+  pk: "utn",
+  column: "status",
+  states: ["live", "ended"],
+  initial: ["live", "ended"],
+  terminal: ["ended"],
+  transitions: { live: ["ended"] },
+});

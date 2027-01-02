@@ -129,3 +129,21 @@ lost enrolment with `removePasskey`.
 **Typical severity:** high.
 
 **Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.
+
+## A9: Codes kept for a known browser are lost, over-granted or noticed
+
+**Shape:** a browser that signed in by email is refused while strangers hold the address at its cap, a
+token works for another address or account or past its end, or anybody without one is answered
+differently because of the codes kept for it.
+
+**Why it kills:** strangers lock a passenger out of email sign-in, a mailbox gets more than 25 codes an
+hour, or a neighbour on the passenger's network learns that the address has an account (A3).
+
+**Fingerprint:** `identity-do.ts` counting a `reserved` code in either cap or finding one without its
+attempt, `#isKnown` leaving the address, the account or the end out of what is signed, the token signed
+with the key that hashes codes, or a call that sends `known` without `offerKnown`, which an older release
+refuses.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/accounts/test/` and `tests/e2e/accounts.e2e.test.ts`.

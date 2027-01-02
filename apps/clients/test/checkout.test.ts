@@ -104,4 +104,57 @@ describe("a purchase that an app asks for", () => {
     expect(code(await clients.openCheckout(wanted(CLEO!)))).toBe("app_not_active");
     expect(world.names().filter((name) => name.startsWith("intent:"))).toEqual([]);
   });
+
+  // admits: algorithmic: order-key binding is write-once with a mismatch refusal, foreign intents stay indistinguishable from missing ones, and refunded intents check live app standing.
+  test("binds one order key once, closes on refund without losing standing checks, and treats repeats as no-ops", async () => {
+    const world = makeWorld();
+    const { clients, settle } = world;
+    const clientId = await active(world);
+    const mine = { intentId: await opened(world, clientId), passenger: BOB! };
+    const theirs = { intentId: mine.intentId, passenger: CLEO! };
+    const nobodys = { intentId: "01JGBR0000000000000000000Z", passenger: BOB! };
+    const keyA = "sale:aaaaaaaaaaaaaaaa:PAD-CDF:11200:single";
+    const keyB = "sale:bbbbbbbbbbbbbbbb:PAD-CDF:11200:single";
+
+    for (const wrong of [theirs, nobodys]) {
+      expect(code(await clients.recordCheckoutOrder({ ...wrong, reconcileKey: keyA }))).toBe("intent_not_found");
+      expect(code(await clients.checkoutOrder(wrong))).toBe("intent_not_found");
+      expect(code(await clients.refundCheckout(wrong))).toBe("intent_not_found");
+    }
+    // Open intents cannot bind an order key or be refunded.
+    expect(code(await clients.recordCheckoutOrder({ ...mine, reconcileKey: keyA }))).toBe("intent_not_found");
+    expect(code(await clients.refundCheckout(mine))).toBe("intent_not_found");
+
+    value(await clients.spendCheckout(mine));
+    expect(value(await clients.checkoutOrder(mine))).toEqual({ status: "spent", reconcileKey: null });
+    value(await clients.recordCheckoutOrder({ ...mine, reconcileKey: keyA }));
+    value(await clients.recordCheckoutOrder({ ...mine, reconcileKey: keyA }));
+    expect(code(await clients.recordCheckoutOrder({ ...mine, reconcileKey: keyB }))).toBe("intent_used");
+    expect(value(await clients.checkoutOrder(mine))).toEqual({ status: "spent", reconcileKey: keyA });
+
+    // Refund transitions spent -> refunded; repeats and a late settle leave it refunded.
+    value(await clients.refundCheckout(mine));
+    value(await clients.refundCheckout(mine));
+    value(await clients.settleCheckout({ ...mine, utn: "ZZABCDEFGH1" }));
+    const back = `${CALLBACK}&intent=${mine.intentId}&status=refunded`;
+    expect(value(await clients.checkoutView(mine))).toEqual({ kind: "closed", reason: "refunded", back });
+
+    value(await clients.suspendApp({ clientId }));
+    expect(value(await clients.checkoutView(mine))).toEqual({ kind: "closed", reason: "refunded", back: null });
+    value(await clients.reinstateApp({ clientId }));
+
+    // A settled intent ignores a late refund.
+    const second = { intentId: await opened(world, clientId), passenger: BOB! };
+    value(await clients.spendCheckout(second));
+    value(await clients.settleCheckout({ ...second, utn: "ZZABCDEFGH2" }));
+    value(await clients.refundCheckout(second));
+    expect(value(await clients.checkoutView(second))).toEqual({
+      kind: "closed",
+      reason: "settled",
+      back: `${CALLBACK}&intent=${second.intentId}&utn=ZZABCDEFGH2`,
+    });
+
+    await settle(DAY + 10 * MINUTE);
+    expect(world.held(`intent:${mine.intentId}`)).not.toContain(keyA);
+  });
 });
