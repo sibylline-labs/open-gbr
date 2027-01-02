@@ -79,7 +79,7 @@ interface AskProps {
   readonly account: Account;
   readonly intent: string;
   readonly purchase: Purchase;
-  readonly onDone: (receipt: CheckoutReceipt, stillHere: () => boolean) => Promise<unknown>;
+  readonly onDone: (userId: Account["userId"], receipt: CheckoutReceipt, stillHere: () => boolean) => Promise<unknown>;
   /** Nothing came of it. The purchase may be over, and the session too. */
   readonly onRefused: (reason: unknown) => Promise<unknown>;
   readonly onSignInAgain: () => Promise<unknown>;
@@ -114,7 +114,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
         if (stillHere()) await onRefused(reason);
         return;
       }
-      if (receipt !== null) await onDone(receipt, stillHere);
+      if (receipt !== null) await onDone(account.userId, receipt, stillHere);
     });
   const add = () =>
     void adding.run(async () => {
@@ -246,8 +246,9 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   const { data: view, error: viewError } = useQuery({ ...checkoutQuery(intent ?? ""), enabled: signedIn && intent !== null });
   const [over, setOver] = useState(false);
   const [refusal, setRefusal] = useState<unknown>(null);
-  const [receipt, setReceipt] = useState<CheckoutReceipt | null>(null);
+  const [receipt, setReceipt] = useState<{ readonly userId: Account["userId"]; readonly data: CheckoutReceipt } | null>(null);
   const switching = useAction();
+  const clearSwitching = switching.clear;
   const recovered = useRef<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const wasSignedIn = useRef(false);
@@ -255,7 +256,9 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   useEffect(() => {
     if (userId !== null) setOver(false);
     setRefusal(null);
-  }, [userId]);
+    setReceipt(null);
+    clearSwitching();
+  }, [userId, clearSwitching]);
   useEffect(() => {
     if (wasSignedIn.current && account === null && document.activeElement === document.body) {
       contentRef.current?.querySelector("h2")?.focus();
@@ -283,6 +286,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     recovered.current = null;
     setOver(ended);
     setRefusal(null);
+    setReceipt(null);
     switching.clear();
     forgetReplaced();
     return sessionChanged(queryClient);
@@ -297,7 +301,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     setRefusal(reason);
     if (intent !== null) await queryClient.invalidateQueries({ queryKey: checkoutQuery(intent).queryKey });
   };
-  const onDone = async (done: CheckoutReceipt, stillHere: () => boolean) => {
+  const onDone = async (owner: Account["userId"], done: CheckoutReceipt, stillHere: () => boolean) => {
     if (intent === null) return;
     if (done.kind === "ticket" && done.saved) {
       if (!stillHere()) return;
@@ -310,7 +314,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     if (ticket !== null) await saveTicket(ticket, { deviceOnly: !current });
     if (!current || !stillHere()) return;
     window.scrollTo(0, 0);
-    setReceipt(done);
+    setReceipt({ userId: owner, data: done });
   };
   const error = account === undefined ? accountError : signedIn && view === undefined ? viewError : null;
 
@@ -354,8 +358,8 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
         </>
       );
     }
-    if (receipt !== null) return <Done locale={locale} intent={intent} receipt={receipt} />;
     if (account === undefined || view === undefined) return <Status tone="busy">{t(locale, "ceremony.checking")}</Status>;
+    if (receipt !== null && receipt.userId === account.userId) return <Done locale={locale} intent={intent} receipt={receipt.data} />;
     return (
       <>
         {refusal !== null && <Problem locale={locale} error={refusal} />}
