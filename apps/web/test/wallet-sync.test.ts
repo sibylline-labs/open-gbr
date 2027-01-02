@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
@@ -76,16 +77,17 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
       await main(page).getByText(T["wallet.saved"]).waitFor();
 
       // Sending the same tickets again adds nothing.
-      const again = await page.evaluate(async () => {
+      const again = await page.evaluate(async (header) => {
+        const who = (await (await fetch("/api/account")).json()) as { account: { userId: string } };
         const read = await fetch("/api/account/tickets");
         const { data: rows } = (await read.json()) as { data: unknown[] };
         const sent = await fetch("/api/account/tickets/import", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", [header]: who.account.userId },
           body: JSON.stringify({ tickets: rows }),
         });
         return { held: rows.length, ...((await sent.json()) as { data: { added: number; total: number } }).data };
-      });
+      }, PASSENGER_HEADER);
       expect(again).toEqual({ held: 1, added: 0, total: 1 });
 
       // A device with nothing stored still shows it.

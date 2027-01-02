@@ -33,6 +33,8 @@ All routes below are served on `open-gbr-gateway`'s `internal` door (`/v1/*`) an
 | `DELETE /v1/account/apps/{clientId}` | Session | `{ revoked: true }`; ends that app's grants, codes and refresh tokens at once. Access tokens it holds run out within 5 minutes. |
 | `DELETE /v1/account` | Session (`<= 15m` reauth) | `{ erasing: true }`; deletes sessions, developer apps, identities, and schedules full vault wipe. |
 
+Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api/account` carries the `userId` its page is showing in an `x-open-gbr-passenger` header. Without one it is refused with `400 passenger_required`. When the session belongs to someone else by then, it is refused with `409 passenger_changed` and nothing changes.
+
 ## Developer Portal Routes (`/v1/developers*`)
 
 Every route requires an active passenger session (internal door only):
@@ -51,5 +53,5 @@ Every route requires an active passenger session (internal door only):
 
 ## Refusal Codes (RFC 7807 `problem+json`)
 
-- **Accounts:** `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403`), `cross_site_request` (`403`), `passkey_not_found` (`404`), `already_linked` (`409`), `last_way_in` (`409`), `consent_required` (`409`), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`), `rate_limited` (`429`, `Retry-After`), `unavailable` (`503`).
+- **Accounts:** `passenger_required` (`400`), `unauthenticated` (`401`), `sign_in_refused` (`401`), `reauth_required` (`403`), `cross_site_request` (`403`), `passkey_not_found` (`404`), `passenger_changed` (`409`), `already_linked` (`409`), `last_way_in` (`409`), `consent_required` (`409`), `too_many_commutes` (`409`), `too_many_tickets` (`409`), `commute_refused` (`422`), `ticket_refused` (`422`), `rate_limited` (`429`, `Retry-After`), `unavailable` (`503`).
 - **Developers:** `github_required` (`403`), `builder_closed` (`403`), `app_not_found` (`404`), `github_off` (`404`), `too_many_apps` (`409`), `mode_fixed` (`409`), `app_not_active` (`409`), `contact_confirmed` (`409`), `github_in_use` (`409`), `key_refused` (`422`), `loopback_refused` (`422`), `contact_refused` (`422`), `github_refused` (`422`).

@@ -82,7 +82,25 @@ redirect target from query parameters rather than the gateway's settled intent r
 
 **Check mode:** deterministic. `tests/e2e/oauth.e2e.test.ts` and `tests/e2e/checkout.e2e.test.ts`.
 
-## W6: Known-browser token exposed or sent too widely
+## W6: Account write not tied to the passenger on the page
+
+**Shape:** a non-GET route on `/api/account*` is sent on without `x-open-gbr-passenger`, takes the name
+from the cookie instead of the page, or the gateway calls a Worker before it compares the name with
+the bearer's user.
+
+**Why it kills:** another tab can change the cookie after the page was drawn, so one passenger's
+Railcards, commutes or health data land in the next passenger's vault, or the wrong account is erased.
+
+**Fingerprint:** `apps/web/src/server/account.ts` narrowing `isAccountWrite` or filling in a missing
+name, `apps/web/src/lib/account.ts` sending an account write other than through `writeAs`, or
+`apps/gateway/src/accounts.ts` giving a route its claim without `namedSession`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/web/test/account.test.ts`, `apps/gateway/test/accounts.test.ts`
+and `tests/e2e/topology.e2e.test.ts`.
+
+## W7: Known-browser token exposed or sent too widely
 
 **Shape:** `__Host-open-gbr-known` drops `HttpOnly`, `Secure`, `SameSite=Lax` or `Path=/`, adds a
 `Domain` attribute, is set by anything but a sign-in, reaches a response body, or is sent on by any route

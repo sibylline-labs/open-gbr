@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { ASSIST_NOTES_MAX, type AssistProfile } from "../../../accounts/src/contract.ts";
-import { ASSIST_CONSENT_VERSION, assistProfileQuery, recordConsent, saveAssistProfile, sessionCheck, vaultWriter } from "../lib/account.ts";
+import { assistProfileQuery, ASSIST_CONSENT_VERSION, type Passenger, recordConsent, saveAssistProfile, sessionCheck, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -18,7 +18,7 @@ const EMPTY: AssistProfile = { wheelchair: false, rampNeeded: false, visualAid: 
  * What a passenger needs at the station. It is health data, so it is kept only after the passenger agrees, and agreeing is
  * a record of its own. Withdrawing deletes it.
  */
-export function SavedAssist({ locale }: { readonly locale: Locale }) {
+export function SavedAssist({ locale, passenger }: { readonly locale: Locale; readonly passenger: Passenger }) {
   const queryClient = useQueryClient();
   const { data: kept, error } = useQuery(assistProfileQuery);
   const action = useAction();
@@ -48,11 +48,11 @@ export function SavedAssist({ locale }: { readonly locale: Locale }) {
     void action.run(async () => {
       // Agreeing is recorded first: the vault refuses the needs without it.
       if (kept === null || kept === undefined) {
-        await recordConsent({ purpose: "assist_profile", action: "granted", documentVersion: ASSIST_CONSENT_VERSION });
+        await recordConsent(passenger, { purpose: "assist_profile", action: "granted", documentVersion: ASSIST_CONSENT_VERSION });
         // The next passenger may be signed in by now, and these needs would replace theirs.
         if (!(await stillSignedIn())) return;
       }
-      if (!write(await saveAssistProfile(draft))) return;
+      if (!write(await saveAssistProfile(passenger, draft))) return;
       setOutcome("saved");
     });
   };
@@ -60,7 +60,7 @@ export function SavedAssist({ locale }: { readonly locale: Locale }) {
     setOutcome(null);
     const write = vaultWriter(queryClient, assistProfileQuery.queryKey);
     void action.run(async () => {
-      await recordConsent({ purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
+      await recordConsent(passenger, { purpose: "assist_profile", action: "withdrawn", documentVersion: ASSIST_CONSENT_VERSION });
       if (!write(null)) return;
       setDraft(EMPTY);
       setAgreed(false);

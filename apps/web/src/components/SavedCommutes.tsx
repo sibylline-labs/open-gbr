@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { commutesQuery, removeCommute, saveCommute, vaultWriter } from "../lib/account.ts";
+import { commutesQuery, type Passenger, removeCommute, saveCommute, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { commuteName } from "../lib/saved.ts";
 import { stationName } from "../lib/stations.ts";
@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Status } from "@/components/ui/status";
 
 /** The journeys a passenger makes often, each a one-tap search on the home page and the live page. */
-export function SavedCommutes({ locale }: { readonly locale: Locale }) {
+export function SavedCommutes({ locale, passenger }: { readonly locale: Locale; readonly passenger: Passenger }) {
   const queryClient = useQueryClient();
   const { data: commutes, error } = useQuery(commutesQuery);
   const action = useAction();
@@ -38,7 +38,7 @@ export function SavedCommutes({ locale }: { readonly locale: Locale }) {
     if (!from || !to || errors.from || errors.to) return;
     const keep = vaultWriter(queryClient, commutesQuery.queryKey);
     void action.run(async () => {
-      if (!keep(await saveCommute({ originCrs: from, destCrs: to, ...(label.trim() === "" ? {} : { label: label.trim() }) }))) return;
+      if (!keep(await saveCommute(passenger, { originCrs: from, destCrs: to, ...(label.trim() === "" ? {} : { label: label.trim() }) }))) return;
       setLabel("");
       setFrom(null);
       setTo(null);
@@ -78,7 +78,7 @@ export function SavedCommutes({ locale }: { readonly locale: Locale }) {
                   onClick={() => {
                     setSaved(false);
                     const keep = vaultWriter(queryClient, commutesQuery.queryKey);
-                    void action.run(async () => keep(await removeCommute(commute.id)));
+                    void action.run(async () => keep(await removeCommute(passenger, commute.id)));
                   }}
                 >
                   <Trash2 aria-hidden="true" />

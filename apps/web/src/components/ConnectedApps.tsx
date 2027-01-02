@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Unplug } from "lucide-react";
 import { useState } from "react";
-import { connectedAppsQuery, revokeApp } from "../lib/account.ts";
+import { connectedAppsQuery, type Passenger, revokeApp } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -10,7 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Status } from "@/components/ui/status";
 
 /** The apps a passenger lets act for them, each with what it may do and a way to end it. */
-export function ConnectedApps({ locale }: { readonly locale: Locale }) {
+export function ConnectedApps({ locale, passenger }: { readonly locale: Locale; readonly passenger: Passenger }) {
   const queryClient = useQueryClient();
   const { data: apps, error } = useQuery(connectedAppsQuery);
   const action = useAction();
@@ -19,7 +19,7 @@ export function ConnectedApps({ locale }: { readonly locale: Locale }) {
   const revoke = (clientId: string, name: string) => {
     setRevoked(null);
     void action.run(async () => {
-      await revokeApp(clientId);
+      await revokeApp(passenger, clientId);
       setRevoked(name);
       await queryClient.invalidateQueries({ queryKey: connectedAppsQuery.queryKey });
     });

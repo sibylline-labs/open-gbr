@@ -10,9 +10,12 @@
  *  - What makes this browser known to an address is in a second cookie with the same protection. It goes to the gateway
  *    when an emailed code is asked for, and nowhere else. It outlives a sign-out, as it is for signing in again, and goes
  *    with the account.
+ *  - An account write says which passenger the page was showing, and one that does not is refused. The gateway refuses it
+ *    when the cookie is someone else's by then.
  *  - Only a sign-in sets the session cookie, and only a sign-out drops it. A read that did either could land after the session
  *    had changed, and undo that. The vault says when a session is over, so a cookie that outlives one opens nothing.
  */
+import { PASSENGER_HEADER } from "../../../accounts/src/passenger-header.ts";
 import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEnv } from "./proxy.ts";
 
 const COOKIE = "__Host-open-gbr-session";
@@ -21,6 +24,7 @@ const COOKIE_SECONDS = 400 * 24 * 60 * 60;
 const KNOWN_COOKIE = "__Host-open-gbr-known";
 const KNOWN_SECONDS = 90 * 24 * 60 * 60;
 const KNOWN_RE = /^\d{13}\.[0-9a-f]{64}$/;
+const USER_ID_RE = /^[0-9A-Z]{26}$/;
 const BEARER_RE = /^gbr_[0-9A-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
 /** What a route does to the session: nothing, start one, use one, end one, or erase the account it opens. */
@@ -79,6 +83,9 @@ const routeOf = (pathname: string): Route | null =>
   Object.hasOwn(ROUTES, pathname)
     ? ROUTES[pathname]!
     : (ITEM_ROUTES.find(([shape]) => shape.test(pathname))?.[1] ?? null);
+
+const isAccountWrite = (method: Method, pathname: string): boolean =>
+  method !== "GET" && (pathname === "/api/account" || pathname.startsWith("/api/account/"));
 
 export const isAccountRoute = (pathname: string): boolean => routeOf(pathname) !== null;
 
@@ -242,6 +249,11 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
     // Being signed out is an answer to "who am I", not a failure.
     return reply(method === "GET" && url.pathname === "/api/account" ? Response.json({ account: null }) : signedOut());
   }
+  const named = request.headers.get(PASSENGER_HEADER) ?? "";
+  const writes = isAccountWrite(method, url.pathname);
+  if (writes && !USER_ID_RE.test(named)) {
+    return reply(problemJson(400, "passenger_required", "Passenger required", "Reload the page, then try again"));
+  }
   if (!env.GATEWAY) {
     return reply(gatewayUnbound("Gateway binding required for accounts", `${url.pathname} requires the open-gbr-gateway service binding`));
   }
@@ -252,6 +264,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
   const known = url.pathname === EMAIL_START ? readCookie(request, KNOWN_COOKIE, KNOWN_RE) : null;
   if (known !== null) headers.set("x-open-gbr-known", known);
   const asPassenger = onward(request, bearer);
+  if (writes) asPassenger.set(PASSENGER_HEADER, named);
   const upstream = await proxyToGateway(env.GATEWAY, {
     method,
     pathAndQuery: url.pathname.replace(/^\/api\//, "/v1/"),
