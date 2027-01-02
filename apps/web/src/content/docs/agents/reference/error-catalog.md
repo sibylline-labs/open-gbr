@@ -21,7 +21,7 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | `409` | `already_departed`, `new_train_departed`, `ticket_has_payouts` | `/v1/tickets/change` | The booked or the new train has left, or money was already paid back on the ticket. |
 | `409` | `train_not_disrupted`, `other_train` | `/v1/tickets/{refund,change}` | The `serviceId` was on time, or is not the train the ticket was for. |
 | `409` | `sale_record_incomplete` | `/v1/tickets/{refund,change}` | The sale did not record the train or the passengers, as with tickets sold before this was kept. Claim Delay Repay for a late train instead. |
-| `404` | `no_such_fare` | `/v1/tickets/change` | No train at that time sells that ticket. |
+| `404` | `no_such_fare` | `/v1/tickets/{issue,change}`, MCP | No train at that time sells that fare to that party. Nothing was sold and the Mandate was not used. Search again with the same `adults`, `children` and `railcard`, and send the `farePence` it returns. After a lost reply, ask for the order's status first. |
 | `409` | `conflict` | `/v1/tickets/{issue,change}`, MCP | This order was placed with another signature. Send the Mandate it was first placed with, not one signed again. |
 | `409` | `order_reconciling` | `/v1/tickets/{issue,change}`, MCP | The railway has not confirmed the ticket yet. Do not pay again: read `GET /v1/orders/{reconcileKey}/status` or call `rail_check_order_status`. Sending the same order again gives the same answer and never a second ticket. |
 | `409` | `order_refunded` | `/v1/tickets/{issue,change}`, MCP | This order was refunded and will never have a ticket. Start a new order to buy again. |
