@@ -14,6 +14,7 @@ import {
   type ByCheckout,
   type CheckoutClosed,
   type CheckoutOpened,
+  type CheckoutOrderKey,
   type CheckoutSettled,
   type CheckoutView,
   type ClientId,
@@ -56,6 +57,10 @@ export const checkoutView = Hera.fn("clients.checkoutView")(function* (
     const reference = new URLSearchParams({ intent: intentId, utn });
     return closed("settled", typeof app === "string" ? null : `${redirectUri}${redirectUri.includes("?") ? "&" : "?"}${reference}`);
   }
+  if (status === "refunded") {
+    const reference = new URLSearchParams({ intent: intentId, status: "refunded" });
+    return closed("refunded", typeof app === "string" ? null : `${redirectUri}${redirectUri.includes("?") ? "&" : "?"}${reference}`);
+  }
   if (status !== "open") return closed("used");
   if (held.expired) return closed("expired");
   if (typeof app === "string") return closed("app_not_active");
@@ -85,5 +90,14 @@ export const spendCheckout = Hera.fn("clients.spendCheckout")(function* (
   return (yield* intent.spend({ passenger })) satisfies SpentCheckout;
 });
 
+export const recordCheckoutOrder = (env: ClientsEnv, { intentId, passenger, reconcileKey }: typeof CheckoutOrderKey.Type) =>
+  checkoutIntent(env, intentId).recordOrder({ passenger, reconcileKey });
+
+export const checkoutOrder = (env: ClientsEnv, { intentId, passenger }: typeof ByCheckout.Type) =>
+  checkoutIntent(env, intentId).order({ passenger });
+
 export const settleCheckout = (env: ClientsEnv, { intentId, passenger, utn }: typeof CheckoutSettled.Type) =>
   checkoutIntent(env, intentId).settle({ passenger, utn });
+
+export const refundCheckout = (env: ClientsEnv, { intentId, passenger }: typeof ByCheckout.Type) =>
+  checkoutIntent(env, intentId).refund({ passenger });

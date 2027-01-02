@@ -34,16 +34,25 @@ export const TisRecovery = defineObject({
   states: { requested: "entry", reserved: "minted" },
 });
 
+export const TisReviewAlert = defineObject({
+  id: "srn:obj:tis/review-alert",
+  domain: "tis",
+  states: { raw: "entry" },
+});
+
 export default defineService("open-gbr-tis", {
   archetype: FinancialWorker,
   tenant: OrgTenant,
   owns: {
-    objects: [RailTicket, TisSettlement, TisRefund, TisExchange, TisRecovery],
+    objects: [RailTicket, TisSettlement, TisRefund, TisExchange, TisRecovery, TisReviewAlert],
     durableObjects: [
       defineDurableObject({ binding: "TisLedger", className: "TisLedger", jurisdiction: "us" }),
     ],
   },
-  keys: [defineKey({ name: "TIS_ATTESTATION_KEY", category: "signing" })],
+  keys: [
+    defineKey({ name: "TIS_ATTESTATION_KEY", category: "signing" }),
+    defineKey({ name: "OPERATOR_ALERT_EMAIL", category: "domain" }),
+  ],
   doors: {
     issue: defineDoor({
       door: "srn:door:open-gbr-tis/issue",
@@ -93,8 +102,17 @@ export default defineService("open-gbr-tis", {
       accepts: ["srn:obj:tis/recovery#requested", "srn:obj:clients/operator#verified"],
       allowedCallers: ["open-gbr-gateway"],
     }),
+    reviewAlerts: defineDoor({
+      door: "srn:door:open-gbr-tis/review-alerts",
+      exposure: "queue",
+      accepts: ["srn:obj:tis/review-alert#raw"],
+    }),
   },
   clients: {
+    mail: defineClient({
+      to: "srn:res:cloudflare/email",
+      via: "https",
+    }),
     rars2: defineClient({
       to: "srn:res:rdg/service/rars2",
       via: "https",

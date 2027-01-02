@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { pence } from "@open-gbr/rail-core";
-import { type PendingOrder, readPendingOrders, sendOrder } from "../src/lib/orders.ts";
+import { OrderOpenError, type PendingOrder, readPendingOrders, sendOrder } from "../src/lib/orders.ts";
 import { hasOfflineTicket, saveOfflineTicket, type StoredTrip } from "../src/lib/pwa-wallet.ts";
 
 afterEach(() => void Reflect.deleteProperty(globalThis, "window"));
@@ -37,4 +37,25 @@ test("keeps an order until the device has its ticket", async () => {
   device(5_000);
   expect(await buy()).toBe("ZZ1");
   expect([hasOfflineTicket("ZZ1"), readPendingOrders().length]).toEqual([true, 0]);
+});
+
+// admits: boundary-io: a checkout intent id must survive localStorage serialization so recovery can settle it later.
+test("keeps an optional checkout intent id on a pending order", async () => {
+  device(5_000);
+  const order = {
+    reconcileKey: "sale:intent",
+    pickupSecret: "s",
+    trip: { from: "PAD", to: "CDF" } as StoredTrip,
+    intentId: "01JGBR0000000000000000000A",
+  } satisfies Omit<PendingOrder, "savedAtIso">;
+  await expect(
+    sendOrder(
+      order,
+      async () => {
+        throw new Error("lost");
+      },
+      () => false,
+    ),
+  ).rejects.toBeInstanceOf(OrderOpenError);
+  expect(readPendingOrders()[0]?.intentId).toBe("01JGBR0000000000000000000A");
 });

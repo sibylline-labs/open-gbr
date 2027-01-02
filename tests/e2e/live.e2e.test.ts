@@ -1,11 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import * as Schema from "effect/Schema";
-import { applyDelta, LiveEnvelope, type LiveDelta, type LiveSnapshot } from "../../packages/live-rail/src/index.ts";
+import {
+  applyDelta,
+  CompactEnvelope,
+  createWireDecoder,
+  LiveEnvelope,
+  type LiveDelta,
+  type LiveSnapshot,
+} from "../../packages/live-rail/src/index.ts";
 import { LiveAreaReply, LiveHealthReply, LiveTrainReply } from "../../apps/live-ingest/src/contract.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { INTERNAL_GATEWAY, insideGateway, internalGateway } from "./support/drivers.ts";
 
 const readEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(LiveEnvelope));
+const readCompactEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(CompactEnvelope));
 const decodeEnvelope = Schema.decodeUnknownSync(LiveEnvelope);
 
 async function mcpCall(
@@ -80,6 +88,31 @@ describe("live engine container behind the gateway in workerd", () => {
       expect(part.trains.length).toBeWithin(1, national.trains.length);
       expect(moves.reduce<LiveSnapshot | null>((view, delta) => view && applyDelta(view, delta), part)).not.toBeNull();
       mapSocket.close();
+
+      // Compact dictionary-encoded packed stream through every hop.
+      const compactUrl = new URL(`/v1/live/stream?bbox=${box}&frames=gzip-compact`, topology.url);
+      compactUrl.protocol = "ws:";
+      const compactSocket = new WebSocket(compactUrl, {
+        headers: { "MF-Route-Override": INTERNAL_GATEWAY, "cf-connecting-ip": "203.0.113.9" },
+      } as never);
+      compactSocket.binaryType = "arraybuffer";
+      const compactFrames: ReturnType<typeof readCompactEnvelope>[] = [];
+      const compactDone = Promise.withResolvers<void>();
+      compactSocket.addEventListener("message", ({ data }) => {
+        const text = typeof data === "string" ? data : new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(data)));
+        compactFrames.push(readCompactEnvelope(text));
+        if (compactFrames.length === 3) compactDone.resolve();
+      });
+      compactSocket.addEventListener("close", () =>
+        compactDone.reject(new Error(`the compact stream closed after ${compactFrames.length} frames`)),
+      );
+      await compactDone.promise;
+      const decoder = createWireDecoder();
+      const compactHeld = compactFrames.reduce<LiveSnapshot | null>((view, frame) => decoder.apply(view, frame), null);
+      expect(compactHeld).not.toBeNull();
+      expect(compactHeld!.scope.kind).toBe("bbox");
+      expect(compactHeld!.trains.length).toBeWithin(1, national.trains.length);
+      compactSocket.close();
 
       const diagram = Schema.decodeUnknownSync(LiveAreaReply)(await (await gateway.fetch(`/v1/live/areas/${area}`)).json());
       expect(diagram.schematic.nodes.length).toBeGreaterThan(1);

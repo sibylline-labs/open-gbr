@@ -5,11 +5,14 @@ import {
   HeraError,
   HeraSchema,
   getTenantStub,
+  type AnyHeraDefinedError,
   type HeraRpcInvokeMeta,
   type HeraRpcResult,
+  type HeraSchemaError,
   type OrgId,
 } from "@sibylline-labs/hera";
 import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
+import { queueDoor } from "@sibylline-labs/hera/v1";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
 import { requireAttestation } from "./attestation.ts";
@@ -51,6 +54,14 @@ import {
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
 import { LennonExportPort, PassengerAssistPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
 import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket, ResolveOrder } from "./requests.ts";
+import {
+  alertEmailRoute,
+  handleReviewAlert,
+  makeTisLogger,
+  REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+  reviewAlertsDoorSpec,
+  TisEventEnvelope,
+} from "./review-alerts.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
 export * from "./attestation.ts";
@@ -121,6 +132,7 @@ function unwrapDoRpcResult<T>(
         httpStatus: result.status,
         publicMessage: result.message,
         ...(result.fields === undefined ? {} : { fields: result.fields }),
+        ...(result.retryAfter === undefined ? {} : { retryAfter: result.retryAfter }),
       });
     }
     return result.value;
@@ -224,6 +236,34 @@ const recoveryOperations = (env: TisEnv) => ({
     ),
 });
 
+const tisLogger = makeTisLogger();
+
+const asRetryableQueueError = (error: HeraError): HeraError =>
+  error.httpStatus >= 500
+    ? new HeraError({
+        code: error.code,
+        httpStatus: error.httpStatus,
+        publicMessage: error.publicMessage,
+        fields: { ...error.fields, retryable: true },
+        retryAfter: error.retryAfter ?? REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+      })
+    : error;
+
+const reviewAlertLedger = (env: TisEnv) => ({
+  claim: (eventId: string) =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.claimReviewAlertRpc(eventId))).pipe(
+      Effect.mapError(asRetryableQueueError),
+    ),
+  markSent: (eventId: string, leaseToken: number) =>
+    Effect.flatMap(ledgerOf(env), (ledger) =>
+      unwrapDoRpcResult(() => ledger.markReviewAlertSentRpc(eventId, leaseToken)),
+    ).pipe(Effect.mapError(asRetryableQueueError)),
+  markFailed: (eventId: string, leaseToken: number) =>
+    Effect.flatMap(ledgerOf(env), (ledger) =>
+      unwrapDoRpcResult(() => ledger.failReviewAlertRpc(eventId, leaseToken)),
+    ).pipe(Effect.mapError(asRetryableQueueError)),
+});
+
 const tis = Hera.createWorker<TisEnv>()(
   service,
   {
@@ -241,10 +281,18 @@ const tis = Hera.createWorker<TisEnv>()(
         Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
       ),
     recovery: ({ env }) => Effect.succeed(recoveryOperations(env)),
+  reviewAlerts: ({ env, clients }, envelope: TisEventEnvelope) =>
+    handleReviewAlert({
+      env: { ...env, EMAIL: clients.mail },
+      envelope,
+      ledger: reviewAlertLedger(env),
+      log: tisLogger,
+    }),
   },
   {
     // `TisLedger` makes every rail call, in step with its own writes. Each factory names the port it calls.
     clients: {
+      mail: (env: TisEnv) => env.EMAIL,
       rars2: () => Rars2Port,
       rcs: () => RcsPort,
       tod: () => TodPort,
@@ -256,6 +304,20 @@ const tis = Hera.createWorker<TisEnv>()(
   },
 );
 
+const reviewAlertsDoor = queueDoor<typeof reviewAlertsDoorSpec, typeof TisEventEnvelope, TisEnv>({
+  door: reviewAlertsDoorSpec,
+  service: service.name,
+  decode: TisEventEnvelope,
+  retryDelaySeconds: REVIEW_ALERT_EMAIL_RETRY_SECONDS,
+  onInvalid: (invalid) =>
+    tisLogger.warn("tis.review_alert_invalid", {
+      messageId: invalid.id,
+      reason: invalid.reason,
+    }),
+  handle: ({ body }, env) =>
+    tis.dispatch("reviewAlerts", { env, org: null }, body).pipe(Effect.catchTag("TenantIdentityError", Effect.die)),
+});
+
 /** Callers name the tenant they mean. This deployment has one, and opens no ledger for another. */
 const servesTenant = (orgId: OrgId): Effect.Effect<void, HeraError> =>
   orgId === OPEN_GBR_DEFAULT_ORG_ID
@@ -266,6 +328,21 @@ const openIssue = (env: TisEnv) => tis.dispatch("issue", { env, org: null });
 const openIssueFor = (orgId: OrgId, env: TisEnv) => Effect.andThen(servesTenant(orgId), openIssue(env));
 const openRecoveryFor = (orgId: OrgId, env: TisEnv) =>
   Effect.andThen(servesTenant(orgId), tis.dispatch("recovery", { env, org: null }));
+
+/** Wraps a schema-less `issue`-door RPC method at module scope so no helper lands on `TisEntrypoint.prototype`. */
+const callIssue = <T>(
+  name: string,
+  env: TisEnv,
+  orgId: OrgId,
+  arg: unknown,
+  meta: HeraRpcInvokeMeta | undefined,
+  run: (door: ReturnType<typeof issueOperations>) => Effect.Effect<T, HeraError | AnyHeraDefinedError | HeraSchemaError>,
+): Promise<HeraRpcResult<T>> =>
+  Hera.rpcMethod({
+    name,
+    service: service.name,
+    handler: () => Effect.flatMap(openIssueFor(orgId, env), run),
+  })(arg, meta);
 
 /** Service-binding RPC entrypoint invoked by `open-gbr-gateway`. */
 export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBinding {
@@ -332,27 +409,15 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
   }
 
   ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>> {
-    return Hera.rpcMethod({
-      name: "ticketRecord",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.ticketRecord(barcode233)),
-    })(barcode233, meta);
+    return callIssue("ticketRecord", this.env, orgId, barcode233, meta, (door) => door.ticketRecord(barcode233));
   }
 
   requestAssist(orgId: OrgId, barcode233: string, ask: AssistAsk, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>> {
-    return Hera.rpcMethod({
-      name: "requestAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.requestAssist(barcode233, ask)),
-    })(null, meta);
+    return callIssue("requestAssist", this.env, orgId, null, meta, (door) => door.requestAssist(barcode233, ask));
   }
 
   readAssist(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<readonly AssistRequest[]>> {
-    return Hera.rpcMethod({
-      name: "readAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.readAssist(barcode233)),
-    })(null, meta);
+    return callIssue("readAssist", this.env, orgId, null, meta, (door) => door.readAssist(barcode233));
   }
 
   amendAssist(
@@ -362,19 +427,11 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     ask: AssistAmend,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<AssistRequest>> {
-    return Hera.rpcMethod({
-      name: "amendAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.amendAssist(barcode233, requestId, ask)),
-    })(null, meta);
+    return callIssue("amendAssist", this.env, orgId, null, meta, (door) => door.amendAssist(barcode233, requestId, ask));
   }
 
   cancelAssist(orgId: OrgId, barcode233: string, requestId: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>> {
-    return Hera.rpcMethod({
-      name: "cancelAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.cancelAssist(barcode233, requestId)),
-    })(null, meta);
+    return callIssue("cancelAssist", this.env, orgId, null, meta, (door) => door.cancelAssist(barcode233, requestId));
   }
 
   quoteChange(
@@ -382,11 +439,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     request: ChangeQuoteRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<ChangeQuote>> {
-    return Hera.rpcMethod({
-      name: "quoteChange",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.quoteChange(request)),
-    })(request, meta);
+    return callIssue("quoteChange", this.env, orgId, request, meta, (door) => door.quoteChange(request));
   }
 
   quoteRefund(
@@ -394,11 +447,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     request: RefundQuoteRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<RefundQuote>> {
-    return Hera.rpcMethod({
-      name: "quoteRefund",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.quoteRefund(request)),
-    })(request, meta);
+    return callIssue("quoteRefund", this.env, orgId, request, meta, (door) => door.quoteRefund(request));
   }
 
   orderStatus(orgId: OrgId, reconcileKey: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<OrderStatus>> {
@@ -507,9 +556,9 @@ export class TisDelayRepayEntrypoint
   }
 }
 
-export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Response }>(
+export default Hera.worker(
   {
-    fetch(request, env) {
+    fetch(request: Request, env: TisEnv): Response {
       const url = new URL(request.url);
       if (url.pathname === "/healthz") {
         return Response.json({
@@ -519,6 +568,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           ledgerBound: Boolean(env.TisLedger),
           outboxQueueBound: Boolean(env.EVENTS),
           attestationConfigured: Boolean(env.TIS_ATTESTATION_KEY),
+          reviewAlertEmailConfigured: alertEmailRoute(env) !== null,
         });
       }
       return Response.json(
@@ -526,11 +576,12 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           ok: true,
           service: service.name,
           mode: "test-unaccredited",
-          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door, recoveryDoor.door],
+          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door, recoveryDoor.door, reviewAlertsDoorSpec.door],
         },
         { status: 200 },
       );
     },
+    queue: (batch: MessageBatch, env: TisEnv, ctx: ExecutionContext) => reviewAlertsDoor(batch, env, ctx),
   },
   { service: service.name },
 );

@@ -97,7 +97,7 @@ export const INTENT_MIGRATIONS = [
     sql: [
       `CREATE TABLE checkout (
         ${single},
-        status TEXT NOT NULL CHECK (status IN (${listed(CHECKOUTS.states)})),
+        status TEXT NOT NULL CHECK (status IN ('open', 'spent', 'settled')),
         client_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
         redirect_uri TEXT NOT NULL,
@@ -107,6 +107,29 @@ export const INTENT_MIGRATIONS = [
         utn TEXT,
         CHECK ((status = 'settled') = (utn IS NOT NULL))
       )`,
+    ],
+  },
+  {
+    version: 2,
+    name: "checkout_order",
+    sql: [
+      `CREATE TABLE checkout_v2 (
+        ${single},
+        status TEXT NOT NULL CHECK (status IN (${listed(CHECKOUTS.states)})),
+        client_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        max_pence INTEGER NOT NULL,
+        order_json TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        utn TEXT,
+        reconcile_key TEXT,
+        CHECK ((status = 'settled') = (utn IS NOT NULL))
+      )`,
+      `INSERT INTO checkout_v2 (id, status, client_id, user_id, redirect_uri, max_pence, order_json, expires_at, utn, reconcile_key)
+        SELECT id, status, client_id, user_id, redirect_uri, max_pence, order_json, expires_at, utn, NULL FROM checkout`,
+      "DROP TABLE checkout",
+      "ALTER TABLE checkout_v2 RENAME TO checkout",
     ],
   },
 ] as const;

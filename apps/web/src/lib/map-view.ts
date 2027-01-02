@@ -18,7 +18,7 @@ import landUrl from "../assets/map/gb-land.json?url";
 import railUrl from "../assets/map/gb-rail.json?url";
 import { t, type Locale } from "./i18n.ts";
 import { bandOf, type Band } from "./live-trains.ts";
-import { coverOf } from "./panel-cover.ts";
+import { mapCoverOf as coverOf } from "./panel-cover.ts";
 import type { Bounds } from "./map-scope.ts";
 import type { Position } from "./polyline.ts";
 import { createRailMap, metresBetween, placeTrain, type RailMap, type RailMapFiles } from "./rail-map.ts";
@@ -323,11 +323,11 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
   let isArriving = false;
   /** Until then the camera is on its way somewhere and is left alone. */
   let travelsUntil = 0;
-  let lastFrame = performance.now();
-  let lastReport = 0;
+  let lastFrame = -REPORT_MS;
+  let lastReport = -REPORT_MS;
 
   const move = (time: number): void => {
-    const blend = isStill.matches ? 1 : 1 - Math.exp((lastFrame - time) / EASE_MS);
+    const blend = isStill.matches || lastFrame < 0 ? 1 : 1 - Math.exp((lastFrame - time) / EASE_MS);
     lastFrame = time;
     const at = now();
     for (const drawn of trains.values()) {
@@ -560,11 +560,11 @@ export async function createMapView(options: MapViewOptions): Promise<MapView> {
           return place ? [[train.id, { train, band: bandOf(train), place }] as const] : [];
         }),
       );
-      lastReport = 0;
+      lastReport = -REPORT_MS;
     },
     setChosen: (id, followed) => {
       isArriving = followed && (id !== chosen || !isFollowed);
-      lastReport = 0;
+      lastReport = -REPORT_MS;
       chosen = id;
       isFollowed = followed;
       // The map ignores new settings for a gesture that is already on.

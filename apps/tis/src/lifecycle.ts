@@ -46,3 +46,17 @@ export const ASSISTS = HeraStateMachine.define({
     pending_timeout: ["confirmed", "cancelled"],
   },
 });
+
+/** The only writer of a review alert's delivery status. Each event alerts an operator once. */
+export const REVIEW_ALERTS = HeraStateMachine.define({
+  table: "tis_review_alerts",
+  pk: "event_id",
+  column: "status",
+  states: ["sending", "failed", "sent"],
+  initial: ["sending"],
+  terminal: ["sent"],
+  transitions: {
+    sending: ["sent", "failed"],
+    failed: ["sending"],
+  },
+});

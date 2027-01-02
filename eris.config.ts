@@ -18,6 +18,7 @@ export default {
         "pragma-lint": "bun scripts/ci.ts --only pragma-lint",
         "cf-build": "bun scripts/ci.ts --only cf-build",
         test: { run: "bun scripts/ci.ts --only test", failures: "^\\(fail\\) (.+?)(?: \\[[\\d.]+m?s\\])?$" },
+        "test-browser": { run: "bun scripts/ci.ts --only test-browser", failures: "^\\(fail\\) (.+?)(?: \\[[\\d.]+m?s\\])?$" },
         "threat-sim": "bun scripts/ci.ts --only threat-sim",
       },
     },

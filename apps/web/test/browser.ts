@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page, type Request } from "playwright-core";
 import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
@@ -277,6 +277,47 @@ export async function signInUnseen(page: Page, email: string): Promise<void> {
   await post("/api/auth/sign-out", {});
   const { data } = await post("/api/auth/email/start", { email });
   await post("/api/auth/email/verify", { email, code: data!.devCode });
+}
+
+/**
+ * Signs the passenger out in another tab, which tells this one, then signs the next one up on the page. That takes a
+ * passkey, so the page needs a device: the gateway sends one network ten codes a minute, and the tests share one.
+ */
+export async function handOver(page: Page): Promise<void> {
+  const words = DICTIONARIES["en-GB"];
+  const other = await page.context().newPage();
+  await other.goto(`${new URL(page.url()).origin}/account`, { waitUntil: "networkidle" });
+  await other.getByRole("main").getByRole("button", { name: words["account.signOut"], exact: true }).click();
+  await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
+  await other.close();
+  await page.bringToFront();
+  await page.getByRole("main").getByRole("button", { name: words["account.create"], exact: true }).click();
+}
+
+/** What the service says once a session is over. */
+export const SESSION_OVER = { status: 401, json: { code: "unauthenticated" } } as const;
+
+/** Holds the reply to a page's own write until it is let go. It is the service's own unless another is given. */
+export async function holdReply(page: Page, path: string, method: string, instead?: { readonly status?: number; readonly json: unknown }) {
+  const [asked, letGo] = [Promise.withResolvers<Request>(), Promise.withResolvers<void>()];
+  await page.route(path, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    const reply = instead ?? { response: await route.fetch() };
+    asked.resolve(route.request());
+    await letGo.promise;
+    await route.fulfill(reply);
+  });
+  return {
+    asked: asked.promise,
+    /** Lets the reply go, and gives the page time to act on it. */
+    release: async () => {
+      const held = await asked.promise;
+      const arrived = page.waitForResponse((reply) => reply.request() === held);
+      letGo.resolve();
+      await arrived;
+      await page.waitForTimeout(500);
+    },
+  };
 }
 
 /** The page says once, at its top, that it showed somebody else, and then shows who is signed in. */

@@ -19,7 +19,6 @@ export const log = createHeraLogger({
     "client.suspended@1",
     "clients.assertion_reused",
     "clients.code_limited",
-    "clients.code_locked",
     "clients.defect",
     "clients.email_failed",
     "clients.github_failed",

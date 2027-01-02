@@ -12,7 +12,7 @@ import { sha256Hex } from "@sibylline-labs/hera/core";
 import { HeraError } from "@sibylline-labs/hera/errors";
 import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera/rpc";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { Schema, SchemaTransformation } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 
 const ULID = "[0-7][0-9A-HJKMNP-TV-Z]{25}";
 const SECRET = "[A-Za-z0-9_-]{43}";
@@ -51,7 +51,25 @@ export const EmailVerify = HeraSchema.closedStruct(verification);
  * field. Callers sent on with none count as one network.
  */
 const network = Schema.optionalKey(text(/^\S+$/, 64));
-export const EmailStartFrom = HeraSchema.closedStruct({ email: EmailAddress, network });
+/** When it ends, in milliseconds, and a signature. An address hands it to a browser that signed in with an emailed code. */
+export const KnownBrowser = text(/^\d{13}\.[0-9a-f]{64}$/, 78).pipe(Schema.brand("KnownBrowser"));
+export type KnownBrowser = typeof KnownBrowser.Type;
+/**
+ * Asks with `known`, and again without it if the input is refused: a release from before the field refuses the whole
+ * input, and has done nothing by then. The passenger only loses the codes kept for a known browser.
+ */
+export const offerKnown = <A, E extends { readonly code: string }, R>(
+  known: KnownBrowser | undefined,
+  ask: (offered: { readonly known?: KnownBrowser }) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  known === undefined
+    ? ask({})
+    : ask({ known }).pipe(Effect.catch((error) => (error.code === "invalid_rpc_input" ? ask({}) : Effect.fail(error))));
+export const EmailStartFrom = HeraSchema.closedStruct({
+  email: EmailAddress,
+  network,
+  known: Schema.optionalKey(KnownBrowser),
+});
 export const EmailVerifyFrom = HeraSchema.closedStruct({ ...verification, network });
 
 /** A single-use WebAuthn challenge: 256 random bits. */
@@ -197,19 +215,33 @@ export const TICKETS_PER_IMPORT = 12;
 /** A passenger's most saved tickets. */
 export const TICKETS_PER_USER = 200;
 
+const UTN = text(/^[A-Z0-9]{11}$/u, 11);
+const PENCE = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }));
+
 const ticket = {
-  utn: text(/^[A-Z0-9]{11}$/u, 11),
+  utn: UTN,
   barcode233: text(/^[\x21-\x7e]+$/u, 1024),
   originCrs: text(/^[A-Z]{3}$/u, 3),
   destCrs: text(/^[A-Z]{3}$/u, 3),
   travelDate: text(/^\d{4}-\d{2}-\d{2}$/u, 10),
-  farePence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+  farePence: PENCE,
 };
+/** Set once a saved ticket is void. Stored beside the row so a vault moves it from live to ended once, never back. */
+export const TicketEnded = HeraSchema.closedStruct({
+  how: Schema.Literals(["refunded", "changed", "ended"]),
+  paidBackPence: Schema.optionalKey(PENCE),
+  /** The UTN of the ticket that took its place. */
+  replacedBy: Schema.optionalKey(UTN),
+});
+export type TicketEnded = typeof TicketEnded.Type;
+
 /** An issued eTicket as a browser holds it. Money is whole pence. */
 export const SavedTicket = HeraSchema.closedStruct({
   ...ticket,
   /** A JSON object, as text. */
   meta: Schema.String.check(Schema.isMaxLength(META_MAX_BYTES)),
+  /** Absent while live. Once stored on a vault row it is never cleared or rewritten. */
+  ended: Schema.optionalKey(TicketEnded),
 });
 export type SavedTicket = typeof SavedTicket.Type;
 
@@ -253,6 +285,11 @@ export interface SignedIn {
   /** The bearer. It is stored nowhere, so this is the only time it can be read. */
   readonly credential: string;
   readonly expiresAt: string;
+}
+
+export interface SignedInByEmail extends SignedIn {
+  /** Sent back when a code is next asked for, it gets one even while strangers hold the address at its hourly cap. */
+  readonly known?: KnownBrowser;
 }
 
 export interface PasskeyRequest {
@@ -330,7 +367,7 @@ type BareRpc<Output> = (meta?: HeraRpcInvokeMeta) => Promise<HeraRpcResult<Outpu
 export interface AccountsBinding {
   signInMethods: BareRpc<SignInMethods>;
   startEmail: Rpc<typeof EmailStartFrom.Encoded, EmailStarted>;
-  verifyEmail: Rpc<typeof EmailVerifyFrom.Encoded, SignedIn>;
+  verifyEmail: Rpc<typeof EmailVerifyFrom.Encoded, SignedInByEmail>;
   startPasskeyRegister: BareRpc<PasskeyCreation>;
   finishPasskeyRegister: Rpc<typeof PasskeyRegistration.Encoded, SignedIn>;
   startPasskeySignIn: BareRpc<PasskeyRequest>;
@@ -350,7 +387,7 @@ export interface AccountsBinding {
   recordConsent: Rpc<typeof ConsentRecord.Encoded, ConsentEvent>;
   consents: Rpc<typeof Presented.Encoded, readonly ConsentEvent[]>;
   tickets: Rpc<typeof Presented.Encoded, readonly SavedTicket[]>;
-  /** Idempotent by UTN: a ticket already held is left as it was. */
+  /** Idempotent by UTN: a live ticket may move to ended once, and an ended row is never rewritten. */
   importTickets: Rpc<typeof TicketImportRequest.Encoded, TicketsImported>;
   /** The passkeys that belong to this deployment's site. */
   passkeySigners: Rpc<typeof Presented.Encoded, readonly PasskeySigner[]>;

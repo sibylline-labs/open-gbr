@@ -7,9 +7,12 @@
  *    written here, never with the gateway's.
  *  - `__Host-` makes a browser refuse the cookie with a `Domain` or without `Secure`, so no other host gets it.
  *  - A POST from another site is refused, so nobody can sign a visitor in to an account that is not theirs.
+ *  - What makes this browser known to an address is in a second cookie with the same protection. It goes to the gateway
+ *    when an emailed code is asked for, and nowhere else. It outlives a sign-out, as it is for signing in again, and goes
+ *    with the account.
  *  - A write in a session says which passenger the page was showing, and one that does not is refused. The gateway refuses
  *    it when the cookie is someone else's by then. GitHub's redirect is no page's: its `state` names the builder.
- *  - Only a sign-in sets the cookie, and only a sign-out drops it. A read that did either could land after the session
+ *  - Only a sign-in sets the session cookie, and only a sign-out drops it. A read that did either could land after the session
  *    had changed, and undo that. The vault says when a session is over, so a cookie that outlives one opens nothing.
  */
 import { PASSENGER_HEADER } from "../../../accounts/src/passenger-header.ts";
@@ -18,6 +21,9 @@ import { gatewayUnbound, problemJson, proxyToGateway, readCappedBody, type WebEn
 const COOKIE = "__Host-open-gbr-session";
 /** The longest a browser keeps one. The vault ends a session after 30 days without use, long before this. */
 const COOKIE_SECONDS = 400 * 24 * 60 * 60;
+const KNOWN_COOKIE = "__Host-open-gbr-known";
+const KNOWN_SECONDS = 90 * 24 * 60 * 60;
+const KNOWN_RE = /^\d{13}\.[0-9a-f]{64}$/;
 const USER_ID_RE = /^[0-9A-Z]{26}$/;
 const BEARER_RE = /^gbr_[0-9A-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
@@ -33,13 +39,15 @@ interface Route {
 
 const READ_AND_WRITE: Route = { methods: { GET: "uses", PUT: "uses" } };
 
+const EMAIL_START = "/api/auth/email/start";
+
 const ROUTES: Readonly<Record<string, Route>> = {
   "/api/auth/methods": { methods: { GET: "none" } },
   "/api/auth/passkey/register/start": { methods: { POST: "none" } },
   "/api/auth/passkey/register/finish": { methods: { POST: "starts" } },
   "/api/auth/passkey/start": { methods: { POST: "none" } },
   "/api/auth/passkey/verify": { methods: { POST: "starts" } },
-  "/api/auth/email/start": { methods: { POST: "none" } },
+  [EMAIL_START]: { methods: { POST: "none" } },
   "/api/auth/email/verify": { methods: { POST: "starts" } },
   "/api/auth/sign-out": { methods: { POST: "ends" } },
   "/api/account": { methods: { GET: "uses", DELETE: "erases" } },
@@ -72,6 +80,7 @@ const ITEM_ROUTES: readonly (readonly [RegExp, Route])[] = [
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}\/contact\/(?:start|verify)$/, { methods: { POST: "uses" } }],
   [/^\/api\/checkout\/intents\/[0-9A-Z]{26}$/, { methods: { GET: "uses" } }],
   [/^\/api\/checkout\/intents\/[0-9A-Z]{26}\/ceremony$/, { methods: { POST: "uses" } }],
+  [/^\/api\/checkout\/intents\/[0-9A-Z]{26}\/recover$/, { methods: { POST: "uses" } }],
 ];
 
 const routeOf = (pathname: string): Route | null =>
@@ -81,23 +90,25 @@ const routeOf = (pathname: string): Route | null =>
 
 export const isAccountRoute = (pathname: string): boolean => routeOf(pathname) !== null;
 
-const cookie = (value: string, seconds: number): string =>
-  `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
-const keep = (bearer: string): string => cookie(bearer, COOKIE_SECONDS);
-const DROP = cookie("", 0);
+const cookie = (name: string, value: string, seconds: number): string =>
+  `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+const keep = (bearer: string): string => cookie(COOKIE, bearer, COOKIE_SECONDS);
+const DROP = cookie(COOKIE, "", 0);
+const DROP_KNOWN = cookie(KNOWN_COOKIE, "", 0);
 
-export function readBearer(request: Request): string | null {
+function readCookie(request: Request, name: string, shape: RegExp): string | null {
   for (const pair of (request.headers.get("cookie") ?? "").split("; ")) {
-    const value = pair.startsWith(`${COOKIE}=`) ? pair.slice(COOKIE.length + 1) : "";
-    if (BEARER_RE.test(value)) return value;
+    const value = pair.startsWith(`${name}=`) ? pair.slice(name.length + 1) : "";
+    if (shape.test(value)) return value;
   }
   return null;
 }
+export const readBearer = (request: Request): string | null => readCookie(request, COOKIE, BEARER_RE);
 
-function reply(response: Response, setCookie?: string): Response {
+function reply(response: Response, ...setCookies: readonly string[]): Response {
   const headers = new Headers(response.headers);
   headers.set("cache-control", "no-store");
-  if (setCookie !== undefined) headers.append("set-cookie", setCookie);
+  for (const setCookie of setCookies) headers.append("set-cookie", setCookie);
   return new Response(response.body, { status: response.status, headers });
 }
 
@@ -121,9 +132,10 @@ const unreadable = (): Response =>
   reply(problemJson(502, "upstream_error", "Accounts unavailable", "The gateway's answer could not be read"));
 
 async function openSession(upstream: Response): Promise<Response> {
-  const credential = (await readData(upstream))?.credential;
+  const { credential, known } = (await readData(upstream)) ?? {};
   if (typeof credential !== "string" || !BEARER_RE.test(credential)) return unreadable();
-  return reply(Response.json({ signedIn: true }), keep(credential));
+  const remembered = typeof known === "string" && KNOWN_RE.test(known) ? [cookie(KNOWN_COOKIE, known, KNOWN_SECONDS)] : [];
+  return reply(Response.json({ signedIn: true }), keep(credential), ...remembered);
 }
 
 /** The export as a file, with nothing around it: the passenger's copy is what the vault holds, and no envelope. */
@@ -250,6 +262,8 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
   const body = method !== "GET" && method !== "DELETE" ? await readCappedBody(request) : null;
   if (body instanceof Response) return reply(body);
   const headers = onward(request, null);
+  const known = url.pathname === EMAIL_START ? readCookie(request, KNOWN_COOKIE, KNOWN_RE) : null;
+  if (known !== null) headers.set("x-open-gbr-known", known);
   const asPassenger = onward(request, bearer);
   if (writes) asPassenger.set(PASSENGER_HEADER, named);
   const upstream = await proxyToGateway(env.GATEWAY, {
@@ -274,7 +288,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
   }
   if (session === "ends") return reply(Response.json({ signedOut: true }), DROP);
   // Every session has ended, so the cookie holds nothing worth keeping.
-  if (session === "erases") return reply(Response.json({ erasing: true }), DROP);
+  if (session === "erases") return reply(Response.json({ erasing: true }), DROP, DROP_KNOWN);
   if (url.pathname === "/api/account/export") return download(upstream);
   if (url.pathname === "/api/account") return readAccount(upstream);
   return reply(upstream);

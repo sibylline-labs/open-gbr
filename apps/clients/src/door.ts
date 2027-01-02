@@ -10,6 +10,7 @@ import {
   type ByBuilder,
   type ByCheckout,
   type ByPassenger,
+  type CheckoutOrderKey,
   type CheckoutSettled,
   type ClientRef,
   ClientsCodes,
@@ -80,9 +81,12 @@ const operations = (
   openCheckout: (body: typeof NewCheckout.Type) => checkout.openCheckout(env, body),
   checkoutView: (body: typeof ByCheckout.Type) => checkout.checkoutView(env, body),
   spendCheckout: (body: typeof ByCheckout.Type) => checkout.spendCheckout(env, body),
+  recordCheckoutOrder: (body: typeof CheckoutOrderKey.Type) => checkout.recordCheckoutOrder(env, body),
+  checkoutOrder: (body: typeof ByCheckout.Type) => checkout.checkoutOrder(env, body),
   settleCheckout: (body: typeof CheckoutSettled.Type) => checkout.settleCheckout(env, body),
-  suspendApp: (ref: ClientRef) => Effect.andThen(registeredClient(env, ref.clientId).suspend({}), findClient(env, ref)),
-  reinstateApp: (ref: ClientRef) => Effect.andThen(registeredClient(env, ref.clientId).reinstate({}), findClient(env, ref)),
+  refundCheckout: (body: typeof ByCheckout.Type) => checkout.refundCheckout(env, body),
+  suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).operate({ to: "suspend" }),
+  reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).operate({ to: "reinstate" }),
   purgeApp: (ref: ClientRef) => developers.purgeApp(env, ref),
 });
 

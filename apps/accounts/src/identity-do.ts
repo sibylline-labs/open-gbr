@@ -12,6 +12,11 @@
  *    on another network can spend, replace or lock a passenger's code. Each takes five guesses.
  *  - The rows are the hourly caps: each goes an hour after it was issued, so their count is the codes sent in that hour.
  *    One network's cap is below the address's, so no network can use up the hour for the others.
+ *  - A browser that signed in with a code is known for 90 days, by a signed token that only it holds. Refused by either
+ *    cap, known browsers share a few codes more. Those are left out of both caps and are found by their id alone, so
+ *    nobody without the token is told anything by them, not even on the same network.
+ *  - The token is good for this address and the account that holds it. It is stored nowhere. One that is not good is
+ *    checked and answered just as none is.
  *  - A network is stored as a peppered hash, and goes with its code.
  *  - Nothing here depends on whether the address has an account, and every refusal of a code is the same answer.
  *  - An identity with no owner and no code left deletes itself. An erased account's address keeps its spent codes, which
@@ -23,22 +28,25 @@ import { type HeraJobNames, type HeraJobScheduler, KeyedDurableObject } from "@s
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Effect, Schema } from "effect";
-import { AccountsCodes, UserId } from "./contract.ts";
+import { AccountsCodes, KnownBrowser, UserId } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
 import { CODES } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
 import { CONFIRM_AFTER_MS, identityKey, vault } from "./namer.ts";
 import { answer, answerBare } from "./rpc.ts";
-import { drawCode, keyedHash, usablePepper } from "./secrets.ts";
+import { drawCode, keyedHash, signKnown, usablePepper } from "./secrets.ts";
 
 const CODE_TTL_MS = 5 * 60 * 1000;
 const WINDOW_MS = 60 * 60 * 1000;
 const CODES_PER_NETWORK = 5;
 const CODES_PER_ADDRESS = 20;
+/** Sent to known browsers above both caps. */
+const CODES_KEPT_FOR_KNOWN = 5;
+const KNOWN_MS = 90 * 24 * 60 * 60 * 1000;
 const GUESSES_PER_CODE = 5;
 
 const ByUser = HeraSchema.closedStruct({ userId: UserId });
-const IssueInput = HeraSchema.closedStruct({ network: Schema.String });
+const IssueInput = HeraSchema.closedStruct({ network: Schema.String, known: Schema.optionalKey(KnownBrowser) });
 const RedeemInput = HeraSchema.closedStruct({
   code: Schema.String,
   network: Schema.String,
@@ -72,6 +80,11 @@ const Base = KeyedDurableObject.configure<AccountsEnv>({
       version: 2,
       name: "code_network",
       sql: ["ALTER TABLE email_codes ADD COLUMN network TEXT NOT NULL DEFAULT ''"],
+    },
+    {
+      version: 3,
+      name: "reserved_codes",
+      sql: ["ALTER TABLE email_codes ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved IN (0, 1))"],
     },
   ],
 });
@@ -133,9 +146,17 @@ export class IdentityDO extends Base {
     );
   }
 
-  /** Mints a code, or refuses when this network or this address has had its codes for the hour. */
+  /** What makes the caller's browser known to this address, or null if `userId` no longer holds it. */
+  knownBrowser(input: typeof ByUser.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("identity.knownBrowser", ByUser, input, ({ userId }) => this.#mintKnown(userId), meta);
+  }
+
+  /**
+   * Mints a code, or refuses when this network or this address has had its codes for the hour and the browser is not
+   * known, or the codes kept for known ones have gone too.
+   */
   issueCode(input: typeof IssueInput.Encoded, meta?: HeraRpcInvokeMeta) {
-    return answer("identity.issueCode", IssueInput, input, ({ network }) => this.#issue(network), meta);
+    return answer("identity.issueCode", IssueInput, input, ({ network, known }) => this.#issue(network, known), meta);
   }
 
   /** Forgets a code that was never sent, so it does not count. */
@@ -150,7 +171,7 @@ export class IdentityDO extends Base {
     );
   }
 
-  /** Spends the pending code of this attempt, or else the last one this network asked for, if `code` is right. */
+  /** Spends the pending code of this attempt, or else the last one this network asked for within its cap, if `code` is right. */
   redeemCode(input: typeof RedeemInput.Encoded, meta?: HeraRpcInvokeMeta) {
     return answer("identity.redeemCode", RedeemInput, input, (guess) => this.#redeem(guess), meta);
   }
@@ -224,24 +245,59 @@ export class IdentityDO extends Base {
     return pepper === null ? misconfigured("OTP_PEPPER") : Effect.succeed(pepper);
   }
 
-  #issue(from: string) {
+  #mintKnown(userId: UserId) {
+    return Effect.gen({ self: this }, function* () {
+      if (!this.isInitialized()) return null;
+      const pepper = yield* this.#pepper();
+      if ((yield* this.#claim())?.userId !== userId) return null;
+      const until = String(this.now() + KNOWN_MS);
+      return KnownBrowser.make(`${until}.${yield* this.#signKnown(pepper, userId, until)}`);
+    });
+  }
+
+  #signKnown(pepper: string, holder: string, until: string) {
+    return Effect.promise(() => signKnown(pepper, this.key, holder, until));
+  }
+
+  /** Signs whether or not anyone holds the address, so the time it takes does not tell. */
+  #isKnown(pepper: string, known: KnownBrowser) {
+    return Effect.gen({ self: this }, function* () {
+      const [until = "", signature = ""] = known.split(".");
+      const holder = this.isInitialized() ? yield* this.#claim() : null;
+      const expected = yield* this.#signKnown(pepper, holder?.userId ?? "", until);
+      return constantTimeEqual(signature, expected) && holder !== null && Number(until) > this.now();
+    });
+  }
+
+  #issue(from: string, token: KnownBrowser | undefined) {
     return Effect.gen({ self: this }, function* () {
       const pepper = yield* this.#pepper();
       const issued = { id: crypto.randomUUID(), code: drawCode() };
       const [codeHash, network] = yield* Effect.promise(() =>
         Promise.all([keyedHash(pepper, this.key, issued.code), keyedHash(pepper, this.key, from)]),
       );
+      const known = token !== undefined && (yield* this.#isKnown(pepper, token));
       const now = this.now();
       const { db, jobs } = this;
       const over = yield* db.transactSync((tx) =>
         tx.gen(function* () {
           yield* tx.exec("DELETE FROM email_codes WHERE issued_at <= ?", [now - WINDOW_MS]);
-          const sent = yield* tx.query<{ issued_at: number; network: string }>(
-            "SELECT issued_at, network FROM email_codes ORDER BY issued_at",
+          const rows = yield* tx.query<{ issued_at: number; network: string; reserved: number }>(
+            "SELECT issued_at, network, reserved FROM email_codes ORDER BY issued_at",
           );
+          const sent = rows.filter((code) => code.reserved === 0);
+          const kept = rows.filter((code) => code.reserved === 1);
           const own = sent.filter((code) => code.network === network);
-          if (own[0] !== undefined && own.length >= CODES_PER_NETWORK) return { limit: "network", since: own[0].issued_at };
-          if (sent[0] !== undefined && sent.length >= CODES_PER_ADDRESS) return { limit: "address", since: sent[0].issued_at };
+          const full =
+            own[0] !== undefined && own.length >= CODES_PER_NETWORK
+              ? { limit: "network", since: own[0].issued_at }
+              : sent[0] !== undefined && sent.length >= CODES_PER_ADDRESS
+                ? { limit: "address", since: sent[0].issued_at }
+                : null;
+          if (full !== null && !known) return full;
+          if (full !== null && kept[0] !== undefined && kept.length >= CODES_KEPT_FOR_KNOWN) {
+            return { limit: full.limit, since: Math.min(full.since, kept[0].issued_at) };
+          }
           yield* CODES.insert(tx, {
             id: issued.id,
             code_hash: codeHash,
@@ -250,6 +306,7 @@ export class IdentityDO extends Base {
             expires_at: now + CODE_TTL_MS,
             status: "pending",
             network,
+            reserved: full === null ? 0 : 1,
           });
           yield* jobs.ensure("prune", now + WINDOW_MS);
           return null;
@@ -283,7 +340,7 @@ export class IdentityDO extends Base {
       tx.gen(function* () {
         const [held] = yield* tx.query<CodeRow>(
           `SELECT id, code_hash, guesses, expires_at FROM email_codes WHERE status = 'pending'
-            AND (id = ? OR (? IS NULL AND network = ?)) ORDER BY issued_at DESC, rowid DESC LIMIT 1`,
+            AND (id = ? OR (? IS NULL AND network = ? AND reserved = 0)) ORDER BY issued_at DESC, rowid DESC LIMIT 1`,
           [attempt ?? null, attempt ?? null, network],
         );
         if (held === undefined) return "refused";

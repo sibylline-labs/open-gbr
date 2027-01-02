@@ -3,7 +3,7 @@ import { Link2, Unlink } from "lucide-react";
 import { useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { BuilderPortal } from "../../../clients/src/contract.ts";
-import { accountQuery, type Passenger, sessionChanged } from "../lib/account.ts";
+import { accountQuery, type Passenger, sameSession, sessionChanged } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import {
   type DevelopersSearch,
@@ -60,7 +60,7 @@ function GithubCard({ locale, linked, guard }: GithubCardProps) {
       )}
       {action.refusal !== null && <Problem locale={locale} error={action.refusal} />}
       {linked === null ? (
-        <Button variant="primary" disabled={action.busy} onClick={() => void action.run(guard(linkGithub))}>
+        <Button variant="primary" disabled={action.busy} onClick={() => void action.run(guard((passenger) => linkGithub(queryClient, passenger)))}>
           <Link2 aria-hidden="true" />
           {t(locale, "developers.githubLink")}
         </Button>
@@ -135,9 +135,9 @@ function Portal({ locale, account, portal: { github, apps }, guard }: PortalProp
                 guard(async (passenger) => {
                   const show = appShower(queryClient);
                   const app = await registerApp(passenger, details);
+                  if (!show(app.clientId, app)) return;
                   setDeleted(false);
                   setFresh(app.clientId);
-                  show(app.clientId, app);
                 })()
               }
             />
@@ -163,13 +163,14 @@ export function DevelopersPage({ search: { github: returned } }: { readonly sear
     forgetReplaced();
     return sessionChanged(queryClient);
   };
-  /** Runs an action, and shows the sign-in when the session turns out to be over. */
+  /** Runs an action, and shows the sign-in when the session turns out to be over, unless the page knew that already. */
   const guardFor = ({ userId }: Account): Guard => (action) => async () => {
+    const stillHere = sameSession(queryClient);
     try {
       await action(passengerFor(userId));
     } catch (reason) {
       if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
-      await change(true);
+      if (stillHere()) await change(true);
     }
   };
   const error = account === undefined ? accountError : signedIn && portal === undefined ? portalError : null;

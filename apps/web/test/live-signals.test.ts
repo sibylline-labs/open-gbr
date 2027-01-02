@@ -93,7 +93,7 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
         });
 
         // Its berth comes into sight whether or not it is followed.
-        await panel(page).getByRole("button", { name: EN["train.follow"] }).click();
+        await panel(page).getByRole("button", { name: EN["train.following"] }).click();
         await panel(page).getByRole("button", { name: EN["train.signals"] }).click();
         const berth = diagram(page, "D3").getByRole("button", { name: "1L07, 19 min late" });
         await berth.waitFor();
@@ -169,7 +169,7 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
       const end = last.get(leaving.id)!;
       // The address gives only a headcode, and an area that the train is not in.
       const { context, page, noise, step } = await openLive(`/live?view=signals&area=R1&train=${leaving.headcode}`, service);
-      const follow = panel(page).getByRole("button", { name: EN["train.follow"] });
+      const follow = panel(page).getByRole("button", { name: EN["train.following"] });
       const train = (area: string) => diagram(page, area).locator("[data-berth][aria-current=true]");
       await train("D1").waitFor();
       for (let minute = 0; minute < 6; minute++) step(60_000);

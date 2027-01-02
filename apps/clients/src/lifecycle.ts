@@ -6,8 +6,8 @@ export const CHECKOUTS = HeraStateMachine.define({
   table: "checkout",
   pk: "id",
   column: "status",
-  states: ["open", "spent", "settled"],
+  states: ["open", "spent", "settled", "refunded"],
   initial: ["open"],
-  terminal: ["settled"],
-  transitions: { open: ["spent"], spent: ["settled"] },
+  terminal: ["settled", "refunded"],
+  transitions: { open: ["spent"], spent: ["settled", "refunded"] },
 });

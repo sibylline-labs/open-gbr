@@ -108,6 +108,40 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").nth(1).waitFor();
       expect(await main(page).getByRole("article").count()).toBe(2);
+
+      // A second device holding a stale live copy sees a ticket ended on the first device after a reload, with no panel opened.
+      const deviceB = await browser!.newContext({ viewport: START, hasTouch: Boolean(process.env.UI_PHONE), reducedMotion: "reduce" });
+      await dismissBackfill(deviceB);
+      await deviceB.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+      deviceB.setDefaultTimeout(10_000);
+      await deviceB.addCookies(await context.cookies());
+      const pageB = await watched(deviceB);
+      const noiseB = listen(pageB);
+      await pageB.goto(`${site()}/tickets`);
+      await main(pageB).getByRole("article").nth(1).waitFor();
+      expect(await main(pageB).getByRole("article").nth(1).getByText(T["wallet.ended"]).count()).toBe(0);
+
+      // Device A marks one ticket ended via the account import path used by refund/change/ticket_void.
+      const endedUtn = await page.evaluate(async (header) => {
+        const who = (await (await fetch("/api/account")).json()) as { account: { userId: string } };
+        const { data: rows } = (await (await fetch("/api/account/tickets")).json()) as { data: { utn: string }[] };
+        const target = rows[0]!;
+        const reply = await fetch("/api/account/tickets/import", {
+          method: "POST",
+          headers: { "content-type": "application/json", [header]: who.account.userId },
+          body: JSON.stringify({ tickets: [{ ...target, ended: { how: "ended" } }] }),
+        });
+        if (!reply.ok) throw new Error(`import failed: ${reply.status}`);
+        return target.utn;
+      }, PASSENGER_HEADER);
+
+      await pageB.reload();
+      const endedCard = main(pageB).locator("article", { has: pageB.locator(`#ticket-${endedUtn}`) });
+      await endedCard.getByText(T["wallet.ended"]).waitFor();
+      expect(await endedCard.getByRole("button").count()).toBe(0);
+      expect(noiseB).toEqual([]);
+      await leave(deviceB);
+
       expect(await sweep(page)).toEqual(ALL_CLEAN);
       expect(noise).toEqual([]);
       await leave(context);

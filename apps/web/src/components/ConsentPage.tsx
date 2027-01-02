@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { ConsentView } from "../../../clients/src/contract.ts";
-import { accountQuery, type Passenger, sessionChanged } from "../lib/account.ts";
+import { accountQuery, type Passenger, sameSession, sessionChanged } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { consentQuery, decide } from "../lib/consent.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -109,10 +109,12 @@ export function ConsentPage({ request }: { readonly request: string }) {
     return sessionChanged(queryClient);
   };
   const onDecide = async (passenger: Passenger, allow: boolean) => {
+    const stillHere = sameSession(queryClient);
     try {
-      await decide(passenger, request, allow);
+      await decide(queryClient, passenger, request, allow);
     } catch (reason) {
       if (!isOver(reason)) throw reason;
+      if (!stillHere()) return;
       await change(true);
       // The buttons were at the foot of a long card, and what happened is said at the top.
       window.scrollTo(0, 0);
