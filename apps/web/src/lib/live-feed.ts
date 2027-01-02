@@ -7,6 +7,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   applyDelta,
+  CompactEnvelope,
+  createWireDecoder,
   isMap,
   LiveEnvelope,
   LiveSnapshot,
@@ -70,6 +72,7 @@ export interface LiveFeed {
 
 const readSnapshot = Schema.decodeUnknownResult(LiveSnapshot);
 const readEnvelope = Schema.decodeUnknownResult(LiveEnvelope);
+const readCompactEnvelope = Schema.decodeUnknownResult(CompactEnvelope);
 const readDetail = Schema.decodeUnknownResult(LiveTrainDetail);
 const readAreaReply = Schema.decodeUnknownResult(Schema.Struct({ schematic: Schematic }));
 
@@ -79,7 +82,7 @@ function decoded<A>(result: Result.Result<A, unknown>): A {
 }
 
 /** A browser that cannot unpack gzip asks for plain frames. */
-const FRAMES = typeof DecompressionStream === "function" ? "gzip" : undefined;
+const FRAMES = typeof DecompressionStream === "function" ? "gzip-compact" : undefined;
 
 const textOf = async (frame: unknown): Promise<string> =>
   frame instanceof ArrayBuffer
@@ -164,11 +167,18 @@ export function createLiveFeed({ startReplay, origin }: LiveFeedOptions): LiveFe
         clearTimeout(silence);
         silence = setTimeout(end, SOCKET_SILENCE_MS);
       };
+      const decoder = FRAMES === "gzip-compact" ? createWireDecoder() : null;
       const read = (text: string): void => {
-        const envelope = decoded(readEnvelope(JSON.parse(text)));
+        const parsed: unknown = JSON.parse(text);
         const held = picture.snapshot;
-        const next = envelope.kind === "snapshot" ? envelope : held && applyDelta(held, envelope);
-        // A delta went missing, so start again from a new snapshot.
+        let next: LiveSnapshot | null;
+        if (decoder) {
+          next = decoder.apply(held, decoded(readCompactEnvelope(parsed)));
+        } else {
+          const envelope = decoded(readEnvelope(parsed));
+          next = envelope.kind === "snapshot" ? envelope : held && applyDelta(held, envelope);
+        }
+        // A delta went missing or referenced an unknown dictionary entry, so start again from a new snapshot.
         if (next === null) return end();
         hasSpoken = true;
         receive(next, "stream");

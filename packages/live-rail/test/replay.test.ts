@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { areasFromLondon, applyDelta, createLiveRail, createReplay, scopeDelta, type LiveScope, type LiveSnapshot } from "../src/index.ts";
+import {
+  areasFromLondon,
+  applyDelta,
+  CompactEnvelope,
+  createLiveRail,
+  createReplay,
+  createWireDecoder,
+  createWireEncoder,
+  scopeDelta,
+  type LiveScope,
+  type LiveSnapshot,
+} from "../src/index.ts";
+import * as Schema from "effect/Schema";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -19,6 +31,12 @@ describe("GB corridor replay", () => {
       { kind: "bbox", west: -2, south: 51, east: 0, north: 53 },
     ];
     let held: (LiveSnapshot | null)[] = scopes.map((scope) => rail.snapshot(WINTER, scope));
+    const decodeCompact = Schema.decodeUnknownSync(Schema.fromJsonString(CompactEnvelope));
+    const encoders = scopes.map(() => createWireEncoder());
+    const decoders = scopes.map(() => createWireDecoder());
+    let compactHeld: (LiveSnapshot | null)[] = scopes.map((scope, i) =>
+      decoders[i]!.apply(null, decodeCompact(JSON.stringify(encoders[i]!.snapshot(rail.snapshot(WINTER, scope))))),
+    );
     const unhealthy = new Set<string>();
     const seen = { late: new Set<string>(), queued: 0, possessions: new Set<string>(), unmatched: 0, doubled: 0 };
 
@@ -30,6 +48,10 @@ describe("GB corridor replay", () => {
         unhealthy.add(JSON.stringify(delta.feed));
       }
       held = held.map((view, i) => view && applyDelta(view, scopeDelta(delta, scopes[i]!)));
+      compactHeld = compactHeld.map((view, i) => {
+        const encoded = JSON.stringify(encoders[i]!.delta(scopeDelta(delta, scopes[i]!)));
+        return decoders[i]!.apply(view, decodeCompact(encoded));
+      });
       if (now % MIN !== 0) continue;
       for (const { description, kind } of rail.state.berths.values()) if (kind === "possession") seen.possessions.add(description);
       for (const train of rail.snapshot(now).trains) {
@@ -46,6 +68,7 @@ describe("GB corridor replay", () => {
     expect(rail.state.unmatched).toBe(0);
     expect([...unhealthy]).toEqual([]);
     expect(held).toEqual(scopes.map((scope) => rail.snapshot(end, scope)));
+    expect(compactHeld).toEqual(held);
     expect([seen.unmatched, seen.doubled]).toEqual([0, 0]);
     expect(seen.queued).toBeGreaterThan(0);
     expect([...seen.possessions].toSorted()).toEqual(["-T3-", "BLOK", "SHUT"]);
