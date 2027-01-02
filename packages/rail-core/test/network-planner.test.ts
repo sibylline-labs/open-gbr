@@ -20,7 +20,7 @@ const SAT_JAN = toIsoDate("2027-01-16")!;
 const SUN_JAN = toIsoDate("2027-01-03")!;
 const TUE_JUL = toIsoDate("2027-07-13")!;
 
-describe("nationwide UK multi-hop route, fare, and Condition 19 split planner", () => {
+describe("nationwide UK multi-hop route, fare, and Condition 14 split planner", () => {
   // admits: algorithmic: verifies multi-hop Dijkstra routing, corridor coalescing, cross-London Tube links, water-barrier avoidance, and authentic TOCs across 12+ diverse UK routes.
   test("plans realistic multi-leg itineraries across 12+ diverse UK routes with valid trunk hubs and zero water-barrier shortcuts", async () => {
     // Every trunk corridor stop must map to a real active GB station.
@@ -102,9 +102,9 @@ describe("nationwide UK multi-hop route, fare, and Condition 19 split planner", 
     expect(edbInv.segments[0]!.toc).toBe("SR");
   });
 
-  // admits: algorithmic: verifies Condition 19 stopping-point split savings, 16-25 Railcard £12 morning floor + July/August exemption, return journeys, and multi-passenger adult/child integer totals.
-  test("applies Condition 19 splits, 16-25 £12 morning minimum + Jul/Aug exemption, return itineraries, and multi-passenger group totals", async () => {
-    // Swansea -> York morning peak discovers Condition 19 split savings with £0 booking fee.
+  // admits: algorithmic: verifies Condition 14 stopping-point split savings, 16-25 Railcard £12 morning floor + July/August exemption, return journeys, and multi-passenger adult/child integer totals.
+  test("applies Condition 14 splits, 16-25 £12 morning minimum + Jul/Aug exemption, return itineraries, and multi-passenger group totals", async () => {
+    // Swansea -> York morning peak discovers Condition 14 split savings with £0 booking fee.
     const swaYrk = await Effect.runPromise(
       planNationalJourneys({
         from: "SWA",

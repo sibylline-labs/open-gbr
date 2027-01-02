@@ -13,7 +13,7 @@ Every route below is served on `open-gbr-gateway` under `/v1/*` (and mirrored on
 |---|---|---|---|
 | `GET /v1/stations` | `open-gbr-journey` | `rail:read` | Autocomplete and look up GB stations across all 2,632 stations by CRS code, name, or alias, and 15 cities with several stations. |
 | `GET /v1/fares` | `open-gbr-journey` | `rail:read` | `RSPS5045` fare table for one origin–destination pair with Railcard discounts and exclusion reasons. |
-| `GET /v1/journeys/search` | `open-gbr-journey` | `rail:read` | Journey planner with £0-fee Condition 19 split-tickets, party pricing, restriction validity, and `dataSource`. |
+| `GET /v1/journeys/search` | `open-gbr-journey` | `rail:read` | Journey planner with £0-fee Condition 14 split-tickets, party pricing, restriction validity, and `dataSource`. |
 | `GET /v1/stations/:crs/departures` | `open-gbr-darwin-ingest` | `rail:read` | Live Darwin `LDBWS` board (`source: "live"`), R2 published timetable + live overlay, or labelled fixture. |
 | `GET /v1/stations/:crs/delay-repay` | `open-gbr-darwin-ingest` | Internal / BFF | Exact integer-pence DR15 / DR30 compensation preview against live delays. |
 | `POST /v1/tickets/issue` | `open-gbr-tis` | Internal / BFF | Passkey Mandate-verified (`rail:ticket_issue`) ticket issuance and `RSPS3001`/`RSPS3030` fulfilment. |

@@ -17,7 +17,7 @@ const EN_GB = {
   "backfill.body":
     "An MIT-licensed UK national rail retail reference running live across Great Britain\u2019s 2,632 stations:",
   "backfill.featureLive": "Live trains & signal map \u2014 real-time departures, train positions, and berth schematics",
-  "backfill.featurePricing": "Fares & \u00a30-fee split tickets \u2014 official fares with automatic Condition 19 savings",
+  "backfill.featurePricing": "Fares & \u00a30-fee split tickets \u2014 official fares with automatic Condition 14 savings",
   "backfill.featureRailcards": "Railcards \u2014 automatic discounts with 5p-floor and \u00a312 morning minimum rules",
   "backfill.featureLogin": "Passkey login \u2014 passwordless accounts with synced tickets, Railcards, and commutes",
   "backfill.featureTickets": "Test eTickets & Delay Repay \u2014 RSPS3001 Aztec, PDF, Apple & Google Wallet passes",
@@ -1267,7 +1267,7 @@ const CY_GB: Record<TranslationKey, string> = {
   "backfill.body":
     "Cyfeirnod manwerthu rheilffyrdd cenedlaethol y DU dan drwydded MIT yn rhedeg yn fyw ar draws 2,632 gorsaf Prydain:",
   "backfill.featureLive": "Trenau byw a map signalau \u2014 ymadawiadau amser real, lleoliadau trenau a diagramau signalau",
-  "backfill.featurePricing": "Prisiau a thocynnau hollti \u00a30 ff\u00ee \u2014 prisiau swyddogol gydag arbedion Amod 19 awtomatig",
+  "backfill.featurePricing": "Prisiau a thocynnau hollti \u00a30 ff\u00ee \u2014 prisiau swyddogol gydag arbedion Amod 14 awtomatig",
   "backfill.featureRailcards": "Cardiau Rheilffordd \u2014 gostyngiadau awtomatig gyda rheolau isafswm 5c a \u00a312 y bore",
   "backfill.featureLogin": "Mewngofnodi cod pas \u2014 cyfrifon heb gyfrinair gyda thocynnau, Cardiau Rheilffordd a theithiau wedi\u2019u cysoni",
   "backfill.featureTickets": "eDocynnau prawf a Delay Repay \u2014 pasys RSPS3001 Aztec, PDF, Apple a Google Wallet",

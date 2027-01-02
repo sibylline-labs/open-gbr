@@ -141,7 +141,7 @@ const realStation = (place: StationPlace | undefined) =>
 
 /**
  * Queries the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient`
- * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 19 split tickets.
+ * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 14 split tickets.
  * Fails closed (`503`) if `JOURNEY` is unbound.
  */
 export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (

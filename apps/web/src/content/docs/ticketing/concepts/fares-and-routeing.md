@@ -15,9 +15,9 @@ Floating-point pounds (`0.1 + 0.2 !== 0.3`) are forbidden across fares, Railcard
 - `ast-grep` rules (`rules/`) and `@sibylline-labs/pragma/finance` reject unguarded floating-point money arithmetic in CI.
 - Threat-sim scenario `S5` (`Penny-rounding salami drift`) proves that a floating-point GBP mutant leaks £13.75 (`1,375p`) across 1,000 settlements while the hardened `Pence` ledger conserves every penny (`debit === credit`).
 
-## NRCoT Condition 19 Split-Ticket Solver
+## NRCoT Condition 14 Split-Ticket Solver
 
-Under Condition 19 of the National Rail Conditions of Travel, a passenger may combine two or more tickets for one journey provided the train calls at every station where tickets change (with specific Season/Zonal exceptions).
+Under Condition 14 of the National Rail Conditions of Travel, a passenger may combine two or more tickets for one journey provided the train calls at every station where tickets change (with specific Season/Zonal exceptions).
 
 `optimizeJourneySplit()` evaluates each planned itinerary in three steps:
 

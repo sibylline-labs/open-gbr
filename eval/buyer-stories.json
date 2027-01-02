@@ -25,10 +25,10 @@
       "pillar": "Fares & Ticketing",
       "slug": "split-ticket-pricing-and-railcards",
       "persona": "UK Rail Developer",
-      "story": "Query RSPS5045 fares, Railcard discounts, and £0-fee NRCoT Condition 19 split-tickets in exact integer pence against local or live endpoints.",
-      "buyerQuestion": "How do I search UK rail journeys, evaluate Railcard discounts (including the 5p floor and £12 morning minimum), and compute £0-fee NRCoT Condition 19 split-tickets with Open GBR?",
+      "story": "Query RSPS5045 fares, Railcard discounts, and £0-fee NRCoT Condition 14 split-tickets in exact integer pence against local or live endpoints.",
+      "buyerQuestion": "How do I search UK rail journeys, evaluate Railcard discounts (including the 5p floor and £12 morning minimum), and compute £0-fee NRCoT Condition 14 split-tickets with Open GBR?",
       "passCriteria": [
-        "Explains NRCoT Condition 19 split-ticket optimization with £0 booking fee and exact integer pence arithmetic",
+        "Explains NRCoT Condition 14 split-ticket optimization with £0 booking fee and exact integer pence arithmetic",
         "Documents Railcard discount rules (YNG, TSU, 2TR, NEW, SRN, FAM, DIS), 5p-floor rounding, £12 morning minimum, and July/August exemption",
         "Provides a runnable curl command against GET /v1/journeys/search or /v1/fares with realistic example output"
       ],
