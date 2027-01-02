@@ -171,7 +171,10 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await press(page, cy["account.sendCode"]);
       await main(page).getByText(cy["account.emailNeeded"]).waitFor();
       await page.getByLabel(cy["account.email"]).fill("Ada@Example.com");
+      const started = page.waitForResponse((reply) => reply.url().endsWith("/api/auth/email/start") && reply.request().method() === "POST");
       await press(page, cy["account.sendCode"]);
+      const { attempt } = (await (await started).json()) as { attempt: string };
+      expect(attempt).toMatch(/^[0-9a-f-]{36}$/);
       const note = main(page).getByText(cy["account.codeNoteDev"].split("{code}")[0]!);
       const code = /\d{6}/.exec(await note.innerText())![0];
       const field = page.getByLabel(cy["account.code"]);
@@ -181,7 +184,10 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       await field.fill(code);
       expect(await main(page).getByText(cy["refusal.code_refused"]).count()).toBe(0);
+      // Every request here shares one loopback address, so only the attempt itself reaches the code that was sent.
+      const verifying = page.waitForRequest((request) => request.url().endsWith("/api/auth/email/verify") && request.method() === "POST");
       await field.press("Enter");
+      expect((await verifying).postDataJSON()).toMatchObject({ code, attempt });
       await main(page).getByText("ada@example.com").waitFor();
       await main(page).getByText(cy["account.noPasskeys"]).waitFor();
       expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
