@@ -20,6 +20,21 @@ let topology: TopologyHandle;
 const site = () => `http://localhost:${new URL(topology.url).port}`;
 const main = (page: Page) => page.getByRole("main");
 const press = (page: Page, name: string) => main(page).getByRole("button", { name, exact: true }).click();
+const specimen = (utn: string) => ({
+  utn,
+  corridorLabel: "PAD \u2192 CDF",
+  fareDisplay: "\u00a345.20",
+  watermark: "TEST",
+  payloadHex: "ab".repeat(116),
+  savedAtIso: "2027-01-01T10:00:00.000Z",
+});
+const readStored = (page: Page) =>
+  page.evaluate(async () => {
+    const raw = localStorage.getItem("open-gbr:offline-tickets:v1");
+    const tickets = raw ? (JSON.parse(raw) as { utn: string }[]) : null;
+    const hasCache = await caches.has("open-gbr-tickets-v1");
+    return { utns: tickets?.map((ticket) => ticket.utn) ?? null, hasCache };
+  });
 
 /** Everything wrong with the page at each width and in each skin, keyed so one assertion reports them all. */
 async function sweep(page: Page): Promise<Record<string, unknown>> {
@@ -385,6 +400,72 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
 
       await press(page, T["wallet.google"]);
       await page.waitForURL("https://pay.google.com/**");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: focus movement across unmount/remount, Escape handling, localStorage + Cache API preservation vs deletion, and singular/plural EN/CY copy across skins/widths exist only in a real browser.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "removing all guest tickets asks first, keeps them on cancel or Escape with focus returned, and clears on confirm (%s)",
+    async (locale) => {
+      const copy = DICTIONARIES[locale];
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      const seed = async (items: ReturnType<typeof specimen>[]) => {
+        await page.evaluate(async (rows) => {
+          localStorage.setItem("open-gbr:offline-tickets:v1", JSON.stringify(rows));
+          const cache = await caches.open("open-gbr-tickets-v1");
+          for (const row of rows) {
+            await cache.put(
+              `/offline-wallet/${encodeURIComponent(row.utn)}.json`,
+              new Response(JSON.stringify(row), { headers: { "content-type": "application/json; charset=utf-8" } }),
+            );
+          }
+        }, items);
+      };
+
+      // Singular case (1 ticket): first press asks without deleting; Keep cancels and returns focus; Escape cancels and returns focus.
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await seed([specimen("SINGLE00001")]);
+      await page.reload({ waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: copy["wallet.clear"], exact: true }).click();
+      const oneHeading = copy["wallet.clearHeadingOne"];
+      await main(page).getByRole("group", { name: oneHeading }).waitFor();
+      expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(oneHeading);
+      expect(await main(page).getByText(copy["wallet.clearNoteOne"], { exact: true }).count()).toBe(1);
+      expect(await readStored(page)).toEqual({ utns: ["SINGLE00001"], hasCache: true });
+
+      await press(page, copy["wallet.clearKeepOne"]);
+      expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(copy["wallet.clear"]);
+      expect(await readStored(page)).toEqual({ utns: ["SINGLE00001"], hasCache: true });
+
+      await press(page, copy["wallet.clear"]);
+      await main(page).getByRole("group", { name: oneHeading }).waitFor();
+      await page.keyboard.press("Escape");
+      expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(copy["wallet.clear"]);
+      expect(await readStored(page)).toEqual({ utns: ["SINGLE00001"], hasCache: true });
+
+      // Plural case (2 tickets): heading names 2, sweep passes, confirm clears both localStorage and Cache API.
+      await seed([specimen("MULTI000001"), specimen("MULTI000002")]);
+      await page.reload({ waitUntil: "networkidle" });
+      await press(page, copy["wallet.clear"]);
+      const twoHeading = copy["wallet.clearHeading"].replace("{count}", "2");
+      await main(page).getByRole("group", { name: twoHeading }).waitFor();
+      expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(twoHeading);
+      expect(await main(page).getByText(copy["wallet.clearNote"], { exact: true }).count()).toBe(1);
+      expect(await sweep(page)).toEqual(ALL_CLEAN);
+      expect(await readStored(page)).toEqual({ utns: ["MULTI000001", "MULTI000002"], hasCache: true });
+
+      await press(page, copy["wallet.clearConfirm"]);
+      await main(page).getByText(copy["wallet.empty"], { exact: true }).waitFor();
+      expect(await readStored(page)).toEqual({ utns: null, hasCache: false });
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,
