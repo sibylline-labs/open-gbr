@@ -38,7 +38,7 @@ const llmsText = ({ issuer, api }: OAuthSite): string => `# Open GBR
 ## Documents
 
 - [Stack overview (fetch first)](${issuer}/llms-overview.txt): single-fetch plain-English reference covering all 4 pillars, 18 MCP tools, OAuth 2.1, RSPS3001/RSPS3030, live rail, and self-hosting (~20 KB)
-- [Site documentation](${issuer}/docs): complete 49-page developer, operations, and evaluation guide (append .md to any doc URL for raw Markdown)
+- [Site documentation](${issuer}/docs): complete 50-page developer, operations, and evaluation guide (append .md to any doc URL for raw Markdown)
 - [Set up an app](${issuer}/developers/setup.md): sign-in for a server app and for a browser app, with a prompt to paste for each
 - [OpenAPI 3.1](${api}/openapi.json): every route, parameter and reply
 - [Discovery](${api}/.well-known/oauth-authorization-server): the OAuth 2.1 endpoints and scopes

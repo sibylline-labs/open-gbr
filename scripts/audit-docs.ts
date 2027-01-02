@@ -442,6 +442,31 @@ function checkGroundTruthDrift(rootDir: string, corpusText: string, findings: Au
         });
       }
     }
+
+    const llmsContentPath = join(rootDir, "apps/web/src/lib/docs/llms-content.ts");
+    if (existsSync(llmsContentPath)) {
+      const llmsText = readFileSync(llmsContentPath, "utf8");
+      for (const tool of tools) {
+        if (!new RegExp(`\\b${tool}\\b`).test(llmsText)) {
+          findings.push({
+            rule: "llms-mcp-tool-undocumented",
+            location: "apps/web/src/lib/docs/llms-content.ts",
+            message: `MCP tool "${tool}" is in the MCP catalogue but missing from apps/web/src/lib/docs/llms-content.ts.`,
+          });
+        }
+      }
+      const toolCountRe = /\b(\d+)\s+(?:live\s+)?MCP\s+tools?\b|\((\d+)\s+tools?,\s*\d+\s+resources?\)|\*\*(\d+)\s+tools?\*\*/gi;
+      for (const match of llmsText.matchAll(toolCountRe)) {
+        const claimed = Number(match[1] ?? match[2] ?? match[3]);
+        if (claimed !== tools.length) {
+          findings.push({
+            rule: "llms-mcp-tool-count-drift",
+            location: "apps/web/src/lib/docs/llms-content.ts",
+            message: `MCP tool count "${match[0]}" does not match live MCP catalogue count (${tools.length}).`,
+          });
+        }
+      }
+    }
   }
 
   const readsPath = join(rootDir, "apps/gateway/src/reads.ts");
