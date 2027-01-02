@@ -48,7 +48,7 @@ curl -s -X POST https://opengbr.sibylline.group/api/tickets/refund/quote \
 }
 ```
 
-Nothing has moved. If a train let the passenger down, add its `serviceId` from today's departure board. The gateway reads that train from Darwin and waives the fee only if the board agrees.
+Nothing has moved. If a train let the passenger down, add its `serviceId` from today's departure board. When trains were diverted to a linked terminal (such as `EUS` for a ticket sold from `PAD`), also pass `boardAt` and/or `alightAt`; an unlinked station fails closed with `400 station_not_linked` before Darwin or TIS is called. The gateway reads that train from Darwin and waives the fee only if the board agrees.
 
 #### Step 2: Sign for `maxPence` and send it
 

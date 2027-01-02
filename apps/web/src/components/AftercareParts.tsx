@@ -1,6 +1,7 @@
 /** What the refund and change panels have in common. */
 import { formatGbp, type Pence } from "@open-gbr/rail-core";
 import { ApiError } from "../lib/api.ts";
+import { claimRoute } from "../lib/booking.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
 import { type TicketLeg, useTicketBoard } from "./use-ticket-board.ts";
@@ -45,7 +46,11 @@ export function DisruptedTrain({ locale, ticket: { trip }, leg, serviceId, onCha
   readonly serviceId: string | undefined;
   readonly onChange: (serviceId: string | undefined) => void;
 }) {
-  const { data } = useTicketBoard(trip, leg);
+  const route = claimRoute(trip, leg);
+  const { data } = useTicketBoard(trip, leg, {
+    from: route.boardAt ?? route.from,
+    to: route.alightAt ?? route.to,
+  });
   const trains = (data?.rows ?? []).filter(
     ({ status, delayMinutes }) => status === "cancelled" || (delayMinutes ?? 0) >= DISRUPTED_MINUTES,
   );

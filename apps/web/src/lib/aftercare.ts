@@ -2,7 +2,7 @@
 import type { Pence } from "@open-gbr/rail-core";
 import type { ChatChangeLeg } from "../../../chat/src/contract.ts";
 import { ApiError, postApi } from "./api.ts";
-import { rideLeg, toLegs } from "./booking.ts";
+import { claimRoute, rideLeg, toLegs } from "./booking.ts";
 import { addDays } from "./journey-search.ts";
 import type { Selection } from "./journeys.ts";
 import { changeScope, refundScope, signMandate, type SignerKind } from "./mandate-signer.ts";
@@ -37,6 +37,18 @@ export interface RefundAsk {
   readonly outwardUsed?: true;
   /** The passenger's own train, when it was cancelled or late. */
   readonly serviceId?: string;
+  /** Where the train actually departed, when diverted to a terminal linked to the ticket's origin. */
+  readonly boardAt?: string;
+  /** Where the train actually arrived, when diverted to a terminal linked to the ticket's destination. */
+  readonly alightAt?: string;
+}
+
+function divertedBoard(trip: Pick<StoredTrip, "from" | "to" | "legs">, leg: "outward" | "return") {
+  const { boardAt, alightAt } = claimRoute(trip, leg);
+  return {
+    ...(boardAt === undefined ? {} : { boardAt }),
+    ...(alightAt === undefined ? {} : { alightAt }),
+  };
 }
 
 export interface ChangeAsk {
@@ -64,17 +76,29 @@ async function postSigned<T>(path: string, body: unknown): Promise<T> {
   return (await postApi<T>(path, body)).data;
 }
 
-export const quoteRefund = async ({ payloadHex }: BoughtTicket, ask: RefundAsk): Promise<RefundQuote> =>
-  (await postApi<RefundQuote>("/api/tickets/refund/quote", { barcode233: payloadHex, ...ask })).data;
+export const quoteRefund = async ({ payloadHex, trip }: BoughtTicket, ask: RefundAsk): Promise<RefundQuote> =>
+  (
+    await postApi<RefundQuote>("/api/tickets/refund/quote", {
+      barcode233: payloadHex,
+      ...divertedBoard(trip, ask.outwardUsed ? "return" : "outward"),
+      ...ask,
+    })
+  ).data;
 
 export async function refundTicket(
-  { utn, payloadHex }: BoughtTicket,
+  { utn, payloadHex, trip }: BoughtTicket,
   ask: RefundAsk,
   { maxPence }: RefundQuote,
   signer: SignerKind,
   stillHere: () => boolean,
 ): Promise<{ readonly netRefundPence: Pence }> {
-  const send = await signForRefund({ utn, payloadHex }, ask, maxPence, signer, stillHere);
+  const send = await signForRefund(
+    { utn, payloadHex },
+    { ...divertedBoard(trip, ask.outwardUsed ? "return" : "outward"), ...ask },
+    maxPence,
+    signer,
+    stillHere,
+  );
   return send();
 }
 
@@ -112,6 +136,8 @@ interface ReplacementDetails {
   readonly travelClass: "standard" | "first";
   readonly newFarePence: Pence;
   readonly serviceId: string | undefined;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
   readonly restrictionCode?: string;
   readonly routeDescription?: string;
   readonly legs?: NonNullable<StoredTrip["legs"]>;
@@ -150,6 +176,8 @@ async function prepareChange(
     ticketCode: next.ticketCode,
     travelClass: next.travelClass,
     ...(next.serviceId === undefined ? {} : { serviceId: next.serviceId }),
+    ...(next.boardAt === undefined ? {} : { boardAt: next.boardAt }),
+    ...(next.alightAt === undefined ? {} : { alightAt: next.alightAt }),
     mandate,
   };
   return async (keep) => {
@@ -217,7 +245,7 @@ export async function signForChatChange(
 
 const departureDay = ({ date, selection: { train } }: ChangeAsk): string => addDays(date, train.departure.dayOffset);
 
-const changeBody = ({ payloadHex }: BoughtTicket, ask: ChangeAsk) => {
+const changeBody = ({ payloadHex, trip }: BoughtTicket, ask: ChangeAsk) => {
   const { selection: { train, fare }, serviceId } = ask;
   return {
     barcode233: payloadHex,
@@ -226,6 +254,7 @@ const changeBody = ({ payloadHex }: BoughtTicket, ask: ChangeAsk) => {
     ticketCode: fare.ticketCode,
     travelClass: fare.travelClass,
     ...(serviceId === undefined ? {} : { serviceId }),
+    ...divertedBoard(trip, "outward"),
   };
 };
 
@@ -267,6 +296,7 @@ export async function changeTicket(
       travelClass: fare.travelClass,
       newFarePence,
       serviceId: ask.serviceId,
+      ...divertedBoard(ticket.trip, "outward"),
       ...(fare.restrictionCode === undefined ? {} : { restrictionCode: fare.restrictionCode }),
       ...(fare.routeDescription === undefined ? {} : { routeDescription: fare.routeDescription }),
       legs: toLegs(train),

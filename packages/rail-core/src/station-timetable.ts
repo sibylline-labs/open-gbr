@@ -594,6 +594,12 @@ function collectTwoChangeJourneys(
   return results;
 }
 
+/** Minutes a planned cross-terminal start link leads the first rail departure (`link.minutes + changeMinutes(boardAt)`). */
+export function linkedOriginLeadMinutes(fromCrs: string, boardAtCrs: string): number | null {
+  const link = transferLinksFrom(fromCrs).find(({ to }) => to === boardAtCrs);
+  return link === undefined ? null : link.minutes + stationChangeMinutes(boardAtCrs);
+}
+
 /** The link out of `fromCrs`, left as late as the first train allows. A change like any other, so it never outranks a direct train. */
 function startWithLink(link: LondonTransferLink, rest: Journey, date: IsoDate, departAfter: number): Journey | null {
   const departure = rest.departure - stationChangeMinutes(link.to) - link.minutes;

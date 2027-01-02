@@ -9,10 +9,12 @@ import {
   buildNationalJourneys,
   findNationalRoute,
   getGbStation,
+  linkedOriginLeadMinutes,
   planNationalJourneys,
   quoteNationalFares,
   toIsoDate,
   transferLinkActiveAt,
+  transferLinksFrom,
 } from "../src/index.ts";
 
 const TUE_JAN = toIsoDate("2027-01-12")!;
@@ -337,5 +339,19 @@ describe("nationwide UK multi-hop route, fare, and Condition 14 split planner", 
     expect(areLinkedTerminals("PAD", "MAN")).toBe(false);
     expect(areLinkedTerminals("BGN", "PLY")).toBe(false);
     expect(areLinkedTerminals("PAD", "BGN")).toBe(false);
+  });
+
+  // admits: algorithmic: computes directed link.minutes + stationChangeMinutes(boardAt) matching startWithLink and returns null for unlinked or identical stations.
+  test("linkedOriginLeadMinutes returns directed transfer plus target change minutes and null when unlinked", () => {
+    expect(linkedOriginLeadMinutes("PAD", "EUS")).toBe(18 + (getGbStation("EUS")?.changeMinutes ?? 5));
+    expect(linkedOriginLeadMinutes("EUS", "PAD")).toBe(18 + (getGbStation("PAD")?.changeMinutes ?? 5));
+    for (const link of LONDON_TRANSFER_LINKS) {
+      expect(linkedOriginLeadMinutes(link.from, link.to)).toBe(link.minutes + (getGbStation(link.to)?.changeMinutes ?? 5));
+      expect(linkedOriginLeadMinutes(link.to, link.from)).toBe(link.minutes + (getGbStation(link.from)?.changeMinutes ?? 5));
+    }
+    expect(transferLinksFrom("PAD").length).toBeGreaterThan(0);
+    expect(linkedOriginLeadMinutes("PAD", "PAD")).toBeNull();
+    expect(linkedOriginLeadMinutes("PAD", "MAN")).toBeNull();
+    expect(linkedOriginLeadMinutes("BGN", "PLY")).toBeNull();
   });
 });

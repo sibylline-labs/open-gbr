@@ -12,7 +12,7 @@ Open GBR never returns HTTP `200` with a hidden domain error on HTTP routes. Eve
 | HTTP | `code` | Surface | Cause & Recovery |
 |---|---|---|---|
 | `400` | `invalid_query` / `invalid_params` / `invalid_request` | Journey, Live, Web BFF | Malformed CRS code, date, `bbox`, or `returnDate < date`. Fix parameters to match schema. |
-| `400` | `station_not_linked` | `/v1/tickets/delay-repay`, `/v1/checkout/intents`, MCP | `boardAt` or `alightAt` is not joined to the ticket's sold `from`/`to` terminal by a fixed transfer link, or collapses both ends to the same station. Omit them on ordinary tickets or pass the diverted linked terminal from the journey's legs. |
+| `400` | `station_not_linked` | `/v1/tickets/{delay-repay,refund,change}`, `/v1/tickets/{refund,change}/quote`, `/v1/checkout/intents`, MCP | `boardAt` or `alightAt` is not joined to the ticket's sold `from`/`to` terminal by a fixed transfer link, or collapses both ends to the same station. Omit them on ordinary tickets or pass the diverted linked terminal from the journey's legs. |
 | `403` | `forbidden` | `/v1/tickets/{issue,delay-repay,refund,change}`, MCP | Mandate verification failed (`missing_proof`, `not_covered`, `expired`, `replayed`, `rp_mismatch`). Re-approve with a passkey covering the exact route/UTN and integer pence cap. |
 | `404` | `not_found` | All surfaces | Unknown station CRS, unobserved TD signalling area, or unmapped path. |
 | `405` | `method_not_allowed` | Web BFF, `/mcp` | Wrong HTTP verb; check `Allow` response header. |

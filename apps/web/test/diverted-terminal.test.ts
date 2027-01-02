@@ -29,6 +29,7 @@ const SERVICES = [
 const browser = await launchBrowser();
 const main = (page: Page) => page.getByRole("main");
 const fill = (copy: string, values: Record<string, string>) => copy.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
+const until = (text: string) => text.split("{")[0]!;
 const SEARCH = `from=PAD&to=BGN&date=${DATE}&adults=1&children=0`;
 
 describe.skipIf(browser === null)("a terminal shut for the day", () => {
@@ -180,6 +181,79 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       });
       expect(replay.status()).toBe(200);
       expect(await replay.json()).toMatchObject({ data: { duplicate: true } });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: exercises DisruptedTrain board query on EUS->BGN, refund quote/execute with boardAt=EUS waiving Advance rule and admin fee, and change quote/execute with boardAt=EUS waiving admin fee across all built Workers and browser skins.
+  test(
+    "refunds an Advance ticket and changes another without a fee when the diverted train is disrupted",
+    async () => {
+      const copy = DICTIONARIES["en-GB"];
+      const { page, context } = await open("time=08:00&type=single", "desktop", "en-GB");
+
+      const buyDiverted = async () => {
+        await main(page).getByRole("link", { name: copy["results.continue"] }).first().click();
+        await main(page).getByRole("heading", { level: 1, name: copy["checkout.heading"] }).waitFor();
+        await main(page).getByRole("button", { name: copy["checkout.test"] }).click();
+        const dialog = page.getByRole("dialog", { name: copy["demo.modalTitle"] });
+        await dialog.getByRole("button", { name: copy["demo.confirm"] }).click();
+        await page.waitForURL("**/tickets");
+        const newest = main(page).getByRole("article").first();
+        await newest.waitFor();
+        return newest;
+      };
+
+      // 1. Refund a diverted-terminal Advance ticket for disruption: DisruptedTrain lists the 10:36 EUS train and waives the fee & Advance rule.
+      const firstTicket = await buyDiverted();
+      await firstTicket.getByRole("button", { name: copy["refund.heading"], exact: true }).click();
+      await firstTicket.getByRole("combobox", { name: copy["aftercare.reason"] }).click();
+      await page.getByRole("option", { name: /10:36/ }).click();
+      const refundQuoteReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tickets/refund/quote");
+      await firstTicket.getByRole("button", { name: copy["refund.check"], exact: true }).click();
+      expect((await refundQuoteReq).postDataJSON()).toMatchObject({
+        boardAt: "EUS",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await firstTicket.getByText(copy["aftercare.noFee"]).waitFor();
+      await firstTicket.getByText(copy["refund.youGet"], { exact: true }).waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      const refundExecReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tickets/refund");
+      await firstTicket.getByRole("button", { name: new RegExp(`^${until(copy["refund.button"])}£`) }).click();
+      expect((await refundExecReq).postDataJSON()).toMatchObject({
+        boardAt: "EUS",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await firstTicket.getByText(until(copy["wallet.refundedAmount"])).waitFor();
+
+      // 2. Change a second diverted-terminal ticket for disruption: waives the £5 admin fee and replaces the ticket.
+      await page.goto(`${topology.url}/results?${SEARCH}&time=08:00&type=single`, { waitUntil: "networkidle" });
+      const secondTicket = await buyDiverted();
+      await secondTicket.getByRole("button", { name: copy["change.heading"], exact: true }).click();
+      await secondTicket.getByRole("combobox", { name: copy["aftercare.reason"] }).click();
+      await page.getByRole("option", { name: /10:36/ }).click();
+      await secondTicket.getByLabel(copy["change.date"]).fill(dayAfter(OTHER_WEEKS[0]!));
+      await secondTicket.getByRole("button", { name: copy["change.find"], exact: true }).click();
+      const changeQuoteReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tickets/change/quote");
+      await secondTicket.getByRole("button", { name: copy["change.check"], exact: true }).click();
+      expect((await changeQuoteReq).postDataJSON()).toMatchObject({
+        boardAt: "EUS",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await secondTicket.getByText(copy["aftercare.noFee"]).waitFor();
+      await secondTicket.getByText(copy["change.youPay"], { exact: true }).waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      const changeExecReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tickets/change");
+      await secondTicket.getByRole("button", { name: new RegExp(`^${until(copy["change.button"])}£`) }).click();
+      expect((await changeExecReq).postDataJSON()).toMatchObject({
+        boardAt: "EUS",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      const articles = main(page).getByRole("article");
+      await articles.nth(1).getByText(copy["wallet.changed"]).waitFor();
+      await articles.first().getByText(copy["wallet.replaces"]).waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
       await leave(context);
     },
     TIMEOUT_MS,

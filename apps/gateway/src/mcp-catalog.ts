@@ -110,6 +110,14 @@ const ON_TICKET = {
     pattern: "^[A-Za-z0-9_+/=-]{1,64}$",
     description: "The passenger's own train from rail_live_departures, when it is cancelled or late. Darwin decides whether it is",
   },
+  boardAt: {
+    ...CRS,
+    description: "Optional boarding CRS when the train departed from a terminal linked to the ticket's origin",
+  },
+  alightAt: {
+    ...CRS,
+    description: "Optional alighting CRS when the train arrived at a terminal linked to the ticket's destination",
+  },
 } as const;
 const REFUND_PROPERTIES = {
   ...ON_TICKET,
@@ -140,7 +148,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_quote_refund",
     description:
-      "What refunding a ticket would pay, in exact integer pence: the fare, Delay Repay already paid, the used half, the fee and the net refund. Moves nothing and needs no Mandate. There is no circumstance or amount input: Darwin says whether the train was cancelled or 15 or more minutes late, which waives the fee and the Advance rule.",
+      "What refunding a ticket would pay, in exact integer pence: the fare, Delay Repay already paid, the used half, the fee and the net refund. Moves nothing and needs no Mandate. There is no circumstance or amount input: Darwin says whether the train was cancelled or 15 or more minutes late, which waives the fee and the Advance rule. When trains were diverted to a linked terminal, pass boardAt and/or alightAt; an unlinked station fails closed (400 station_not_linked) before Darwin or TIS quote calls.",
     inputSchema: {
       type: "object",
       properties: REFUND_PROPERTIES,
@@ -151,7 +159,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_refund_ticket",
     description:
-      "Refund a ticket and end it for good. Needs a passkey-signed Mandate (rail:ticket_refund for that ticket's UTN, capped at the maxPence of rail_quote_refund). Delay Repay plus the refund never passes the fare. Fails closed (403) on a missing, invalid, expired, wrong-ticket or over-cap Mandate. The same Mandate again returns the same receipt.",
+      "Refund a ticket and end it for good. Needs a passkey-signed Mandate (rail:ticket_refund for that ticket's UTN, capped at the maxPence of rail_quote_refund). Delay Repay plus the refund never passes the fare. When trains were diverted to a linked terminal, pass boardAt and/or alightAt; fails closed (400 station_not_linked) on an unlinked terminal and (403) on a missing, invalid, expired, wrong-ticket or over-cap Mandate. The same Mandate again returns the same receipt.",
     inputSchema: {
       type: "object",
       properties: { ...REFUND_PROPERTIES, mandate: MANDATE },
@@ -162,7 +170,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_quote_change",
     description:
-      "What moving a ticket to another train on the same route would cost, in exact integer pence: the fare difference and the fee. Moves nothing, holds no seat and needs no Mandate. The gateway sets the new fare, for the passengers and Railcard the ticket was sold to; neither is an input.",
+      "What moving a ticket to another train on the same route would cost, in exact integer pence: the fare difference and the fee. Moves nothing, holds no seat and needs no Mandate. The gateway sets the new fare, for the passengers and Railcard the ticket was sold to; neither is an input. When trains were diverted to a linked terminal, pass boardAt and/or alightAt for disruption and departure checks; an unlinked station fails closed (400 station_not_linked) before Darwin or TIS quote calls.",
     inputSchema: {
       type: "object",
       properties: CHANGE_PROPERTIES,
@@ -173,7 +181,7 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "rail_change_ticket",
     description:
-      "Swap a ticket for one on another train on the same route. Needs a passkey-signed Mandate (rail:ticket_change for that ticket's UTN and route, capped at the maxPence of rail_quote_change). The old ticket stays good until the new seat is held and the new barcode signed. Fails closed (403) on a missing, invalid, expired, wrong-ticket, wrong-route or over-cap Mandate. The same Mandate again returns the same new ticket. On order_reconciling, or a failure that carries a reconcileKey, do not change again: ask rail_check_order_status with that reconcileKey and pickupSecret.",
+      "Swap a ticket for one on another train on the same route. Needs a passkey-signed Mandate (rail:ticket_change for that ticket's UTN and route, capped at the maxPence of rail_quote_change). The old ticket stays good until the new seat is held and the new barcode signed. When trains were diverted to a linked terminal, pass boardAt and/or alightAt; fails closed (400 station_not_linked) on an unlinked terminal and (403) on a missing, invalid, expired, wrong-ticket, wrong-route or over-cap Mandate. The same Mandate again returns the same new ticket. On order_reconciling, or a failure that carries a reconcileKey, do not change again: ask rail_check_order_status with that reconcileKey and pickupSecret.",
     inputSchema: {
       type: "object",
       properties: { ...CHANGE_PROPERTIES, mandate: MANDATE },
