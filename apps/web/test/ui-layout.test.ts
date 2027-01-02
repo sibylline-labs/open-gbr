@@ -336,6 +336,10 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         const summary = page.getByRole("complementary", { name: copy["summary.heading"] });
         expect(await summary.innerText()).toContain(copy["railcard.TSU"]);
         expect(await summary.innerText()).not.toContain("TSU");
+        // Verify the cheapest split card sits above the fare table with a visible button label.
+        const splitCard = first.getByTestId("split-fare-card");
+        expect(await splitCard.getAttribute("data-best-deal")).toBe("true");
+        expect(await splitCard.getByRole("button").innerText()).toContain(copy["results.splitButton"]);
         await row("fare.advance").first().getByRole("link").click();
         await page.waitForURL("**/architecture#six-walls");
         await leave(context);
@@ -343,6 +347,62 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       TIMEOUT_MS,
     );
   }
+
+  // admits: integration: a split fare dearer than an Advance fare must sit below the matrix in neutral styling with a visible button label, and Welsh summary prices must stay right-aligned with the total.
+  test(
+    "dearer split fares are not promoted as the best deal and Welsh journey summary prices stay aligned",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const offPeak = `/results?from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0&type=single`;
+      const { page, context } = await openPage(offPeak, VIEWPORTS[2], "cy-GB");
+      const first = main(page).getByRole("listitem").filter({ has: page.getByRole("table") }).first();
+      const splitCard = first.getByTestId("split-fare-card");
+      await splitCard.waitFor();
+      expect(await splitCard.getAttribute("data-best-deal")).toBe("false");
+      expect(await splitCard.getByRole("button").innerText()).toContain(cy["results.splitButton"]);
+      const order = await first.evaluate((item) => {
+        const card = item.querySelector("[data-testid=split-fare-card]")!;
+        const table = item.querySelector("table")!;
+        return {
+          afterTable: Boolean(table.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+          text: card.textContent ?? "",
+        };
+      });
+      expect(order.afterTable).toBe(true);
+      expect(order.text).toContain(cy["results.splitVsWalkUp"].split("{amount}")[0]!);
+      expect(order.text).toContain(cy["results.splitCheaperAbove"].split("{amount}")[0]!);
+
+      // In Welsh checkout, the fare price must stay right-aligned with the Total underneath.
+      await main(page).getByRole("link", { name: cy["results.continue"] }).click();
+      await page.getByTestId("total").waitFor();
+      const aligned = await page.evaluate(() => {
+        const total = document.querySelector("[data-testid=total]")!.getBoundingClientRect();
+        const prices = [...document.querySelectorAll("aside p > span:last-child")].filter((el) =>
+          (el.textContent ?? "").trim().startsWith("£"),
+        );
+        return prices.length > 0 && prices.every((el) => Math.abs(el.getBoundingClientRect().right - total.right) <= 1);
+      });
+      expect(aligned).toBe(true);
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: ticket details links must use the site accent token (not browser blue) and keep contrast across every skin.
+  test(
+    "ticket details links use the site link colour rather than default blue",
+    async () => {
+      const { page, context } = await openPage("/tickets", VIEWPORTS[2]);
+      const links = main(page).locator('a[href^="https://"]');
+      expect(await links.count()).toBeGreaterThan(0);
+      const colors = await links.evaluateAll((els) => els.map((el) => getComputedStyle(el).color));
+      for (const color of colors) expect(color).not.toBe("rgb(0, 0, 255)");
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 
   // admits: integration: search, planner, fares, Mandate, ticketing ledger, wallet storage, file rendering and Delay Repay only join up in a browser over all the Workers.
   test(
@@ -466,8 +526,8 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await page.waitForURL("**/tickets");
       await main(page).getByRole("article").nth(1).waitFor();
       expect(await main(page).getByRole("article").getByRole("heading", { level: 2 }).allInnerTexts()).toEqual([
-        "Penzance to London Paddington",
         "London Paddington to Penzance",
+        "Penzance to London Paddington",
       ]);
       await leave(context);
     },
@@ -647,6 +707,17 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await from.press("ArrowDown");
       expect(await page.getByRole("option").count()).toBeGreaterThan(1);
       expect(await defectsBySkin(page)).toEqual(CLEAN);
+      const fromList = await page.evaluate((labelText) => {
+        const label = [...document.querySelectorAll("label")].find((el) => el.textContent?.trim() === labelText)!;
+        const popup = document.querySelector("[data-slot=combobox-content][data-open]")!;
+        const lb = label.getBoundingClientRect();
+        const pb = popup.getBoundingClientRect();
+        return {
+          side: popup.getAttribute("data-side"),
+          coversLabel: pb.top < lb.bottom && pb.bottom > lb.top,
+        };
+      }, EN["search.fromLabel"]);
+      expect(fromList).toEqual({ side: "bottom", coversLabel: false });
       await from.fill("thurso");
       await from.press("Enter");
       expect(await from.inputValue()).toBe("Thurso (THS)");

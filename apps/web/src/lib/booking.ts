@@ -91,7 +91,7 @@ export const issueRequest = (trip: StoredTrip, mandate: MandateOfflineProof) => 
   mandate,
 });
 
-async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof): Promise<WalletTicket> {
+async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof, basketId?: string): Promise<WalletTicket> {
   const { data } = await postApi<IssuedTicket>("/api/tickets/issue", issueRequest(trip, mandate));
   return {
     utn: data.eticket.utn,
@@ -100,6 +100,7 @@ async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof): Prom
     watermark: data.eticket.watermarkBanner,
     payloadHex: data.eticket.barcode233,
     savedAtIso: new Date().toISOString(),
+    ...(basketId === undefined ? {} : { basketId }),
     trip,
   };
 }
@@ -110,11 +111,12 @@ const placeTicket = async (
   mandate: MandateOfflineProof,
   keep: (ticket: WalletTicket) => Promise<void>,
   notBought?: StoredTrip,
+  basketId?: string,
 ): Promise<WalletTicket> =>
   sendOrder(
     { ...(await orderTokens(mandate, trip)), trip, ...(notBought ? { notBought } : {}) },
     async () => {
-      const ticket = await issueTicket(trip, mandate);
+      const ticket = await issueTicket(trip, mandate, basketId);
       await keep(ticket);
       return ticket;
     },
@@ -139,8 +141,9 @@ export async function buyTickets(
   const cap = pence(Math.max(...trips.map((trip) => trip.farePence)));
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
   const mandate = await signMandate(request.signer, scope, trips.length);
+  const basketId = trips.length > 1 ? crypto.randomUUID() : undefined;
 
-  for (const [at, trip] of trips.entries()) await placeTicket(trip, mandate, onIssued, trips[at + 1]);
+  for (const [at, trip] of trips.entries()) await placeTicket(trip, mandate, onIssued, trips[at + 1], basketId);
 }
 
 export interface ClaimReceipt {

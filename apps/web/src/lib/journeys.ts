@@ -170,6 +170,13 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
   return [...cheapest.values()].toSorted((a, b) => a.totalPence - b.totalPence);
 }
 
+/** True only when the split fare saves money and costs strictly less than every other valid fare on this train. */
+export function splitIsBestDeal(choices: readonly FareChoice[]): boolean {
+  const split = choices.find(({ id }) => id === SPLIT_FARE);
+  if (!split || split.savingPence <= 0) return false;
+  return choices.every((choice) => choice.id === SPLIT_FARE || split.totalPence < choice.totalPence);
+}
+
 /**
  * Why a class has no Advance fare on a train. Only the live quota system (RARS2) knows how many Advance
  * seats are left, so a train that sells singles in that class but returned no Advance may still have some.

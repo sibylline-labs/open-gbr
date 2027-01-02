@@ -3,7 +3,7 @@ import type { TicketOption } from "@open-gbr/rail-core";
 import { pence } from "@open-gbr/rail-core";
 import { toTrip } from "../src/lib/booking.ts";
 import { parseJourneySearch, toPlannable } from "../src/lib/journey-search.ts";
-import { advanceNeedsQuota, selectFare, trainKey, type Selection, type Train } from "../src/lib/journeys.ts";
+import { advanceNeedsQuota, selectFare, SPLIT_FARE, splitIsBestDeal, trainKey, type FareChoice, type Selection, type Train } from "../src/lib/journeys.ts";
 
 const train = (...options: readonly Pick<TicketOption, "band" | "travelClass" | "kind">[]) =>
   ({ ticketOptions: options }) as unknown as Train;
@@ -61,4 +61,25 @@ test("the address names a train by its stations too after a search for a city", 
   expect(trainKey(trains[1]!, { from: "GLC", to: "EDB" })).toBe("09:00");
   expect(toPlannable({ from: "GRP:LONDON", to: "EUS", date: "2027-01-12" })).toBeNull();
   expect(parseJourneySearch({ from: "GRP:NOWHERE" }).from).toBeUndefined();
+});
+
+const choice = (id: string, totalPence: number, savingPence = 0): FareChoice => ({
+  id,
+  band: id === SPLIT_FARE ? "split" : "advance",
+  travelClass: "standard",
+  totalPence: pence(totalPence),
+  undiscountedPence: pence(totalPence),
+  railcardExclusion: null,
+  savingPence: pence(savingPence),
+  ticketCode: "SOS",
+  description: id,
+});
+
+// admits: algorithmic: a split fare is promoted as the deal only when it saves money and costs strictly less than every other valid fare on the train.
+test("splitIsBestDeal requires a positive saving and strictly lower price than every other fare", () => {
+  expect(splitIsBestDeal([choice(SPLIT_FARE, 8590, 1365), choice("SOS", 9955)])).toBe(true);
+  expect(splitIsBestDeal([choice("ADV", 3895), choice(SPLIT_FARE, 7935, 1000), choice("SOS", 8935)])).toBe(false);
+  expect(splitIsBestDeal([choice(SPLIT_FARE, 5000, 1000), choice("ADV", 5000)])).toBe(false);
+  expect(splitIsBestDeal([choice(SPLIT_FARE, 5000, 0), choice("SOS", 6000)])).toBe(false);
+  expect(splitIsBestDeal([choice("SOS", 6000)])).toBe(false);
 });
