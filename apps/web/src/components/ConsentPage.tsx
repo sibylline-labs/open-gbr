@@ -110,6 +110,7 @@ export function ConsentPage({ request }: { readonly request: string }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const wasSignedIn = useRef(false);
   useEffect(() => {
+    if (signedIn) setOver(false);
     if (wasSignedIn.current && account === null && document.activeElement === document.body) {
       contentRef.current?.querySelector("h2")?.focus();
     }

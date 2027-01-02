@@ -379,4 +379,46 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: cross-tab BroadcastChannel sign-in resets accountQuery without calling change(false), so only a real multi-tab browser proves over clears before a later sign-out.
+  test(
+    "clears the stale signed-out banner after another tab signs in and signs out",
+    async () => {
+      const origin = url().replace("/developers", "");
+      const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "en-GB"));
+      context.setDefaultTimeout(8_000);
+      const page = await watched(context);
+      await addDevice(context, page);
+      await page.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await press(page, EN["account.create"]);
+      await main(page).getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
+      await page.goto(url(), { waitUntil: "networkidle" });
+      await said(page, EN["developers.none"]);
+
+      await context.clearCookies();
+      await fillApp(page, "Expired Session App");
+      await field(page, EN["developers.contact"]).fill("expired@example.com");
+      await press(page, EN["developers.register"]);
+      await said(page, EN["refusal.unauthenticated"]);
+
+      const other = await context.newPage();
+      await addDevice(context, other);
+      await other.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await press(other, EN["account.create"]);
+      await main(other).getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
+      await said(page, EN["developers.none"]);
+
+      await press(other, EN["account.signOut"]);
+      await main(other).getByRole("heading", { name: EN["account.signIn"], exact: true }).waitFor();
+      await other.close();
+      await page.bringToFront();
+
+      await said(page, EN["developers.signInFirst"]);
+      expect(await main(page).getByText(EN["refusal.unauthenticated"], { exact: true }).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });
