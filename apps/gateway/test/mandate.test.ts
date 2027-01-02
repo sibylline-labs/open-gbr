@@ -183,12 +183,12 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       expectedOrigin: ORIGIN,
     });
 
-    // Over child cap (6101 > 6100), even though parent root allowed 10000 -> MUST fail closed 403 before TIS.
+    // A dearer fare on the same train is over the child cap (8150 > 6100), even though parent root allowed 10000 -> MUST fail closed 403 before TIS.
     const overChild = await fetchGateway(
       new Request("https://gateway.test/v1/tickets/issue", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 6101, mandate: narrowed.proof }),
+        body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 8150, mandate: narrowed.proof }),
       }),
       makeEnv(tisHarness.tis),
     );
@@ -263,6 +263,16 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       principal: { _tag: "member", member_id: "passenger_uk_3" },
     });
 
+    const pennyShortProof = await auth.signRootProof({
+      request_id: "req_neg_penny",
+      iat: FIXED_NOW - 10,
+      exp: FIXED_NOW + 600,
+      max_depth: 0,
+      max_uses: 1,
+      scopes: [buildRailTicketScope({ crsRoute: "PAD-CDF", maxPence: pence(6019) })],
+      principal: { _tag: "member", member_id: "passenger_uk_3" },
+    });
+
     const noUvProof = await auth.signRootProof(
       {
         request_id: "req_neg_nouv",
@@ -331,8 +341,8 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       readonly expectedReason: string;
     }> = [
       {
-        label: "over-budget by 1 penny (6021 > 6020)",
-        body: { from: "PAD", to: "CDF", farePence: 6021, mandate: validProof },
+        label: "over-budget by 1 penny (6020 > 6019)",
+        body: { from: "PAD", to: "CDF", farePence: 6020, mandate: pennyShortProof },
         expectedRpId: RP_ID,
         expectedOrigin: ORIGIN,
         expectedReason: "not_covered",
@@ -354,7 +364,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       },
       {
         label: "tampered scope spend cap",
-        body: { from: "PAD", to: "CDF", farePence: 9250, mandate: tamperedBudget },
+        body: { from: "PAD", to: "CDF", farePence: 8150, mandate: tamperedBudget },
         expectedRpId: RP_ID,
         expectedOrigin: ORIGIN,
         expectedReason: "challenge_mismatch",
@@ -501,7 +511,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       new Request("https://gateway.test/v1/tickets/issue", {
         method: "POST",
         headers: { "content-type": "application/json", ...signed2.headers },
-        body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 6021 }),
+        body: JSON.stringify({ from: "PAD", to: "CDF", farePence: 8150 }),
       }),
       makeEnv(tisHarness.tis),
     );
@@ -596,11 +606,11 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       return { status: res.status, body: (await res.json()) as any };
     };
 
-    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: pence(10_000) });
+    const issueScope = buildRailTicketScope({ crsRoute: "PAD-PNZ", maxPence: pence(30_380) });
     const issued = await post("/v1/tickets/issue", {
       from: "PAD",
       to: "PNZ",
-      farePence: 10_000,
+      farePence: 30_380,
       ticketCode: "FOS",
       travelClass: "first",
       mandate: await sign(issueScope),
@@ -609,7 +619,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     const { barcode233, utn } = issued.body.data.eticket;
     expect(utn).toMatch(/^ZZ/);
 
-    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(10_000) });
+    const claimScope = buildDelayRepayScope({ utn, maxPence: pence(30_380) });
     const claim = {
       barcode233,
       from: "PAD",
@@ -620,7 +630,7 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     };
     const path = "/v1/tickets/delay-repay";
 
-    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: pence(10_000) }));
+    const otherTicket = await sign(buildDelayRepayScope({ utn: "ZZ000000000", maxPence: pence(30_380) }));
     const refused: ReadonlyArray<readonly [string, unknown, number]> = [
       ["no Mandate", { ...claim, mandate: undefined }, 403],
       ["a Mandate to buy, not to claim", { ...claim, mandate: await sign(issueScope) }, 403],
@@ -641,9 +651,9 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
       service: { delayMinutes: 39 },
       bandMinutes: 30,
       eligible: true,
-      deltaPence: 5_000,
+      deltaPence: 15_190,
       duplicate: false,
     });
-    expect((await post(path, claim)).body.data).toMatchObject({ duplicate: true, cumulativePaidPence: 5_000 });
+    expect((await post(path, claim)).body.data).toMatchObject({ duplicate: true, cumulativePaidPence: 15_190 });
   });
 });

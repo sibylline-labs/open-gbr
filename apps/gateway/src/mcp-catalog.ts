@@ -21,15 +21,20 @@ const BOOK_WITH_MANDATE: McpToolDefinition = {
       date: { ...DATE, description: "Optional travel date (YYYY-MM-DD)" },
       departAfter: { ...CLOCK, description: "Optional earliest departure time (HH:MM)" },
       railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, DIS)" },
+      adults: { type: "integer", minimum: 1, maximum: 9, description: "Adults travelling (default: 1)" },
+      children: { type: "integer", minimum: 0, maximum: 9, description: "Children travelling (default: 0)" },
       farePence: {
         type: "integer",
         minimum: 0,
-        description: "Optional explicit integer fare in pence (defaults to cheapest split fare from open-gbr-journey)",
+        description:
+          "Fare in pence for everyone travelling, as open-gbr-journey prices it. Any other amount is refused (no_such_fare) before the Mandate is used. Default: the cheapest standard single, split or not",
       },
+      ticketCode: { type: "string", pattern: "^[A-Z0-9]{3}$", description: "Ticket code of the fare, from rail_get_fares" },
+      travelClass: { type: "string", enum: ["standard", "first"], description: "Class of the fare. First needs its own farePence" },
       couponType: {
         type: "string",
         enum: ["single", "season", "outward", "return"],
-        description: "RSPS3001 coupon type (default: single)",
+        description: "RSPS3001 coupon type (default: single). A return needs its own farePence, and a season ticket is not sold here",
       },
       scheme: {
         type: "string",

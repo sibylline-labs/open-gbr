@@ -48,14 +48,17 @@ caller-supplied price/delay.
 or triggers a Delay Repay payout past the passenger's signed authority.
 
 **Fingerprint:** `booking.ts`, `checkout.ts`, or `mcp.ts` invoking `clients.tis` before
-`verifyMandate` + `signGatewayAttestation`, `verifyMandate` returning success when `expectedRpId`
+`verifyMandate` + `signGatewayAttestation`, `bookTicketWithMandate` selling at a `farePence` that did not
+come back from `findFare`, `soldFare` matching a fare barred on that train or one adult's split price for a
+party, `verifyMandate` returning success when `expectedRpId`
 or `expectedOrigin` mismatches, or `mcp.ts` returning HTTP 200 instead of HTTP 403 / `-32003` on
 Mandate refusal.
 
 **Typical severity:** critical.
 
 **Check mode:** hybrid. `packages/threat-sim` (7/7 attack & negative-mutant suite) and
-`tests/e2e/checkout.e2e.test.ts` pin known bypasses; new routes require review.
+`tests/e2e/checkout.e2e.test.ts` pin known bypasses, and `apps/gateway/test/fares.test.ts` the prices; new
+routes require review.
 
 ## G4: Access token verified without live standing or origin binding
 
@@ -117,7 +120,7 @@ a ticket for more travel than was paid for.
 
 **Fingerprint:** a request schema in `aftercare.ts` that is not a `closedStruct` or gains one of those
 fields; a used half priced below the dearest single in its band; a day compared in UTC, not
-`Europe/London`; a 403 from TIS reported as `ticket_void`; or `bandOf` in `booking.ts` giving a band to a
+`Europe/London`; a 403 from TIS reported as `ticket_void`; or `soldFare` in `booking.ts` giving a band to a
 sale whose code, class or kind is not the fare's.
 
 **Typical severity:** critical.
