@@ -3,7 +3,9 @@ import { request as httpRequest } from "node:http";
 import * as Schema from "effect/Schema";
 import {
   applyDelta,
+  CompactEnvelope,
   createLiveRail,
+  createWireDecoder,
   LiveEnvelope,
   type LiveDelta,
   type LiveRail,
@@ -17,6 +19,7 @@ import { serveEngine, type EngineLimits, type EngineServer } from "../engine/ser
 const T0 = Date.UTC(2027, 0, 12, 9, 0, 0);
 const readArea = Schema.decodeUnknownSync(Schema.fromJsonString(LiveAreaReply));
 const readEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(LiveEnvelope));
+const readCompactEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(CompactEnvelope));
 
 let clock = T0;
 let engine: EngineServer;
@@ -185,6 +188,56 @@ describe("broadcast", () => {
     expect(unpacked.map((text) => readEnvelope(text))).toEqual(plain.frames);
     expect(packed[0]!.length).toBeLessThan(unpacked[0]!.length / 5);
     expect((await get("/v1/live/snapshot?frames=gzip")).status).toBe(400);
+  });
+
+  // admits: boundary-io: shared compact topics must keep early and late joiners in sync over a real WebSocket.
+  test("a viewer asking for gzip-compact gets identical hydrated frames, including when joining late", async () => {
+    start();
+    const watchCompact = async (search: string) => {
+      const url = new URL(`/v1/live/stream${search}`, engine.url);
+      url.protocol = "ws:";
+      const socket = new WebSocket(url);
+      socket.binaryType = "arraybuffer";
+      const rawFrames: Uint8Array<ArrayBuffer>[] = [];
+      socket.addEventListener("message", ({ data }) => void rawFrames.push(new Uint8Array(data as ArrayBuffer)));
+      await settle(() => rawFrames.length > 0);
+      return { socket, rawFrames };
+    };
+    for (let berth = 0; berth < 40; berth++) step(String(berth).padStart(4, "0"), String(berth + 100).padStart(4, "0"), `1A${10 + berth}`);
+    engine.tick();
+    const plain = await watch("?area=D1");
+    const early = await watchCompact("?area=D1&frames=gzip-compact");
+
+    step("0100", "0101", "1A10");
+    clock += 1_000;
+    engine.tick();
+    await settle(() => early.rawFrames.length > 1 && plain.frames.length > 1);
+
+    // Late joiner connects after tick 1; its opening snapshot must carry the full table for tick 2.
+    const late = await watchCompact("?area=D1&frames=gzip-compact");
+    step("0101", "0102", "1A10");
+    step("0500", "0501", "2Z99");
+    clock += 1_000;
+    engine.tick();
+    await settle(() => early.rawFrames.length > 2 && late.rawFrames.length > 1 && plain.frames.length > 2);
+
+    const earlyDecoder = createWireDecoder();
+    let earlyHeld: LiveSnapshot | null = null;
+    for (const bytes of early.rawFrames) {
+      earlyHeld = earlyDecoder.apply(earlyHeld, readCompactEnvelope(new TextDecoder().decode(Bun.gunzipSync(bytes))));
+    }
+    const lateDecoder = createWireDecoder();
+    let lateHeld: LiveSnapshot | null = null;
+    for (const bytes of late.rawFrames) {
+      lateHeld = lateDecoder.apply(lateHeld, readCompactEnvelope(new TextDecoder().decode(Bun.gunzipSync(bytes))));
+    }
+    const fresh = readEnvelope(await (await get("/v1/live/snapshot?area=D1")).text()) as LiveSnapshot;
+    expect(earlyHeld).toEqual(fresh);
+    expect(lateHeld).toEqual(fresh);
+    expect((await get("/v1/live/snapshot?frames=gzip-compact")).status).toBe(400);
+    early.socket.close();
+    late.socket.close();
+    plain.socket.close();
   });
 
   // admits: boundary-io: a viewer of one area must not be sent another area's berths.

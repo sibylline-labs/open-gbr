@@ -11,7 +11,7 @@ Served by `open-gbr-live-ingest` behind `open-gbr-gateway` (under `/v1/live/*` o
 
 | Method & Path | Public API Scope | Edge Cache | Response |
 |---|---|---|---|
-| `WS /v1/live/stream` | Internal / BFF | None | Initial `LiveSnapshot`, then one `LiveDelta` per second. Pass `frames=gzip` for binary gzip JSON frames. |
+| `WS /v1/live/stream` | Internal / BFF | None | Initial `LiveSnapshot`, then one `LiveDelta` per second. Pass `frames=gzip` for binary gzip JSON frames, or `frames=gzip-compact` for compact dictionary-encoded gzip frames (`CompactEnvelope`). |
 | `GET /v1/live/snapshot` | `live:read` | `public, s-maxage=3` | Current `LiveSnapshot` for the requested scope. |
 | `GET /v1/live/areas/:areaId` | `live:read` | `public, s-maxage=3` | `{ at, feed, schematic }` grid for a 2-character TD area (`^[A-Z0-9]{2}$`). Returns `404` until a train has been seen there. |
 | `GET /v1/live/trains/:id` | `live:read` | `public, s-maxage=3` | `{ at, feed, ...LiveTrainDetail }` with calling points, coaches, delay reason, and train ahead. |
@@ -26,7 +26,7 @@ Supply **at most one** of these parameters; passing more than one returns `400 b
 | `area` | `^[A-Z0-9]{2}$` | One signalling area with full berth occupancy, signal aspects, and set routes. |
 | `bbox` | `west,south,east,north` (degrees) | Map viewport overlapping Great Britain, snapped outward to a half-degree grid (`0.5°`) for shared edge caching. |
 | `train` | `1–80` printable ASCII chars | Single train by `id` from a snapshot, emitting every berth step. |
-| `frames` (`WS` only) | `gzip` | Sends each WebSocket frame as a binary gzip message containing the same JSON (~20% of raw size). |
+| `frames` (`WS` only) | `gzip` \| `gzip-compact` | `gzip` sends each WebSocket frame as binary gzip JSON (`LiveEnvelope`, ~20% of raw size). `gzip-compact` adds per-stream place and station-name tables and omits default fields (`CompactEnvelope`, read with `createWireDecoder`). |
 
 ## Refusal & Capacity Codes
 
