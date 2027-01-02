@@ -504,7 +504,7 @@ const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
     originCrs: from,
     destinationCrs: to,
     ticketTypeCode: primaryTicketType,
-    ticketTypeName: legs.length > 1 ? `${primaryTicketType} (Condition 19 Split)` : primaryTicketType,
+    ticketTypeName: legs.length > 1 ? `${primaryTicketType} (Condition 14 Split)` : primaryTicketType,
     couponType,
     ...names,
     ...(travelClass === undefined ? {} : { travelClass }),

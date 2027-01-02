@@ -8,7 +8,7 @@ import {
 } from "../src/index.ts";
 
 describe("rail-core", () => {
-  // admits: pins Condition 19 split-ticketing DP savings across ordered calling points without floating-point drift.
+  // admits: pins Condition 14 split-ticketing DP savings across ordered calling points without floating-point drift.
   test("finds cheaper split itinerary across calling points (PAD -> BRI -> CDF)", () => {
     const result = findCheapestSplit(
       ["PAD", "RDG", "SWI", "BPW", "CDF"],

@@ -1,6 +1,6 @@
 /**
- * Pure zero-I/O NRCoT Condition 19 split-ticketing optimizer.
- * Enforces the Condition 19 calling-point rule (trains must be scheduled to stop at every split
+ * Pure zero-I/O NRCoT Condition 14 split-ticketing optimizer.
+ * Enforces the Condition 14 calling-point rule (trains must be scheduled to stop at every split
  * station — non-stop pass-through and pick-up/set-down-only stations are excluded), evaluates
  * 2-char restrictions, Railcard discounts (with £12 morning minimum + Jul/Aug exemption), and
  * National Routeing Guide permitted routes, and always guarantees `bookingFeePence: 0` in `Pence`.
@@ -34,7 +34,7 @@ export interface CallingStop {
   readonly index: number;
 }
 
-/** A station along a train's route with explicit Condition 19 stopping metadata. */
+/** A station along a train's route with explicit Condition 14 stopping metadata. */
 export interface SplitCallingPoint {
   readonly crs: string;
   /** True only when the train makes a scheduled stop at this station (non-stop = false). */
@@ -60,7 +60,7 @@ export interface SplitItinerary {
   readonly splitStations: readonly string[];
 }
 
-export interface Condition19SplitResult {
+export interface Condition14SplitResult {
   readonly legs: readonly FareQuoteEdge[];
   readonly totalPence: Pence;
   readonly splitPence: Pence;
@@ -72,7 +72,7 @@ export interface Condition19SplitResult {
 }
 
 /**
- * Pure dynamic-programming Condition 19 (NRCoT) split-ticketing optimizer:
+ * Pure dynamic-programming Condition 14 (NRCoT) split-ticketing optimizer:
  * finds the minimum-cost sequence of fares across ordered calling points where the train stops.
  * Equal-cost paths tie-break in favour of fewer tickets (preferring a through ticket over a split).
  */
@@ -151,16 +151,16 @@ export function findCheapestSplit(
 }
 
 /**
- * Pure Effect v4 NRCoT Condition 19 split-ticket solver that explicitly enforces stopping rules:
+ * Pure Effect v4 NRCoT Condition 14 split-ticket solver that explicitly enforces stopping rules:
  * non-stop pass-through stations and pick-up/set-down-only intermediate stops are excluded from
  * split candidates so tickets are never split where the train does not publicly call.
  */
-export const findCheapestCondition19Split = heraFn(
-  "RailCore.findCheapestCondition19Split",
+export const findCheapestCondition14Split = heraFn(
+  "RailCore.findCheapestCondition14Split",
   (input: {
     readonly stops: readonly SplitCallingPoint[];
     readonly quotes: readonly FareQuoteEdge[];
-  }): Effect.Effect<Condition19SplitResult | null> =>
+  }): Effect.Effect<Condition14SplitResult | null> =>
     Effect.sync(() => {
       const { stops, quotes } = input;
       if (stops.length < 2) return null;
@@ -198,7 +198,7 @@ export const findCheapestCondition19Split = heraFn(
         bookingFeePence: ZERO_PENCE,
         splitStations: result.splitStations,
         excludedNonStopStations,
-      } satisfies Condition19SplitResult;
+      } satisfies Condition14SplitResult;
     }),
 );
 
@@ -247,7 +247,7 @@ interface FlattenedStop {
 }
 
 /**
- * Flattens a multi-leg `Journey` into ordered stops with Condition 19 split eligibility:
+ * Flattens a multi-leg `Journey` into ordered stops with Condition 14 split eligibility:
  * - Origin, destination, and interchange stations between legs are always eligible.
  * - Intermediate calls on a train leg are eligible only when the train publicly stops
  *   (both arrival and departure advertised, excluding pick-up-only and set-down-only calls).
@@ -328,7 +328,7 @@ function segmentIsDirect(
 }
 
 /**
- * Pure Effect v4 dataset-backed NRCoT Condition 19 split-ticket optimizer for a planned `Journey`.
+ * Pure Effect v4 dataset-backed NRCoT Condition 14 split-ticket optimizer for a planned `Journey`.
  * Evaluates restrictions, Routeing Guide permitted routes, and optional Railcard discounts
  * (with £12 morning minimum + Jul/Aug exemption) across every valid calling-point split.
  */
