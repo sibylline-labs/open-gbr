@@ -31,6 +31,21 @@ export function consumeOneShotFault(state: TwinFaultState, match: TwinFaultCode)
   return false;
 }
 
+export function faultControls(state: TwinFaultState, onReset?: () => void) {
+  return {
+    setFault(patch: Partial<Omit<TwinFaultState, "nextOneShotFault">>) {
+      Object.assign(state, patch);
+    },
+    failNextCall(code: TwinFaultCode) {
+      state.nextOneShotFault = code;
+    },
+    resetFaults() {
+      Object.assign(state, makeFaultState());
+      onReset?.();
+    },
+  };
+}
+
 export type TwinResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly code: string; readonly retryable: boolean; readonly message: string };
