@@ -188,6 +188,8 @@ export interface IssuedTicketResponse {
 export interface BookTicketOptions {
   /** Told of the order just before it is sent, so that a caller with no clear answer can ask about it and collect its ticket. */
   readonly onOrder?: (order: CollectOrderRequest) => void;
+  /** Runs after Mandate verification and before `tis.issue`, so a caller can bind the order key durably. */
+  readonly recordOrder?: (reconcileKey: string) => Effect.Effect<unknown, HeraError>;
   readonly httpRequest?: Request;
   readonly rawBody?: Uint8Array;
   readonly replayStore?: ReplayStore;
@@ -436,6 +438,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   const signatures = yield* presentedSignatures(presented, options.httpRequest);
   const pickupSecret = yield* Effect.promise(() => orderPickupSecret(signatures, reconcileKey));
   const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
+  if (options.recordOrder !== undefined) yield* options.recordOrder(reconcileKey);
   options.onOrder?.({ reconcileKey, pickupSecret });
   const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
     quote: {

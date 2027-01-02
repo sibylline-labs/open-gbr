@@ -262,6 +262,8 @@ const wholePence = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_
 const LEGS_PER_TICKET = 20;
 /** What a ticket is called: 11 capitals and digits. */
 export const Utn = text("[A-Z0-9]{11}", 11);
+/** What identifies one sale or change in the ticketing ledger. It never opens a ticket on its own. */
+export const OrderKey = text("[A-Za-z0-9:_-]{16,256}", 256);
 
 /** One single ticket for one adult, as the gateway priced it. A split ticket has a fare for each leg. */
 const TicketOrder = HeraSchema.closedStruct({
@@ -310,6 +312,7 @@ const byCheckout = { intentId: IntentId, passenger: UserId };
 /** @pragma:obj srn:obj:clients/checkout-intent#presented (entry) */
 export const ByCheckout = HeraSchema.closedStruct(byCheckout);
 export const CheckoutSettled = HeraSchema.closedStruct({ ...byCheckout, utn: Utn });
+export const CheckoutOrderKey = HeraSchema.closedStruct({ ...byCheckout, reconcileKey: OrderKey });
 
 export interface CheckoutOpened {
   readonly intentId: IntentId;
@@ -321,8 +324,13 @@ export interface SpentCheckout {
   readonly maxPence: number;
   readonly order: CheckoutOrder;
 }
-/** Why there is nothing to approve. `settled` is a purchase that went through, and `used` one that may not have. */
-export type CheckoutClosed = "app_not_active" | "expired" | "used" | "settled";
+/** The order key bound to one checkout intent, for the gateway alone. */
+export interface CheckoutOrderInfo {
+  readonly status: "open" | "spent" | "settled" | "refunded";
+  readonly reconcileKey: string | null;
+}
+/** Why there is nothing to approve. `settled` went through, `refunded` was refunded, and `used` may not have finished. */
+export type CheckoutClosed = "app_not_active" | "expired" | "used" | "settled" | "refunded";
 /** A purchase as its passenger sees it. The barcode of a claim stays here. */
 export type CheckoutView =
   | {
@@ -337,7 +345,7 @@ export type CheckoutView =
   | {
       readonly kind: "closed";
       readonly reason: CheckoutClosed;
-      /** Where the browser goes with the reference. Only `settled` has one. */
+      /** Where the browser goes with the reference. Only `settled` and `refunded` have one. */
       readonly back: string | null;
     };
 
@@ -430,12 +438,18 @@ export interface ClientsBinding extends ClientsDirectory {
 
   /** Keeps a purchase for its passenger to approve. The app has to be active and the address one it registered. */
   openCheckout: Rpc<typeof NewCheckout.Encoded, CheckoutOpened>;
-  /** These three refuse everyone but the passenger it was opened for, in the words they use for one that never was. */
+  /** These refuse everyone but the passenger it was opened for, in the words they use for one that never was. */
   checkoutView: Rpc<typeof ByCheckout.Encoded, CheckoutView>;
   /** Works once, and only while the app may still be served. */
   spendCheckout: Rpc<typeof ByCheckout.Encoded, SpentCheckout>;
+  /** Binds the ticketing order key to a spent purchase once. A repeat with the same key changes nothing. */
+  recordCheckoutOrder: Rpc<typeof CheckoutOrderKey.Encoded, { readonly recorded: true }>;
+  /** Reads the intent's status and bound order key, for the gateway alone. */
+  checkoutOrder: Rpc<typeof ByCheckout.Encoded, CheckoutOrderInfo>;
   /** Writes down what a spent purchase came to. */
   settleCheckout: Rpc<typeof CheckoutSettled.Encoded, { readonly settled: true }>;
+  /** Marks a spent purchase as refunded. Repeats and calls after settlement change nothing. */
+  refundCheckout: Rpc<typeof ByCheckout.Encoded, { readonly refunded: true }>;
 
   /** These three are for an operator. Nothing of a suspended app works from the next question asked about it, and its contact is told. */
   suspendApp: Rpc<typeof ClientRef.Encoded, ClientStanding>;

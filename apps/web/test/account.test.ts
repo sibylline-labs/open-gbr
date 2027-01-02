@@ -227,6 +227,7 @@ describe("the passenger a page was showing", () => {
       ["/api/developers/github/start", "POST"],
       ["/api/developers/github", "DELETE"],
       ["/api/checkout/intents/01JGBR0000000000000000000A/ceremony", "POST"],
+      ["/api/checkout/intents/01JGBR0000000000000000000A/recover", "POST"],
     ] as const) {
       for (const shown of ["", "someone"]) {
         const refused = await ask(path, { method, cookie: COOKIE, shown });
@@ -239,10 +240,15 @@ describe("the passenger a page was showing", () => {
     expect((await ask("/api/auth/sign-out", { cookie: COOKIE, shown: "" })).status).toBe(200);
     // What an app asks for is read by a POST, since it is too long for an address. It changes nothing.
     expect((await ask("/api/oauth/consent", { cookie: COOKIE, shown: "" })).status).toBe(200);
-    for (const path of ["/api/oauth/decision", "/api/developers/apps", "/api/checkout/intents/01JGBR0000000000000000000A/ceremony"]) {
+    for (const path of [
+      "/api/oauth/decision",
+      "/api/developers/apps",
+      "/api/checkout/intents/01JGBR0000000000000000000A/ceremony",
+      "/api/checkout/intents/01JGBR0000000000000000000A/recover",
+    ]) {
       expect((await ask(path, { cookie: COOKIE })).status).toBe(200);
     }
-    expect(seen.map(({ headers }) => headers.get(PASSENGER_HEADER))).toEqual([USER, null, null, null, USER, USER, USER]);
+    expect(seen.map(({ headers }) => headers.get(PASSENGER_HEADER))).toEqual([USER, null, null, null, USER, USER, USER, USER]);
   });
 });
 

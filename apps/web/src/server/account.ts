@@ -80,6 +80,7 @@ const ITEM_ROUTES: readonly (readonly [RegExp, Route])[] = [
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}\/contact\/(?:start|verify)$/, { methods: { POST: "uses" } }],
   [/^\/api\/checkout\/intents\/[0-9A-Z]{26}$/, { methods: { GET: "uses" } }],
   [/^\/api\/checkout\/intents\/[0-9A-Z]{26}\/ceremony$/, { methods: { POST: "uses" } }],
+  [/^\/api\/checkout\/intents\/[0-9A-Z]{26}\/recover$/, { methods: { POST: "uses" } }],
 ];
 
 const routeOf = (pathname: string): Route | null =>

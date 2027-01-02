@@ -36,7 +36,18 @@ const ok = (value: unknown) => async () => ({ ok: true, value });
 const down = async () => ({ ok: false, status: 503, code: "unavailable", error: "unavailable", message: "down" });
 
 /** The gateway's own side of the site, over a passenger with one passkey and one purchase to approve. */
-async function site(over: { readonly settings?: object; readonly tis?: Parameters<typeof makeRealTisHarness>[0]; readonly importTickets?: unknown; readonly settleCheckout?: unknown } = {}) {
+async function site(
+  over: {
+    readonly settings?: object;
+    readonly tis?: Parameters<typeof makeRealTisHarness>[0];
+    readonly importTickets?: unknown;
+    readonly recordCheckoutOrder?: unknown;
+    readonly checkoutOrder?: unknown;
+    readonly checkoutView?: unknown;
+    readonly settleCheckout?: unknown;
+    readonly refundCheckout?: unknown;
+  } = {},
+) {
   const passkey = await createSoftAuthenticator(SITE);
   const { tis, issueCalls } = makeRealTisHarness(over.tis);
   const spent: unknown[] = [];
@@ -44,6 +55,7 @@ async function site(over: { readonly settings?: object; readonly tis?: Parameter
     SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
     ...PINS,
     SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
+    ORDER_LIMIT: { limit: async () => ({ success: true }) },
     TIS: tis,
     DARWIN: {},
     ACCOUNTS: {
@@ -56,27 +68,36 @@ async function site(over: { readonly settings?: object; readonly tis?: Parameter
         spent.push(input);
         return { ok: true, value: { clientId: APP, maxPence: FARE, order } };
       },
+      recordCheckoutOrder: over.recordCheckoutOrder ?? ok({ recorded: true }),
+      checkoutOrder: over.checkoutOrder ?? ok({ status: "spent", reconcileKey: null }),
+      checkoutView: over.checkoutView ?? ok({ kind: "closed", reason: "used", back: null }),
       settleCheckout: over.settleCheckout ?? ok({ settled: true }),
+      refundCheckout: over.refundCheckout ?? ok({ refunded: true }),
     },
     ...over.settings,
   };
   const serve = createGatewayFetch();
-  const approve = async (mandate: unknown, named?: string) => {
+  const call = async (path: string, init: { readonly method?: string; readonly body?: unknown; readonly named?: string } = {}) => {
     const reply = await serve(
-      new Request(`https://gateway.test/v1/checkout/intents/${INTENT}/ceremony`, {
-        method: "POST",
+      new Request(`https://gateway.test${path}`, {
+        method: init.method ?? "GET",
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${SESSION}`,
-          ...(named === undefined ? {} : { [PASSENGER_HEADER]: named }),
+          ...(init.named === undefined ? {} : { [PASSENGER_HEADER]: init.named }),
         },
-        body: JSON.stringify({ mandate }),
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       }),
       env as never,
     );
     return { status: reply.status, body: (await reply.json()) as any };
   };
-  return { passkey, approve, issueCalls, spent };
+  const approve = (mandate: unknown, named?: string) =>
+    call(`/v1/checkout/intents/${INTENT}/ceremony`, { method: "POST", body: { mandate }, ...(named === undefined ? {} : { named }) });
+  const recover = (body: unknown, named: string = PASSENGER) =>
+    call(`/v1/checkout/intents/${INTENT}/recover`, { method: "POST", body, named });
+  const view = () => call(`/v1/checkout/intents/${INTENT}`);
+  return { passkey, approve, recover, view, issueCalls, spent, tis };
 }
 
 const scope = (route: string, maxPence: number) => ({ scopes: [buildRailTicketScope({ crsRoute: route, maxPence: pence(maxPence) })] });
@@ -157,5 +178,169 @@ describe("approving a purchase", () => {
     const { status, body } = await approve(await passkey.signRootProof(terms()));
     expect([status, body.data.saved, issueCalls.length]).toEqual([200, false, 2]);
     expect(fromSaved(body.data.ticket)?.payloadHex).toHaveLength(233);
+  });
+
+  // admits: integration: an order that finishes after approve gave up must bind its key before tis.issue and settle or refund idempotently via recover and view.
+  test("binds the order key before issuing and settles or refunds recovered orders idempotently", async () => {
+    const events: string[] = [];
+    const boundKeys: string[] = [];
+    let intentState: "spent" | "settled" | "refunded" = "spent";
+    let settledUtn: string | null = null;
+    const { tis } = makeRealTisHarness();
+    const issue: typeof tis.issue = async (orgId, request, meta) => {
+      events.push("issue");
+      return tis.issue(orgId, request, meta);
+    };
+    const { passkey, approve } = await site({
+      recordCheckoutOrder: async ({ reconcileKey }: { readonly reconcileKey: string }) => {
+        events.push("record");
+        boundKeys.push(reconcileKey);
+        return { ok: true, value: { recorded: true } };
+      },
+      settings: { TIS: { ...tis, issue } },
+    });
+    expect((await approve(await passkey.signRootProof(terms()))).status).toBe(200);
+    expect(events).toEqual(["record", "issue"]);
+    expect(boundKeys).toHaveLength(1);
+
+    // Recovered ticket via POST /recover settles with the ticket UTN using the stored key, and repeats do nothing.
+    const storedKey = "sale:aaaaaaaaaaaaaaaa:PAD-CDF:11200:single";
+    const secret = "s".repeat(43);
+    const collectCalls: Array<{ readonly reconcileKey: string; readonly pickupSecret: string }> = [];
+    const settleCalls: Array<{ readonly utn: string }> = [];
+    const recovered = await site({
+      checkoutOrder: async () => ({ ok: true, value: { status: intentState, reconcileKey: storedKey } }),
+      settleCheckout: async ({ utn }: { readonly utn: string }) => {
+        settleCalls.push({ utn });
+        intentState = "settled";
+        settledUtn = utn;
+        return { ok: true, value: { settled: true } };
+      },
+      checkoutView: async () => ({
+        ok: true,
+        value:
+          intentState === "settled"
+            ? { kind: "closed", reason: "settled", back: `https://app.example/bought?intent=${INTENT}&utn=${settledUtn}` }
+            : { kind: "closed", reason: "used", back: null },
+      }),
+      settings: {
+        TIS: {
+          collectOrder: async (_org: string, req: { readonly reconcileKey: string; readonly pickupSecret: string }) => {
+            collectCalls.push(req);
+            return {
+              ok: true,
+              value: {
+                reconcileKey: req.reconcileKey,
+                status: "resolved_retry",
+                updatedAt: new Date().toISOString(),
+                ticket: { utn: "ZZRECOVERED", barcode233: "A".repeat(233), totalPence: FARE },
+              },
+            };
+          },
+        },
+      },
+    });
+    // A page showing another passenger is refused before touching the ledger or settling.
+    expect(await recovered.recover({ pickupSecret: secret }, "01JGBR0000000000000000000Z")).toMatchObject({
+      status: 409,
+      body: { code: "passenger_changed" },
+    });
+    expect([collectCalls, settleCalls]).toEqual([[], []]);
+
+    expect(await recovered.recover({ pickupSecret: secret })).toMatchObject({
+      status: 200,
+      body: { data: { kind: "closed", reason: "settled", back: `https://app.example/bought?intent=${INTENT}&utn=ZZRECOVERED` } },
+    });
+    // Repeat makes no further ledger call or settlement.
+    expect(await recovered.recover({ pickupSecret: secret })).toMatchObject({
+      status: 200,
+      body: { data: { kind: "closed", reason: "settled" } },
+    });
+    expect(collectCalls).toEqual([{ reconcileKey: storedKey, pickupSecret: secret }]);
+    expect(settleCalls).toEqual([{ utn: "ZZRECOVERED" }]);
+
+    // Rejects a caller trying to supply a foreign reconcileKey.
+    expect((await recovered.recover({ pickupSecret: secret, reconcileKey: "sale:foreign000000000000" })).status).toBe(400);
+
+    // Refund closes on GET view via orderStatus without pickupSecret, and fails closed when ORDER_LIMIT refuses.
+    let refundState: "spent" | "refunded" = "spent";
+    let statusCalls = 0;
+    const refunded = await site({
+      checkoutOrder: async () => ({ ok: true, value: { status: refundState, reconcileKey: storedKey } }),
+      refundCheckout: async () => {
+        refundState = "refunded";
+        return { ok: true, value: { refunded: true } };
+      },
+      checkoutView: async () => ({
+        ok: true,
+        value:
+          refundState === "refunded"
+            ? { kind: "closed", reason: "refunded", back: `https://app.example/bought?intent=${INTENT}&status=refunded` }
+            : { kind: "closed", reason: "used", back: null },
+      }),
+      settings: {
+        ORDER_LIMIT: { limit: async () => ({ success: false }) },
+        TIS: {
+          orderStatus: async () => {
+            statusCalls += 1;
+            return { ok: true, value: { reconcileKey: storedKey, status: "resolved_refund", updatedAt: new Date().toISOString() } };
+          },
+          collectOrder: async () => {
+            statusCalls += 1;
+            return { ok: true, value: { reconcileKey: storedKey, status: "resolved_refund", updatedAt: new Date().toISOString(), ticket: null } };
+          },
+        },
+      },
+    });
+    expect(await refunded.view()).toMatchObject({ status: 200, body: { data: { kind: "closed", reason: "used", back: null } } });
+    expect((await refunded.recover({ pickupSecret: secret })).status).toBe(429);
+    expect(statusCalls).toBe(0);
+
+    // Missing ORDER_LIMIT fails closed without touching the ledger.
+    const unconfigured = await site({
+      checkoutOrder: async () => ({ ok: true, value: { status: "spent", reconcileKey: storedKey } }),
+      settings: {
+        ORDER_LIMIT: undefined,
+        TIS: {
+          collectOrder: async () => {
+            statusCalls += 1;
+            return { ok: true, value: { reconcileKey: storedKey, status: "resolved_refund", updatedAt: new Date().toISOString(), ticket: null } };
+          },
+        },
+      },
+    });
+    expect((await unconfigured.recover({ pickupSecret: secret })).status).toBe(503);
+    expect(statusCalls).toBe(0);
+
+    const refundedAllowed = await site({
+      checkoutOrder: async () => ({ ok: true, value: { status: refundState, reconcileKey: storedKey } }),
+      refundCheckout: async () => {
+        refundState = "refunded";
+        return { ok: true, value: { refunded: true } };
+      },
+      checkoutView: async () => ({
+        ok: true,
+        value:
+          refundState === "refunded"
+            ? { kind: "closed", reason: "refunded", back: `https://app.example/bought?intent=${INTENT}&status=refunded` }
+            : { kind: "closed", reason: "used", back: null },
+      }),
+      settings: {
+        TIS: {
+          orderStatus: async () => {
+            statusCalls += 1;
+            return { ok: true, value: { reconcileKey: storedKey, status: "resolved_refund", updatedAt: new Date().toISOString() } };
+          },
+        },
+      },
+    });
+    expect(await refundedAllowed.view()).toMatchObject({
+      status: 200,
+      body: { data: { kind: "closed", reason: "refunded", back: `https://app.example/bought?intent=${INTENT}&status=refunded` } },
+    });
+    expect(statusCalls).toBe(1);
+    // Repeat view skips orderStatus once refunded.
+    expect((await refundedAllowed.view()).body.data.reason).toBe("refunded");
+    expect(statusCalls).toBe(1);
   });
 });
