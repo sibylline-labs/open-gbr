@@ -99,3 +99,25 @@ name, `apps/web/src/lib/account.ts` sending an account write other than through 
 
 **Check mode:** deterministic. `apps/web/test/account.test.ts`, `apps/gateway/test/accounts.test.ts`
 and `tests/e2e/topology.e2e.test.ts`.
+
+## W7: App consent, developer or purchase write not tied to the passenger on the page
+
+**Shape:** a non-GET route on `/api/developers*`, `/api/oauth/decision` or
+`/api/checkout/intents/*/ceremony` is sent on without `x-open-gbr-passenger`, a route that changes
+something is marked `reads`, or the gateway calls a Worker before it compares the name with the
+bearer's user.
+
+**Why it kills:** another tab can change the cookie after the page was drawn, so an app is let in to
+the next passenger's account, or is registered to the wrong builder, by somebody who was shown
+another account.
+
+**Fingerprint:** `apps/web/src/server/account.ts` exempting a route from `writes` or filling in a
+missing name; `apps/web/src/lib/consent.ts`, `developers.ts` or `checkout.ts` sending a write other
+than through `writeAs`; or `apps/gateway/src/oauth.ts`, `developers.ts` or `checkout.ts` taking a
+write's session from `presentedSession` and not `namedSession`. GitHub's redirect to
+`/api/developers/github/callback` names nobody, and is held by its one-use `state`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/web/test/account.test.ts`, `apps/gateway/test/accounts.test.ts`,
+`apps/gateway/test/checkout.test.ts`, and the oauth, developers and checkout suites in `tests/e2e/`.

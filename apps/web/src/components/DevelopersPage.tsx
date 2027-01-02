@@ -3,7 +3,7 @@ import { Link2, Unlink } from "lucide-react";
 import { useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { BuilderPortal } from "../../../clients/src/contract.ts";
-import { accountQuery, sessionChanged } from "../lib/account.ts";
+import { accountQuery, type Passenger, sessionChanged } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import {
   type DevelopersSearch,
@@ -21,6 +21,7 @@ import { DeveloperApp, type Guard } from "./DeveloperApp.tsx";
 import { DeveloperAppForm } from "./DeveloperAppForm.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
+import { SignedInAs } from "./SignedInAs.tsx";
 import { useAction } from "./use-action.ts";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -38,8 +39,8 @@ function GithubCard({ locale, linked, guard }: GithubCardProps) {
   const queryClient = useQueryClient();
   const action = useAction();
   const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const unlink = async () => {
-    await unlinkGithub();
+  const unlink = async (passenger: Passenger) => {
+    await unlinkGithub(passenger);
     await queryClient.invalidateQueries({ queryKey: portalQuery.queryKey });
   };
   return (
@@ -88,6 +89,7 @@ function Portal({ locale, account, portal: { github, apps }, guard }: PortalProp
   const mayChange = !github.required || github.linked !== null;
   return (
     <div className="grid gap-6">
+      <SignedInAs locale={locale} account={account} />
       {github.required && <GithubCard locale={locale} linked={github.linked} guard={guard} />}
       <section aria-labelledby="apps-heading" className="grid gap-4">
         <h2 id="apps-heading" tabIndex={-1} className="type-h3 text-ink">
@@ -130,9 +132,9 @@ function Portal({ locale, account, portal: { github, apps }, guard }: PortalProp
               contactEmail={account.email ?? ""}
               action={registering}
               onSend={(details) =>
-                guard(async () => {
+                guard(async (passenger) => {
                   const show = appShower(queryClient);
-                  const app = await registerApp(details);
+                  const app = await registerApp(passenger, details);
                   setDeleted(false);
                   setFresh(app.clientId);
                   show(app.clientId, app);
@@ -150,7 +152,7 @@ const TONES = { linked: "good", cancelled: "quiet" } as const satisfies Partial<
 
 /** Where builders register the apps that call the public API. */
 export function DevelopersPage({ search: { github: returned } }: { readonly search: DevelopersSearch }) {
-  const { locale } = useApp();
+  const { locale, onReplaced, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error: accountError } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
@@ -158,12 +160,13 @@ export function DevelopersPage({ search: { github: returned } }: { readonly sear
   const [over, setOver] = useState(false);
   const change = (ended: boolean) => {
     setOver(ended);
+    forgetReplaced();
     return sessionChanged(queryClient);
   };
   /** Runs an action, and shows the sign-in when the session turns out to be over. */
-  const guard: Guard = (action) => async () => {
+  const guardFor = ({ userId }: Account): Guard => (action) => async () => {
     try {
-      await action();
+      await action({ userId, onReplaced });
     } catch (reason) {
       if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
       await change(true);
@@ -196,7 +199,7 @@ export function DevelopersPage({ search: { github: returned } }: { readonly sear
             <SignedOut locale={locale} onSignedIn={() => change(false)} />
           </>
         )}
-        {signedIn && portal !== undefined && <Portal locale={locale} account={account} portal={portal} guard={guard} />}
+        {signedIn && portal !== undefined && <Portal key={account.userId} locale={locale} account={account} portal={portal} guard={guardFor(account)} />}
       </div>
     </Page>
   );

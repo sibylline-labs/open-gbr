@@ -28,7 +28,7 @@ import type { Presented, SavedTicket, UserId } from "../../accounts/src/contract
 import { type CheckoutOrder, type ClientId, IntentId, RedirectUri } from "../../clients/src/contract.ts";
 import type { IssuedTicketPayload } from "../../tis/src/contract.ts";
 import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
-import { type AccountsEnv, count, presentedSession } from "./accounts.ts";
+import { type AccountsEnv, count, namedSession, presentedSession } from "./accounts.ts";
 import {
   bandOf,
   type BookingDoor,
@@ -366,7 +366,7 @@ export function makeCheckoutRoutes(door: CeremonyDoor, options: CeremonyOptions)
         handler: ({ request, body: { mandate }, params: { id: intentId } }) =>
           Effect.gen(function* () {
             yield* count(request, env.SIGN_IN_LIMIT, "ceremony");
-            const session = yield* presentedSession(request);
+            const session = yield* namedSession(request);
             return yield* approve(door, { session, intentId, mandate, options });
           }),
       }),

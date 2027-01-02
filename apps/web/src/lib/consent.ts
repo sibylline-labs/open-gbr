@@ -1,6 +1,7 @@
 /** What another app asks a passenger for, as the consent page sees it. */
 import { queryOptions } from "@tanstack/react-query";
 import type { ConsentView } from "../../../clients/src/contract.ts";
+import { type Passenger, writeAs } from "./account.ts";
 import { postApi } from "./api.ts";
 
 export interface ConsentSearch {
@@ -18,7 +19,7 @@ export const consentQuery = (request: string) =>
   });
 
 /** Sends the answer, then leaves for the app. The page is on its way out once this resolves. */
-export async function decide(request: string, allow: boolean): Promise<void> {
-  const { to } = (await postApi<{ readonly to: string }>("/api/oauth/decision", { request, allow })).data;
+export async function decide(passenger: Passenger, request: string, allow: boolean): Promise<void> {
+  const { to } = await writeAs<{ readonly to: string }>(passenger, "POST", "/api/oauth/decision", { request, allow });
   window.location.assign(to);
 }

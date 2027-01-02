@@ -7,8 +7,8 @@
  *    written here, never with the gateway's.
  *  - `__Host-` makes a browser refuse the cookie with a `Domain` or without `Secure`, so no other host gets it.
  *  - A POST from another site is refused, so nobody can sign a visitor in to an account that is not theirs.
- *  - An account write says which passenger the page was showing, and one that does not is refused. The gateway refuses it
- *    when the cookie is someone else's by then.
+ *  - A write in a session says which passenger the page was showing, and one that does not is refused. The gateway refuses
+ *    it when the cookie is someone else's by then. GitHub's redirect is no page's: its `state` names the builder.
  *  - Only a sign-in sets the cookie, and only a sign-out drops it. A read that did either could land after the session
  *    had changed, and undo that. The vault says when a session is over, so a cookie that outlives one opens nothing.
  */
@@ -21,8 +21,11 @@ const COOKIE_SECONDS = 400 * 24 * 60 * 60;
 const USER_ID_RE = /^[0-9A-Z]{26}$/;
 const BEARER_RE = /^gbr_[0-9A-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
-/** What a route does to the session: nothing, start one, use one, end one, or erase the account it opens. */
-type Session = "none" | "starts" | "uses" | "ends" | "erases";
+/**
+ * What a route does to the session: nothing, start one, use one, end one, or erase the account it opens. One that `reads`
+ * uses it to answer a question and changes nothing, whatever its method.
+ */
+type Session = "none" | "starts" | "reads" | "uses" | "ends" | "erases";
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 interface Route {
   readonly methods: Readonly<Partial<Record<Method, Session>>>;
@@ -56,7 +59,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
   "/api/developers/github": { methods: { DELETE: "uses" } },
   "/api/developers/github/start": { methods: { POST: "uses" } },
   "/api/developers/apps": { methods: { POST: "uses" } },
-  "/api/oauth/consent": { methods: { POST: "uses" } },
+  "/api/oauth/consent": { methods: { POST: "reads" } },
   "/api/oauth/decision": { methods: { POST: "uses" } },
 };
 
@@ -75,9 +78,6 @@ const routeOf = (pathname: string): Route | null =>
   Object.hasOwn(ROUTES, pathname)
     ? ROUTES[pathname]!
     : (ITEM_ROUTES.find(([shape]) => shape.test(pathname))?.[1] ?? null);
-
-const isAccountWrite = (method: Method, pathname: string): boolean =>
-  method !== "GET" && (pathname === "/api/account" || pathname.startsWith("/api/account/"));
 
 export const isAccountRoute = (pathname: string): boolean => routeOf(pathname) !== null;
 
@@ -239,7 +239,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
     return reply(method === "GET" && url.pathname === "/api/account" ? Response.json({ account: null }) : signedOut());
   }
   const named = request.headers.get(PASSENGER_HEADER) ?? "";
-  const writes = isAccountWrite(method, url.pathname);
+  const writes = method !== "GET" && (session === "uses" || session === "erases");
   if (writes && !USER_ID_RE.test(named)) {
     return reply(problemJson(400, "passenger_required", "Passenger required", "Reload the page, then try again"));
   }
