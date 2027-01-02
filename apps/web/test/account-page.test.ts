@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
 
@@ -18,9 +19,35 @@ const press = (page: Page, name: string) => main(page).getByRole("button", { nam
 const heading = (page: Page, name: string) => main(page).getByRole("heading", { name, exact: true });
 const passkey = (page: Page, name: string) => main(page).getByRole("listitem").filter({ hasText: name });
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.textContent);
+const measureGaps = (page: Page) =>
+  page.evaluate(() => {
+    const cards: Array<{ heading: string; gap: number }> = [];
+    for (const h2 of document.querySelectorAll("main h2")) {
+      const headingRect = h2.getBoundingClientRect();
+      if (headingRect.width === 0 || headingRect.height === 0) continue;
+      const scope = h2.closest("section, form, [class*='border-hairline-strong']") ?? h2.parentElement;
+      if (!scope) continue;
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT);
+      walker.currentNode = h2;
+      let next = walker.nextNode() as Element | null;
+      while (next) {
+        if (next.matches("section, ul, ol, fieldset, [role=alert], [role=status], button, input, label, a")) break;
+        if (next.tagName === "P") {
+          const noteRect = next.getBoundingClientRect();
+          cards.push({
+            heading: h2.textContent?.trim() ?? "",
+            gap: Math.round((noteRect.top - headingRect.bottom) * 10) / 10,
+          });
+          break;
+        }
+        next = walker.nextNode() as Element | null;
+      }
+    }
+    return cards;
+  });
 
 async function open(locale: Locale = "en-GB") {
-  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(8_000);
@@ -309,6 +336,89 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       const acts = await listenForActs(page);
       await held.release();
       expect({ acts, typed: await label.inputValue() }).toEqual({ acts: [], typed: "My phone" });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: computed vertical gaps between card headings and their introductory notes depend on real CSS grid layout, tokens and font metrics in both English and Welsh at desktop and mobile widths.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "every card on /account keeps the same gap between its heading and first line (%s)",
+    async (locale) => {
+      const copy = DICTIONARIES[locale];
+      const travelDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+      const origin = `http://localhost:${new URL(topology.url).port}`;
+
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      // Buy one guest ticket so SaveTickets appears on /account once signed in.
+      await page.goto(`${origin}/results?from=PAD&to=PNZ&date=${travelDate}&time=10:00&adults=1&children=0&type=single`, { waitUntil: "networkidle" });
+      await main(page).getByRole("link", { name: copy["results.continue"] }).click();
+      await main(page).getByRole("button", { name: copy["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: copy["demo.modalTitle"] }).getByRole("button", { name: copy["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").first().waitFor();
+
+      await page.goto(url(), { waitUntil: "networkidle" });
+      await heading(page, copy["account.new"]).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+
+      const signedOutGaps: Record<string, Array<{ heading: string; gap: number }>> = {};
+      for (const viewport of [
+        { width: 1280, height: 840 },
+        { width: 375, height: 812 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const measured = await measureGaps(page);
+        expect(measured.map(({ heading: text }) => text)).toEqual([copy["account.new"]]);
+        signedOutGaps[String(viewport.width)] = measured;
+      }
+
+      // Sign in by email so "You are signed in" shows its address note alongside SaveTickets and all saved-data cards.
+      await page.setViewportSize({ width: 1280, height: 840 });
+      await page.getByLabel(copy["account.email"]).fill(`gap-${locale}@example.com`);
+      await press(page, copy["account.sendCode"]);
+      const note = main(page).getByText(copy["account.codeNoteDev"].split("{code}")[0]!);
+      const code = /\d{6}/.exec(await note.innerText())![0];
+      await page.getByLabel(copy["account.code"]).fill(code);
+      await press(page, copy["account.useCode"]);
+      await heading(page, copy["account.signedIn"]).waitFor();
+      await heading(page, copy["wallet.saveHeading"]).waitFor();
+      await page.getByText(`gap-${locale}@example.com`).waitFor();
+      await main(page).getByText(copy["saved.railcards.none"]).waitFor();
+      await main(page).getByText(copy["saved.commutes.none"]).waitFor();
+      await main(page).getByText(copy["saved.apps.none"]).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+
+      const mismatches: Array<{ viewport: number; heading: string; gap: number; expected: number }> = [];
+      for (const viewport of [
+        { width: 1280, height: 840 },
+        { width: 375, height: 812 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const signedIn = await measureGaps(page);
+        expect(signedIn.length).toBe(9);
+        const all = [...(signedOutGaps[String(viewport.width)] ?? []), ...signedIn];
+        const expected = signedIn.find(({ heading: text }) => text === copy["account.signedIn"])!.gap;
+        for (const card of all) {
+          if (Math.abs(card.gap - expected) > 0.5) {
+            mismatches.push({ viewport: viewport.width, heading: card.heading, gap: card.gap, expected });
+          }
+        }
+      }
+      expect(mismatches).toEqual([]);
+
+      if (!process.env.UI_FRAMES) {
+        expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      }
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: gates-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   governance:

@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import { outwardTrains } from "../src/lib/assist.ts";
 import { londonNow, shiftTime } from "../src/lib/journey-search.ts";
@@ -11,7 +12,6 @@ import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdRe
 
 const TIMEOUT_MS = 120_000;
 const WALLET = "open-gbr:offline-tickets:v1";
-const SEARCH = "from=PAD&to=CDF&date=2027-01-12&time=09:00";
 
 const browser = await launchBrowser();
 let topology: TopologyHandle;
@@ -20,7 +20,7 @@ const base = () => `http://localhost:${new URL(topology.url).port}`;
 const main = (page: Page) => page.getByRole("main");
 
 async function open(locale: Locale) {
-  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(15_000);
@@ -47,9 +47,9 @@ async function until(happened: () => boolean) {
   }
 }
 
-async function buy(page: Page, locale: Locale, type: "single" | "open_return") {
+async function buy(page: Page, locale: Locale, type: "single" | "open_return", date = "2027-01-12") {
   const text = DICTIONARIES[locale];
-  await page.goto(`${base()}/results?${SEARCH}&type=${type}`);
+  await page.goto(`${base()}/results?from=PAD&to=CDF&date=${date}&time=09:00&type=${type}`);
   await main(page).getByRole("link", { name: text["results.continue"] }).click();
   await main(page).getByRole("button", { name: text["checkout.test"] }).click();
   await page.getByRole("dialog", { name: text["demo.modalTitle"] }).getByRole("button", { name: text["demo.confirm"] }).click();
@@ -504,10 +504,7 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
       const now = londonNow();
       const departs = shiftTime(now.time, 30);
       // Sold for today, so that the train is too close for anyone to have two hours' notice.
-      await page.route("**/api/tickets/issue", (route) =>
-        route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), date: now.date }) }),
-      );
-      await buy(page, locale, "single");
+      await buy(page, locale, "single", now.date);
       await page.evaluate(
         ([key, date, departure]) => {
           const [ticket] = JSON.parse(localStorage.getItem(key!)!) as WalletTicket[];

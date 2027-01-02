@@ -35,6 +35,7 @@ import {
   ClockTime,
   DelayRepayClaim,
   deriveSequence9,
+  FareCodes,
   londonAt,
   readJsonBody,
   tisUnavailable,
@@ -81,7 +82,6 @@ export const AftercareCodes = HeraError.codes("open_gbr", {
   not_a_return: { status: 409, publicMessage: "This ticket has no return half" },
   used_fare_unknown: { status: 409, publicMessage: "The half that was used cannot be priced, so the rest cannot be refunded here" },
   new_train_departed: { status: 409, publicMessage: "The new train has already left" },
-  no_such_fare: { status: 404, publicMessage: "No train at that time sells that ticket" },
 });
 
 // ── what a passenger may say ──────────────────────────────────────────────────────────────────────────────────────────
@@ -225,7 +225,7 @@ const priceReplacement = Hera.fn("Gateway.priceReplacement")(function* (
             option.validForDeparture,
         )
       : undefined;
-  if (fare === undefined) return yield* AftercareCodes.make("no_such_fare");
+  if (fare === undefined) return yield* FareCodes.make("no_such_fare");
   return { fare, farePence: yield* mintPence(fare.partyTotalPence), tocCode: split.operatorCode };
 });
 

@@ -120,21 +120,29 @@ export async function changeTokens(mandate: MandateOfflineProof): Promise<Collec
   return { reconcileKey, pickupSecret: await orderPickupSecret(mandate, reconcileKey) };
 }
 
-/** A clear no: the order was not taken, and will not be. */
-const isRefusal = (reason: unknown): boolean =>
-  reason instanceof ApiError && reason.status < 500 && reason.code !== "order_reconciling";
+/**
+ * A clear no: the order was not taken, and will not be. The price is checked before the order is looked for, so a fare
+ * that has since gone is no answer about an order that was already sent once.
+ */
+const isRefusal = (reason: unknown, isResend: boolean): boolean =>
+  reason instanceof ApiError &&
+  reason.status < 500 &&
+  reason.code !== "order_reconciling" &&
+  !(isResend && reason.code === "no_such_fare");
 
 /** Sends an order that is written down first, and keeps it written down until there is a clear no or a ticket that is `safe`. */
 export async function sendOrder<T>(order: Omit<PendingOrder, "savedAtIso">, send: () => Promise<T>, safe: (answer: T) => boolean): Promise<T> {
   const { reconcileKey } = order;
-  const others = readPendingOrders().filter((kept) => kept.reconcileKey !== reconcileKey);
+  const pending = readPendingOrders();
+  const others = pending.filter((held) => held.reconcileKey !== reconcileKey);
+  const isResend = others.length < pending.length;
   const kept = write([{ ...order, savedAtIso: new Date().toISOString() }, ...others]);
   try {
     const answer = await send();
     if (safe(answer)) forgetOrder(reconcileKey);
     return answer;
   } catch (reason) {
-    if (isRefusal(reason)) forgetOrder(reconcileKey);
+    if (isRefusal(reason, isResend)) forgetOrder(reconcileKey);
     else if (kept) throw new OrderOpenError();
     throw reason;
   }

@@ -94,21 +94,24 @@ export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, cho
   };
 }
 
+/** What buys a trip. The gateway prices the fare again for this train and everyone named here, and sells at no other price. */
+export const issueRequest = (trip: StoredTrip, mandate: MandateOfflineProof) => ({
+  from: trip.from,
+  to: trip.to,
+  date: trip.date,
+  departAfter: trip.departure,
+  farePence: trip.farePence,
+  ticketCode: trip.ticketCode,
+  travelClass: trip.travelClass,
+  couponType: trip.couponType satisfies CouponType,
+  adults: trip.adults,
+  children: trip.children,
+  ...(trip.railcard ? { railcard: trip.railcard } : {}),
+  mandate,
+});
+
 async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof): Promise<WalletTicket> {
-  const { data } = await postApi<IssuedTicket>("/api/tickets/issue", {
-    from: trip.from,
-    to: trip.to,
-    date: trip.date,
-    departAfter: trip.departure,
-    farePence: trip.farePence,
-    ticketCode: trip.ticketCode,
-    travelClass: trip.travelClass,
-    couponType: trip.couponType satisfies CouponType,
-    adults: trip.adults,
-    children: trip.children,
-    ...(trip.railcard ? { railcard: trip.railcard } : {}),
-    mandate,
-  });
+  const { data } = await postApi<IssuedTicket>("/api/tickets/issue", issueRequest(trip, mandate));
   return {
     utn: data.eticket.utn,
     corridorLabel: `${trip.from} -> ${trip.to}`,

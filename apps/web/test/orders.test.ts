@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { pence } from "@open-gbr/rail-core";
 import type { Passenger } from "../src/lib/account.ts";
+import { ApiError } from "../src/lib/api.ts";
 import { settleIssuedOrder } from "../src/lib/order-recovery.ts";
 import { OrderOpenError, type PendingOrder, readPendingOrders, sendOrder } from "../src/lib/orders.ts";
 import { hasOfflineTicket, saveOfflineTicket, type StoredTrip, type WalletTicket } from "../src/lib/pwa-wallet.ts";
@@ -188,4 +189,19 @@ test("settleIssuedOrder preserves intentId recoverCheckout, replaces/ticketsComp
   });
   expect(nullTicketRes).toEqual({ outcome: "settled", utn: null });
   expect(readPendingOrders()).toHaveLength(0);
+});
+
+// admits: boundary-io: what the device wrote down is all that can collect a paid ticket after a lost reply, and a fare that has gone is no answer about it.
+test("a fare that has gone ends a new order, and not one that was already sent", async () => {
+  device(5_000);
+  const order = { reconcileKey: "sale:gone", pickupSecret: "s", trip: { from: "PAD", to: "CDF" } as StoredTrip } satisfies Omit<PendingOrder, "savedAtIso">;
+  const send = (reason: Error) => sendOrder(order, () => Promise.reject(reason), () => true).catch((error: unknown) => error);
+  const gone = new ApiError(404, "no_such_fare", "No train at that time sells that fare");
+  expect(await send(gone)).toBe(gone);
+  expect(readPendingOrders()).toEqual([]);
+  expect(await send(new TypeError("lost"))).toBeInstanceOf(OrderOpenError);
+  expect(await send(gone)).toBeInstanceOf(OrderOpenError);
+  expect(readPendingOrders().map(({ reconcileKey }) => reconcileKey)).toEqual(["sale:gone"]);
+  await send(new ApiError(403, "forbidden", "Refused"));
+  expect(readPendingOrders()).toEqual([]);
 });

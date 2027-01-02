@@ -6,7 +6,7 @@ import {
   type MandateOfflineProof,
   type MandateRegistry,
 } from "@sibylline-labs/mandate";
-import { addPence, formatGbp, isPence, pence, subtractPence, type Pence } from "@open-gbr/rail-core";
+import { formatGbp, isPence, pence, subtractPence, type Pence, ZERO_PENCE } from "@open-gbr/rail-core";
 import { t, type Locale } from "../lib/i18n.ts";
 import { issueScope, signMandate } from "../lib/mandate-signer.ts";
 import { SectionHeading, type HeadingLevel } from "./SectionHeading.tsx";
@@ -102,7 +102,8 @@ interface LiveServerResponse {
 }
 
 const DEFAULT_CAP = pence(6500);
-const DEFAULT_FARE = pence(5550);
+/** A fare the gateway sells on the first route, so that the live request is refused only for what is wrong with the Mandate. */
+const DEFAULT_FARE = pence(6020);
 const ONE_PENNY = pence(1);
 
 export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps) {
@@ -285,10 +286,12 @@ export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps
   };
 
   const applyPlusOnePenny = () => {
-    const next = addPence(capPence, ONE_PENNY);
+    // The cap moves and not the fare, which has to stay one that is sold for the Mandate to be what refuses it.
+    const fare = farePence > ZERO_PENCE ? farePence : DEFAULT_FARE;
     setSigMode("valid");
     setAttemptRoute(signedRoute);
-    setFareInput(penceToPoundsInput(next));
+    setCapInput(penceToPoundsInput(subtractPence(fare, ONE_PENNY)));
+    setFareInput(penceToPoundsInput(fare));
   };
 
   const applySwapRoute = () => {
@@ -407,7 +410,7 @@ export function MandateAttackLab({ locale, headingLevel }: MandateAttackLabProps
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button size="sm" variant="danger" onClick={applyPlusOnePenny}>
                   <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                  Over cap by +1p ({formatGbp(addPence(capPence, ONE_PENNY))})
+                  Over cap by +1p ({formatGbp(farePence)})
                 </Button>
                 <Button size="sm" variant="danger" onClick={applySwapRoute}>
                   <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

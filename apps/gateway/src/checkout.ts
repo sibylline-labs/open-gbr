@@ -31,7 +31,6 @@ import type { WalletTicket } from "../../web/src/lib/pwa-wallet.ts";
 import { type AccountsEnv, count, namedSession } from "./accounts.ts";
 import { presentedSession } from "./session.ts";
 import {
-  bandOf,
   type BookingDoor,
   type BookTicketOptions,
   claimDelayRepay,
@@ -40,6 +39,7 @@ import {
   lateService,
   readJsonBody,
   sellQuoted,
+  soldFare,
   tisUnavailable,
   TravelDate,
   verifyEticketWithTis,
@@ -125,7 +125,7 @@ const priceTicket = Hera.fn("Gateway.priceTicket")(function* (
   });
   const { departureTime: departs, arrivalTime: arrives, fromName, toName, legs, totalPence } = trip;
   if (departs === null || arrives === null || legs.length === 0) return yield* CheckoutCodes.make("no_train");
-  const ticketBand = bandOf(train, { farePence: totalPence, kind: "single" });
+  const ticketBand = soldFare(train, { farePence: totalPence, people: 1, kind: "single" })?.band;
   return {
     maxPence: totalPence,
     order: {
