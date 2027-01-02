@@ -4,7 +4,7 @@ import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale, t } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, listenForActs, signInElsewhere, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, listenForActs, settled, signInElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
 const PHONE = { width: 375, height: 812 } as const;
@@ -62,6 +62,8 @@ const drawer = (page: Page, locale: Locale = "en-GB") => page.getByRole("dialog"
 const openHelp = async (page: Page, locale: Locale = "en-GB") => {
   await page.getByRole("button", { name: DICTIONARIES[locale]["chat.help"], exact: true }).click();
   await drawer(page, locale).waitFor();
+  // Wait for the drawer's 150ms reduced-motion open fade to reach opacity 1 before interacting or filming.
+  await settled(page);
 };
 const answered = (page: Page) => page.locator('[data-turn="done"]').last().waitFor();
 const isFocused = (element: Element) => element === document.activeElement;
@@ -149,6 +151,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
 
         await page.keyboard.press("Escape");
         await sheet.waitFor({ state: "hidden" });
+        await settled(page);
         expect(await help.evaluate(isFocused)).toBe(true);
         await openHelp(page, locale);
         expect(await sheet.locator("[data-turn]").count()).toBe(2);
@@ -879,16 +882,21 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       await checkHoverIcon(desk.page.getByRole("button", { name: EN["chat.help"], exact: true }), "Header Help");
       await checkHoverIcon(desk.page.getByRole("link", { name: new RegExp(EN["nav.wallet"]) }), "Header Wallet");
       await openHelp(desk.page);
+      expect(await drawer(desk.page).evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
       await checkHoverIcon(drawer(desk.page).getByRole("button", { name: EN["chat.send"], exact: true }), "Drawer Send");
       await drawer(desk.page).getByRole("button", { name: EN["chat.close"] }).click();
+      await drawer(desk.page).waitFor({ state: "hidden" });
+      await settled(desk.page);
 
       // Buy one test ticket so My Tickets renders the "Remove all tickets" danger button.
       await buy(desk.page);
       await drawer(desk.page).getByRole("link", { name: EN["chat.sign.wallet"] }).click();
       await desk.page.waitForURL("**/tickets");
+      await desk.page.getByRole("heading", { level: 1, name: EN["nav.tickets"] }).waitFor();
       const removeAll = desk.page.getByRole("button", { name: EN["wallet.clear"], exact: true });
       await removeAll.waitFor();
       await checkHoverIcon(removeAll, "Wallet Remove all tickets");
+      await desk.page.evaluate(() => window.scrollTo(0, 0));
       expect(desk.noise).toEqual([]);
       await leave(desk.context);
     },
