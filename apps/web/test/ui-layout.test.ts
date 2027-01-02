@@ -1072,6 +1072,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         await button.scrollIntoViewIfNeeded();
         await page.waitForTimeout(40);
         const box = (await button.boundingBox())!;
+        const before = await button.evaluate((el) => getComputedStyle(el).color);
         await button.evaluate((el) => {
           const svg = el.querySelector("svg")!;
           const path = svg.querySelector("path")!;
@@ -1096,7 +1097,7 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
           expect(frame.svg, `${skin} svg stroke`).toBe(frame.btn);
           expect(frame.path, `${skin} path stroke`).toBe(frame.btn);
         }
-        expect(log.at(-1)?.btn, `${skin} hover changed colour`).not.toBe(log[0]?.btn);
+        expect(log.at(-1)?.btn, `${skin} hover changed colour`).not.toBe(before);
       };
 
       const passkeyBtn = main(page).getByRole("button", { name: cy["checkout.passkey"] });
@@ -1188,6 +1189,62 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
         expect(await defects(page), `${locale} ${skin} layout/a11y defects`).toEqual([]);
       }
       await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: SSR hydrates in en-GB before localStorage switches to cy-GB, so desktop combobox query sync and reduced-motion button paint races during modal mount only manifest in a real browser.
+  test(
+    "Welsh search fields show Welsh names at desktop and phone widths, and clicking Get test ticket leaves Approve with a passkey unchanged",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const welshResults = `/results?from=PAD&to=BGN&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0&type=single`;
+
+      // 1. Desktop /results hydrated from saved cy-GB shows Welsh names in From and To inputs (and after live toggle).
+      const { page: deskPage, context: deskCtx } = await openPage(welshResults, VIEWPORTS[2], "cy-GB");
+      expect(await deskPage.getByRole("heading", { level: 1 }).innerText()).toBe("Llundain Paddington i Pen-y-bont");
+      await deskPage.getByText(cy["results.edit"]).click();
+      expect(await deskPage.getByRole("combobox", { name: cy["search.fromLabel"], exact: true }).inputValue()).toBe("Llundain Paddington (PAD)");
+      expect(await deskPage.getByRole("combobox", { name: cy["search.toLabel"], exact: true }).inputValue()).toBe("Pen-y-bont (BGN)");
+      await deskPage.getByRole("radio", { name: "EN", exact: true }).click();
+      expect(await deskPage.getByRole("combobox", { name: EN["search.fromLabel"], exact: true }).inputValue()).toBe("London Paddington (PAD)");
+      expect(await deskPage.getByRole("combobox", { name: EN["search.toLabel"], exact: true }).inputValue()).toBe("Bridgend (BGN)");
+      await deskPage.getByRole("radio", { name: "CY", exact: true }).click();
+      expect(await deskPage.getByRole("combobox", { name: cy["search.fromLabel"], exact: true }).inputValue()).toBe("Llundain Paddington (PAD)");
+      expect(await deskPage.getByRole("combobox", { name: cy["search.toLabel"], exact: true }).inputValue()).toBe("Pen-y-bont (BGN)");
+      await leave(deskCtx);
+
+      // 2. Phone /results shows Welsh names in the station picker buttons.
+      const phoneCtx = await browser!.newContext({ ...PHONE, reducedMotion: "reduce" });
+      await dismissBackfill(phoneCtx);
+      await phoneCtx.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "cy-GB"));
+      const phonePage = await watched(phoneCtx);
+      await phonePage.goto(`${topology.url}${welshResults}`, { waitUntil: "networkidle" });
+      await phonePage.getByText(cy["results.edit"]).click();
+      expect(await phoneField(phonePage, cy["search.fromLabel"]).locator("span").first().innerText()).toBe("Llundain Paddington (PAD)");
+      expect(await phoneField(phonePage, cy["search.toLabel"]).locator("span").first().innerText()).toBe("Pen-y-bont (BGN)");
+      await leave(phoneCtx);
+
+      // 3. Clicking Continue then Get test ticket under reduced motion must not leave Approve with a passkey solid black or hide its icon.
+      const { page: buyPage, context: buyCtx } = await openPage(
+        `/results?from=PAD&to=CDF&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0&type=single`,
+        VIEWPORTS[2],
+        "en-GB",
+      );
+      await main(buyPage).getByRole("link", { name: EN["results.continue"] }).click();
+      const testBtn = main(buyPage).getByRole("button", { name: EN["checkout.test"] });
+      const passkeyBtn = main(buyPage).getByRole("button", { name: EN["checkout.passkey"] });
+      await testBtn.waitFor();
+      await testBtn.click();
+      await buyPage.getByRole("dialog", { name: EN["demo.modalTitle"] }).waitFor({ state: "visible" });
+      const state = await passkeyBtn.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const svg = el.querySelector("svg")!;
+        const scs = getComputedStyle(svg);
+        return { bg: cs.backgroundColor, color: cs.color, svgStroke: scs.stroke, svgDisplay: scs.display };
+      });
+      expect(state).toEqual({ bg: "rgba(0, 0, 0, 0)", color: "rgb(10, 10, 10)", svgStroke: "rgb(10, 10, 10)", svgDisplay: "block" });
+      await leave(buyCtx);
     },
     TIMEOUT_MS,
   );

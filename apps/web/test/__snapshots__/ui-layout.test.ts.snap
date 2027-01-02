@@ -119,7 +119,7 @@ exports[`web UI in Chrome the departure board and its calculator keep saying exa
 
 exports[`web UI in Chrome the departure board and its calculator keep saying exactly what they said: Paddington in Welsh, £33.33 half return, from 30 min 1`] = `
 "- text: Ymadawiadau o
-- combobox "Ymadawiadau o": London Paddington (PAD)
+- combobox "Ymadawiadau o": Llundain Paddington (PAD)
 - button "Dangos gorsafoedd"
 - text: Yn galw yn (dewisol)
 - combobox "Yn galw yn (dewisol)"
