@@ -123,8 +123,7 @@ on the old ticket before the commit in `apps/tis/src/aftercare.ts`.
 ## T8: Passenger Assist keeps health data, opens without the ticket, or hides silence
 
 **Shape:** what a passenger needs is copied out of its row (an operation payload, an outbox event, a log
-line), outlives a cancel, a refund or a change, outlives the post-journey retention window
-(`ASSIST_RETENTION_DAYS`, 28 days) on any status, or gains a name, email or phone field; an assist call
+line), outlives a cancel, a refund or a change, or gains a name, email or phone field; an assist call
 reaches the ledger by ticket number without a checked barcode; or a request reads `confirmed` on an
 answer to an older revision, or stays `submitted` past its deadline.
 
@@ -133,9 +132,7 @@ help, or leaves a disabled passenger on a platform believing staff are coming.
 
 **Fingerprint:** `apps/tis/src/assist.ts` putting more than `requestId` in the payload of
 `enqueueOperation`, a status written outside `ASSISTS`, `settle` without its revision check, a dead-ticket
-path without `endAssistFor`, `requestAssist` / `amendAssist` without scheduling `clearAssist` (or
-`readAssist` / `tellAssistDesk` re-booking a cleared row), `TisLedger.jobs` missing `clearAssist`, or an
-assist RPC in `apps/tis/src/index.ts` that skips `ticketInHand`.
+path without `endAssistFor`, or an assist RPC in `apps/tis/src/index.ts` that skips `ticketInHand`.
 
 **Typical severity:** high.
 
@@ -160,3 +157,20 @@ repeat answered without `requireSameBuyer`, or a dropped trigger in `RECOVERY_MI
 
 **Check mode:** deterministic. `packages/rail-twins/src/recovery-dst.ts` (1,000 seeds + 6 negative mutants), `apps/tis/test/recovery.test.ts` and
 `tests/e2e/recovery.e2e.test.ts`.
+
+## T10: Passenger Assist health data outlives the post-journey retention window
+
+**Shape:** what a passenger needed in `tis_assist_requests` outlives the post-journey retention window
+(`ASSIST_RETENTION_DAYS`, 28 days after the journey day ends in Europe/London) on any status, or a
+cleared/expired row is re-booked by `readAssist` or `tellAssistDesk`.
+
+**Why it kills:** retains special-category health data indefinitely after travel has finished instead of
+clearing flags and free-text notes on schedule.
+
+**Fingerprint:** in `apps/tis/src/assist.ts` or `apps/tis/src/tis-ledger.ts`, `requestAssist` /
+`amendAssist` failing to schedule `clearAssist`, `readAssist` / `tellAssistDesk` re-booking a cleared or
+expired row, or `TisLedger.jobs` missing `clearAssist`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/tis/test/assist.test.ts`.
