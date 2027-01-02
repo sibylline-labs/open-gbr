@@ -305,6 +305,54 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: a refusal that arrives after the passenger has moved to a page that shows no notice reaches the next page that does only through the real router and provider, which only a browser carries.
+  test(
+    "a refusal to save a bought ticket, met on a page with no notice, is not shown on the next page",
+    async () => {
+      const { page, context } = await visit(RESULTS);
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: { userId: "usr_01J00000000000000000000001", email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => route.fulfill({ json: { data: [] } }));
+      await context.route("**/api/account/tickets/import", (route) =>
+        route.fulfill({ status: 409, contentType: "application/problem+json", json: { code: "passenger_changed", title: "Passenger changed", status: 409 } }),
+      );
+      await page.reload({ waitUntil: "networkidle" });
+      await openHelp(page);
+      const sheet = drawer(page);
+      await sheet.getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
+      const offer = sheet.locator('[data-offer="rail:ticket_issue"]');
+      await answered(page);
+
+      const issue = Promise.withResolvers<void>();
+      await page.route("**/api/tickets/issue", async (route) => {
+        const reply = await route.fetch();
+        await issue.promise;
+        await route.fulfill({ response: reply });
+      });
+      const signed = page.waitForRequest("**/api/tickets/issue");
+      await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
+      await signed;
+
+      // The sale is still on its way when the passenger opens a page that has no place to say a save was refused.
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: EN["a11y.menu"], exact: true }).click();
+      await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.proofs"], exact: true }).click();
+      await page.waitForURL("**/proofs");
+      const refused = page.waitForResponse("**/api/account/tickets/import");
+      issue.resolve();
+      expect((await refused).status()).toBe(409);
+
+      await page.getByRole("button", { name: EN["a11y.menu"], exact: true }).click();
+      await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.account"], exact: true }).click();
+      await page.waitForURL("**/account");
+      await page.getByRole("main").getByRole("button", { name: EN["account.signOut"], exact: true }).waitFor();
+      expect(await page.getByRole("main").getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: aborting a fetch, a dead network and a refusal reach the page as three different failures.
   test(
     "an answer can be stopped and asked for again, and a refusal says why",
