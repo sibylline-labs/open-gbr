@@ -5,8 +5,10 @@ import {
   HeraError,
   HeraSchema,
   getTenantStub,
+  type AnyHeraDefinedError,
   type HeraRpcInvokeMeta,
   type HeraRpcResult,
+  type HeraSchemaError,
   type OrgId,
 } from "@sibylline-labs/hera";
 import { withJurisdiction } from "@sibylline-labs/hera/durable-object";
@@ -267,6 +269,21 @@ const openIssueFor = (orgId: OrgId, env: TisEnv) => Effect.andThen(servesTenant(
 const openRecoveryFor = (orgId: OrgId, env: TisEnv) =>
   Effect.andThen(servesTenant(orgId), tis.dispatch("recovery", { env, org: null }));
 
+/** Wraps a schema-less `issue`-door RPC method at module scope so no helper lands on `TisEntrypoint.prototype`. */
+const callIssue = <T>(
+  name: string,
+  env: TisEnv,
+  orgId: OrgId,
+  arg: unknown,
+  meta: HeraRpcInvokeMeta | undefined,
+  run: (door: ReturnType<typeof issueOperations>) => Effect.Effect<T, HeraError | AnyHeraDefinedError | HeraSchemaError>,
+): Promise<HeraRpcResult<T>> =>
+  Hera.rpcMethod({
+    name,
+    service: service.name,
+    handler: () => Effect.flatMap(openIssueFor(orgId, env), run),
+  })(arg, meta);
+
 /** Service-binding RPC entrypoint invoked by `open-gbr-gateway`. */
 export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBinding {
   issue(
@@ -332,27 +349,15 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
   }
 
   ticketRecord(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<TicketRecord>> {
-    return Hera.rpcMethod({
-      name: "ticketRecord",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.ticketRecord(barcode233)),
-    })(barcode233, meta);
+    return callIssue("ticketRecord", this.env, orgId, barcode233, meta, (door) => door.ticketRecord(barcode233));
   }
 
   requestAssist(orgId: OrgId, barcode233: string, ask: AssistAsk, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>> {
-    return Hera.rpcMethod({
-      name: "requestAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.requestAssist(barcode233, ask)),
-    })(null, meta);
+    return callIssue("requestAssist", this.env, orgId, null, meta, (door) => door.requestAssist(barcode233, ask));
   }
 
   readAssist(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<readonly AssistRequest[]>> {
-    return Hera.rpcMethod({
-      name: "readAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.readAssist(barcode233)),
-    })(null, meta);
+    return callIssue("readAssist", this.env, orgId, null, meta, (door) => door.readAssist(barcode233));
   }
 
   amendAssist(
@@ -362,19 +367,11 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     ask: AssistAmend,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<AssistRequest>> {
-    return Hera.rpcMethod({
-      name: "amendAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.amendAssist(barcode233, requestId, ask)),
-    })(null, meta);
+    return callIssue("amendAssist", this.env, orgId, null, meta, (door) => door.amendAssist(barcode233, requestId, ask));
   }
 
   cancelAssist(orgId: OrgId, barcode233: string, requestId: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>> {
-    return Hera.rpcMethod({
-      name: "cancelAssist",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.cancelAssist(barcode233, requestId)),
-    })(null, meta);
+    return callIssue("cancelAssist", this.env, orgId, null, meta, (door) => door.cancelAssist(barcode233, requestId));
   }
 
   quoteChange(
@@ -382,11 +379,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     request: ChangeQuoteRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<ChangeQuote>> {
-    return Hera.rpcMethod({
-      name: "quoteChange",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.quoteChange(request)),
-    })(request, meta);
+    return callIssue("quoteChange", this.env, orgId, request, meta, (door) => door.quoteChange(request));
   }
 
   quoteRefund(
@@ -394,11 +387,7 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     request: RefundQuoteRequest,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<RefundQuote>> {
-    return Hera.rpcMethod({
-      name: "quoteRefund",
-      service: service.name,
-      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.quoteRefund(request)),
-    })(request, meta);
+    return callIssue("quoteRefund", this.env, orgId, request, meta, (door) => door.quoteRefund(request));
   }
 
   orderStatus(orgId: OrgId, reconcileKey: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<OrderStatus>> {
