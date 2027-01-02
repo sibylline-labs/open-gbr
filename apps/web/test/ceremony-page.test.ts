@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { activated, agreedToken, type Ask, namedIn } from "../../../tests/e2e/support/site.ts";
 import { makeKey } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, holdRequest, launchBrowser, leave, listen, listenForActs, saysReplaced, SESSION_OVER, signInUnseen, signOutElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 60_000;
 const APP = "https://cheap-trains.example";
@@ -156,6 +156,66 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await approval.release();
       expect(asked).not.toContain("/api/account");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the reads, the device's prompt, the order kept in storage and the next passenger's form meet only in a browser.
+  test.each(["who is signed in", "who is signed in, asked late", "their passkeys", "their device"] as const)(
+    "an approval still waiting to hear %s when its passenger signs out asks nothing more and leaves nothing behind",
+    async (waitingFor) => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const held = await {
+        "who is signed in": () => holdReply(page, "**/api/account", "GET"),
+        "who is signed in, asked late": () => holdRequest(page, "**/api/account", "GET"),
+        "their passkeys": () => holdReply(page, "**/api/account/signers", "GET"),
+        "their device": () => holdDevice(page, "get"),
+      }[waitingFor]();
+      await button(page, en["ceremony.approve"]).click();
+      await held.asked;
+
+      await handOver(page);
+      await said(page, en["ceremony.closed.unknown"]);
+      await page.getByRole("button", { name: en["a11y.menu"], exact: true }).click();
+      await page.getByRole("dialog", { name: en["a11y.menu"] }).getByRole("link", { name: en["nav.account"], exact: true }).click();
+      const label = page.getByLabel(en["account.label"]);
+      await label.fill("My phone");
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await held.release();
+      const orders = await page.evaluate(() => localStorage.getItem("open-gbr:pending-orders:v1"));
+      expect({ acts, orders, typed: await label.inputValue() }).toEqual({ acts: [], orders: null, typed: "My phone" });
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the late reply, the new session and the page's own read of its passkeys meet only in a browser.
+  test(
+    "a new passkey confirmed after its passenger signed out and in again does not read the page's passkeys again",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await signInUnseen(page, "returning-ceremony@example.com");
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const confirmed = await holdReply(page, "**/api/account/passkeys/finish", "POST");
+      await button(page, en["account.add"]).click();
+      await confirmed.asked;
+
+      await signOutElsewhere(page);
+      await button(page, en["account.signInPasskey"]).click();
+      await button(page, en["ceremony.approve"]).waitFor();
+      await page.waitForLoadState("networkidle");
+      const acts = await listenForActs(page);
+      await confirmed.release();
+      expect(acts).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,
