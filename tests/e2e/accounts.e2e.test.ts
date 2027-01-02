@@ -238,3 +238,37 @@ test("nobody on another network can stop a passenger signing in by email", async
     await topology.dispose();
   }
 });
+
+// admits: integration: the place kept for a passenger turns on the network three Workers pass on and on what an earlier sign-in left in real storage.
+test("a passenger who has signed in from a network still can while others hold the address at its cap", async () => {
+  const topology = await startTopology({ workers: siteWorkers() });
+  try {
+    const { origin } = new URL(topology.url);
+    const email = "ada@example.com";
+    const from = (network: string) => async (path: string, body: object) => {
+      const headers = { origin, "content-type": "application/json", "cf-connecting-ip": network };
+      const response = await fetch(`${origin}/api/auth/email/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    const [home, work] = [from("203.0.113.7"), from("2001:db8:1:2::7")];
+    const signIn = async (network: typeof home) => {
+      const { devCode: code } = (await network("start", { email })).body.data;
+      return network("verify", { email, code });
+    };
+    const signedIn = { status: 200, body: { signedIn: true } };
+    for (const network of [home, work]) expect(await signIn(network)).toMatchObject(signedIn);
+
+    const asked: number[] = [];
+    for (let ask = 0; ask < 20; ask += 1) asked.push((await from(`198.51.100.${ask % 4}`)("start", { email })).status);
+    expect(asked).toEqual([...Array(18).fill(200), 429, 429]);
+    expect((await from("192.0.2.44")("start", { email })).status).toBe(429);
+    expect(await signIn(home)).toMatchObject(signedIn);
+
+    // Every network that is known shares the five places kept, so the mailbox gets 25 an hour at most.
+    const kept: number[] = [];
+    for (let ask = 0; ask < 3; ask += 1) for (const network of [home, work]) kept.push((await network("start", { email })).status);
+    expect(kept).toEqual([200, 200, 200, 200, 429, 429]);
+  } finally {
+    await topology.dispose();
+  }
+});

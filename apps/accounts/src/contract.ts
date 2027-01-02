@@ -48,8 +48,9 @@ export const EmailVerify = HeraSchema.closedStruct(verification);
 
 /**
  * The network a caller is on, which the gateway works out and no caller can choose: the public bodies above have no such
- * field. Callers sent on with none count as one network.
+ * field. Callers with none count as one network, `UNKNOWN_NETWORK`.
  */
+export const UNKNOWN_NETWORK = "unknown";
 const network = Schema.optionalKey(text(/^\S+$/, 64));
 export const EmailStartFrom = HeraSchema.closedStruct({ email: EmailAddress, network });
 export const EmailVerifyFrom = HeraSchema.closedStruct({ ...verification, network });

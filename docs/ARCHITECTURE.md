@@ -227,7 +227,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 | Object | Named by | Holds |
 |---|---|---|
 | `CeremonyDO` | the WebAuthn challenge | one challenge, its purpose and its user, for 5 minutes |
-| `IdentityDO` | SHA-256 of an email address or passkey id | the user it belongs to, and the codes sent in the last hour |
+| `IdentityDO` | SHA-256 of an email address or passkey id | the user it belongs to, the codes sent in the last hour, and the last 5 networks that signed in with one |
 | `PassengerVaultDO` | the user id | sessions, passkeys, consents, and the tables for saved tickets, Railcards, commutes, assistance needs and preferences |
 
 * **Two ways in.** A passkey can create an account and sign in to it with no email address. A 6-digit emailed code does both too.
@@ -235,6 +235,7 @@ Sign-in with no password and no identity vendor. Everything is one RPC entrypoin
 * **Hashes only.** A bearer is answered once. The vault keeps its SHA-256, for 30 days from the last use. Use extends it at most once a day.
 * **Same answer for every address.** Asking for a code never says whether the address has an account.
 * **One network cannot use up another's codes.** An address gets 5 codes an hour for each network that asks, and 20 in all, so its mailbox cannot be flooded. A code is found by the `attempt` its start answered, or else by the network that asked for it. A stranger's requests and wrong guesses on another network never touch it. A network is stored as a keyed hash, for the hour its codes are.
+* **Strangers cannot use up a returning passenger's hour.** A network that signs in with an emailed code is known to that address for 90 days: its keyed hash is kept, 5 to an address, until then or until the account is deleted. Once the 20 are gone, known networks share 5 more, so a mailbox gets 25 an hour at most. Any other network gets the same refusal and the same wait as for an address nobody has used. Someone on a passenger's own network can tell: if they use up the 20 from elsewhere, a code that is still sent shows that somebody there has signed in to that address.
 * **Email off means refused.** With no `EMAIL_FROM` or no `OTP_PEPPER` (32 characters or more), email sign-in answers 503 and passkeys still work.
 * **Saved tickets.** `tickets` lists a vault's eTickets and `importTickets` keeps new ones, keyed by the 11-character UTN with `INSERT OR IGNORE`, so sending the same tickets again adds nothing. A call takes at most 12 and a vault holds at most 200. Guest checkout is unchanged: the browser's offline wallet (`apps/web/src/lib/pwa-wallet.ts`) keeps working, and a signed-in passenger's wallet shows both lists.
 * **Passkey signers.** `passkeySigners` returns the public key (a P-256 JWK), id and label of each passkey made for the configured site, and never a counter. The page asks the device to sign a Mandate with one of them. The gateway holds every Mandate to `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` (set once, in `apps/accounts/passkey-site.ts`) in place of trusting the proof's own domain. A blank value, as on a local Worker, pins nothing.

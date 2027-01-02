@@ -99,14 +99,16 @@ paths require review.
 
 ## A7: A stranger can block a passenger's email sign-in
 
-**Shape:** `IdentityDO` counts, replaces or locks codes by address alone, or lets a caller name its own
-network.
+**Shape:** `IdentityDO` counts, replaces or locks codes by address alone, lets a caller name its own
+network, or keeps no codes for the networks that have signed in.
 
 **Why it kills:** anyone who knows an address can keep its owner out by asking for codes or guessing
 wrong, at no cost.
 
 **Fingerprint:** `identity-do.ts` reading `email_codes` with neither the attempt nor the network, one
-network's cap as high as the address's, or `network` in a public body of `contract.ts`.
+network's cap as high as the address's, `network` in a public body of `contract.ts`, `UNKNOWN_NETWORK`
+written to `known_networks`, or an unknown network's refusal or wait that counts `reserved` codes (which
+also tells it that the address has an account, A3).
 
 **Typical severity:** high.
 

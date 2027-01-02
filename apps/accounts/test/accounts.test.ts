@@ -90,6 +90,76 @@ describe("an emailed code", () => {
     expect(await ask("203.0.113.7")).toMatchObject({ ok: true });
   });
 
+  // admits: algorithmic: two counts share one table, and a stranger's wait read from the wrong one says that somebody else has signed in.
+  test("keeps five more for networks that have signed in, and tells no other network", async () => {
+    const world = makeWorld();
+    const ask = (network: string | undefined, email: string) =>
+      world.accounts.startEmail({ email, ...(network === undefined ? {} : { network }) });
+    const visit = async (network: string | undefined, email: string) => {
+      expect(await ask(network, email)).toMatchObject({ ok: true });
+      return world.accounts.verifyEmail({ email, code: world.mail.at(-1)!.subject.slice(0, 6), ...(network === undefined ? {} : { network }) });
+    };
+    const [home, work, nobody] = ["203.0.113.7", "203.0.113.8", "ben@example.com"];
+    for (const network of [home, work, undefined]) expect(await visit(network, EMAIL)).toMatchObject({ ok: true });
+    world.pass(HOUR);
+
+    for (let sent = 0; sent < 20; sent += 1) {
+      for (const email of [EMAIL, nobody]) expect(await ask(`198.51.100.${sent % 4}`, email)).toMatchObject({ ok: true });
+      world.pass(MINUTE);
+    }
+    const stranger = async () => {
+      const [known, unknown] = [await ask("192.0.2.44", EMAIL), await ask("192.0.2.44", nobody)];
+      expect({ ...known, requestId: null }).toEqual({ ...unknown, requestId: null });
+      return known;
+    };
+    expect(await stranger()).toMatchObject({ status: 429, retryAfter: 40 * 60 });
+    expect(await ask(undefined, EMAIL)).toMatchObject({ status: 429 });
+    expect(await visit(home, EMAIL)).toMatchObject({ ok: true });
+    for (const network of [home, home, work, work]) expect(await ask(network, EMAIL)).toMatchObject({ ok: true });
+    expect(await ask(home, EMAIL)).toMatchObject({ status: 429, retryAfter: 40 * 60 });
+    expect(world.mail.filter(({ to }) => to === EMAIL)).toHaveLength(3 + 25);
+    expect(await stranger()).toMatchObject({ status: 429, retryAfter: 40 * 60 });
+
+    // The first of the 20 goes, and the codes kept for others do not hold its place.
+    world.pass(40 * MINUTE);
+    expect(await ask("192.0.2.44", EMAIL)).toMatchObject({ ok: true });
+    expect(await ask("192.0.2.44", nobody)).toMatchObject({ ok: true });
+    expect(await stranger()).toMatchObject({ status: 429, retryAfter: 60 });
+  });
+
+  // admits: algorithmic: the 90 days share one alarm with the hourly codes, so an error in either date shows only months later.
+  test("remembers the last five networks for 90 days, and none of a deleted account", async () => {
+    const world = makeWorld();
+    const visit = async (network: string) => {
+      expect(await world.accounts.startEmail({ email: EMAIL, network })).toMatchObject({ ok: true });
+      return value(await world.accounts.verifyEmail({ email: EMAIL, network, code: world.mail.at(-1)!.subject.slice(0, 6) }));
+    };
+    for (let visited = 1; visited <= 7; visited += 1) {
+      await visit(`203.0.113.${visited}`);
+      await world.settle(MINUTE);
+    }
+    const address = world.stored().find((name) => name.startsWith("email:"))!;
+    const held = () => ["known_networks", "email_codes"].map((table) => world.rows(address, `SELECT * FROM ${table}`).length);
+    expect(held()).toEqual([5, 7]);
+    await world.settle(HOUR);
+    expect(held()).toEqual([5, 0]);
+
+    // A code sent while the alarm is months away still goes after its hour.
+    world.pass(DAY);
+    const user = await visit("203.0.113.7");
+    await world.settle(HOUR);
+    expect(held()).toEqual([5, 0]);
+    await world.settle(89 * DAY);
+    expect(held()).toEqual([1, 0]);
+    await world.settle(DAY);
+    expect(held()).toEqual([0, 0]);
+
+    const last = await visit("203.0.113.9");
+    expect(last.userId).toBe(user.userId);
+    expect(value(await world.accounts.deleteAccount(await presented(last)))).toEqual({ erasing: true });
+    expect(held()).toEqual([0, 1]);
+  });
+
   // admits: boundary-io: a code that was never sent must not count against the hour.
   test("does not count when the mail fails", async () => {
     const world = makeWorld();

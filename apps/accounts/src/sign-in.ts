@@ -20,6 +20,7 @@ import {
   type PasskeyRegistration,
   type Presented,
   type SignInMethods,
+  UNKNOWN_NETWORK,
   UserId,
   formatBearer,
 } from "./contract.ts";
@@ -56,7 +57,7 @@ export const signInMethods = (env: AccountsEnv, mailer: SendEmail | undefined) =
 export const startEmail = Hera.fn("accounts.startEmail")(function* (
   env: AccountsEnv,
   mailer: SendEmail | undefined,
-  { email, network = "" }: typeof EmailStartFrom.Type,
+  { email, network = UNKNOWN_NETWORK }: typeof EmailStartFrom.Type,
 ) {
   const route = codeRoute(env, mailer);
   if (route === null) return yield* misconfigured("EMAIL_FROM");
@@ -82,7 +83,7 @@ export const startEmail = Hera.fn("accounts.startEmail")(function* (
  */
 export const verifyEmail = Hera.fn("accounts.verifyEmail")(function* (
   env: AccountsEnv,
-  { email, code, attempt, network = "" }: typeof EmailVerifyFrom.Type,
+  { email, code, attempt, network = UNKNOWN_NETWORK }: typeof EmailVerifyFrom.Type,
 ) {
   const address = yield* identityOf(env, "email", email);
   yield* address.redeemCode({ code, network, ...(attempt === undefined ? {} : { attempt }) });

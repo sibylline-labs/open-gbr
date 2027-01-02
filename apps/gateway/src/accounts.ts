@@ -29,6 +29,7 @@ import {
   RailcardCode,
   RailcardInput,
   TicketImport,
+  UNKNOWN_NETWORK,
 } from "../../accounts/src/contract.ts";
 import { ClientId } from "../../clients/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
@@ -56,7 +57,7 @@ const groups = (part: string): readonly string[] => (part === "" ? [] : part.spl
 
 /** What to count a caller by: an IPv4 address, or the /64 that one home or phone is given in IPv6. */
 export function clientNetwork(address: string | null): string {
-  if (address === null || !address.includes(":")) return address ?? "unknown";
+  if (address === null || !address.includes(":")) return address ?? UNKNOWN_NETWORK;
   const [head = "", tail] = address.toLowerCase().split("::");
   const [left, right] = [groups(head), groups(tail ?? "")];
   const zeros = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);

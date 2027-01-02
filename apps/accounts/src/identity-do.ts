@@ -1,6 +1,6 @@
 /**
  * One email address or passkey, named by its kind and hash: the user it belongs to and, for an address, the codes sent
- * to it.
+ * to it and the networks it was signed in to from.
  *
  * Invariants:
  *  - The first claimant keeps the identity until that same account is erased. The vault is asked whether it holds
@@ -12,7 +12,11 @@
  *    on another network can spend, replace or lock a passenger's code. Each takes five guesses.
  *  - The rows are the hourly caps: each goes an hour after it was issued, so their count is the codes sent in that hour.
  *    One network's cap is below the address's, so no network can use up the hour for the others.
- *  - A network is stored as a peppered hash, and goes with its code.
+ *  - A network that redeemed a code is known for 90 days. Once other networks have used up the address's hour, the known
+ *    ones share a few codes more, which are counted apart: a refusal to an unknown network, and its wait, say nothing of
+ *    them. Callers with no network are never known.
+ *  - A network is stored as a peppered hash. It goes with its code and, if known, when it is no longer known, when newer
+ *    ones take its place, or when its account lets go of the address.
  *  - Nothing here depends on whether the address has an account, and every refusal of a code is the same answer.
  *  - An identity with no owner and no code left deletes itself. An erased account's address keeps its spent codes, which
  *    name nobody, until the hour is up: erasing them would reset the cap.
@@ -23,7 +27,7 @@ import { type HeraJobNames, type HeraJobScheduler, KeyedDurableObject } from "@s
 import { HeraError } from "@sibylline-labs/hera/errors";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { Effect, Schema } from "effect";
-import { AccountsCodes, UserId } from "./contract.ts";
+import { AccountsCodes, UNKNOWN_NETWORK, UserId } from "./contract.ts";
 import { type AccountsEnv, SERVICE } from "./env.ts";
 import { CODES } from "./lifecycle.ts";
 import { log, misconfigured } from "./log.ts";
@@ -35,6 +39,10 @@ const CODE_TTL_MS = 5 * 60 * 1000;
 const WINDOW_MS = 60 * 60 * 1000;
 const CODES_PER_NETWORK = 5;
 const CODES_PER_ADDRESS = 20;
+/** Sent above the address's cap, to known networks only. */
+const CODES_KEPT_FOR_KNOWN = 5;
+const KNOWN_MS = 90 * 24 * 60 * 60 * 1000;
+const KNOWN_NETWORKS = 5;
 const GUESSES_PER_CODE = 5;
 
 const ByUser = HeraSchema.closedStruct({ userId: UserId });
@@ -72,6 +80,14 @@ const Base = KeyedDurableObject.configure<AccountsEnv>({
       version: 2,
       name: "code_network",
       sql: ["ALTER TABLE email_codes ADD COLUMN network TEXT NOT NULL DEFAULT ''"],
+    },
+    {
+      version: 3,
+      name: "known_networks",
+      sql: [
+        "ALTER TABLE email_codes ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved IN (0, 1))",
+        "CREATE TABLE known_networks (network TEXT NOT NULL PRIMARY KEY, seen_at INTEGER NOT NULL)",
+      ],
     },
   ],
 });
@@ -177,6 +193,7 @@ export class IdentityDO extends Base {
     return this.db.transactSync((tx) =>
       tx.gen(function* () {
         yield* tx.exec("DELETE FROM owner WHERE id = 1 AND user_id = ?", [userId]);
+        yield* tx.exec("DELETE FROM known_networks WHERE NOT EXISTS (SELECT 1 FROM owner)");
         yield* jobs.schedule("prune", now + CONFIRM_AFTER_MS);
       }),
     );
@@ -236,12 +253,20 @@ export class IdentityDO extends Base {
       const over = yield* db.transactSync((tx) =>
         tx.gen(function* () {
           yield* tx.exec("DELETE FROM email_codes WHERE issued_at <= ?", [now - WINDOW_MS]);
-          const sent = yield* tx.query<{ issued_at: number; network: string }>(
-            "SELECT issued_at, network FROM email_codes ORDER BY issued_at",
+          const sent = yield* tx.query<{ issued_at: number; network: string; reserved: number }>(
+            "SELECT issued_at, network, reserved FROM email_codes ORDER BY issued_at",
           );
+          const [known] = yield* tx.query("SELECT 1 FROM known_networks WHERE network = ? AND seen_at > ?", [
+            network,
+            now - KNOWN_MS,
+          ]);
           const own = sent.filter((code) => code.network === network);
           if (own[0] !== undefined && own.length >= CODES_PER_NETWORK) return { limit: "network", since: own[0].issued_at };
-          if (sent[0] !== undefined && sent.length >= CODES_PER_ADDRESS) return { limit: "address", since: sent[0].issued_at };
+          const open = sent.filter((code) => code.reserved === 0);
+          const full = open.length >= CODES_PER_ADDRESS;
+          const counted = known === undefined ? open : sent;
+          const cap = CODES_PER_ADDRESS + (known === undefined ? 0 : CODES_KEPT_FOR_KNOWN);
+          if (full && counted[0] !== undefined && counted.length >= cap) return { limit: "address", since: counted[0].issued_at };
           yield* CODES.insert(tx, {
             id: issued.id,
             code_hash: codeHash,
@@ -250,8 +275,9 @@ export class IdentityDO extends Base {
             expires_at: now + CODE_TTL_MS,
             status: "pending",
             network,
+            reserved: full ? 1 : 0,
           });
-          yield* jobs.ensure("prune", now + WINDOW_MS);
+          yield* jobs.schedule("prune", now + WINDOW_MS);
           return null;
         }),
       );
@@ -269,7 +295,7 @@ export class IdentityDO extends Base {
       const [codeHash, network] = yield* Effect.promise(() =>
         Promise.all([keyedHash(pepper, this.key, code), keyedHash(pepper, this.key, from)]),
       );
-      const outcome = this.isInitialized() ? yield* this.#guess(codeHash, network, attempt) : "refused";
+      const outcome = this.isInitialized() ? yield* this.#guess(codeHash, network, attempt, from !== UNKNOWN_NETWORK) : "refused";
       if (outcome === "right") return { redeemed: true as const };
       if (outcome === "locked") yield* log.warn("accounts.code_locked");
       return yield* AccountsCodes.make("sign_in_refused");
@@ -277,7 +303,7 @@ export class IdentityDO extends Base {
   }
 
   /** Commits the guess whatever it was: a failure inside the transaction would roll the counter back. */
-  #guess(codeHash: string, network: string, attempt: string | undefined) {
+  #guess(codeHash: string, network: string, attempt: string | undefined, knowable: boolean) {
     const now = this.now();
     return this.db.transactSync((tx) =>
       tx.gen(function* () {
@@ -293,6 +319,16 @@ export class IdentityDO extends Base {
         }
         if (constantTimeEqual(codeHash, held.code_hash)) {
           yield* CODES.transition(tx, held.id, { from: ["pending"], to: "used" });
+          if (knowable) {
+            yield* tx.exec(
+              "INSERT INTO known_networks (network, seen_at) VALUES (?, ?) ON CONFLICT (network) DO UPDATE SET seen_at = excluded.seen_at",
+              [network, now],
+            );
+            yield* tx.exec(
+              "DELETE FROM known_networks WHERE network NOT IN (SELECT network FROM known_networks ORDER BY seen_at DESC, rowid DESC LIMIT ?)",
+              [KNOWN_NETWORKS],
+            );
+          }
           return "right";
         }
         const guesses = held.guesses + 1;
@@ -306,14 +342,21 @@ export class IdentityDO extends Base {
     );
   }
 
-  /** Deletes codes an hour old; answers when the next one is due, or null when none is left. */
+  /**
+   * Deletes codes an hour old and networks no longer known; answers when the next of either is due, or null when none is
+   * left. Networks nobody owns wait for no date: they go with the storage.
+   */
   #prune(now: number) {
     return Effect.gen({ self: this }, function* () {
       yield* this.db.exec("DELETE FROM email_codes WHERE issued_at <= ?", [now - WINDOW_MS]);
-      const [oldest] = yield* this.db.query<{ issued_at: number | null }>(
-        "SELECT MIN(issued_at) AS issued_at FROM email_codes",
+      yield* this.db.exec("DELETE FROM known_networks WHERE seen_at <= ?", [now - KNOWN_MS]);
+      const [next] = yield* this.db.query<{ due: number | null }>(
+        `SELECT MIN(due) AS due FROM (
+          SELECT issued_at + ? AS due FROM email_codes
+          UNION ALL SELECT seen_at + ? FROM known_networks WHERE EXISTS (SELECT 1 FROM owner))`,
+        [WINDOW_MS, KNOWN_MS],
       );
-      if (oldest?.issued_at != null) return oldest.issued_at + WINDOW_MS;
+      if (next?.due != null) return next.due;
       yield* this.#eraseIfEmpty();
       return null;
     });
