@@ -240,18 +240,30 @@ test("a session lives 30 days from its last use", async () => {
   }
 });
 
-/** An enrolment whose second claim on the passkey's id goes to `rival`, so its row is taken back. */
-const lostRace = (world: World, rival: string, beforeDrop: () => Promise<void>) => {
+/**
+ * An enrolment whose second claim on the passkey's id goes to `rival`, so its row is taken back. `beforeDrop` runs once
+ * before the rollback lands; a `refuse` answer stands in for a vault that will not take the rollback as sent.
+ */
+const lostRace = (world: World, rival: string, beforeDrop: () => Promise<void>, refuse?: (input: unknown) => unknown) => {
   let added = false;
-  world.onCall(async (object, method) => {
+  let answered = false;
+  world.onCall(async (object, method, input) => {
     if (method === "addPasskey") added = true;
-    if (added && method === "claim" && object.startsWith("passkey:")) return { ok: true, value: rival };
+    if (added && !answered && method === "claim" && object.startsWith("passkey:")) {
+      answered = true;
+      return { ok: true, value: rival };
+    }
     if (method === "dropPasskey") {
+      const refused = refuse?.(input);
+      if (refused !== undefined) return refused;
       world.onCall(() => undefined);
       await beforeDrop();
     }
   });
 };
+
+/** Whether a rollback carries more than the credential id, which a vault from before the fence refuses. */
+const fenced = (input: unknown) => Object.keys(input as object).some((key) => key !== "id");
 
 describe("a passkey", () => {
   // admits: integration: a challenge opened for one flow or one user must be worthless in any other.
@@ -354,17 +366,71 @@ describe("a passkey", () => {
     expect(world.stored()).not.toContain(vault);
   });
 
-  // admits: integration: a rollback that arrives after the same id was enrolled again must take back only its own row.
-  test("that loses its id's claim does not take a newer row of the same id", async () => {
+  // admits: integration: a rollback that lands after the same credential id was removed and enrolled again in the same millisecond must not take the new row.
+  test("that loses its id's claim does not take a passkey enrolled again under its id in the same millisecond", async () => {
     const world = makeWorld();
     const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+    const first = await softPasskey(SITE);
+    const again = await softPasskey(SITE, first.id);
     const vault = `user:${ada.userId}`;
+    let reenrolled: Awaited<ReturnType<typeof enrol>> | undefined;
     lostRace(world, ben.userId, async () => {
-      world.pass(SECOND);
-      world.rows(vault, "UPDATE passkeys SET created_at = created_at + 1000");
+      expect((await remove(world, ada, first)).ok).toBe(true);
+      reenrolled = await enrol(world, ada, again);
     });
-    expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
-    expect(world.rows(vault, "SELECT id FROM passkeys")).toHaveLength(1);
+    expect(await enrol(world, ada, first)).toMatchObject({ ok: false, code: "already_linked" });
+    expect(reenrolled).toEqual({ ok: true, value: { enrolled: true } });
+    expect(world.rows(vault, "SELECT id FROM passkeys")).toEqual([{ id: first.id }]);
+    expect(value(await signInWith(world, again)).userId).toBe(ada.userId);
+  });
+
+  // admits: integration: a vault and a Worker from different releases refuse each other's input, and a refused rollback must still leave no stranded row.
+  describe("across releases", () => {
+    const refused = { ok: false, status: 400, code: "invalid_rpc_input", error: "invalid_rpc_input", message: "Invalid RPC input payload" };
+
+    test("is taken back by a vault that refuses the fence, and asked again with the id alone", async () => {
+      const world = makeWorld();
+      const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+      let refusals = 0;
+      lostRace(world, ben.userId, async () => {}, (input) => {
+        if (!fenced(input)) return undefined;
+        refusals += 1;
+        return refused;
+      });
+      expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+      expect(refusals).toBe(1);
+      expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
+    });
+
+    test("is taken back by a vault that does not give a fence, asked with the id alone", async () => {
+      const world = makeWorld();
+      const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+      const asked: string[][] = [];
+      lostRace(world, ben.userId, async () => {});
+      world.reshape({
+        output: (_object, method, reply) => {
+          if (method !== "addPasskey") return undefined;
+          const { createdAt: _, ...older } = (reply as { value: object }).value as { createdAt: number };
+          return { ...(reply as object), value: older };
+        },
+        input: (_object, method, input) => {
+          if (method === "dropPasskey") asked.push(Object.keys(input as object));
+          return undefined;
+        },
+      });
+      expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+      expect(asked).toEqual([["id"]]);
+      expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
+    });
+
+    test("is taken back by a vault from the fence's release when a Worker from before it asks with the id alone", async () => {
+      const world = makeWorld();
+      const [ada, ben] = [await signIn(world), await signIn(world, "ben@example.com")];
+      lostRace(world, ben.userId, async () => {});
+      world.reshape({ input: (_object, method, input) => (method === "dropPasskey" ? { id: (input as { id: string }).id } : undefined) });
+      expect(await enrol(world, ada, await softPasskey(SITE))).toMatchObject({ ok: false, code: "already_linked" });
+      expect(world.rows(`user:${ada.userId}`, "SELECT id FROM passkeys")).toEqual([]);
+    });
   });
 });
 
