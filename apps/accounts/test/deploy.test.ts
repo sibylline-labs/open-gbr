@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { DEPLOY_ORDER, checkApiOrigin, checkDeployOrder, checkPasskeySite, checkSecretLengths, newSharedSecrets, newSigningKeys, sharedSecretsToClear } from "../../../scripts/deploy.ts";
+import {
+  DEPLOY_ORDER,
+  checkApiOrigin,
+  checkDeployOrder,
+  checkPasskeySite,
+  checkSecretLengths,
+  formatOptionalSecretStatus,
+  newSharedSecrets,
+  newSigningKeys,
+  sharedSecretsToClear,
+} from "../../../scripts/deploy.ts";
 
 const has = (...names: string[]) => new Set(names);
 
@@ -93,5 +103,20 @@ describe("what a deploy refuses", () => {
       expect([stopAfter, newSharedSecrets(targets, held(), false).size]).toEqual([stopAfter, settled ? 0 : 1]);
     }
     expect(sharedSecretsToClear(targets, new Map([["checker", null]]), new Set(["SHARED"]))).toEqual([]);
+  });
+
+  // admits: algorithmic: a deploy without OPERATOR_ADMIN_TOKEN must warn that orders in review cannot be settled.
+  test("warns when OPERATOR_ADMIN_TOKEN is missing that orders in review cannot be settled", () => {
+    const gateway = DEPLOY_ORDER.find(({ workerName }) => workerName === "open-gbr-gateway")!;
+    const operatorToken = gateway.secrets.find(({ name }) => name === "OPERATOR_ADMIN_TOKEN")!;
+    expect(formatOptionalSecretStatus(operatorToken, gateway.workerName, false)).toBe(
+      "  WARN: optional secret OPERATOR_ADMIN_TOKEN on open-gbr-gateway is unset — orders in review cannot be settled",
+    );
+    expect(formatOptionalSecretStatus(operatorToken, gateway.workerName, true)).toBe(
+      "  OK: optional secret OPERATOR_ADMIN_TOKEN on open-gbr-gateway (kept existing)",
+    );
+    expect(formatOptionalSecretStatus({ name: "RDM_DARWIN_API_KEY" }, "open-gbr-darwin-ingest", false)).toBe(
+      "  OK: optional secret RDM_DARWIN_API_KEY on open-gbr-darwin-ingest (unset; fixture mode)",
+    );
   });
 });

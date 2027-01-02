@@ -37,6 +37,8 @@ export interface DeployTarget {
     readonly make?: () => string;
     /** Every Worker that lists this name has to hold one value, so a new one is given to all of them or to none. */
     readonly shared?: true;
+    /** Printed as a warning when this optional secret is missing from both env and Cloudflare. */
+    readonly missingNote?: string;
   }[];
 }
 
@@ -62,6 +64,7 @@ export const newSigningKeys = (): string =>
 export const REQUIRED_QUEUES: readonly QueueSpec[] = [
   { name: "rail-events-dlq", jurisdiction: "us" },
   { name: "rail-events", jurisdiction: "us" },
+  { name: "tis-events-dlq", jurisdiction: "us" },
   { name: "tis-events", jurisdiction: "us" },
 ];
 
@@ -77,7 +80,11 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
     appDir: "apps/tis",
     workerName: "open-gbr-tis",
-    secrets: [{ name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 }],
+    secrets: [
+      { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
+      // Where an order waiting for an operator is emailed. Without it, alerts go to logs only.
+      { name: "OPERATOR_ALERT_EMAIL", optional: true },
+    ],
   },
   {
     appDir: "apps/journey",
@@ -133,7 +140,12 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
       // Signs refunds and changes for `open-gbr-tis`, which refuses them under any other value.
       { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
       // Opens the routes that suspend an app or settle an order in review. Without it they refuse everyone.
-      { name: "OPERATOR_ADMIN_TOKEN", optional: true, minLength: 32 },
+      {
+        name: "OPERATOR_ADMIN_TOKEN",
+        optional: true,
+        minLength: 32,
+        missingNote: "orders in review cannot be settled",
+      },
       { name: "GOOGLE_WALLET_ISSUER_ID", optional: true },
       { name: "GOOGLE_WALLET_SERVICE_ACCOUNT_KEY", optional: true },
     ],
@@ -445,6 +457,19 @@ function readPasskeySite(): PasskeySite {
   };
 }
 
+/** Status line for an optional secret not supplied in the deploy environment. */
+export function formatOptionalSecretStatus(
+  spec: Pick<DeployTarget["secrets"][number], "name" | "missingNote">,
+  workerName: string,
+  alreadySet: boolean,
+): string {
+  if (alreadySet) return `  OK: optional secret ${spec.name} on ${workerName} (kept existing)`;
+  if (spec.missingNote !== undefined) {
+    return `  WARN: optional secret ${spec.name} on ${workerName} is unset — ${spec.missingNote}`;
+  }
+  return `  OK: optional secret ${spec.name} on ${workerName} (unset; fixture mode)`;
+}
+
 function ensureWorkerSecrets(
   target: DeployTarget,
   accountId: string,
@@ -463,9 +488,9 @@ function ensureWorkerSecrets(
     const alreadySet = existing?.has(spec.name) ?? false;
 
     if (spec.optional && envOverride.length === 0) {
-      console.log(
-        `  OK: optional secret ${spec.name} on ${target.workerName} (${alreadySet ? "kept existing" : "unset; fixture mode"})`,
-      );
+      const line = formatOptionalSecretStatus(spec, target.workerName, alreadySet);
+      if (!alreadySet && spec.missingNote !== undefined) console.warn(line);
+      else console.log(line);
       continue;
     }
 
