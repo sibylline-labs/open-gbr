@@ -64,6 +64,17 @@ describe("Open GBR site docs structural audit & agent discovery", () => {
       const docsUiPath = join(fixture, "apps/web/src/components/docs/DocsShell.tsx");
       writeFileSync(docsUiPath, `${readFileSync(docsUiPath, "utf8")}\n// ${["rounded", "full"].join("-")}\n`);
 
+      const llmsContentPath = join(fixture, "apps/web/src/lib/docs/llms-content.ts");
+      const origLlmsContent = readFileSync(llmsContentPath, "utf8");
+      writeFileSync(
+        llmsContentPath,
+        origLlmsContent
+          .replace("all 18 MCP tools", "all 16 MCP tools")
+          .replace("(18 tools, 3 resources)", "(16 tools, 3 resources)")
+          .replace("**18 tools**", "**16 tools**")
+          .replace(", \\`rail_get_assist_status\\`", ""),
+      );
+
       const report = await auditDocs(fixture, { bustCache: true });
       const rules = new Set(report.findings.map((f) => f.rule));
       expect(report.ok).toBe(false);
@@ -75,6 +86,8 @@ describe("Open GBR site docs structural audit & agent discovery", () => {
       expect(rules.has("sidebar-label-length")).toBe(true);
       expect(rules.has("sidebar-dead-link")).toBe(true);
       expect(rules.has("ui-pill-forbidden")).toBe(true);
+      expect(report.findings.filter((f) => f.rule === "llms-mcp-tool-count-drift").length).toBe(3);
+      expect(rules.has("llms-mcp-tool-undocumented")).toBe(true);
     } finally {
       rmSync(fixture, { recursive: true, force: true });
     }
