@@ -20,7 +20,7 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `GET /v1/journeys/search?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&time=HH:MM&limit=1-20&railcard=...&adults=1-9&children=0-9&ticketType=single\|return\|open_return&returnDate=...&returnTime=HH:MM]` | `open-gbr-journey` | Plans trains between any two GB stations. `from` and `to` also take a city id such as `GRP:LONDON`: the quickest pairs of stations are searched (at most four), and the reply keeps every journey that no other beats on time, changes and price. Each journey's legs name its real stations, which are the ones to buy a ticket between. Each train carries its £0-fee Condition 14 split and `ticketOptions`: every fare, priced for the whole party, with `validForDeparture` saying whether its restriction code allows that train. Each option and `groupPricing` also carry `undiscountedPartyTotalPence` (the same party with no Railcard), `railcardApplied` and `railcardExclusion` (why a presented Railcard took nothing off, else `null`). `dataSource` (and `returnDataSource`, when the trains back differ) says whether times are published or modelled. `advisories` is there when trains use another terminal than the one asked for (`diverted`, `alternative_station`) or none runs after the time given (`no_later_trains`, with `lastDeparture`) |
 | `GET /v1/stations/:crs/departures[?to=<CRS>&rows=1-20]` | `open-gbr-darwin-ingest` (`DarwinEntrypoint`) | Darwin `LDBWS` board (`source: "live"`) when `RDM_DARWIN_API_KEY` is set. Otherwise the published National Rail timetable from R2, with live Network Rail delays and cancellations laid over it (`source: "live"`), or on its own with no estimates when the live feed is simulated or unreachable (`source: "published-timetable"`). A sample board marked `source: "fixture"` only when neither is bound |
 | `GET /v1/stations/:crs/delay-repay?fare_pence=<int>[&to=<CRS>&rows=1-20&ticket=single\|return&scheme=dr15\|dr30]` | `open-gbr-darwin-ingest` | Exact integer-pence DR15 / DR30 compensation preview against live delays |
-| `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status |
+| `POST /v1/tickets/issue` | `verifyMandate` → `open-gbr-tis` (`TisEntrypoint`) | Cryptographic `@sibylline-labs/mandate` checkout (`rail:ticket_issue` scope with `crs_route` & `max_pence`); fails closed `403` before touching `TIS`, then emits a watermarked `ZZ` RSPS3001 eTicket + Delay Repay status. Sells only at the journey planner's own price: see [The price of a sale](#the-price-of-a-sale) |
 | `GET /v1/orders/{reconcileKey}/status` | `open-gbr-tis` | Where a ticket order stands. See [Order Status](#order-status-v1orders) |
 | `POST /v1/orders/pickup` | `open-gbr-tis` | The ticket of an order, for its buyer. See [Collecting the ticket](#collecting-the-ticket) |
 | `POST /v1/tickets/delay-repay` | `open-gbr-tis` → `verifyMandate` → `open-gbr-darwin-ingest` → `open-gbr-tis` | Settles one Delay Repay claim. Send `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` and a `mandate` scoped `rail:delay_repay` to the ticket (`ticket_utn` & `max_pence`). The delay is read from Darwin and is never accepted from the caller; the ledger refuses a route that is not the ticket's, and pays each delay once |
@@ -33,6 +33,17 @@ These are the routes the web Worker calls over its service binding. The site ser
 | `/v1/oauth/*` | `open-gbr-clients` | What the consent page asks and answers. See [Sign-In for Other Apps](#sign-in-for-other-apps-oauth) |
 | `POST /v1/chat/stream` | `open-gbr-chat` (`ChatEntrypoint`) | The AI concierge, as server-sent events. See [Concierge](#concierge-v1chatstream) |
 | `POST /mcp` & `DELETE /mcp` | `JOURNEY`, `DARWIN`, `TIS`, `LIVE_INGEST` | Streamable HTTP MCP server (`2025-03-26`) for AI agents: 18 tools and 3 resources |
+
+### The price of a sale
+
+`POST /v1/tickets/issue` and the `rail_book_with_mandate` tool ask the journey planner for the price of every sale. `farePence` says which fare is wanted, for everyone travelling, and never sets one.
+
+* **Name the party.** Send `adults` (default 1), `children` (default 0) and `railcard` as they were in the search, since the total is checked against theirs.
+* **`farePence` has to be a fare that train sells them**: the `partyTotalPence` of one of its `ticketOptions` with `validForDeparture`, or `groupPricing.totalPence` for its split. `ticketCode`, `travelClass` and `couponType` have to be that fare's when they are sent.
+* **The train** is the first from `departAfter`. Without a time it is the first of the trains found that sells the fare.
+* **Without `farePence`** the ticket is the cheapest standard single for the party, split or not. A return or first class needs its price. A season ticket is not sold here.
+
+Anything else is a `404` `no_such_fare`, before the Mandate is checked, so the same Mandate can still buy at the right price.
 
 ---
 
@@ -401,7 +412,7 @@ Each has a `/quote` that says what it would pay or cost and moves nothing. The s
 | `sale_record_incomplete` | the sale did not record the train or the passengers, as with tickets sold before this was kept |
 | `not_a_return`, `used_fare_unknown` | `outwardUsed` on a single, or a used half that cannot be priced |
 
-`no_such_fare` is a `404`: no train at that time sells that ticket.
+`no_such_fare` is a `404`: no train at that time sells that fare.
 
 ---
 
@@ -418,7 +429,7 @@ Connect any Streamable HTTP MCP client to `POST /mcp` (protocol version `2025-03
 | `rail_live_trains` | one of `area?`, `bbox?`, `train?` (none = all of Great Britain) | Live train positions, delays, headcodes, operators and feed health via `LIVE_INGEST`; `503` without the binding |
 | `rail_live_train_detail` | `train` | One live train: calling points, berth, delay and reason, Delay Repay eligibility |
 | `rail_live_signals` | `areaId` | A signalling area's berth schematic, occupied berths, signal aspects and queuing trains |
-| `rail_book_with_mandate` | `from`, `to`, `farePence?`, `couponType?`, `scheme?`, `mandate` | Verifies a WebAuthn ES256 `@sibylline-labs/mandate` proof (`crs_route` + `max_pence`, offline `mandate-proof@1` or HTTP Edge PoP headers); fails closed `403` before `open-gbr-tis` on invalid, expired, wrong-route, or over-budget proofs |
+| `rail_book_with_mandate` | `from`, `to`, `date?`, `departAfter?`, `adults?`, `children?`, `railcard?`, `farePence?`, `ticketCode?`, `travelClass?`, `couponType?`, `scheme?`, `mandate` | Sells at the journey planner's own price, or answers `no_such_fare` (see [The price of a sale](#the-price-of-a-sale)). Verifies a WebAuthn ES256 `@sibylline-labs/mandate` proof (`crs_route` + `max_pence`, offline `mandate-proof@1` or HTTP Edge PoP headers); fails closed `403` before `open-gbr-tis` on invalid, expired, wrong-route, or over-budget proofs |
 | `rail_inspect_eticket` | `utn` (11-char), `payload?` | Decodes and reports `IssuingSystemID` and `TEST / UNACCREDITED ISSUER` watermark status |
 | `rail_check_delay_repay` | `crs`, `farePence`, `to?`, `rows?`, `ticket?`, `scheme?` | Evaluates DR15 / DR30 refunds in exact integer pence against live departures |
 | `rail_check_order_status` | `reconcileKey` (`pickupSecret` opt) | Same answer as `GET /v1/orders/{reconcileKey}/status`, or with `pickupSecret` as `POST /v1/orders/pickup`. When `rail_book_with_mandate` fails in a way that may still end in a ticket, its error carries the `reconcileKey` and `pickupSecret` to ask with |

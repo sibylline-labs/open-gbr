@@ -1,8 +1,15 @@
 /**
  * Unified CI pipeline: `bun scripts/ci.ts [--all | --only <gate,...> | --skip <gate,...> | --list | --help]`.
+ *
+ * Offload: when `ERIS_CI_REMOTE_CMD` is set, this script runs that command
+ * instead and exits with its status. The command is split on whitespace (no
+ * shell) and receives this script's own arguments, run from the repository root;
+ * with `ERIS_CI_REMOTE_REPO_ARG=1` it receives `--repo <repoRoot>` first. The
+ * hook is inert when `ERIS_IN_REMOTE_POD=1`, `GITHUB_ACTIONS=true`, or
+ * `ERIS_CI_REMOTE` is `0`/`false`.
  */
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CONTAINER_APPS, WORKER_APPS } from "./build-workers.ts";
 
@@ -33,12 +40,14 @@ const BROWSER_IMPORT_RE = /^\s*(?:import|export)\b[^\n]*\bfrom "\.\/(browser|liv
 /** The files `bun test` itself picks up: `*.test.*`, `*_test.*`, `*.spec.*` and `*_spec.*` (any case) with the extensions Bun accepts: `.js .jsx .ts .tsx .mjs .cjs .mts .cts`. */
 export const TEST_FILE_RE = /[._](test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i;
 
-/** Every file `bun test` would pick up under `apps` and `packages`, as `./`-prefixed repo paths in a stable order. */
+/** Every file `bun test` would pick up under `apps`, `packages`, and `scripts`, as `./`-prefixed repo paths in a stable order. */
 export function testFiles(root: string): { readonly unit: readonly string[]; readonly browser: readonly string[] } {
   const unit: string[] = [];
   const browser: string[] = [];
-  for (const top of ["apps", "packages"]) {
-    for (const full of walk(join(root, top)).toSorted()) {
+  for (const top of ["apps", "packages", "scripts"]) {
+    const dir = join(root, top);
+    if (!existsSync(dir)) continue;
+    for (const full of walk(dir).toSorted()) {
       if (!TEST_FILE_RE.test(full)) continue;
       (BROWSER_IMPORT_RE.test(readFileSync(full, "utf8")) ? browser : unit).push(`./${relative(root, full)}`);
     }
@@ -46,9 +55,29 @@ export function testFiles(root: string): { readonly unit: readonly string[]; rea
   return { unit, browser };
 }
 
-/** Shard `index` of `count` (1-based): every browser file falls in exactly one shard. */
-export const shardOf = (files: readonly string[], index: number, count: number): readonly string[] =>
-  files.filter((_, position) => position % count === index - 1);
+/** Relative runtime weights for the heaviest browser test files so shards finish close together. */
+const BROWSER_SHARD_WEIGHT: Readonly<Record<string, number>> = {
+  "./apps/web/test/ui-layout.test.ts": 6,
+  "./apps/web/test/saved-travel.test.ts": 2,
+  "./apps/web/test/pending-orders.test.ts": 2,
+};
+
+/** Shard `index` of `count` (1-based) by greedy longest-processing-time bin packing: every file falls in exactly one shard. */
+export function shardOf(files: readonly string[], index: number, count: number): readonly string[] {
+  const bins: { load: number; files: string[] }[] = Array.from({ length: count }, () => ({ load: 0, files: [] }));
+  const ranked = [...files].toSorted(
+    (a, b) => (BROWSER_SHARD_WEIGHT[b] ?? 1) - (BROWSER_SHARD_WEIGHT[a] ?? 1) || a.localeCompare(b),
+  );
+  for (const file of ranked) {
+    let best = 0;
+    for (let i = 1; i < count; i++) {
+      if (bins[i]!.load < bins[best]!.load) best = i;
+    }
+    bins[best]!.load += BROWSER_SHARD_WEIGHT[file] ?? 1;
+    bins[best]!.files.push(file);
+  }
+  return bins[index - 1]?.files.toSorted() ?? [];
+}
 
 async function runTests(ctx: Context, pick: (files: ReturnType<typeof testFiles>) => readonly string[]): Promise<GateOutput> {
   const files = pick(testFiles(ctx.root));
@@ -217,6 +246,27 @@ export function parseCiArgs(argv: readonly string[]): ParsedCiArgs {
   return gates.length > 0 ? { ok: true, mode, gates } : { ok: false, error: "no gate left to run" };
 }
 
+/**
+ * The command the offload hook runs, or null when this run stays local: the hook
+ * is unset, opted out via `ERIS_CI_REMOTE=0|false`, or the run is already on the
+ * far side (`ERIS_IN_REMOTE_POD=1`) or in GitHub Actions (`GITHUB_ACTIONS=true`).
+ */
+export function remoteDelegation(
+  env: Env,
+  argv: readonly string[],
+  repoRoot: string,
+): { readonly cmd: string; readonly args: readonly string[]; readonly cwd: string } | null {
+  const raw = env.ERIS_CI_REMOTE_CMD?.trim();
+  const optOut = env.ERIS_CI_REMOTE?.trim().toLowerCase();
+  if (!raw || env.ERIS_IN_REMOTE_POD === "1" || env.GITHUB_ACTIONS === "true" || optOut === "0" || optOut === "false") {
+    return null;
+  }
+  const [cmd, ...head] = raw.split(/\s+/);
+  if (!cmd) return null;
+  const repo = env.ERIS_CI_REMOTE_REPO_ARG === "1" ? ["--repo", repoRoot] : [];
+  return { cmd, args: [...head, ...repo, ...argv], cwd: repoRoot };
+}
+
 const gitStatus = (root: string): string =>
   spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: root, encoding: "utf8" }).stdout;
 
@@ -267,7 +317,17 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error("ci: --shard only applies to the test-browser gate");
     return 2;
   }
-  return runPipeline(parsed.gates, { root: join(import.meta.dir, ".."), env: process.env, ...(shard ? { shard } : {}) });
+  const root = join(import.meta.dir, "..");
+  const remote = remoteDelegation(process.env, argv, root);
+  if (remote) {
+    const r = spawnSync(remote.cmd, [...remote.args], { cwd: remote.cwd, stdio: "inherit" });
+    if (r.error) {
+      console.error(`ci: ERIS_CI_REMOTE_CMD: ${r.error.message}`);
+      return 1;
+    }
+    return r.status ?? 1;
+  }
+  return runPipeline(parsed.gates, { root, env: process.env, ...(shard ? { shard } : {}) });
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));

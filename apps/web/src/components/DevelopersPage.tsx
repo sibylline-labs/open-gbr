@@ -5,6 +5,7 @@ import type { Account } from "../../../accounts/src/contract.ts";
 import type { BuilderPortal } from "../../../clients/src/contract.ts";
 import { accountQuery, type Passenger, sameSession, sessionChanged } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
+import { formatLocaleDate } from "../lib/dates.ts";
 import {
   type DevelopersSearch,
   type GithubReturned,
@@ -38,7 +39,6 @@ interface GithubCardProps {
 function GithubCard({ locale, linked, guard }: GithubCardProps) {
   const queryClient = useQueryClient();
   const action = useAction();
-  const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   const unlink = async (passenger: Passenger) => {
     await unlinkGithub(passenger);
     await queryClient.invalidateQueries({ queryKey: portalQuery.queryKey });
@@ -54,7 +54,7 @@ function GithubCard({ locale, linked, guard }: GithubCardProps) {
         <div className="grid gap-1">
           <Status tone="good">{t(locale, "developers.githubLinked", { login: linked.login })}</Status>
           <p className="text-ui text-ink-2">
-            {t(locale, "developers.githubSince", { date: dated.format(new Date(linked.createdAt)) })}
+            {t(locale, "developers.githubSince", { date: formatLocaleDate(linked.createdAt, locale, { timeZone: "UTC" }) })}
           </p>
         </div>
       )}

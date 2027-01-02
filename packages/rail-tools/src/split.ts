@@ -139,28 +139,49 @@ const realStation = (place: StationPlace | undefined) =>
     Effect.mapError(() => HeraError.badGateway("Journey service named no station for that journey")),
   );
 
+interface TrainQuery {
+  readonly from: CrsCode | StationGroupId;
+  readonly to: CrsCode | StationGroupId;
+  readonly date?: string;
+  readonly departAfter?: string;
+  readonly limit?: number;
+  readonly railcard?: string;
+  readonly adults?: number;
+  readonly children?: number;
+  readonly railcards?: ReadonlyArray<string>;
+  readonly ticketType?: "single" | "return" | "open_return";
+  readonly returnDate?: string;
+  readonly returnTime?: string;
+}
+
+/** The operator of the first leg by rail. */
+export const operatorOf = ({ legs }: Pick<PricedTrain, "legs">): string =>
+  normalizeTocCode(legs.find(({ toc }) => toc !== null)?.toc);
+
+/** The tickets a train's split is made of, each for one adult. */
+export const splitLegsOf = Hera.fn("RailTools.splitLegsOf")(function* (train: PricedTrain) {
+  const legs: SplitLegSummary[] = [];
+  for (const leg of train.splitTicket.legs) {
+    const farePence = yield* mintPence(leg.amountPence);
+    legs.push({
+      from: leg.from.crs,
+      to: leg.to.crs,
+      farePence,
+      fareDisplay: formatGbp(farePence),
+      ticketType: leg.ticket.code,
+      tocCode: normalizeTocCode(leg.toc, operatorOf(train)),
+    });
+  }
+  return legs;
+});
+
 /**
- * Queries the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient`
- * for RSPS5045/5046/5047 timetables, Routeing Guide validation, and £0-fee Condition 14 split tickets.
- * Fails closed (`503`) if `JOURNEY` is unbound.
+ * Asks the real `open-gbr-journey` Worker (`JourneyEntrypoint.handle`) over `Hera.httpRpcClient` for the trains of a
+ * trip, at least one, with every fare each sells. Fails closed (`503`) if `JOURNEY` is unbound.
  */
-export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
+export const searchTrains = Hera.fn("RailTools.searchTrains")(function* (
   { journey }: Pick<RailReadPorts, "journey">,
-  input: {
-    readonly from: CrsCode | StationGroupId;
-    readonly to: CrsCode | StationGroupId;
-    readonly date?: string;
-    readonly departAfter?: string;
-    readonly limit?: number;
-    readonly railcard?: string;
-    readonly throughOnly?: boolean;
-    readonly adults?: number;
-    readonly children?: number;
-    readonly railcards?: ReadonlyArray<string>;
-    readonly ticketType?: "single" | "return" | "open_return";
-    readonly returnDate?: string;
-    readonly returnTime?: string;
-  },
+  input: TrainQuery,
 ) {
   if (input.from === input.to) {
     return yield* HeraError.notFound("Origin and destination CRS codes must differ");
@@ -208,6 +229,18 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
   if (!Array.isArray(payload.journeys) || payload.journeys.length === 0) {
     return yield* HeraError.notFound("No scheduled journeys found for that corridor and date");
   }
+  return payload;
+});
+
+/**
+ * The train with the cheapest £0-fee Condition 14 split, from RSPS5045/5046/5047 timetables and Routeing Guide
+ * validation. A train with no split price is passed over, whatever fares it sells.
+ */
+export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
+  ports: Pick<RailReadPorts, "journey">,
+  input: TrainQuery & { readonly throughOnly?: boolean },
+) {
+  const payload = yield* searchTrains(ports, input);
 
   let bestJourney: PricedTrain | undefined;
   let bestPrice = Number.POSITIVE_INFINITY;
@@ -230,36 +263,25 @@ export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
   const to = isStationGroupId(input.to) ? yield* realStation(bestJourney.legs.at(-1)?.to) : { crs: input.to, name: payload.to.name };
 
   const trains = bestJourney.legs.filter(({ toc }) => toc !== null);
-  const trainToc = normalizeTocCode(trains[0]?.toc);
+  const trainToc = operatorOf(bestJourney);
   const split = bestJourney.splitTicket;
   const bookingFeePence = yield* mintPence(split.bookingFeePence);
   const throughPence = split.throughPence === null ? null : yield* mintPence(split.throughPence);
   const totalPence = yield* mintPence(bestPrice);
   const savingsPence = input.throughOnly ? yield* mintPence(0) : yield* mintPence(split.savingsPence);
 
-  const legs: SplitLegSummary[] = [];
-  if (input.throughOnly) {
-    legs.push({
-      from: from.crs,
-      to: to.crs,
-      farePence: totalPence,
-      fareDisplay: formatGbp(totalPence),
-      ticketType: split.legs[0]?.ticket.code ?? "SVR",
-      tocCode: trainToc,
-    });
-  } else {
-    for (const leg of split.legs) {
-      const farePence = yield* mintPence(leg.amountPence);
-      legs.push({
-        from: leg.from.crs,
-        to: leg.to.crs,
-        farePence,
-        fareDisplay: formatGbp(farePence),
-        ticketType: leg.ticket.code,
-        tocCode: normalizeTocCode(leg.toc, trainToc),
-      });
-    }
-  }
+  const legs: readonly SplitLegSummary[] = input.throughOnly
+    ? [
+        {
+          from: from.crs,
+          to: to.crs,
+          farePence: totalPence,
+          fareDisplay: formatGbp(totalPence),
+          ticketType: split.legs[0]?.ticket.code ?? "SVR",
+          tocCode: trainToc,
+        },
+      ]
+    : yield* splitLegsOf(bestJourney);
 
   const summary: SplitSearchResult = {
     source: "open-gbr-journey",

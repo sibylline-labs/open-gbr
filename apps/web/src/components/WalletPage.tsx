@@ -2,7 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { Download, FileText, Maximize2, Trash2, WalletCards } from "lucide-react";
 import { formatGbp } from "@open-gbr/rail-core";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { sameSession } from "../lib/account.ts";
 import { downloadBytes } from "../lib/download.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { usePendingOrders } from "../lib/orders.ts";
@@ -77,6 +78,7 @@ const titleId = (utn: string): string => `ticket-${utn}`;
 function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly ticket: WalletTicket }) {
   const { trip, utn, payloadHex, ended } = ticket;
   const { saveTicket, tickets } = useApp();
+  const queryClient = useQueryClient();
   const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
   // A change with no answer yet may already have voided this ticket.
   const changing = usePendingOrders().some((order) => order.replaces === utn);
@@ -95,10 +97,15 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
   const [failure, setFailure] = useState<unknown>(null);
   const [google, setGoogle] = useState<"idle" | "asking" | "unconfigured">("idle");
   const addToGoogleWallet = async () => {
+    const stillHere = sameSession(queryClient);
     setFailure(null);
     setGoogle("asking");
     try {
       const pass = await ticketGoogleWallet(ticket);
+      if (!stillHere()) {
+        setGoogle("idle");
+        return;
+      }
       if (pass.saveUrl) {
         setGoogle("idle");
         window.location.assign(pass.saveUrl);
@@ -108,7 +115,7 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
       setGoogle("unconfigured");
     } catch (reason) {
       setGoogle("idle");
-      setFailure(reason);
+      if (stillHere()) setFailure(reason);
     }
   };
   const save = (make: (from: WalletTicket) => Promise<Uint8Array>, type: string, extension: string) => async () => {

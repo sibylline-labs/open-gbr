@@ -80,15 +80,18 @@ The reply holds the city in `from` and `to`. The real stations are in each journ
   "to": "CDF",
   "date": "2027-01-12",
   "departAfter": "08:00",
-  "railcard": "YNG",
+  "adults": 1,
+  "children": 0,
   "farePence": 12910,
   "couponType": "single",
   "scheme": "dr15",
-  "ticketCode": "SOS",
+  "ticketCode": "SDS",
   "travelClass": "standard",
   "mandate": { "...": "mandate-proof@1 bundle or HTTP PoP headers" }
 }
 ```
+
+`farePence` is the total for everyone travelling, as the journey search priced it: a `partyTotalPence` with `validForDeparture`, or `groupPricing.totalPence` for the split. Send the same `adults`, `children` and `railcard` as the search. An amount that train does not sell that party is refused with `404` `no_such_fare` before the Mandate is used. Leave `farePence` out for the cheapest standard single.
 
 ### `POST /v1/tickets/delay-repay`
 

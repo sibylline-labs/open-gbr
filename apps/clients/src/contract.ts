@@ -257,7 +257,7 @@ export type IntentId = typeof IntentId.Type;
 
 const crs = text("[A-Z]{3}", 3);
 const clock = text("(?:[01]\\d|2[0-3]):[0-5]\\d", 5);
-const words = (max: number) => text("[^\\p{Cc}]*\\S[^\\p{Cc}]*", max);
+const words = (max: number) => text("[^\\p{Cc}]*[^\\s\\p{Cc}][^\\p{Cc}]*", max);
 const wholePence = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 }));
 const LEGS_PER_TICKET = 20;
 /** What a ticket is called: 11 capitals and digits. */

@@ -1,5 +1,6 @@
 import "@sibylline-labs/hera/testing/bun-preload";
 import { describe, expect, test } from "bun:test";
+import { FILM_SRC } from "../src/lib/film.ts";
 import { createWebFetchHandler, type WebEnv, type WorkerWaitUntil } from "../src/server/gateway.ts";
 import type { GatewayEnv } from "../../gateway/src/index.ts";
 import type { TisBinding } from "../../tis/src/contract.ts";
@@ -50,6 +51,7 @@ describe("open-gbr-web BFF Worker boundary", () => {
     expect(healthRes.headers.get("x-content-type-options")).toBe("nosniff");
     expect(healthRes.headers.get("x-frame-options")).toBe("DENY");
     expect(healthRes.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(healthRes.headers.get("content-security-policy")).toContain(`media-src 'self' ${new URL(FILM_SRC).origin};`);
     const health = (await healthRes.json()) as Record<string, unknown>;
     expect(health).toMatchObject({ ok: true, service: "open-gbr-web", archetype: "Bff", gatewayBound: true });
 

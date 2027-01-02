@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
-import { activated, agreedToken, type Ask, namedIn } from "../../../tests/e2e/support/site.ts";
+import { activated, agreedToken, type Ask, namedIn, newcomer } from "../../../tests/e2e/support/site.ts";
 import { makeKey } from "../../clients/test/support/keys.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { addDevice, ALL_CLEAN, cookiesOf, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, holdRequest, launchBrowser, leave, listen, listenForActs, saysReplaced, SESSION_OVER, signInUnseen, signOutElsewhere, startWebTopology, watched } from "./browser.ts";
@@ -22,7 +22,7 @@ const button = (page: Page, name: string) => main(page).getByRole("button", { na
 const said = (page: Page, words: string) => main(page).getByText(words, { exact: true }).first().waitFor();
 
 const open = async (locale: Locale) => {
-  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(8_000);
@@ -33,8 +33,8 @@ const open = async (locale: Locale) => {
 };
 
 /** The site's own routes with this page's session, for what the page itself is not about. */
-const asPage = (page: Page): Ask => async (path, body, method = body === undefined ? "GET" : "POST") => {
-  const headers = { origin: site, ...namedIn(await cookiesOf(page)) };
+const asPage = (page: Page, from = newcomer()): Ask => async (path, body, method = body === undefined ? "GET" : "POST") => {
+  const headers = { origin: site, ...from, ...namedIn(await cookiesOf(page)) };
   const reply = await page.request.fetch(`${site}${path}`, { method, headers, maxRedirects: 0, ...(body === undefined ? {} : { data: body }) });
   const text = await reply.text();
   return { status: reply.status(), to: reply.headers()["location"] ?? null, body: text === "" ? null : JSON.parse(text) };
@@ -157,6 +157,124 @@ describe.skipIf(browser === null)("the ceremony page in Chrome", () => {
       page.on("request", (request) => asked.push(new URL(request.url()).pathname));
       await approval.release();
       expect(asked).not.toContain("/api/account");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a focus refetch moves accountQuery from the first passenger to the second before the 409 reply lands, without BroadcastChannel; only a real browser exercises that interleaving.
+  test(
+    "a passenger whose session moved on during their own approval is still told it was not carried out",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      await page.goto(await (await appOf(page, "Cheap Trains"))(), { waitUntil: "networkidle" });
+      const refusal = { status: 409, json: { code: "passenger_changed", status: 409 } };
+      const approval = await holdReply(page, "**/api/checkout/intents/*/ceremony", "POST", refusal);
+      await button(page, en["ceremony.approve"]).click();
+      await approval.asked;
+
+      await signInUnseen(page, "focus-moved-ceremony@example.com");
+      const refetched = page.waitForResponse((reply) => new URL(reply.url()).pathname === "/api/account");
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        window.dispatchEvent(new Event("visibilitychange"));
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await refetched;
+      await said(page, en["ceremony.closed.unknown"]);
+
+      const asked: string[] = [];
+      page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+      await approval.release();
+      await said(page, en["refusal.passenger_changed"]);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(asked).not.toContain("/api/account");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a late approval with saved=true navigates the next passenger's tab via window.location.assign only in a real browser.
+  test(
+    "a late approval released after the next passenger signed in does not navigate their tab or show them the receipt",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains"))();
+      await page.goto(link, { waitUntil: "networkidle" });
+      const approval = await holdReply(page, "**/api/checkout/intents/*/ceremony", "POST");
+      await button(page, en["ceremony.approve"]).click();
+      await approval.asked;
+
+      await handOver(page);
+      await said(page, en["ceremony.closed.unknown"]);
+      const navigated: string[] = [];
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (path === "/ceremony/return") navigated.push(path);
+      });
+      await approval.release();
+      expect(navigated).toEqual([]);
+      expect(page.url()).toBe(link);
+      await said(page, en["ceremony.closed.unknown"]);
+      expect(await main(page).getByText(en["ceremony.done"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: when the vault did not save the ticket, a late approval must still persist the ticket to device localStorage without showing the receipt or importing it into the next passenger's vault.
+  test(
+    "a late approval with an unsaved vault ticket keeps the ticket on the device without showing the receipt or uploading to the next passenger",
+    async () => {
+      const en = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await page.goto(`${site}/account`, { waitUntil: "networkidle" });
+      await button(page, en["account.create"]).click();
+      await main(page).getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
+      const link = await (await appOf(page, "Cheap Trains"))();
+      await page.goto(link, { waitUntil: "networkidle" });
+
+      const asked = Promise.withResolvers<void>();
+      const letGo = Promise.withResolvers<void>();
+      let issuedUtn: string | undefined;
+      await page.route("**/api/checkout/intents/*/ceremony", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        const response = await route.fetch();
+        const body = (await response.json()) as { readonly data: { readonly kind: string; readonly ticket: { readonly utn: string }; readonly saved: boolean } };
+        issuedUtn = body.data.ticket.utn;
+        asked.resolve();
+        await letGo.promise;
+        await route.fulfill({ response, json: { data: { ...body.data, saved: false } } });
+      });
+
+      await button(page, en["ceremony.approve"]).click();
+      await asked.promise;
+
+      await handOver(page);
+      await said(page, en["ceremony.closed.unknown"]);
+      const requests: string[] = [];
+      page.on("request", (request) => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+      const arrived = page.waitForResponse("**/api/checkout/intents/*/ceremony");
+      letGo.resolve();
+      await arrived;
+      await page.waitForTimeout(500);
+
+      const stored = await page.evaluate(() => localStorage.getItem("open-gbr:offline-tickets:v1"));
+      expect(issuedUtn).toBeDefined();
+      expect(stored).toContain(issuedUtn!);
+      expect(page.url()).toBe(link);
+      expect(await main(page).getByText(en["ceremony.done"]).count()).toBe(0);
+      expect(await main(page).getByText(en["ceremony.onDevice"]).count()).toBe(0);
+      expect(requests).not.toContain("POST /api/account/tickets/import");
       await leave(context);
     },
     TIMEOUT_MS,

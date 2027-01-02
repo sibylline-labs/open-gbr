@@ -4,11 +4,12 @@ import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, signOutElsewhere, startWebTopology, watched } from "./browser.ts";
 
 /** `UI_PHONE=1` runs the journey on a touch phone, for filming. */
 const START = process.env.UI_PHONE ? { width: 390, height: 844 } : { width: 1280, height: 840 };
 const TIMEOUT_MS = 90_000;
+const EN = DICTIONARIES["en-GB"];
 const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0`;
 
@@ -149,4 +150,183 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
     TIMEOUT_MS,
   );
   }
+
+  // admits: integration: the session changing while a second ticket is still on sale, and what the wallet then uploads, meet only in a browser.
+  test(
+    "a return bought while the passenger changes keeps the later ticket out of the next account",
+    async () => {
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      let passenger = "usr_01J00000000000000000000001";
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: { userId: passenger, email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => route.fulfill({ json: { data: [] } }));
+      /** Whose name each upload to an account went in. */
+      const uploads: (string | undefined)[] = [];
+      await context.route("**/api/account/tickets/import", (route) => {
+        uploads.push(route.request().headers()[PASSENGER_HEADER]);
+        return route.fulfill({ json: { data: { added: 1, total: uploads.length } } });
+      });
+      const second = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let sales = 0;
+      await page.route("**/api/tickets/issue", async (route) => {
+        if (++sales === 2) {
+          second.resolve();
+          await release.promise;
+        }
+        await route.fallback();
+      });
+
+      await page.goto(`${site()}/checkout?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await second.promise;
+      expect(uploads).toEqual([passenger]);
+
+      // A return to the page finds that another passenger's session has taken the first one's place.
+      const first = passenger;
+      passenger = "usr_01J00000000000000000000002";
+      const read = page.waitForResponse("**/api/account");
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await read;
+      release.resolve();
+
+      // Both were paid for, so the device keeps both.
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(1).waitFor();
+      expect(uploads).toEqual([first]);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a throttled background-tab BroadcastChannel re-auth racing an in-flight purchase and a subsequent SPA checkout meet only in a browser.
+  test(
+    "same-user re-auth from another tab skips the interrupted ticket and still uploads the next checkout",
+    async () => {
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => {
+        const real = window.setTimeout.bind(window);
+        window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
+          real(fn, (globalThis as { clampTimers?: boolean }).clampTimers && (delay === 0 || delay === undefined) ? 100 : delay, ...args)) as typeof window.setTimeout;
+      });
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      const first = "usr_01J00000000000000000000001";
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: { userId: first, email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => {
+        const { pathname } = new URL(route.request().url());
+        return route.fulfill({ json: { data: pathname.endsWith("/assist-profile") || pathname.endsWith("/delay-repay") ? null : [] } });
+      });
+      const uploads: (string | undefined)[] = [];
+      await context.route("**/api/account/tickets/import", (route) => {
+        uploads.push(route.request().headers()[PASSENGER_HEADER]);
+        return route.fulfill({ json: { data: { added: 1, total: uploads.length } } });
+      });
+      const second = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let sales = 0;
+      await page.route("**/api/tickets/issue", async (route) => {
+        if (++sales === 2) {
+          second.resolve();
+          await release.promise;
+        }
+        await route.fallback();
+      });
+
+      await page.goto(`${site()}/checkout?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await second.promise;
+      expect(uploads).toEqual([first]);
+
+      // Another tab re-authenticates as the same passenger while React's timers are throttled.
+      const read = page.waitForResponse("**/api/account");
+      await page.evaluate(() => {
+        (globalThis as { clampTimers?: boolean }).clampTimers = true;
+        const channel = new BroadcastChannel("open-gbr:session");
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a channel reaches this site's own tabs alone
+        channel.postMessage(null);
+        channel.close();
+      });
+      await read;
+      await page.waitForTimeout(150);
+      await page.evaluate(() => {
+        (globalThis as { clampTimers?: boolean }).clampTimers = false;
+      });
+      release.resolve();
+
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(1).waitFor();
+      expect(uploads).toEqual([first]);
+
+      // Stay in the same SPA session and buy a fresh single ticket: it must still upload.
+      await page.getByRole("link", { name: EN["nav.brand"] }).click();
+      await page.getByRole("region", { name: EN["home.popular"] }).getByRole("link").first().click();
+      await page.waitForURL("**/results**");
+      await main(page).getByRole("link", { name: EN["results.continue"] }).first().click();
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).waitFor();
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(2).waitFor();
+      expect(uploads).toEqual([first, first]);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a late Google Wallet saveUrl reply navigates the next person's tab via window.location.assign only in a real browser, while a device ticket in an unchanged session still proceeds.
+  test(
+    "a late Google Wallet reply released after signing out leaves the tab on /tickets, and a fresh click still opens Google Wallet",
+    async () => {
+      const T = DICTIONARIES["en-GB"];
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "en-GB"));
+      context.setDefaultTimeout(10_000);
+      await context.route("https://pay.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Google Wallet</title>" }));
+      const page = await watched(context);
+      await addDevice(context, page);
+
+      await toCheckout(page, T);
+      await main(page).getByRole("button", { name: T["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").first().waitFor();
+      await main(page).getByRole("link", { name: T["wallet.signInLink"] }).click();
+      await press(page, T["account.create"]);
+      await main(page).getByRole("heading", { name: T["account.signedIn"], exact: true }).waitFor();
+      await page.goto(`${site()}/tickets`, { waitUntil: "networkidle" });
+      await main(page).getByRole("article").first().waitFor();
+
+      const save = { json: { data: { configured: true, saveUrl: "https://pay.google.com/gp/v/save/late-test", transitClass: {}, transitObject: {} } } };
+      const wallet = await holdReply(page, "**/api/tickets/google-wallet", "POST", save);
+      await press(page, T["wallet.google"]);
+      await wallet.asked;
+
+      await signOutElsewhere(page);
+      await main(page).getByRole("link", { name: T["wallet.signInLink"] }).waitFor();
+      await wallet.release();
+      expect(page.url()).toBe(`${site()}/tickets`);
+
+      await press(page, T["wallet.google"]);
+      await page.waitForURL("https://pay.google.com/**");
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

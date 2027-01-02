@@ -1,0 +1,136 @@
+/** What a ticket may be sold for, through the gateway, over the real journey service, Mandate verifier and ledger. */
+import "@sibylline-labs/hera/testing/bun-preload";
+import { expect, test } from "bun:test";
+import { createMemoryReplayStore, exportPublicJwk, generateP256KeyPair, signHttpRequest } from "@sibylline-labs/mandate";
+import { createSoftAuthenticator } from "@sibylline-labs/mandate/testing";
+import { pence } from "@open-gbr/rail-core";
+import type { PlannableSearch } from "../../web/src/lib/journey-search.ts";
+import type { JourneyResults } from "../../web/src/lib/journeys.ts";
+import type { JourneyBinding } from "../src/index.ts";
+
+const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
+const { makeRealTisHarness } = await import("./support/tis.ts");
+const { buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
+const { toApiQuery } = await import("../../web/src/lib/journey-search.ts");
+const { fareChoices } = await import("../../web/src/lib/journeys.ts");
+const { issueRequest, toTrip } = await import("../../web/src/lib/booking.ts");
+
+const RP_ID = "open-gbr.example";
+const ORIGIN = "https://open-gbr.example";
+const NOW = 1_767_000_000;
+const auth = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+
+let proofs = 0;
+const sign = (crsRoute: string, more: object = {}) =>
+  auth.signRootProof({
+    request_id: `req_fares_${++proofs}`,
+    iat: NOW - 10,
+    exp: NOW + 600,
+    max_depth: 0,
+    max_uses: 1,
+    scopes: [buildRailTicketScope({ crsRoute, maxPence: pence(1_000_000) })],
+    principal: { _tag: "member", member_id: "passenger" },
+    ...more,
+  });
+
+function open() {
+  const { tis, issueCalls } = makeRealTisHarness();
+  const gateway = createGatewayFetch({
+    now: NOW,
+    expectedRpId: RP_ID,
+    expectedOrigin: ORIGIN,
+    replayStore: createMemoryReplayStore({ now: () => NOW }),
+  });
+  const env = {
+    SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
+    JOURNEY: Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding,
+    TIS: tis,
+  };
+  const call = async (path: string, init: RequestInit = {}) => {
+    const reply = await gateway(new Request(`https://gateway.test${path}`, init), env as never);
+    return { status: reply.status, body: (await reply.json()) as any };
+  };
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    call(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  return { call, post, issueCalls };
+}
+
+const ISSUE = "/v1/tickets/issue";
+const TRAIN = { from: "PAD", to: "CDF", date: "2027-01-12", departAfter: "10:16" } as const;
+
+// admits: integration: the journey service prices the fare, the gateway matches it and the ledger sells it, and a hole between them sells travel for a penny.
+test("a price that no fare matches is refused over HTTP and MCP, and the ledger never hears of it", async () => {
+  const { post, issueCalls } = open();
+  const mandate = await sign("PAD-CDF");
+  const refused = {
+    "a penny": { farePence: 1 },
+    "a penny under": { farePence: 6_019 },
+    "one adult's fare for nine": { farePence: 6_020, adults: 9 },
+    "a full fare with a Railcard on it": { farePence: 4_005 },
+    "another ticket's price": { farePence: 6_020, ticketCode: "SDS" },
+    "a standard price for first class": { farePence: 6_020, travelClass: "first" },
+    "first class with no price": { travelClass: "first" },
+    "a single's price for a return": { farePence: 6_020, couponType: "return" },
+    "a return with no price": { couponType: "return" },
+    "a single's price for a season ticket": { farePence: 6_020, couponType: "season" },
+    "a fare barred on that train": { farePence: 6_020, departAfter: "08:18" },
+  };
+  for (const [label, ask] of Object.entries(refused)) {
+    const body = { ...TRAIN, ...ask, mandate };
+    const http = await post(ISSUE, body);
+    const mcp = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "rail_book_with_mandate", arguments: body } });
+    expect([label, http.status, http.body.code, mcp.body.result?.structuredContent.error.code]).toEqual([label, 404, "no_such_fare", "no_such_fare"]);
+  }
+  expect(issueCalls).toEqual([]);
+
+  const party = await post(ISSUE, { ...TRAIN, adults: 9, mandate });
+  expect([party.status, party.body.data.farePence]).toEqual([200, 54_180]);
+  // A price with no time is for whichever train sells it, here the 08:18 and not the cheapest.
+  const { departAfter: _, ...anyTrain } = TRAIN;
+  const split = await post(ISSUE, { ...anyTrain, farePence: 12_910, mandate: await sign("PAD-CDF") });
+  expect([split.status, split.body.data.legs.length]).toEqual([200, 2]);
+});
+
+// admits: integration: verifying a proof of possession spends it, so only the order of the two checks leaves the passenger able to buy.
+test("a refused price does not spend the Mandate", async () => {
+  const { post, issueCalls } = open();
+  const leaf = await generateP256KeyPair();
+  const mandate = await sign("PAD-CDF", { max_depth: 1, cnf: { jwk: await exportPublicJwk(leaf.publicKey) } });
+  const body = JSON.stringify({ ...TRAIN, farePence: 6_020 });
+  const { headers } = await signHttpRequest({ method: "POST", url: `https://gateway.test${ISSUE}` }, mandate, leaf.privateKey, { body, iat: NOW });
+  expect((await post(ISSUE, JSON.stringify({ ...TRAIN, farePence: 1 }), headers)).status).toBe(404);
+  expect((await post(ISSUE, body, headers)).status).toBe(200);
+  expect(issueCalls).toHaveLength(1);
+});
+
+// admits: integration: the page picks the fare and writes the request, the gateway prices it again, and a party or Railcard lost between them refuses a real sale.
+test("every fare the checkout page offers sells at the price it shows", async () => {
+  const { call, post } = open();
+  const base = { date: "2027-01-12", time: "08:00", adults: 1, children: 0, type: "single" } as const;
+  const searches: readonly PlannableSearch[] = [
+    { ...base, from: "PAD", to: "CDF" },
+    { ...base, from: "PAD", to: "CDF", adults: 2, children: 1, railcard: "FAM" },
+    { ...base, from: "PAD", to: "CDF", type: "open_return", railcard: "YNG" },
+    { ...base, from: "PAD", to: "PNZ", type: "return", returnDate: "2027-01-14", adults: 3, railcard: "2TR" },
+    // These trains have no split, nor any Off-Peak fare.
+    { ...base, from: "PAD", to: "EDB", adults: 2 },
+  ];
+  const bands = new Set<string>();
+  for (const search of searches) {
+    const { data } = (await call(`/v1/journeys/search?${toApiQuery(search)}`)).body as { data: JourneyResults };
+    const ways = { outward: data.journeys, return: data.returnJourneys ?? [] };
+    for (const way of ["outward", "return"] as const) {
+      for (const train of ways[way].slice(0, 2)) {
+        for (const fare of fareChoices(train, search.type)) {
+          const seats = { quiet: false, table: false, window: false, power: false };
+          const trip = toTrip({ search, passengerName: "", seats, signer: "test" }, { train, fare }, way);
+          const sold = await post(ISSUE, issueRequest(trip, await sign(`${trip.from}-${trip.to}`)));
+          const shown = [trip.from, trip.to, trip.departure, fare.id];
+          expect([...shown, sold.status, sold.body.data?.farePence]).toEqual([...shown, 200, fare.totalPence]);
+          bands.add(fare.band);
+        }
+      }
+    }
+  }
+  expect([...bands].toSorted()).toEqual(["advance", "anytime", "offPeak", "split"]);
+});

@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
@@ -31,7 +32,7 @@ const fillApp = async (page: Page, name: string) => {
 /** The page, signed in by the emailed code it offers itself. */
 async function open(email: string, locale: Locale = "en-GB"): Promise<{ context: BrowserContext; page: Page; noise: string[] }> {
   const words = DICTIONARIES[locale];
-  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  const context = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(8_000);
@@ -263,6 +264,30 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: a late 409 passenger_changed arrives after the next builder signed in on the same tab; only a real browser shows whether onReplaced empties their draft and displays the wrong passenger's refusal.
+  test(
+    "a late passenger_changed refusal released after the next builder signed in leaves their draft untouched",
+    async () => {
+      const { context, page } = await open("late-409-builder@example.com");
+      await addDevice(context, page);
+      const refusal = { status: 409, json: { code: "passenger_changed", status: 409 } };
+      const registration = await holdReply(page, "**/api/developers/apps", "POST", refusal);
+      await fillApp(page, "Old App");
+      await press(page, EN["developers.register"]);
+      await registration.asked;
+
+      await handOver(page);
+      await said(page, EN["developers.none"]);
+      const name = field(page, EN["developers.name"]);
+      await name.fill("New App");
+      await registration.release();
+      expect(await name.inputValue()).toBe("New App");
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: only a browser has a tab to take away, and it would go to GitHub to link the wrong builder's account.
   test(
     "a trip to GitHub that is answered after its builder signed out does not take the next builder there",
@@ -298,7 +323,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       const accountOf = async (page: Page) =>
         ((await (await page.request.get(`${origin}/api/account`)).json()) as { account: { userId: string; passkeys: { id: string; label: string }[] } }).account;
 
-      const first = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      const first = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
       await dismissBackfill(first);
       await first.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "en-GB"));
       first.setDefaultTimeout(8_000);
@@ -315,7 +340,7 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       expect(noiseA).toEqual([]);
       await leave(first);
 
-      const second = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      const second = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce", extraHTTPHeaders: newcomer() });
       await dismissBackfill(second);
       await second.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "cy-GB"));
       second.setDefaultTimeout(8_000);

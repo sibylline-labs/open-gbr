@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CheckCircle2, Mail, MapPin, PenLine, RotateCcw, Search, Send, Users } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { formatLocaleDate } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import {
   buildMailtoHref,
@@ -37,9 +38,7 @@ import { Textarea } from "@/components/ui/textarea";
 const PAGE_SIZE = 25;
 
 function formatSignDate(iso: string, locale: Locale): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
-  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" }).format(date);
+  return formatLocaleDate(iso, locale, { month: "short" });
 }
 
 interface VerificationPanelProps {

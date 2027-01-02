@@ -398,6 +398,16 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
       const wrongRouteProblem = (await wrongRouteRes.json()) as { readonly reason?: string };
       expect(wrongRouteProblem.reason).toBe("not_covered");
 
+      // Nothing is sold at a price the journey service does not give, or at one adult's price for two.
+      for (const asked of [{ farePence: 100 }, { farePence: 12910, adults: 2 }]) {
+        const noSuchFare = await web.fetch("/api/tickets/issue", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ from: "PAD", to: "CDF", date: TRAVEL_DATE, departAfter: "08:00", ...asked, mandate: overCapProof }),
+        });
+        expect([noSuchFare.status, ((await noSuchFare.json()) as { readonly code?: string }).code]).toEqual([404, "no_such_fare"]);
+      }
+
       const summaryAfterRefusals = await ledgerStub.getLedgerSummary();
       expect(summaryAfterRefusals.initialized).toBe(false);
       expect(summaryAfterRefusals.ticketCount).toBe(0);
