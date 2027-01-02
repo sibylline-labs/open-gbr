@@ -25,6 +25,7 @@ import type {
   TicketBand,
   TicketChangeQuote,
 } from "../../../packages/rail-core/src/index.ts";
+import { toIsoDate } from "../../../packages/rail-core/src/index.ts";
 import type {
   AssistTrain,
   FulfilmentMethod,
@@ -374,7 +375,10 @@ const ASSIST_TRAINS_MAX = 8;
 /** The help a passenger asks for on one leg of a ticket. It names nobody: no field takes a name, an email or a phone number. */
 const assistAmendFields = {
   /** The day of the first train, `YYYY-MM-DD`. */
-  date: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u)),
+  date: Schema.String.check(
+    Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u),
+    Schema.makeFilter((value: string) => toIsoDate(value) !== null, { expected: "a day the calendar holds" }),
+  ),
   /** Every train on the leg, in order. Each one's company has to answer. */
   trains: Schema.Array(
     HeraSchema.closedStruct({

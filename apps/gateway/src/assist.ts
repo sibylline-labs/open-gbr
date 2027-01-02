@@ -29,6 +29,8 @@ const Barcode = Schema.String.check(Schema.isPattern(/^[A-Z0-9]{233}$/u));
 const Utn = Schema.String.check(Schema.isPattern(/^[A-Z0-9]{11}$/u));
 const ticketProof = { barcode233: Schema.optionalKey(Barcode), utn: Schema.optionalKey(Utn) };
 export const AssistTicketAsk = HeraSchema.closedStruct({ ...ticketProof, ...assistAskFields });
+/** A cancel says nothing. An empty struct would take any key, so this is a record that can hold none. */
+const NoBody = Schema.Record(Schema.String, Schema.Never);
 export const AssistRead = HeraSchema.closedStruct({ ...ticketProof, requestId: Schema.optionalKey(AssistRequestId) });
 
 interface TicketProof {
@@ -45,6 +47,8 @@ const explained = (request: AssistRequest) =>
   request.status === "pending_timeout" ? { ...request, turnUpAndGo: TURN_UP_AND_GO } : request;
 
 const barcodeOf = Hera.fn("Gateway.assistBarcode")(function* (door: AssistDoor, request: Request, { barcode233, utn }: TicketProof) {
+  // Two proofs could name two tickets, and one of them would be ignored.
+  if (barcode233 !== undefined && utn !== undefined) return yield* HeraError.badRequest("Send the ticket's barcode or its number, not both");
   if (barcode233 !== undefined) return barcode233;
   if (utn === undefined) return yield* HeraError.badRequest("Send the ticket's barcode, or sign in and send its number");
   const saved = yield* door.clients.accounts.tickets(yield* presentedSession(request));
@@ -131,6 +135,7 @@ export function makeAssistRoutes(door: AssistDoor) {
         name: "Gateway.cancelAssist",
         path: `${PATH}/:requestId/cancel`,
         params,
+        body: NoBody,
         handler: ({ request, params: { requestId } }) =>
           Effect.gen(function* () {
             const { tis, barcode } = yield* opened(door, request, yield* ticketOf(request));

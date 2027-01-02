@@ -11,6 +11,7 @@
 import { Effect, Schema } from "effect";
 import { Hera, type HeraSqlClient, type HeraSyncTx } from "@sibylline-labs/hera";
 import { SyncTx } from "@sibylline-labs/hera/durable-object";
+import { LONDON_TERMINALS } from "../../../packages/rail-core/src/index.ts";
 import type { AssistAnswer } from "../../../packages/rail-twins/src/index.ts";
 import { type AssistAmend, type AssistAsk, AssistCodes, type AssistRequest, type AssistStatus } from "./contract.ts";
 import type { TicketRow } from "./ledger-writes.ts";
@@ -108,6 +109,10 @@ const oweMessage = (tx: HeraSyncTx, requestId: string, revision: number) =>
     payload: { requestId },
   });
 
+/** Whether a train can stand in for the ticket's station: trains move between London terminals when one is shut. */
+const meets = (station: string | undefined, ticketed: string): boolean =>
+  station === ticketed || (station !== undefined && LONDON_TERMINALS.has(station) && LONDON_TERMINALS.has(ticketed));
+
 /** Checks an ask against the ticket it is for, inside the transaction that keeps it, and answers its deadline. */
 const requireFits = (tx: HeraSyncTx, utn: string, ask: AssistAsk, nowMs: number) =>
   SyncTx.gen(function* () {
@@ -125,11 +130,10 @@ const requireFits = (tx: HeraSyncTx, utn: string, ask: AssistAsk, nowMs: number)
     const [from, to] = outward ? [ticket.origin_crs, ticket.destination_crs] : [ticket.destination_crs, ticket.origin_crs];
     const rightDay =
       ticket.travel_date === null || (outward ? ask.date === ticket.travel_date : ask.date >= ticket.travel_date);
-    if (!(outward || ticket.is_return === 1) || !rightDay || ask.trains[0]?.from !== from || ask.trains.at(-1)?.to !== to) {
+    if (!(outward || ticket.is_return === 1) || !rightDay || !meets(ask.trains[0]?.from, from) || !meets(ask.trains.at(-1)?.to, to)) {
       return yield* AssistCodes.make("assist_wrong_journey");
     }
-    const departsMs = londonInstant(ask.date, ask.trains[0].departs);
-    if (Number.isNaN(departsMs)) return yield* AssistCodes.make("assist_wrong_journey");
+    const departsMs = londonInstant(ask.date, ask.trains[0]!.departs);
     if (departsMs <= nowMs) return yield* AssistCodes.make("assist_departed");
     return Math.min(nowMs + ANSWER_WITHIN_MS, departsMs - NOTICE_MS);
   });
@@ -138,7 +142,7 @@ const requireFits = (tx: HeraSyncTx, utn: string, ask: AssistAsk, nowMs: number)
 export const requestAssist = Hera.fn("Tis.requestAssist")(function* (db: HeraSqlClient, utn: string, ask: AssistAsk) {
   if (!db.isInitialized()) return yield* AssistCodes.make("assist_ticket_unknown");
   const [nowMs, requestId] = yield* Effect.sync(() => [Date.now(), crypto.randomUUID()] as const);
-  return yield* db.transactSync(function* (tx) {
+  return yield* db.transactWithOutbox(function* (tx) {
     const held = yield* newestFirst(tx, utn);
     const live = held.find((row) => row.leg === ask.leg && row.status !== "cancelled");
     if (live !== undefined) return asksFor(live, ask) ? view(live) : yield* AssistCodes.make("assist_exists");
@@ -173,9 +177,11 @@ export const amendAssist = Hera.fn("Tis.amendAssist")(function* (
 ) {
   if (!db.isInitialized()) return yield* AssistCodes.make("assist_not_found");
   const nowMs = yield* Effect.sync(() => Date.now());
-  return yield* db.transactSync(function* (tx) {
+  return yield* db.transactWithOutbox(function* (tx) {
     const row = yield* requireRequest(tx, utn, requestId);
-    if (row.status === "pending_timeout" || row.status === "cancelled") return yield* AssistCodes.make("assist_closed");
+    // Nothing writes `pending_timeout` until somebody reads the request, so the deadline is read here too.
+    const unanswered = row.status !== "confirmed" && nowMs >= row.sla_deadline_ms;
+    if (unanswered || row.status === "cancelled") return yield* AssistCodes.make("assist_closed");
     if (asksFor(row, ask)) return view(row);
     const deadlineMs = yield* requireFits(tx, utn, { ...ask, leg: row.leg }, nowMs);
     const revision = row.revision + 1;
@@ -204,7 +210,7 @@ const endRequest = (tx: HeraSyncTx, row: AssistRow, nowMs: number) =>
 export const cancelAssist = Hera.fn("Tis.cancelAssist")(function* (db: HeraSqlClient, utn: string, requestId: string) {
   if (!db.isInitialized()) return yield* AssistCodes.make("assist_not_found");
   const nowMs = yield* Effect.sync(() => Date.now());
-  return yield* db.transactSync(function* (tx) {
+  return yield* db.transactWithOutbox(function* (tx) {
     const row = yield* requireRequest(tx, utn, requestId);
     return view(row.status === "cancelled" ? row : yield* endRequest(tx, row, nowMs));
   });

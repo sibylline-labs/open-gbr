@@ -116,4 +116,27 @@ describe("Passenger Assist at the gateway", () => {
     expect((await tool("rail_request_assist", { utn: "ZZSAVED0001", ...ASK })).error.code).toBe("unauthenticated");
     expect((await tool("rail_request_assist", { barcode233: other, ...ASK, email: "ada@example.com" })).code).toBe(-32602);
   });
+
+  // admits: boundary-io: a key nobody declared, at any depth, and a day no calendar holds have to stop at the door.
+  test("refuses an undeclared key and an impossible date, on an ask and on a change", async () => {
+    const { ask, tool, other } = await station();
+    const made = await ask("/v1/assist", { ticket: other, body: ASK });
+    const at = `/v1/assist/${made.body.data.requestId}`;
+    const { leg: _leg, ...change } = ASK;
+    const wrong = [
+      { email: "ada@example.com" },
+      { needs: { ...ASK.needs, name: "Ada" } },
+      { trains: [{ ...ASK.trains[0], phone: "07700900000" }] },
+      { date: "2027-13-01" },
+      { date: "2027-02-31" },
+    ];
+    for (const over of wrong) {
+      expect((await ask("/v1/assist", { ticket: other, body: { ...ASK, ...over } })).status).toBe(400);
+      expect((await ask(`${at}/amend`, { ticket: other, body: { ...change, ...over } })).status).toBe(400);
+    }
+    expect((await ask(`${at}/cancel`, { ticket: other, body: { email: "ada@example.com" } })).status).toBe(400);
+    expect((await ask(at, { ticket: other })).body.data.status).not.toBe("cancelled");
+    // Two proofs could name two tickets, and one of them would be ignored.
+    expect((await tool("rail_get_assist_status", { barcode233: other, utn: "ZZSAVED0001" })).error.code).toBe("bad_request");
+  });
 });

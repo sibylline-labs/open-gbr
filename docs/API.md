@@ -44,11 +44,11 @@ Every call names its ticket in the `x-rail-ticket` header, never in the address:
 | `GET /v1/assist` | | every request made on the ticket, newest first |
 | `GET /v1/assist/{requestId}` | | one of them |
 | `POST /v1/assist/{requestId}/amend` | `{ date, trains, needs, notes }`, which replace what was asked | the request, as `amended` |
-| `POST /v1/assist/{requestId}/cancel` | | the request, as `cancelled`, with its needs and note cleared |
+| `POST /v1/assist/{requestId}/cancel` | `{}` | the request, as `cancelled`, with its needs and note cleared |
 
-* **What to send.** `leg` is `outward` or `return`. `date` is the day of the first train, which for the outward leg is the ticket's own. `trains` lists 1 to 8 trains in order as `{ from, to, operator, departs }`, from the ticket's origin to its destination. `operator` is the two-letter company code, and `ZZ` means it is not known, so nobody answers. `needs` is `{ wheelchair, rampNeeded, visualAid, hearingAid }`. `notes` is at most 280 characters, and may be empty. Do not put a name, phone number or email address in it.
+* **What to send.** `leg` is `outward` or `return`. `date` is the day of the first train, which for the outward leg is the ticket's own. `trains` lists 1 to 8 trains in order as `{ from, to, operator, departs }`, from the ticket's origin to its destination. Where the ticket names a London terminal, the first or last train may use another one. `operator` is the two-letter company code, and `ZZ` means it is not known, so nobody answers. `needs` is `{ wheelchair, rampNeeded, visualAid, hearingAid }`. `notes` is at most 280 characters, and may be empty. Do not put a name, phone number or email address in it.
 * **What comes back.** `{ requestId, utn, leg, status, date, trains, needs, notes, answerBy }`. Each train also has `acknowledged`. `status` is `submitted`, `confirmed`, `amended`, `pending_timeout` or `cancelled`. After `answerBy`, silence reads as `pending_timeout`, and the reply adds `turnUpAndGo`: what the passenger may still do.
-* **Refusals**: `assist_ticket_unknown` and `assist_not_found` (404), `assist_exists` (one live request a leg), `assist_closed` (an unanswered or cancelled request cannot be changed), `assist_departed` and `assist_limit` (409), `assist_wrong_journey` and `assist_nothing_needed` (422). A refunded or changed ticket answers `conflict` (409).
+* **Refusals**: a `date` no calendar holds, a key not listed here, or both a barcode and a ticket number (400). `assist_ticket_unknown` and `assist_not_found` (404), `assist_exists` (one live request a leg), `assist_closed` (an unanswered or cancelled request cannot be changed), `assist_departed` and `assist_limit` (409), `assist_wrong_journey` and `assist_nothing_needed` (422). A refunded or changed ticket answers `conflict` (409).
 
 ---
 

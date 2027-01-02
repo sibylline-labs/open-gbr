@@ -58,6 +58,8 @@ const ask = (over: Partial<AssistAsk> = {}): AssistAsk => ({
   notes: WORDS,
   ...over,
 });
+/** One train to Cardiff from `station`. */
+const startingAt = (station: string) => ask({ trains: [{ from: station, to: "CDF", operator: "GW", departs: "09:30" }] });
 const amendOf = (over: Partial<AssistAsk> = {}) => {
   const { leg: _leg, ...rest } = ask(over);
   return rest;
@@ -199,6 +201,38 @@ describe("Passenger Assist", () => {
     expect(woken.desk.bookings()).toHaveLength(1);
     passes(10_000);
     expect((await latest(woken.ledger, utn)).status).toBe("confirmed");
+  });
+
+  // admits: integration: what the desk is owed only leaves if the commit that owes it also wakes the object.
+  test("wakes itself to tell the desk of an ask, a change and a cancel", async () => {
+    const { harness, ledger, utn, desk } = await sold("WAKE00001");
+    const woken = async (act: () => Promise<unknown>) => {
+      await harness.state.storage.deleteAlarm();
+      await act();
+      expect(await harness.state.storage.getAlarm()).not.toBeNull();
+      await harness.triggerAlarm();
+    };
+    let requestId = "";
+    await woken(async () => void (requestId = value(await ledger.requestAssistRpc(utn, ask())).requestId));
+    await woken(() => ledger.amendAssistRpc(utn, requestId, amendOf({ notes: "Two bags" })));
+    expect(desk.bookings().map(({ notes }) => notes)).toEqual(["Two bags"]);
+    await woken(() => ledger.cancelAssistRpc(utn, requestId));
+    expect(desk.bookings()).toEqual([]);
+  });
+
+  // admits: integration: the deadline passes whether or not anybody has looked, and a change must not move it out of sight.
+  test("refuses a change past the deadline before anybody has read the request", async () => {
+    const { ledger, utn } = await sold("PAST00001");
+    const { requestId } = value(await ledger.requestAssistRpc(utn, ask()));
+    setSystemTime(new Date("2027-01-13T09:00:00Z"));
+    expect(code(await ledger.amendAssistRpc(utn, requestId, amendOf({ notes: "Later" })))).toBe("assist_closed");
+  });
+
+  // admits: integration: a shut terminal sends a ticket's train from another one, and the ticket still names the first.
+  test("takes a train from or to another London terminal, and from nowhere else", async () => {
+    const { ledger, utn } = await sold("DIVT00001");
+    expect(code(await ledger.requestAssistRpc(utn, startingAt("BRI")))).toBe("assist_wrong_journey");
+    expect(code(await ledger.requestAssistRpc(utn, startingAt("EUS")))).toBe("ok");
   });
 
   // admits: boundary-io: each refusal is a rule about the ticket's own row, or London's clock, that no schema can state.
