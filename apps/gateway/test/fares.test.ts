@@ -13,7 +13,7 @@ const { makeRealTisHarness } = await import("./support/tis.ts");
 const { buildRailTicketScope, createGatewayFetch } = await import("../src/index.ts");
 const { toApiQuery } = await import("../../web/src/lib/journey-search.ts");
 const { fareChoices } = await import("../../web/src/lib/journeys.ts");
-const { issueRequest, toTrip } = await import("../../web/src/lib/booking.ts");
+const { issueRequest, toPassengerTrips, toTrip } = await import("../../web/src/lib/booking.ts");
 
 const RP_ID = "open-gbr.example";
 const ORIGIN = "https://open-gbr.example";
@@ -157,4 +157,36 @@ test("sells per-passenger adult and child tickets with distinct UTNs under one M
   expect(adult1.body.data.eticket.rsps3030.pkpassPassJson.boardingPass.auxiliaryFields[0]?.label).toBe("ADULT");
   expect(child.body.data.eticket.rsps3030.pkpassPassJson.boardingPass.auxiliaryFields[0]?.label).toBe("CHILD");
   expect(child.body.data.farePence).toBe(3_010);
+});
+
+// admits: integration: proves every per-passenger trip emitted by checkout (including uncovered adults under YNG at 08:00 & 10:00, FAM children, and 2TR) sells at its exact unit price and sums to fare.totalPence.
+test("every per-passenger trip from checkout sells at its exact unit fare and sums to the party total", async () => {
+  const { call, post } = open();
+  const base = { date: "2027-01-12", type: "single" } as const;
+  const searches: readonly PlannableSearch[] = [
+    { ...base, from: "PAD", to: "CDF", time: "08:00", adults: 2, children: 1, railcard: "YNG" },
+    { ...base, from: "PAD", to: "CDF", time: "10:00", adults: 2, children: 1, railcard: "YNG" },
+    { ...base, from: "PAD", to: "CDF", time: "08:00", adults: 2, children: 1, railcard: "FAM" },
+    { ...base, from: "PAD", to: "PNZ", time: "10:00", adults: 3, children: 1, type: "open_return", railcard: "2TR" },
+  ];
+  for (const search of searches) {
+    const { data } = (await call(`/v1/journeys/search?${toApiQuery(search)}`)).body as { data: JourneyResults };
+    const train = data.journeys[0]!;
+    for (const fare of fareChoices(train, search.type)) {
+      const seats = { quiet: false, table: false, window: false, power: false };
+      const trips = toPassengerTrips({ search, passengerName: "", seats, signer: "test" }, { train, fare }, "outward");
+      const mandate = await sign(`${trips[0]!.from}-${trips[0]!.to}`, { max_uses: trips.length });
+      let sumPence = 0;
+      const utns = new Set<string>();
+      for (const trip of trips) {
+        const sold = await post(ISSUE, issueRequest(trip, mandate));
+        const shown = [search.time, search.railcard, fare.id, trip.passengerIndex];
+        expect([...shown, sold.status, sold.body.data?.farePence]).toEqual([...shown, 200, trip.farePence]);
+        sumPence += sold.body.data.farePence;
+        utns.add(sold.body.data.eticket.utn);
+      }
+      expect(utns.size).toBe(trips.length);
+      expect(sumPence).toBe(fare.totalPence);
+    }
+  }
 });
