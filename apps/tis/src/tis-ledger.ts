@@ -151,6 +151,43 @@ export { mintIssuedTicket, writeReconcileKey };
 
 const CRS_CODE_RE = /^[A-Z]{3}$/;
 const TOC_CODE_RE = /^[A-Z0-9]{2}$/;
+const HALF_DAY_MINUTES = 720;
+const CLOCK_HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)\*?$/;
+const LONDON_DATE_TIME = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/London",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function clockMinutes(text: string): number | null {
+  const match = CLOCK_HHMM_RE.exec(text);
+  return match === null ? null : Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Local calendar date a service was scheduled to depart, handling midnight wraparound. */
+function serviceDepartureDate(observedAt: string, scheduledDeparture: string): string | null {
+  const observedMs = Date.parse(observedAt);
+  if (!Number.isFinite(observedMs)) return null;
+  const due = clockMinutes(scheduledDeparture);
+  if (due === null) return null;
+  const parts = new Map(LONDON_DATE_TIME.formatToParts(observedMs).map((p) => [p.type, p.value]));
+  const year = parts.get("year");
+  const month = parts.get("month");
+  const day = parts.get("day");
+  const hour = parts.get("hour");
+  const minute = parts.get("minute");
+  if (!year || !month || !day || !hour || !minute) return null;
+  const now = clockMinutes(`${hour}:${minute}`);
+  if (now === null) return null;
+  const daysAway = due - now > HALF_DAY_MINUTES ? -1 : due - now < -HALF_DAY_MINUTES ? 1 : 0;
+  const date = new Date(`${year}-${month}-${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + daysAway);
+  return date.toISOString().slice(0, 10);
+}
 
 function toTisRpcFailure(err: unknown): HeraRpcResult<never> {
   if (err instanceof TisValidationError || err instanceof LennonAllocationError || err instanceof InvalidPenceError) {
@@ -1069,6 +1106,12 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
       if (!Number.isSafeInteger(request.delayMinutes) || request.delayMinutes < 0) {
         return yield* new TisValidationError({ reason: "delayMinutes must be a non-negative integer" });
       }
+      const serviceDate = serviceDepartureDate(request.observedAt, request.scheduledDeparture);
+      if (serviceDate === null) {
+        return yield* new TisValidationError({
+          reason: "observedAt must be a valid timestamp and scheduledDeparture must be HH:MM",
+        });
+      }
 
       const zero = yield* mintPence(0);
       if (!isInit()) {
@@ -1096,9 +1139,9 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
 
       const originTickets = yield* db.query<TicketRow>(
         `SELECT ${TICKET_COLUMNS} FROM tis_tickets
-         WHERE status = 'issued' AND origin_crs = ?
+         WHERE status = 'issued' AND origin_crs = ? AND travel_date = ?
          ORDER BY created_at ASC, utn ASC`,
-        [request.boardingCrs],
+        [request.boardingCrs, serviceDate],
       );
       const matchingTickets =
         targetDestinations.size > 0

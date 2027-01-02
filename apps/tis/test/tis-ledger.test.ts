@@ -700,6 +700,125 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(summary.totalDebitPence).toBe(16800); // 11200p sale + 5600p Delay Repay
   });
 
+  // admits: integration: proves automatic Delay Repay matches travel_date in Europe/London across midnight wraparound, BST, legacy NULL rows, and malformed timestamps.
+  test("processDarwinDelayEvent settles only tickets matching the service departure date", async () => {
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 20 });
+    const portsLayer = makeTwinBackedTisPortsLayer(twins);
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: OPEN_GBR_DEFAULT_ORG_ID,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+    const ledger = harness.instance;
+
+    const issueForDate = (sequence9: string, validDate: string) =>
+      ledger.issueTicket(
+        {
+          quote: {
+            ...rawSale.quote,
+            reconcileKey: `rk-date-${sequence9}`,
+            sequence9,
+            validDate,
+          },
+          mandate: makeMandate({ maxPence: 20_000 }),
+        },
+        portsLayer,
+      );
+
+    await issueForDate("DAY000001", "2027-01-12");
+    await issueForDate("DAY000002", "2027-01-19");
+    await issueForDate("DAY000003", "2026-12-31");
+    await issueForDate("DAY000004", "2027-01-01");
+    await issueForDate("DAY000005", "2027-07-19");
+    await issueForDate("DAY000006", "2027-07-20");
+
+    // Pre-migration v1 row with unknown travel_date must never be matched automatically.
+    await ledger.runWithTenantCtx(
+      ledger.db.exec(
+        `INSERT INTO tis_tickets (
+          utn, reconcile_key, mandate_id, origin_crs, destination_crs, total_pence, is_return,
+          delay_repay_scheme, rars2_hold_id, tod_ctr, barcode_json, allocations_json, status, created_at, travel_date
+        ) VALUES (
+          'ZZNULLDATE1', 'rk-null-date', 'm', 'PAD', 'CDF', 6020, 0,
+          'dr15', NULL, NULL, '{}', '[{"tocCode":"GW","pence":6020}]', 'issued', 1, NULL
+        )`,
+      ),
+    );
+
+    const sameDay = await ledger.processDarwinDelayEvent({
+      ...rawDarwinClaim,
+      eventId: "live/2027-01-12/PAD/svc-day/30",
+      source: "live",
+      scheduledDeparture: "09:18",
+      observedAt: "2027-01-12T11:46:00Z",
+    });
+    expect(sameDay.matchedTickets).toBe(1);
+    expect(sameDay.settledCount).toBe(1);
+    expect(sameDay.receipts.map((r) => r.utn)).toEqual(["ZZDAY000001"]);
+
+    // 23:50 service observed at 00:05 the next day belongs to 2026-12-31, not 2027-01-01.
+    const lateEvening = await ledger.processDarwinDelayEvent({
+      ...rawDarwinClaim,
+      eventId: "live/2026-12-31/PAD/svc-late/30",
+      source: "live",
+      scheduledDeparture: "23:50",
+      observedAt: "2027-01-01T00:05:00Z",
+    });
+    expect(lateEvening.receipts.map((r) => r.utn)).toEqual(["ZZDAY000003"]);
+
+    // 00:10 service observed at 23:40 the previous day belongs to 2027-01-01, not 2026-12-31.
+    const afterMidnight = await ledger.processDarwinDelayEvent({
+      ...rawDarwinClaim,
+      eventId: "live/2027-01-01/PAD/svc-early/30",
+      source: "live",
+      scheduledDeparture: "00:10",
+      observedAt: "2026-12-31T23:40:00Z",
+    });
+    expect(afterMidnight.receipts.map((r) => r.utn)).toEqual(["ZZDAY000004"]);
+
+    // BST: 2027-07-19T23:30:00Z is 2027-07-20 00:30 in Europe/London.
+    const bstMidday = await ledger.processDarwinDelayEvent({
+      ...rawDarwinClaim,
+      eventId: "live/2027-07-20/PAD/svc-bst-midday/30",
+      source: "live",
+      scheduledDeparture: "12:00",
+      observedAt: "2027-07-19T23:30:00Z",
+    });
+    expect(bstMidday.receipts.map((r) => r.utn)).toEqual(["ZZDAY000006"]);
+
+    const bstLateNight = await ledger.processDarwinDelayEvent({
+      ...rawDarwinClaim,
+      eventId: "live/2027-07-19/PAD/svc-bst-late/30",
+      source: "live",
+      scheduledDeparture: "23:50",
+      observedAt: "2027-07-19T23:30:00Z",
+    });
+    expect(bstLateNight.receipts.map((r) => r.utn)).toEqual(["ZZDAY000005"]);
+
+    // Fixture events enforce the same travel-date filter inside the ledger.
+    const unmatchedFixture = await ledger.processDarwinDelayEvent({
+      ...rawDarwinClaim,
+      eventId: "fixture/2027-02-01/PAD/svc-fix/30",
+      source: "fixture",
+      scheduledDeparture: "09:18",
+      observedAt: "2027-02-01T11:46:00Z",
+    });
+    expect(unmatchedFixture.matchedTickets).toBe(0);
+    expect(unmatchedFixture.settledCount).toBe(0);
+
+    // Malformed observation timestamp or scheduled departure time fails closed with 400.
+    const badObserved = await ledger.processDarwinDelayEventRpc({
+      ...rawDarwinClaim,
+      observedAt: "not-a-timestamp",
+    });
+    expect(badObserved).toMatchObject({ ok: false, status: 400, code: "invalid_request" });
+
+    const badScheduled = await ledger.processDarwinDelayEventRpc({
+      ...rawDarwinClaim,
+      scheduledDeparture: "25:99",
+    });
+    expect(badScheduled).toMatchObject({ ok: false, status: 400, code: "invalid_request" });
+  });
+
   // admits: boundary-io: the org id arrives over RPC from another Worker, so no type can say it is the one this deployment serves.
   test("refuses a tenant it does not serve, and opens no ledger for it", async () => {
     let opened = 0;
