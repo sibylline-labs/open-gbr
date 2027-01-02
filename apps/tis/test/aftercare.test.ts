@@ -235,8 +235,8 @@ describe("ticket changes", () => {
   });
 
   // admits: integration: faults land between real port calls and the commit; the old ticket and its seat must survive each one.
-  test("keeps the old ticket when the train is full or the signer is down, and a retry goes through", async () => {
-    const { twins, ledger, ports } = open({ seats: 1 });
+  test("keeps the old ticket when the train is full or the rail is down, and the alarm finishes the change", async () => {
+    const { twins, harness, ledger, ports } = open({ seats: 1 });
     await ledger.issueTicket(sale("CHG000003"), ports);
     await expect(ledger.changeTicket(changeOf("CHG000003", "CHG000004"), ports)).rejects.toThrow();
     expect(liveHolds(twins)).toEqual(["hold-CHG000003"]);
@@ -244,13 +244,14 @@ describe("ticket changes", () => {
     const otherTrain = quote("CHG000005", { reconcileKey: "change-5", fulfilmentMethod: "tod", seatReservation: { holdId: "hold-CHG000005", trainKey: "other", seats: 1 } });
     const ask = changeOf("CHG000003", "CHG000005", { quote: otherTrain });
     twins.tod.failNextCall("transient_unavailable");
-    await expect(ledger.changeTicket(ask, ports)).rejects.toThrow();
-    expect(liveHolds(twins)).toEqual(["hold-CHG000003"]);
+    await expect(ledger.changeTicket(ask, ports)).rejects.toMatchObject({ code: "order_reconciling" });
+    expect(liveHolds(twins)).toEqual(["hold-CHG000003", "hold-CHG000005"]);
     expect(await ledger.isTicketVoidRpc("ZZCHG000003")).toEqual({ ok: true, value: false });
 
     twins.rars2.failNextCall("timeout_after_mutation");
     twins.tod.failNextCall("timeout_after_mutation");
-    expect(await ledger.changeTicket(ask, ports)).toMatchObject({ duplicate: false, ticket: { utn: "ZZCHG000005" } });
+    await harness.triggerAlarm("5 seconds");
+    expect(await ledger.changeTicket(ask, ports)).toMatchObject({ duplicate: true, ticket: { utn: "ZZCHG000005" } });
     expect(twins.rars2.allocatedSeats("other")).toBe(1);
   });
 
@@ -409,7 +410,7 @@ describe("one seat, one collection reference and one key belong to one ticket", 
     // The same key again, naming another seat: it would share the collection reference.
     const tod = sale("TWO000003", { fulfilmentMethod: "tod" });
     const again = sale("TWO000003", { fulfilmentMethod: "tod", ...onHold("hold-T") });
-    expect(await race(ledger.issueTicket(tod, slow), ledger.issueTicket(again, ports))).toEqual(["request_in_progress"]);
+    expect(await race(ledger.issueTicket(tod, slow), ledger.issueTicket(again, ports))).toMatchObject([{ code: "order_reconciling" }]);
     expect(twins.tod.lookupCtr("sale-TWO000003")?.status).toBe("issued");
     expect(liveHolds(twins)).toEqual(["hold-S", "hold-TWO000003"]);
   });

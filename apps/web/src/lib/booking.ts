@@ -6,7 +6,8 @@ import { addDays, type PlannableSearch } from "./journey-search.ts";
 import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
 import { claimScope, issueScope, signMandate, type SignerKind } from "./mandate-signer.ts";
 import { operatorName, RAIL_REPLACEMENT } from "./operators.ts";
-import type { StoredTrip, WalletTicket } from "./pwa-wallet.ts";
+import { orderTokens, sendOrder } from "./orders.ts";
+import { hasOfflineTicket, type StoredTrip, type WalletTicket } from "./pwa-wallet.ts";
 import { stationName } from "./stations.ts";
 
 export interface SeatPreferences {
@@ -100,13 +101,30 @@ async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof): Prom
   };
 }
 
+/** Writes the order down before it is sent, and keeps it written down until `keep` has left the ticket on the device. */
+const placeTicket = async (
+  trip: StoredTrip,
+  mandate: MandateOfflineProof,
+  keep: (ticket: WalletTicket) => Promise<void>,
+  notBought?: StoredTrip,
+): Promise<WalletTicket> =>
+  sendOrder(
+    { ...(await orderTokens(mandate, trip)), trip, ...(notBought ? { notBought } : {}) },
+    async () => {
+      const ticket = await issueTicket(trip, mandate);
+      await keep(ticket);
+      return ticket;
+    },
+    ({ utn }) => hasOfflineTicket(utn),
+  );
+
 /** Signs for one trip at its own fare. What comes back sends that one proof, as often as it is called: one proof sells one ticket. */
-export async function signForTrip(trip: StoredTrip): Promise<() => Promise<WalletTicket>> {
+export async function signForTrip(trip: StoredTrip): Promise<(keep: (ticket: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
   const mandate = await signMandate(trip.signer, issueScope([`${trip.from}-${trip.to}`], trip.farePence), 1);
-  return () => issueTicket(trip, mandate);
+  return (keep) => placeTicket(trip, mandate, keep);
 }
 
-/** One signature covers every ticket in the basket. The first refusal stops the rest. */
+/** One signature covers every ticket in the basket. The first that is refused, or has no clear answer, stops the rest. */
 export async function buyTickets(
   request: CheckoutRequest,
   onIssued: (ticket: WalletTicket) => Promise<void>,
@@ -119,7 +137,7 @@ export async function buyTickets(
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
   const mandate = await signMandate(request.signer, scope, trips.length);
 
-  for (const trip of trips) await onIssued(await issueTicket(trip, mandate));
+  for (const [at, trip] of trips.entries()) await placeTicket(trip, mandate, onIssued, trips[at + 1]);
 }
 
 export interface ClaimReceipt {

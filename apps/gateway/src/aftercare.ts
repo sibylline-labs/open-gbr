@@ -19,6 +19,8 @@ import {
   CrsCode,
   formatGbp,
   mintPence,
+  orderPickupHash,
+  orderPickupSecret,
   type TicketOption,
   TEST_UNACCREDITED_WATERMARK_BANNER,
   usedOutwardPence,
@@ -42,7 +44,7 @@ import {
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { journeyUnavailable, lookUpCorridor, normalizeTocCode } from "@open-gbr/rail-tools";
-import { formatCrsRoute, gatewaySigningKey, verifyMandate } from "./mandate.ts";
+import { formatCrsRoute, gatewaySigningKey, presentedSignatures, verifyMandate } from "./mandate.ts";
 
 const SERVICE = "open-gbr-gateway";
 /** A train this late counts as disrupted: the lowest Delay Repay band. A minute's delay must not open every Advance fare. */
@@ -386,8 +388,14 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
   // The price is left out: the same Mandate for the same train is the same change, whatever the fare has done since.
   const sequence9 = yield* deriveSequence9(`${verified.rootDigest}:${utn}:${date}:${departs}:${ticketCode}:${travelClass}`);
   const tocCode = normalizeTocCode(priced?.replacement.tocCode);
+  const reconcileKey = `change:${verified.rootDigest}`;
+  // The ledger may finish this change after the reply is gone, and the old ticket is then void.
+  const signatures = yield* presentedSignatures(mandate, options.httpRequest);
+  const pickupSecret = yield* Effect.promise(() => orderPickupSecret(signatures, reconcileKey));
+  const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
   const quote: QuotedTicketInput = {
-    reconcileKey: `change:${verified.rootDigest}`,
+    reconcileKey,
+    pickupHash,
     sequence9,
     couponType: record.isReturn ? "return" : "single",
     validDate: date,
@@ -432,6 +440,7 @@ export const changeTicket = Hera.fn("Gateway.changeTicket")(function* (
       allowedDestinationCrs: destinationCrs,
     },
   });
+  options.onOrder?.({ reconcileKey, pickupSecret });
   const { ticket, ...receipt } = yield* ticketChange
     .change(OPEN_GBR_DEFAULT_ORG_ID, request)
     .pipe(Effect.catch(orVoid(record)));

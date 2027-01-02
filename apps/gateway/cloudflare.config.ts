@@ -39,6 +39,8 @@ export default defineConfig(({ mode }) => {
         CAMPAIGN_LIMIT: bindings.rateLimit({ namespace: "6906", simple: { limit: 30, period: 60 } }),
         /** Turns of the concierge from one network. Its own budget counts the cost. */
         CHAT_LIMIT: bindings.rateLimit({ namespace: "6907", simple: { limit: 20, period: 60 } }),
+        /** Questions about orders from one network. A page with an open order asks twelve times a minute. */
+        ORDER_LIMIT: bindings.rateLimit({ namespace: "6908", simple: { limit: 120, period: 60 } }),
         DARWIN: bindings.worker({ worker: "open-gbr-darwin-ingest", exportName: "DarwinEntrypoint" }),
         JOURNEY: bindings.worker({ worker: "open-gbr-journey", exportName: "JourneyEntrypoint" }),
         TIS: bindings.worker({ worker: "open-gbr-tis", exportName: "TisEntrypoint" }),

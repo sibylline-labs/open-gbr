@@ -1,17 +1,18 @@
 /**
- * The gateway's word that it verified the Mandate behind one refund or change.
+ * The gateway's word that it verified the Mandate behind one refund or change, or the operator behind one decision.
  *
  * The token covers the door, the tenant and every field of the request, so it opens nothing else.
  * It has no expiry: the request carries its own reconcile key, and the ledger pays a key once.
  */
 import { Effect } from "effect";
 import { Hera, HeraError, HeraMac, type OrgId } from "@sibylline-labs/hera";
-import type { Attested, ChangeTicketRequest, RefundTicketRequest } from "./contract.ts";
+import type { Attested, ChangeTicketRequest, RefundTicketRequest, ResolveOrderRequest } from "./contract.ts";
 import { TisMandateError } from "./ports.ts";
 
 interface AttestedDoors {
   readonly change: ChangeTicketRequest;
   readonly refund: RefundTicketRequest;
+  readonly recovery: ResolveOrderRequest;
 }
 
 const MIN_KEY_CHARS = 16;
@@ -37,7 +38,7 @@ const sortKeys = (_key: string, value: unknown): unknown =>
 const messageOf = (door: keyof AttestedDoors, orgId: OrgId, request: object) =>
   JSON.stringify(["open-gbr-tis", door, orgId, request], sortKeys);
 
-/** Signs a request for `door`, for a gateway that has verified the passenger's Mandate. */
+/** Signs a request for `door`, for a gateway that has verified the passenger's Mandate or the operator's token. */
 export const attestTicketRequest = <Door extends keyof AttestedDoors>(
   key: string,
   door: Door,

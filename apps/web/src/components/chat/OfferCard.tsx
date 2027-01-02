@@ -13,13 +13,14 @@ import { signForClaim, signForTrip } from "../../lib/booking.ts";
 import type { Item } from "../../lib/chat.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import type { SignerKind } from "../../lib/mandate-signer.ts";
+import { isForTrain, usePendingOrders } from "../../lib/orders.ts";
 import type { StoredTrip, WalletTicket } from "../../lib/pwa-wallet.ts";
 import { stationName } from "../../lib/stations.ts";
 import { useVaultSigner } from "../../lib/use-vault-signer.ts";
 import { useApp } from "../AppState.tsx";
 import { longDate } from "../JourneySummary.tsx";
 import { Problem } from "../Problem.tsx";
-import { type Receipt, receiptText, useConcierge } from "./ConciergeState.tsx";
+import { type Receipt, receiptText, type Send, useConcierge } from "./ConciergeState.tsx";
 import { ChatCard } from "./ToolCards.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -27,7 +28,7 @@ import { Status } from "@/components/ui/status";
 
 type OfferItem = Extract<Item, { kind: "offer" }>;
 type BuyOffer = Extract<OfferItem["offer"], { kind: "rail:ticket_issue" }>;
-type Sign = (signer: SignerKind) => Promise<() => Promise<Receipt>>;
+type Sign = (signer: SignerKind) => Promise<Send>;
 
 const NO_SEATS = { quiet: false, table: false, window: false, power: false } as const;
 
@@ -62,7 +63,7 @@ function signerFor({ offer, quote }: OfferItem, tickets: readonly WalletTicket[]
     if (trip === null) return null;
     return async (signer) => {
       const send = await signForTrip({ ...trip, signer });
-      return async () => ({ kind: "bought", ticket: await send() });
+      return async (keep) => ({ kind: "bought", ticket: await send(keep) });
     };
   }
   const ticket = tickets?.find(({ utn, ended }) => utn === offer.ticketUtn && ended === undefined);
@@ -98,10 +99,14 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
   const sign = signerFor(item, tickets);
   const buying = offer.kind === "rail:ticket_issue";
   const settled = deal?.state === "settled";
-  const held = buying ? undefined : tickets?.find(({ utn }) => utn === offer.ticketUtn)?.trip;
+  const bought = buying ? undefined : tickets?.find(({ utn }) => utn === offer.ticketUtn)?.trip;
   // The button pressed is soon gone, and the focus with it, so the card takes it first.
   const card = useRef<HTMLDivElement>(null);
   const resending = deal?.state === "refused" && deal.signed;
+  // A second signature for a train whose order is unanswered could pay twice. Sending the first again cannot.
+  const pendingOrders = usePendingOrders();
+  const trip = buying ? tripOf(offer, quote) : null;
+  const held = trip !== null && !resending && deal?.state !== "signing" && pendingOrders.some((order) => isForTrain(order, trip));
 
   const facts: readonly (readonly [string, string])[] = [
     [t(locale, "chat.sign.journey"), t(locale, "home.route", { from: stationName(offer.from, locale), to: stationName(offer.to, locale) })],
@@ -132,12 +137,19 @@ export function OfferCard({ locale, item }: { readonly locale: Locale; readonly 
         </dl>
         {deal?.state === "settled" ? (
           <Settled locale={locale} receipt={deal.receipt} />
+        ) : held ? (
+          <>
+            <Status tone="busy">{t(locale, "order.held")}</Status>
+            <Link to="/tickets" className={buttonVariants({ className: "justify-self-start" })}>
+              {t(locale, "order.heldLink")}
+            </Link>
+          </>
         ) : sign === null ? (
           <p className="text-ink">{t(locale, buying ? "chat.sign.noQuote" : "chat.sign.noTicket")}</p>
         ) : (
           <>
-            {held !== undefined && !buying && held.departure !== offer.scheduledDeparture && (
-              <p className="text-ink">{t(locale, "chat.sign.otherTrain", { time: held.departure, date: longDate(held.date, locale) })}</p>
+            {bought !== undefined && !buying && bought.departure !== offer.scheduledDeparture && (
+              <p className="text-ink">{t(locale, "chat.sign.otherTrain", { time: bought.departure, date: longDate(bought.date, locale) })}</p>
             )}
             <p className="text-ui font-semibold text-danger">{t(locale, "chat.sign.test")}</p>
             {!resending && (

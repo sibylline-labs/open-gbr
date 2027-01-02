@@ -33,9 +33,15 @@ import {
   type IssuedTicketPayload,
   type IssueTicketRequest,
   type LennonNightlyExport,
+  type CollectedOrder,
+  type CollectOrderRequest,
+  type OrderStatus,
+  type RecoveryQueue,
   type RefundQuote,
   type RefundQuoteRequest,
   type RefundTicketRequest,
+  type ResolvedOrder,
+  type ResolveOrderRequest,
   type TicketExchangeReceipt,
   type TicketRecord,
   type TicketRefundReceipt,
@@ -44,7 +50,7 @@ import {
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
 import { LennonExportPort, PassengerAssistPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
-import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket } from "./requests.ts";
+import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket, ResolveOrder } from "./requests.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
 export * from "./attestation.ts";
@@ -76,6 +82,11 @@ export const changeDoor = defineDoor({
 export const refundDoor = defineDoor({
   door: "srn:door:open-gbr-tis/refund",
   accepts: ["srn:obj:tis/refund#requested", "srn:obj:tis/mandate#verified"],
+});
+
+export const recoveryDoor = defineDoor({
+  door: "srn:door:open-gbr-tis/recovery",
+  accepts: ["srn:obj:tis/recovery#requested", "srn:obj:clients/operator#verified"],
 });
 
 /**
@@ -196,6 +207,21 @@ const issueOperations = (env: TisEnv) => ({
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteChangeRpc(request))),
   quoteRefund: (request: RefundQuoteRequest): Effect.Effect<RefundQuote, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteRefundRpc(request))),
+  orderStatus: (reconcileKey: string): Effect.Effect<OrderStatus, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.orderStatusRpc(reconcileKey))),
+  collectOrder: (request: CollectOrderRequest): Effect.Effect<CollectedOrder, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.collectOrderRpc(request))),
+});
+
+/** What an operator may ask of the orders that recovery could not finish. */
+const recoveryOperations = (env: TisEnv) => ({
+  queue: (): Effect.Effect<RecoveryQueue, HeraError> =>
+    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.recoveryQueueRpc())),
+  resolve: (request: Attested<ResolveOrderRequest>): Effect.Effect<ResolvedOrder, HeraError | TisMandateError> =>
+    Effect.andThen(
+      requireAttestation(env.TIS_ATTESTATION_KEY, "recovery", OPEN_GBR_DEFAULT_ORG_ID, request),
+      Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.resolveOrderRpc(request))),
+    ),
 });
 
 const tis = Hera.createWorker<TisEnv>()(
@@ -214,6 +240,7 @@ const tis = Hera.createWorker<TisEnv>()(
         requireAttestation(env.TIS_ATTESTATION_KEY, "refund", OPEN_GBR_DEFAULT_ORG_ID, request),
         Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.refundTicketRpc(request))),
       ),
+    recovery: ({ env }) => Effect.succeed(recoveryOperations(env)),
   },
   {
     // `TisLedger` makes every rail call, in step with its own writes. Each factory names the port it calls.
@@ -237,6 +264,8 @@ const servesTenant = (orgId: OrgId): Effect.Effect<void, HeraError> =>
 
 const openIssue = (env: TisEnv) => tis.dispatch("issue", { env, org: null });
 const openIssueFor = (orgId: OrgId, env: TisEnv) => Effect.andThen(servesTenant(orgId), openIssue(env));
+const openRecoveryFor = (orgId: OrgId, env: TisEnv) =>
+  Effect.andThen(servesTenant(orgId), tis.dispatch("recovery", { env, org: null }));
 
 /** Service-binding RPC entrypoint invoked by `open-gbr-gateway`. */
 export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBinding {
@@ -372,6 +401,43 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
     })(request, meta);
   }
 
+  orderStatus(orgId: OrgId, reconcileKey: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<OrderStatus>> {
+    return Hera.rpcMethod({
+      name: "orderStatus",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.orderStatus(reconcileKey)),
+    })(reconcileKey, meta);
+  }
+
+  collectOrder(orgId: OrgId, request: CollectOrderRequest, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<CollectedOrder>> {
+    return Hera.rpcMethod({
+      name: "collectOrder",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.collectOrder(request)),
+    })(request, meta);
+  }
+
+  recoveryQueue(orgId: OrgId, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<RecoveryQueue>> {
+    return Hera.rpcMethod({
+      name: "recoveryQueue",
+      service: service.name,
+      handler: () => Effect.flatMap(openRecoveryFor(orgId, this.env), (door) => door.queue()),
+    })(undefined, meta);
+  }
+
+  resolveOrder(
+    orgId: OrgId,
+    request: Attested<ResolveOrderRequest>,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<ResolvedOrder>> {
+    return Hera.rpcMethod({
+      name: "resolveOrder",
+      service: service.name,
+      input: ResolveOrder,
+      handler: (input) => Effect.flatMap(openRecoveryFor(orgId, this.env), (door) => door.resolve(input)),
+    })(request, meta);
+  }
+
   exportNightlyLennon(
     orgId: OrgId,
     request: ExportNightlyLennonRequest,
@@ -460,7 +526,7 @@ export default Hera.worker<TisEnv, { fetch(request: Request, env: TisEnv): Respo
           ok: true,
           service: service.name,
           mode: "test-unaccredited",
-          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door],
+          doors: [issueDoor.door, delayRepayDoor.door, changeDoor.door, refundDoor.door, recoveryDoor.door],
         },
         { status: 200 },
       );
