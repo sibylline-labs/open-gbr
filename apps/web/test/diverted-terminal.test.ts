@@ -35,7 +35,45 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
   let topology: TopologyHandle;
 
   beforeAll(async () => {
-    topology = await startWebTopology();
+    topology = await startWebTopology({
+      darwinSecrets: { RDM_DARWIN_API_KEY: "test-diverted-darwin-key" },
+      outboundService: (request) => {
+        const url = new URL(request.url);
+        if (!url.pathname.includes("/GetDepBoardWithDetails/")) return undefined;
+        const crs = url.pathname.split("/").at(-1) ?? "";
+        const to = url.searchParams.get("filterCrs");
+        const services =
+          crs === "EUS" && to === "BGN"
+            ? [
+                {
+                  serviceID: "DIVERTED_EUS_BGN_1036",
+                  operator: "Great Western Railway",
+                  operatorCode: "GW",
+                  origin: [{ locationName: "London Euston", crs: "EUS" }],
+                  destination: [{ locationName: "Bridgend", crs: "BGN" }],
+                  std: "10:36",
+                  etd: "11:11",
+                  platform: "1",
+                  isCancelled: false,
+                  subsequentCallingPoints: [
+                    {
+                      callingPoint: [
+                        { locationName: "Swindon", crs: "SWI", st: "12:20", et: "12:55" },
+                        { locationName: "Bridgend", crs: "BGN", st: "13:57", et: "14:32" },
+                      ],
+                    },
+                  ],
+                },
+              ]
+            : [];
+        return Response.json({
+          generatedAt: `${DATE}T12:00:00.000Z`,
+          locationName: crs === "EUS" ? "London Euston" : crs,
+          crs,
+          trainServices: services,
+        });
+      },
+    });
     await publishTimetable(topology, SERVICES);
   }, TIMEOUT_MS);
 
@@ -105,6 +143,7 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       await main(page).getByRole("heading", { level: 1, name: copy["checkout.heading"] }).waitFor();
       await main(page).getByText("Tube to London Euston (18 min). Train leaves at 10:36").waitFor();
       const sale = page.waitForRequest((request) => request.url().endsWith("/api/tickets/issue"));
+      const boardReq = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/stations/EUS/delay-repay");
       await main(page).getByRole("button", { name: copy["checkout.test"] }).click();
       const dialog = page.getByRole("dialog", { name: copy["demo.modalTitle"] });
       await dialog.getByRole("button", { name: copy["demo.confirm"] }).click();
@@ -113,6 +152,25 @@ describe.skipIf(browser === null)("a terminal shut for the day", () => {
       const ticket = main(page).getByRole("article", { name: "London Paddington to Bridgend" });
       await ticket.getByText("10:36 Great Western Railway").waitFor();
       await ticket.getByText("Catch the train at London Euston. It leaves at 10:36").waitFor();
+
+      // Delay Repay queries the Euston board for the diverted train, claims against sold PAD -> BGN, and settles once.
+      expect(new URL((await boardReq).url()).searchParams.get("to")).toBe("BGN");
+      await ticket.getByRole("button", { name: copy["claim.heading"], exact: true }).click();
+      const claimBtn = ticket.getByRole("button", { name: /^Claim £[\d.]+ for the 10:36$/ });
+      await claimBtn.waitFor();
+      const claimReq = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/tickets/delay-repay");
+      await claimBtn.click();
+      expect((await claimReq).postDataJSON()).toMatchObject({
+        from: "PAD",
+        to: "BGN",
+        boardAt: "EUS",
+        leg: "outward",
+        serviceId: "DIVERTED_EUS_BGN_1036",
+      });
+      await ticket.getByText(/^Paid £[\d.]+\. This ticket has now paid back £[\d.]+\.$/).waitFor();
+      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      await claimBtn.click();
+      await ticket.getByText(/^Already paid: £[\d.]+ for this train\.$/).waitFor();
       await leave(context);
     },
     TIMEOUT_MS,

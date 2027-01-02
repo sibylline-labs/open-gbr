@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { TicketOption } from "@open-gbr/rail-core";
 import { pence } from "@open-gbr/rail-core";
-import { issueRequest, toPassengerTrips, toTrip } from "../src/lib/booking.ts";
+import { claimRoute, issueRequest, toPassengerTrips, toTrip } from "../src/lib/booking.ts";
 import { parseJourneySearch, toPlannable } from "../src/lib/journey-search.ts";
 import { advanceNeedsQuota, selectFare, SPLIT_FARE, splitIsBestDeal, trainKey, type FareChoice, type Selection, type Train } from "../src/lib/journeys.ts";
 
@@ -159,4 +159,49 @@ test("toPassengerTrips expands 2 adults and 1 child into three per-passenger tri
     couponType: "return",
   });
   expect(issueRequest(trips[2]!, {} as never)).not.toHaveProperty("railcard");
+});
+
+const itineraryLeg = (fromCrs: string, toCrs: string) => ({
+  departureTime: "10:36",
+  arrivalTime: "13:57",
+  tocName: "Great Western Railway",
+  fromName: fromCrs,
+  toName: toCrs,
+  fromCrs,
+  toCrs,
+});
+
+// admits: algorithmic: distinguishes diverted outward origin/destination, multi-leg diverted journeys, open-return return legs, and ordinary tickets from StoredTrip.legs.
+test("claimRoute extracts diverted boardAt and alightAt from outward trip.legs while keeping ordinary and return legs unchanged", () => {
+  // Diverted origin (single leg and multi-leg).
+  expect(claimRoute({ from: "PAD", to: "BGN", legs: [itineraryLeg("EUS", "BGN")] }, "outward")).toEqual({
+    from: "PAD",
+    to: "BGN",
+    boardAt: "EUS",
+  });
+  expect(claimRoute({ from: "PAD", to: "BGN", legs: [itineraryLeg("EUS", "SWI"), itineraryLeg("SWI", "BGN")] }, "outward")).toEqual({
+    from: "PAD",
+    to: "BGN",
+    boardAt: "EUS",
+  });
+  // Diverted destination.
+  expect(claimRoute({ from: "BGN", to: "PAD", legs: [itineraryLeg("BGN", "EUS")] }, "outward")).toEqual({
+    from: "BGN",
+    to: "PAD",
+    alightAt: "EUS",
+  });
+  // Open-return return leg uses sold stations reversed without reversing outward diverted legs.
+  expect(claimRoute({ from: "PAD", to: "BGN", legs: [itineraryLeg("EUS", "BGN")] }, "return")).toEqual({
+    from: "BGN",
+    to: "PAD",
+  });
+  // Ordinary tickets (with or without legs) omit boardAt and alightAt.
+  expect(claimRoute({ from: "PAD", to: "CDF", legs: [itineraryLeg("PAD", "CDF")] }, "outward")).toEqual({
+    from: "PAD",
+    to: "CDF",
+  });
+  expect(claimRoute({ from: "PAD", to: "CDF" }, "outward")).toEqual({
+    from: "PAD",
+    to: "CDF",
+  });
 });
