@@ -14,7 +14,8 @@ import {
 
 /** Well past the one-minute keep-alive, so one missed run does not stop the engine. */
 const IDLE_MS = 10 * 60_000;
-const READY_WITHIN_MS = 10_000;
+/** Covers cold container starts (including emulated amd64 replay warm-up) without delaying healthy probes. */
+const READY_WITHIN_MS = 30_000;
 const PROBE_EVERY_MS = 200;
 const PROBE_TIMEOUT_MS = 1_000;
 
@@ -73,6 +74,7 @@ export function createEngineHost(
       await container.destroy();
     }
     isCurrent = true;
+    let bootFailed = false;
     if (!container.running) {
       isReady = false;
       container.start({
@@ -87,14 +89,20 @@ export function createEngineHost(
       log.sync.info("live.engine_started", { version: env.VERSION.id });
       container.monitor().then(
         () => log.sync.info("live.engine_exited"),
-        (error: unknown) => log.sync.warn("live.engine_exited", { error }),
+        (error: unknown) => {
+          isReady = false;
+          bootFailed = true;
+          log.sync.warn("live.engine_exited", { error });
+        },
       );
     }
     await container.setInactivityTimeout(IDLE_MS);
     const deadline = Date.now() + readyWithinMs;
     while (!isReady) {
+      if (bootFailed) throw new Error("the engine exited before it answered");
       isReady = await probe();
       if (isReady) return;
+      if (bootFailed) throw new Error("the engine exited before it answered");
       if (Date.now() > deadline) throw new Error("the engine did not answer in time");
       await new Promise((resolve) => setTimeout(resolve, PROBE_EVERY_MS));
     }

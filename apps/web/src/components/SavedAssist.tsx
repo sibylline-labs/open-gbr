@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ASSIST_NOTES_MAX, type AssistProfile } from "../../../accounts/src/contract.ts";
 import { assistProfileQuery, ASSIST_CONSENT_VERSION, type Passenger, recordConsent, saveAssistProfile, sessionCheck, vaultReplacer } from "../lib/account.ts";
+import { ApiError } from "../lib/api.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -55,7 +56,18 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
         // The next passenger may be signed in by now, and these needs would replace theirs.
         if (!(await stillSignedIn())) return;
       }
-      const reply = await saveAssistProfile(passenger, sent);
+      let reply: AssistProfile;
+      try {
+        reply = await saveAssistProfile(passenger, sent);
+      } catch (reason) {
+        if (!(reason instanceof ApiError) || reason.code !== "consent_required") throw reason;
+        // Another tab withdrew consent after this one read what was kept, so nothing is kept now. Say so, keep everything
+        // typed, and leave agreeing to the passenger: the next save records it first.
+        if (!(await write(null))) return;
+        setEdits((now) => ({ ...sent, ...now }));
+        setAgreedEdit(null);
+        return;
+      }
       if (!(await write(reply))) return;
       // What was typed or ticked while it was being sent is still the passenger's to save.
       setEdits((now) => Object.fromEntries(Object.entries(now).filter(([key, value]) => sent[key as keyof AssistProfile] !== value)));

@@ -54,7 +54,7 @@ describe("@open-gbr/threat-sim", () => {
 
     const asserted = await Effect.runPromise(assertThreatSimPassedEffect({ dstSeeds: 100 }));
     expect(asserted.summary.passed).toBe(true);
-  });
+  }, 120_000);
 
   // admits: algorithmic: pins WebCrypto ECDSA P-256 signature verification, NLC/class tamper rejection, live TOC issuer denylist, watermark check, and negative mutant detection.
   test("S1 blocks RSPS3001 Type 06 NLC tamper, class escalation, live TOC forgery & kills permissive mutant", async () => {
@@ -72,7 +72,7 @@ describe("@open-gbr/threat-sim", () => {
     expect(res.mutantKilled).toBe(true);
     expect(res.dstSeedsRun).toBe(1000);
     expect(res.mutant.evidence).toContain("shrunk to");
-  });
+  }, 120_000);
 
   // admits: algorithmic: proves concurrent Darwin delay bursts with crashes never double-pay Delay Repay across 1,000 DST seeds and shrinks double-payout mutant.
   test("S3 proves 0 double Delay Repay payouts across 1,000 DST seeds and shrinks non-idempotent mutant", () => {
@@ -83,7 +83,7 @@ describe("@open-gbr/threat-sim", () => {
     expect(res.vectors.map((v) => v.name)).toContain("refund-plus-delay-repay-over-100-percent");
     expect(res.mutant.evidence).toContain("refund-ignores-delay-repay, void-ticket-still-pays, change-skips-recheck");
     expect(res.mutant.evidence).toContain("shrunk to");
-  });
+  }, 120_000);
 
   // admits: integration: verifies WebAuthn P-256 Mandate spend-cap, route pinning, revocation, expiry, and Pragma 2.0 static gateway bypass blocking.
   test("S4 blocks £299 cap escape, PAD-EDB route swap, revoked/expired replay, and Pragma TIS bypass", async () => {

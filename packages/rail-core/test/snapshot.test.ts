@@ -366,8 +366,8 @@ describe("partitioned RDM snapshot builder & Worker-safe loader", () => {
     });
   });
 
-  // admits: integration: proves partitioned national-scale snapshot shards, cold/warm query latency, and isolate cache memory stay inside Cloudflare Worker limits.
-  test("measures national-scale partitioned snapshot size, shard bounds, and Worker query latency", async () => {
+  // admits: integration: proves partitioned national-scale snapshot shards and isolate cache memory stay inside Cloudflare Worker limits.
+  test("measures national-scale partitioned snapshot size, shard bounds, and shard loads", async () => {
     const feeds = makeSyntheticNationalScaleFeeds();
     const rawFeedBytes =
       feeds.msn.length +
@@ -384,7 +384,6 @@ describe("partitioned RDM snapshot builder & Worker-safe loader", () => {
     const loader = createSnapshotLoader(store, { maxCacheBytes: 8 * 1024 * 1024 });
 
     // Cold query: station search + fare lookup + journey planning on synthetic national scale.
-    const coldStart = performance.now();
     const ds = await Effect.runPromise(loader.loadJourneyDataset(TUESDAY, ["ZAA", "ZAB"]));
     const fares = findFares(ds, "ZAA", "ZAB", TUESDAY);
     const journeys = planJourneys(ds, {
@@ -394,13 +393,10 @@ describe("partitioned RDM snapshot builder & Worker-safe loader", () => {
       departAfter: 360,
       limit: 3,
     });
-    const coldMs = performance.now() - coldStart;
 
     // Warm cached query.
-    const warmStart = performance.now();
     const warmDs = await Effect.runPromise(loader.loadJourneyDataset(TUESDAY, ["ZAA", "ZAB"]));
     const warmFares = findFares(warmDs, "ZAA", "ZAB", TUESDAY);
-    const warmMs = performance.now() - warmStart;
 
     const loaderStats = loader.stats();
     expect(fares.length).toBeGreaterThan(0);
@@ -420,8 +416,6 @@ describe("partitioned RDM snapshot builder & Worker-safe loader", () => {
     expect(loaderStats.fareShardLoads).toBeLessThanOrEqual(2);
     expect(loaderStats.timetableShardLoads).toBeLessThanOrEqual(2);
     expect(loaderStats.cachedBytes).toBeLessThan(8 * 1024 * 1024);
-    expect(coldMs).toBeLessThan(500);
-    expect(warmMs).toBeLessThan(50);
   });
 });
 

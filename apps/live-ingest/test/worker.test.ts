@@ -23,6 +23,7 @@ class FakeContainer {
   readonly seen: Request[] = [];
   destroyed = 0;
   refusals = 0;
+  onMonitor: (() => Promise<void>) | undefined;
 
   start(options: Start): void {
     if (this.running) throw new Error("container is already running");
@@ -37,7 +38,9 @@ class FakeContainer {
   async interceptOutboundHttp(host: string, handler: unknown): Promise<void> {
     this.intercepts.push({ host, handler });
   }
-  async monitor(): Promise<void> {}
+  async monitor(): Promise<void> {
+    if (this.onMonitor !== undefined) return this.onMonitor();
+  }
   async setInactivityTimeout(ms: number): Promise<void> {
     this.timeouts.push(ms);
   }
@@ -190,6 +193,24 @@ describe("the one engine", () => {
     expect(await health.json()).toMatchObject({
       feed: { health: "unavailable", reason: "connecting" },
     });
+  });
+
+  // admits: integration: a container that crashes during startup must fail fast instead of waiting out the readiness deadline, and a later call must restart it.
+  test("answers `starting` immediately when the engine exits during startup", async () => {
+    container.refusals = Number.POSITIVE_INFINITY;
+    container.onMonitor = () => Promise.reject(new Error("container exited"));
+    const host = createEngineHost(container as never, environment(), { readyWithinMs: 5_000 });
+    const started = performance.now();
+    const refused = await host.fetch(new Request("https://live/v1/live/snapshot"));
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).toBe("5");
+    expect(await refused.json()).toMatchObject({ code: "live_ingest_starting" });
+
+    container.onMonitor = undefined;
+    container.running = false;
+    container.refusals = 0;
+    expect((await host.fetch(new Request("https://live/v1/live/snapshot"))).status).toBe(200);
   });
 
   // admits: integration: the engine counts viewers by address, so the header has to survive the hop.

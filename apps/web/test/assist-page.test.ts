@@ -7,7 +7,7 @@ import { outwardTrains } from "../src/lib/assist.ts";
 import { londonNow, shiftTime } from "../src/lib/journey-search.ts";
 import { operatorName, RAIL_REPLACEMENT } from "../src/lib/operators.ts";
 import type { StoredTrip, WalletTicket } from "../src/lib/pwa-wallet.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
 const WALLET = "open-gbr:offline-tickets:v1";
@@ -335,6 +335,115 @@ describe.skipIf(browser === null)("Passenger Assist in Chrome", () => {
       expect(await notes.inputValue()).toBe("");
       expect(await saved.getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).count()).toBe(0);
       expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: another tab withdrawing consent inside the 60s read window is only seen across two real tabs and the vault's refusal, and the notes are health data.
+  test(
+    "shows the unconsented state, keeps the typed notes, and saves again after another tab withdrew consent",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      await signIn(page, locale, "withdrawn-elsewhere@example.com");
+      const form = (tab: Page) => main(tab).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      const consent = form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true });
+      await form(page).getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true }).click();
+      await consent.click();
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("First note");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.saved"]).waitFor();
+
+      // The second tab shares the session cookie, and withdraws what the first still believes is kept.
+      const other = await context.newPage();
+      await other.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await form(other).getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).click();
+      await form(other).getByText(text["saved.assist.withdrawn"]).waitFor();
+      await other.close();
+
+      // Untick and re-tick so consent is held as an explicit local edit before the refused save.
+      await consent.click();
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: false }).waitFor();
+      await consent.click();
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: true }).waitFor();
+
+      const held = await holdReply(page, "**/api/account/assist-profile", "PUT");
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("Second note");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await held.asked;
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("Second note plus in-flight edit");
+      await held.release();
+
+      await form(page).getByText(text["saved.assist.consentNeeded"]).waitFor();
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: false }).waitFor();
+      await form(page).getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true, checked: true }).waitFor();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Second note plus in-flight edit");
+      expect(await form(page).getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).count()).toBe(0);
+
+      await consent.click();
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.saved"]).waitFor();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Second note plus in-flight edit");
+      await form(page).getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true, checked: true }).waitFor();
+      // What was kept is the second note and unedited ramp tick: a reload reads them back from the vault.
+      await page.reload({ waitUntil: "networkidle" });
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: true }).waitFor();
+      await form(page).getByRole("checkbox", { name: text["saved.assist.ramp"], exact: true, checked: true }).waitFor();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Second note plus in-flight edit");
+      expect(noise.filter((line) => !line.includes("409"))).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: a late 409 consent_required reply held across BroadcastChannel account switch reaches the shared query cache only in a browser, and overwriting it clears the next passenger's health notes.
+  test(
+    "drops a late consent_required refusal that arrives after another tab switches passenger",
+    async () => {
+      const locale = "en-GB";
+      const text = DICTIONARIES[locale];
+      const { context, page, noise } = await open(locale);
+      const device = await addDevice(context, page);
+      await page.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: text["account.create"], exact: true }).click();
+      await main(page).getByRole("button", { name: text["account.signOut"], exact: true }).waitFor();
+
+      const form = (tab: Page) => main(tab).getByRole("region", { name: text["saved.assist.heading"], exact: true });
+      const consent = form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true });
+      await consent.click();
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("Passenger A note");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.saved"]).waitFor();
+
+      // Another tab withdraws consent, leaving this tab holding a stale profile.
+      const other = await context.newPage();
+      await other.goto(`${base()}/account`, { waitUntil: "networkidle" });
+      await form(other).getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).click();
+      await form(other).getByText(text["saved.assist.withdrawn"]).waitFor();
+      await other.close();
+
+      const held = await holdReply(page, "**/api/account/assist-profile", "PUT");
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("Passenger A edit");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await held.asked;
+
+      // Switch to a second passenger before passenger A's 409 consent_required arrives.
+      await device.swap();
+      await handOver(page);
+      await main(page).getByRole("button", { name: text["account.signOut"], exact: true }).waitFor();
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: false }).waitFor();
+      await consent.click();
+      await form(page).getByLabel(text["saved.assist.notes"]).fill("Passenger B note");
+      await form(page).getByRole("button", { name: text["saved.assist.save"], exact: true }).click();
+      await form(page).getByText(text["saved.assist.saved"]).waitFor();
+
+      await held.release();
+      expect(await form(page).getByLabel(text["saved.assist.notes"]).inputValue()).toBe("Passenger B note");
+      await form(page).getByRole("checkbox", { name: text["saved.assist.consent"], exact: true, checked: true }).waitFor();
+      expect(await form(page).getByRole("button", { name: text["saved.assist.withdraw"], exact: true }).count()).toBe(1);
+      expect(noise.filter((line) => !line.includes("409"))).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

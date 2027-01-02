@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import type { RailcardCode, SavedRailcard } from "../../../accounts/src/contract.ts";
 import { type Passenger, railcardsQuery, removeRailcard, saveRailcard, vaultWriter } from "../lib/account.ts";
 import { RAILCARDS } from "../lib/corridors.ts";
+import { formatLocaleDate } from "../lib/dates.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
 import { isExpired } from "../lib/saved.ts";
@@ -31,7 +32,6 @@ export function SavedRailcards({ locale, passenger }: { readonly locale: Locale;
   const [isDefault, setIsDefault] = useState(true);
   const [saved, setSaved] = useState(false);
   const today = londonNow().date;
-  const dated = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -88,7 +88,7 @@ export function SavedRailcards({ locale, passenger }: { readonly locale: Locale;
                     </span>
                     {card.expiresOn && (
                       <span className="text-ui text-ink-2">
-                        {t(locale, "saved.expires", { date: dated.format(new Date(`${card.expiresOn}T00:00:00Z`)) })}
+                        {t(locale, "saved.expires", { date: formatLocaleDate(`${card.expiresOn}T00:00:00Z`, locale, { timeZone: "UTC" }) })}
                       </span>
                     )}
                   </span>
