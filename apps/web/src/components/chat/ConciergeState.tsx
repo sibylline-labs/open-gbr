@@ -66,7 +66,8 @@ export function useConcierge(): Concierge {
 const pending = () => ({ settling: new Set<string>(), unanswered: new Map<string, Send>() });
 
 /** The server may have acted on a request it did not answer. */
-const isUnanswered = (error: unknown): boolean => error instanceof OrderOpenError || !(error instanceof ApiError) || error.status >= 500;
+const isUnanswered = (error: unknown): boolean =>
+  error instanceof OrderOpenError || !(error instanceof ApiError) || error.status >= 500 || error.code === "order_reconciling";
 
 export function ConciergeProvider({ children }: { readonly children: ReactNode }) {
   const { locale, saveTicket, passengerId } = useApp();

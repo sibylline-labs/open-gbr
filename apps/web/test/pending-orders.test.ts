@@ -250,4 +250,42 @@ describe.skipIf(browser === null)("an order with no clear answer", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: blocked storage makes sendOrder propagate a raw 409 order_reconciling instead of OrderOpenError, and only the browser flow verifies Checkout locks its buy buttons.
+  test(
+    "with blocked storage, a 409 order_reconciling locks checkout buy buttons so no second Mandate is signed",
+    async () => {
+      const T = DICTIONARIES["en-GB"];
+      const { context, page } = await open("en-GB");
+      await toCheckout(page, "en-GB");
+      await page.evaluate((key) => {
+        const { setItem } = Storage.prototype;
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key) throw new DOMException("full", "QuotaExceededError");
+          setItem.call(this, name, value);
+        };
+      }, ORDERS);
+      const seenRequestIds: string[] = [];
+      await page.route("**/api/tickets/issue", async (route) => {
+        const body = JSON.parse(route.request().postData()!) as { mandate: { root: { request: { request_id: string } } } };
+        seenRequestIds.push(body.mandate.root.request.request_id);
+        return route.fulfill({
+          status: 409,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ code: "order_reconciling", detail: "We are checking your ticket with the railway." }),
+        });
+      });
+      await main(page).getByRole("button", { name: T["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
+      await said(page, T["refusal.order_reconciling"]);
+      expect(seenRequestIds).toHaveLength(1);
+      expect(await main(page).getByRole("button", { name: T["checkout.test"] }).isDisabled()).toBe(true);
+      expect(await main(page).getByRole("button", { name: T["checkout.passkey"] }).isDisabled()).toBe(true);
+      expect(await main(page).getByRole("link", { name: T["order.heldLink"] }).count()).toBe(0);
+      expect(await page.evaluate((key) => localStorage.getItem(key), ORDERS)).toBeNull();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

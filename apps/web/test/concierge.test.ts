@@ -204,6 +204,49 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: blocked storage makes sendOrder propagate a raw 409 order_reconciling instead of OrderOpenError, and only the browser flow exercises ConciergeState keeping the signed Mandate.
+  test(
+    "with blocked storage, a 409 order_reconciling keeps the signed Mandate and resends the same request_id",
+    async () => {
+      const { page, context } = await visit(RESULTS);
+      await page.evaluate(() => {
+        const { setItem } = Storage.prototype;
+        Storage.prototype.setItem = function (name, value) {
+          if (name === "open-gbr:pending-orders:v1") throw new DOMException("full", "QuotaExceededError");
+          setItem.call(this, name, value);
+        };
+      });
+      const seenRequestIds: string[] = [];
+      let isFirst = true;
+      await page.route("**/api/tickets/issue", async (route: Route) => {
+        const body = JSON.parse(route.request().postData()!) as { mandate: { root: { request: { request_id: string } } } };
+        seenRequestIds.push(body.mandate.root.request.request_id);
+        if (isFirst) {
+          isFirst = false;
+          return route.fulfill({
+            status: 409,
+            contentType: "application/problem+json",
+            body: JSON.stringify({ code: "order_reconciling", detail: "We are checking your ticket with the railway." }),
+          });
+        }
+        return route.continue();
+      });
+      await openHelp(page);
+      await drawer(page).getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
+      const offer = drawer(page).locator('[data-offer="rail:ticket_issue"]');
+      await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
+      await offer.getByText(EN["refusal.order_reconciling"]).waitFor();
+      await offer.getByText(EN["chat.sign.resendNote"]).waitFor();
+      expect(await page.evaluate(() => localStorage.getItem("open-gbr:pending-orders:v1"))).toBeNull();
+      await offer.getByRole("button", { name: EN["chat.sign.resend"] }).click();
+      await offer.getByRole("link", { name: EN["chat.sign.wallet"] }).waitFor();
+      expect(seenRequestIds).toHaveLength(2);
+      expect(new Set(seenRequestIds).size).toBe(1);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: an account's passkey, its vault, the barcode in the wallet and the claim meet only in a browser with an authenticator.
   test(
     "a signed-in passenger claims Delay Repay with the account's own passkey, and signing out ends the conversation",
