@@ -8,12 +8,12 @@ export interface FooterProps {
 
 function FooterLinks({ locale, title, links }: { readonly locale: Locale; readonly title: string; readonly links: readonly ProjectLink[] }) {
   return (
-    <div>
+    <div className="min-w-0">
       <h2 className="type-eyebrow text-ink-3">{title}</h2>
       <ul className="mt-3 text-row text-ink-2">
         {links.map((link) => (
           <li key={link.href}>
-            <a href={link.href} className="inline-block py-1" rel="noreferrer">
+            <a href={link.href} className="inline-block py-1 wrap-break-word" rel="noreferrer">
               {t(locale, link.labelKey)}
             </a>
           </li>
@@ -47,14 +47,16 @@ export function Footer({ locale }: FooterProps) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-8 sm:grid-cols-3 lg:col-span-7">
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:col-span-7 lg:grid-cols-3">
             <FooterLinks locale={locale} title={t(locale, "footer.colDocs")} links={STACK_LINKS} />
             <FooterLinks locale={locale} title={t(locale, "footer.colRepo")} links={REPO_LINKS} />
-            <div>
+            <div className="min-w-0 sm:col-span-2 lg:col-span-1">
               <h2 className="type-eyebrow text-ink-3">{t(locale, "footer.colStandards")}</h2>
-              <ul className="mt-3 space-y-2 font-mono text-micro text-ink-2">
+              <ul className="mt-3 grid grid-cols-1 gap-2 font-mono text-micro text-ink-2 sm:grid-cols-2 sm:gap-x-8 lg:block lg:space-y-2">
                 {FOOTER_SPEC_KEYS.map((key) => (
-                  <li key={key}>{t(locale, key)}</li>
+                  <li key={key} className="wrap-break-word">
+                    {t(locale, key)}
+                  </li>
                 ))}
               </ul>
             </div>

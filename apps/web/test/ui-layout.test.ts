@@ -1318,4 +1318,88 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: real webfont metrics, CSS grid track sizing, and disclaimer box alignment across skins and breakpoints exist only in Chrome; happy-dom computes no layout geometry.
+  test(
+    "footer columns and monospace specs stay inside the container right edge in English and Welsh",
+    async () => {
+      for (const locale of ["en-GB", "cy-GB"] as const) {
+        for (const viewport of VIEWPORTS) {
+          const { page, context } = await openPage("/", viewport, locale);
+          for (const skin of SKIN_NAMES) {
+            await page.evaluate((id) => {
+              document.documentElement.dataset.skin = id;
+            }, skin);
+            await settled(page);
+
+            const report = await page.evaluate(() => {
+              const footer = document.querySelector<HTMLElement>("footer")!;
+              const container = footer.firstElementChild as HTMLElement;
+              const outerGrid = container.firstElementChild as HTMLElement;
+              const disclaimer = outerGrid.children[0]!.querySelector<HTMLElement>("p:last-of-type")!;
+              const columnsGrid = outerGrid.children[1] as HTMLElement;
+              const containerRect = container.getBoundingClientRect();
+              const contentRight = containerRect.right - parseFloat(getComputedStyle(container).paddingRight);
+              const disclaimerRight = disclaimer.getBoundingClientRect().right;
+              const disclaimerPaddingRight = parseFloat(getComputedStyle(disclaimer).paddingRight);
+              const disclaimerTextRight = disclaimerRight - disclaimerPaddingRight;
+              const columns = [...columnsGrid.children].map((col, index) => {
+                const colRect = col.getBoundingClientRect();
+                const items = [...col.querySelectorAll<HTMLElement>("h2, a, li")].map((el) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(el);
+                  const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+                  const maxRight = rects.length > 0 ? Math.max(...rects.map((r) => r.right)) : el.getBoundingClientRect().right;
+                  return {
+                    tag: el.tagName.toLowerCase(),
+                    text: el.textContent?.trim() ?? "",
+                    maxRight,
+                  };
+                });
+                return {
+                  index,
+                  right: colRect.right,
+                  scrollOverflow: col.scrollWidth > col.clientWidth + 1,
+                  items,
+                };
+              });
+              return {
+                docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+                footerOverflow: footer.scrollWidth - footer.clientWidth,
+                columnsGridOverflow: columnsGrid.scrollWidth > columnsGrid.clientWidth + 1,
+                contentRight,
+                disclaimerTextRight,
+                columns,
+              };
+            });
+
+            const where = `${locale} ${skin} ${viewport.width}px`;
+            expect(report.docOverflow, `${where} document overflow`).toBeLessThanOrEqual(0);
+            expect(report.footerOverflow, `${where} footer overflow`).toBeLessThanOrEqual(1);
+            expect(report.columnsGridOverflow, `${where} footer grid overflow`).toBe(false);
+            for (const col of report.columns) {
+              expect(col.scrollOverflow, `${where} col ${col.index} scroll overflow`).toBe(false);
+              expect(col.right, `${where} col ${col.index} right edge`).toBeLessThanOrEqual(report.contentRight + 0.5);
+              for (const item of col.items) {
+                expect(item.maxRight, `${where} col ${col.index} "${item.text}" past col`).toBeLessThanOrEqual(col.right + 0.5);
+                expect(item.maxRight, `${where} col ${col.index} "${item.text}" past container`).toBeLessThanOrEqual(report.contentRight + 0.5);
+              }
+            }
+            if (viewport.width === 768) {
+              const specs = report.columns[2]!.items.filter((item) => item.tag === "li");
+              expect(specs.length).toBe(5);
+              for (const item of specs) {
+                expect(
+                  item.maxRight,
+                  `${where} spec "${item.text}" crowds disclaimer right edge`,
+                ).toBeLessThanOrEqual(report.disclaimerTextRight);
+              }
+            }
+          }
+          await leave(context);
+        }
+      }
+    },
+    TIMEOUT_MS,
+  );
 });
