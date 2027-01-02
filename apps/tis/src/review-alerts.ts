@@ -28,6 +28,8 @@ export type RawReviewAlertEvent = TisEventEnvelope;
 export const reviewAlertsDoorSpec = defineDoor({
   door: "srn:door:open-gbr-tis/review-alerts",
   exposure: "queue",
+  via: "queue:pull",
+  from: "srn:res:cloudflare/queue/tis-events",
   accepts: ["srn:obj:tis/review-alert#raw"],
 });
 
