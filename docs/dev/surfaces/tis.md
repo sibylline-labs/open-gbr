@@ -55,7 +55,7 @@ key, or failing `HeraDst` conservation invariants.
 
 ## T4: Gateway attestation or tenant isolation bypassed
 
-**Shape:** `TisEntrypoint` or `TisDelayRepayEntrypoint` accepts a money call (`issue`, `delayRepay`, `change`, `refund`) without verifying the caller's HMAC attestation
+**Shape:** `TisEntrypoint` accepts a money call without verifying the gateway HMAC attestation
 (`TIS_ATTESTATION_KEY`) or accepts an `orgId` outside the single-tenant boundary / another tenant's
 ledger.
 
@@ -63,8 +63,7 @@ ledger.
 drain refunds.
 
 **Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification
-(`requireAttestation` in `apps/tis/src/attestation.ts`, called by `issue`, `delayRepay` on both
-entrypoints, `change`, `refund`, and `recovery`) or
+(`requireAttestation` in `apps/tis/src/attestation.ts`, called by the `change` and `refund` doors) or
 bypassing tenant routing on `TisLedger`.
 
 **Typical severity:** critical.
@@ -175,3 +174,24 @@ expired row, or `TisLedger.jobs` missing `clearAssist`.
 **Typical severity:** high.
 
 **Check mode:** deterministic. `apps/tis/test/assist.test.ts`.
+
+## T11: Unattested `issue` or `delayRepay` money call admitted
+
+**Shape:** `TisEntrypoint.issue`, `TisEntrypoint.delayRepay`, or `TisDelayRepayEntrypoint.delayRepay`
+accepts a request without a verified `TIS_ATTESTATION_KEY` HMAC attestation, or `open-gbr-gateway` /
+`open-gbr-darwin-ingest` dispatches to those doors without signing under `TIS_ATTESTATION_KEY`.
+
+**Why it kills:** extends T4 across all four money doors and both Delay Repay entrypoints; an
+unattested or tampered RPC call could issue tickets or trigger Delay Repay payouts without caller
+attestation.
+
+**Fingerprint:** `apps/tis/src/index.ts` skipping `requireAttestation` on `issue` or `delayRepay`,
+`apps/tis/src/requests.ts` dropping `attestation: Schema.String` from `IssueTicket`,
+`PassengerClaim`, or `DarwinClaim`, or `apps/gateway/src/booking.ts` /
+`apps/darwin-ingest/src/events.ts` calling `tis.issue` / `tis.delayRepay` without
+`attestTicketRequest`.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `apps/tis/test/tis-ledger.test.ts`, `apps/gateway/test/mandate.test.ts`,
+and `apps/darwin-ingest/test/worker.test.ts`.
