@@ -130,7 +130,8 @@ async function createPasskey(): Promise<StoredPasskey> {
       },
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams: [{ type: "public-key", alg: ES256 }],
-      authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+      // Device passkeys are kept by id in localStorage and always named in allowCredentials, so they must not collide with discoverable account sign-in.
+      authenticatorSelection: { userVerification: "required", residentKey: "discouraged" },
     },
   })) as PublicKeyCredential | null;
   const spki = (credential?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey();

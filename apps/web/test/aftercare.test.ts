@@ -239,7 +239,8 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
       const retryRequests: string[] = [];
       page.on("request", (req) => retryRequests.push(`${req.method()} ${new URL(req.url()).pathname}`));
       await ticket.getByRole("button", { name: new RegExp(`^${until(T["refund.button"])}£`) }).click();
-      await ticket.getByText(until(T["wallet.refundedAmount"])).waitFor();
+      await ticket.getByText(new RegExp(`^${until(T["wallet.refundedAmount"])}£`)).waitFor();
+      expect(retryRequests).toContain("POST /api/tickets/refund");
       expect(retryRequests).not.toContain("GET /api/account/signers");
 
       // Switch passenger while Checkout's confirmation modal is open: Confirm must not even fetch signers.
