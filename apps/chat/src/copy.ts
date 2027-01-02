@@ -102,13 +102,14 @@ const MOST_ROWS = 5;
 const named = (station: string): string =>
   station === station.toUpperCase() ? station.toLowerCase().replace(/(^|[\s(-])(\p{L})/gu, (_, gap: string, first: string) => gap + first.toUpperCase()) : station;
 
-const DAYS: Readonly<Record<Locale, Intl.DateTimeFormat>> = {
-  "en-GB": new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }),
-  "cy-GB": new Intl.DateTimeFormat("cy-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }),
-};
+/** Written here because the Worker runtime has no Welsh date names, and answers in English instead. */
+const CY_DAYS = ["Dydd Sul", "Dydd Llun", "Dydd Mawrth", "Dydd Mercher", "Dydd Iau", "Dydd Gwener", "Dydd Sadwrn"];
+const CY_MONTHS = ["Ionawr", "Chwefror", "Mawrth", "Ebrill", "Mai", "Mehefin", "Gorffennaf", "Awst", "Medi", "Hydref", "Tachwedd", "Rhagfyr"];
+const EN_DAY = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 const day = (iso: string, locale: Locale): string => {
   const at = new Date(`${iso}T00:00:00Z`);
-  return Number.isNaN(at.getTime()) ? iso : DAYS[locale].format(at);
+  if (Number.isNaN(at.getTime())) return iso;
+  return locale === "cy-GB" ? `${CY_DAYS[at.getUTCDay()]}, ${at.getUTCDate()} ${CY_MONTHS[at.getUTCMonth()]}` : EN_DAY.format(at);
 };
 
 function describe(answer: ToolAnswer & { readonly ok: true }, locale: Locale): string {

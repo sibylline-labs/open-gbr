@@ -116,6 +116,10 @@ describe("the concierge in workerd", () => {
       data: { abstained: true, reason: "unverified_restriction", escalation: { conversationSummary: "Policy question: restriction." } },
     });
 
+    // The runtime has no Welsh date names of its own.
+    const welsh = await (await ask("Prynu tocyn PAD i CDF 2027-01-12", { locale: "cy-GB" })).text();
+    expect(framesIn(welsh).flatMap((frame) => (frame.type === "text" ? [frame.delta] : [])).join("")).toContain("Dydd Mawrth, 12 Ionawr");
+
     const offer = offerIn(await (await ask("Buy the cheapest ticket from London Paddington to Cardiff on 2027-01-12 at 11:00")).text());
     const passkey = await createSoftAuthenticator({ rpId: "localhost", origin });
     const now = Math.floor(Date.now() / 1000);
