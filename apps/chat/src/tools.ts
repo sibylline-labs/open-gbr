@@ -41,6 +41,8 @@ const Sourced = Schema.Struct({
 /** The feed's own word for where an answer came from, or null when it does not say. */
 export function sourceOf(data: unknown): string | null {
   const said = Option.getOrNull(Schema.decodeUnknownOption(Sourced)(data));
+  // A rule leaning on this must warn, as for any feed that is not live.
+  if (said?.feed?.mode === "live" && said.feed.health !== "fresh") return "stale";
   return said?.feed?.mode ?? said?.dataSource ?? said?.source ?? null;
 }
 function provenanceOf(data: unknown): Provenance {

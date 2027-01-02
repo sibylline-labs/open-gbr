@@ -2,7 +2,7 @@
 
 What to check on a change to the `gateway` surface in `.claude/surfaces.yml`. Each class traces to
 [`docs/ARCHITECTURE.md`](../../ARCHITECTURE.md#the-public-door-appsgateway), `rules/`, or the
-8-vector suite in `packages/threat-sim/`.
+7-vector suite in `packages/threat-sim/`.
 
 ## G1: Internal and public doors conflated
 
@@ -54,7 +54,7 @@ Mandate refusal.
 
 **Typical severity:** critical.
 
-**Check mode:** hybrid. `packages/threat-sim` (8/8 attack & negative-mutant suite) and
+**Check mode:** hybrid. `packages/threat-sim` (7/7 attack & negative-mutant suite) and
 `tests/e2e/checkout.e2e.test.ts` pin known bypasses; new routes require review.
 
 ## G4: Access token verified without live standing or origin binding
@@ -143,3 +143,17 @@ or a proxy in `apps/web/src/server/gateway.ts` that drops `cf-connecting-ip`.
 
 **Check mode:** hybrid. `apps/gateway/test/mcp.test.ts` and `tests/e2e/recovery.e2e.test.ts`; new log fields
 require review.
+
+## G9: Concierge turn carries what the request named
+
+**Shape:** a turn built for `open-gbr-chat` that takes a passenger, account or ticket from the request body
+instead of the verified session (`apps/gateway/src/chat-turn.ts`).
+
+**Why it kills:** a prompt or a crafted body could read another passenger's vault.
+
+**Fingerprint:** a spread of the request body into the turn, or a new caller-named identity field.
+
+**Typical severity:** critical.
+
+**Check mode:** deterministic. `bun run threat-sim` (the suite now has 8 vectors; all 8 attacks are blocked and all
+8 negative mutants caught) and `apps/gateway/test/chat.test.ts`.

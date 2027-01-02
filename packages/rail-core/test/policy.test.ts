@@ -82,6 +82,7 @@ const scenarios: readonly (readonly [string, unknown, ReturnType<typeof shape>])
   ["Off-Peak after 09:30 on a Tuesday", at("9I", "2027-01-12", 10 * 60), { verdict: "permitted", clauses: ["9I"] }],
   ["the same early train on a bank holiday", at("9I", "2027-05-03", 9 * 60), { verdict: "permitted", clauses: ["9I"] }],
   ["a fare with no restriction code", at(null, "2027-01-12", 9 * 60), { verdict: "permitted", clauses: ["no restriction code"] }],
+  ["a fare whose restriction code is not known", { topic: "restriction", date: "2027-01-12", calls: at(null, "2027-01-12", 9 * 60).calls }, { verdict: "unverified_restriction", clauses: [] }],
   ["a code the feed does not hold", at("ZZ", "2027-01-12", 600), { verdict: "unknown_restriction_code", clauses: [] }],
   ["a malformed code", at("!!!", "2027-01-12", 600), { verdict: "unknown_restriction_code", clauses: [] }],
   ["a code with no machine-readable times", at("Z9", "2027-01-12", 600), { verdict: "unverified_restriction", clauses: [] }],

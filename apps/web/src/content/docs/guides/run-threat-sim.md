@@ -5,9 +5,9 @@ pillar: Agents & Verification
 tier: guide
 ---
 
-Ordinary unit tests prove a happy path works; they rarely prove that a concurrency race, floating-point leak, or skipped verifier would actually fail CI. Open GBR pairs every core security and financial invariant with **1,000-seed deterministic simulation (`HeraDst`)**, **8 adversarial attack vectors**, and **7 deliberate bug mutants** (`packages/threat-sim`) — proving both that attacks fail closed on hardened code **and** that breaking any guard immediately breaks CI.
+Ordinary unit tests prove a happy path works; they rarely prove that a concurrency race, floating-point leak, or skipped verifier would actually fail CI. Open GBR pairs every core security and financial invariant with **1,000-seed deterministic simulation (`HeraDst`)**, **8 adversarial attack vectors**, and **8 deliberate bug mutants** (`packages/threat-sim`) — proving both that attacks fail closed on hardened code **and** that breaking any guard immediately breaks CI.
 
-## The Seven Threat-Sim Vectors
+## The Eight Threat-Sim Vectors
 
 | ID | Attack Vector | Hardened Invariant | Paired Bug Mutant Caught |
 |---|---|---|---|

@@ -6,7 +6,7 @@
  *    figure came from and whether an order is confirmed are facts: they are read from a feed or a ledger, or left unknown.
  *  - The hand-off's summary is a fixed sentence. Nothing a passenger or a model wrote goes in it.
  */
-import { evaluatePolicy, type PolicyContext, type PolicyResult } from "@open-gbr/rail-core";
+import { evaluatePolicy, type PolicyContext, type PolicyQuery, type PolicyResult } from "@open-gbr/rail-core";
 import type { ToolDefinition } from "@open-gbr/rail-tools";
 import { Effect, Option, Schema } from "effect";
 import type { PassengerContext, RouteContext } from "./contract.ts";
@@ -63,23 +63,29 @@ const Asked = Schema.Struct({
   ticketType: Schema.optionalKey(Schema.Literals(TICKET_TYPES)),
 });
 
-/** The evaluator's query. A fact this Worker has no feed for is left empty, so the evaluator abstains. */
-function queryFor({ topic, disruption, reason, ticketType }: typeof Asked.Type, { route, today }: PolicyFacts): unknown {
+/** The evaluator's query, or null when a word it needs was not said. A fact with no feed here is left out, so it abstains. */
+function queryFor({ topic, disruption, reason, ticketType }: typeof Asked.Type, { route, today }: PolicyFacts): PolicyQuery | null {
   const station = route?.from ?? "ZZZ";
   switch (topic) {
     case "restriction":
-      return { topic, restrictionCode: null, date: today, calls: [{ crs: station, arrival: null, departure: null }] };
+      // No restriction code: to send `null` would say the fare has none.
+      return { topic, date: today, calls: [{ crs: station, arrival: null, departure: null }] };
     case "split_ticket":
       return { topic, splitStations: [station], callingPoints: [] };
     case "delay_compensation":
       return { topic, delayMinutes: null, singleLegPence: 0, isReturnTicket: false };
     case "disruption":
-      return { topic, disruption, ticketType };
+      if (disruption === undefined) return null;
+      if (disruption !== "cancelled" && disruption !== "delayed") return { topic, disruption, ...(ticketType === undefined ? {} : { ticketType }) };
+      return ticketType === undefined ? null : { topic, disruption, ticketType };
     case "refund":
-      return { topic, reason, ticketType };
+      return reason === undefined || ticketType === undefined ? null : { topic, reason, ticketType };
     case "wrong_time":
-      return { topic, ticketType };
-    default:
+      return ticketType === "advance" || ticketType === "off_peak" ? { topic, ticketType } : null;
+    case "railcard_not_carried":
+    case "no_ticket":
+    case "passenger_assist":
+    case "operator_easement":
       return { topic };
   }
 }

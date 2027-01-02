@@ -96,6 +96,10 @@ const ticketTypeIn = (question: string): string | undefined =>
           ? "season"
           : undefined;
 
+/** The railway cancelled a train. A passenger cancelling what they bought is a change of mind, and reads as one. */
+const TRAIN_CANCELLED =
+  /\b(?:train|service|it)(?:['’]s| is| was| has been| gets?| got| being)?\s+(?:been )?cancell?ed\b|\b(?:is|gets?|got) cancell?ed\b|\bthey(?:['’]ve| have)? cancell?ed\b|\bcancell?ed (?:train|service)\b|\btrain cancellation\b/iu;
+
 /** A question about the rules and not about a train or a price. */
 function policyIn(question: string): Readonly<Record<string, string>> | null {
   const asksIf = ASKS_IF.test(question);
@@ -103,16 +107,20 @@ function policyIn(question: string): Readonly<Record<string, string>> | null {
   const typed = said === undefined ? {} : { ticketType: said };
   if (/\bpenalty fare\b|\bwithout a ticket\b/iu.test(question)) return { topic: "no_ticket" };
   if (/\bforgot\w* (?:my |the )?railcard\b/iu.test(question)) return { topic: "railcard_not_carried" };
-  if (/\bmissed? (?:my |the )?connection\b/iu.test(question)) return { topic: "disruption", disruption: "missed_connection" };
+  if (/\bmissed? (?:my |the )?connection\b/iu.test(question)) return { topic: "disruption", disruption: "missed_connection", ...typed };
   if (/\b(?:wrong|different|another) train\b/iu.test(question)) return { topic: "wrong_time", ...typed };
+  // A Season abstains below; every other ticket is treated alike when the railway is at fault.
+  const disrupted = { topic: "disruption", ticketType: said ?? "anytime" };
+  const late = /\b(?:delay\w*|late)\b/iu.test(question);
+  if (asksIf && TRAIN_CANCELLED.test(question)) return { ...disrupted, disruption: "cancelled" };
   if (asksIf && /\bcancel/iu.test(question)) {
-    // Every ticket but a Season is treated alike here.
-    return { topic: "disruption", disruption: "cancelled", ticketType: said ?? "anytime" };
+    return late ? { ...disrupted, disruption: "delayed" } : { topic: "refund", reason: "voluntary", ...typed };
   }
   // A late train is a claim against what the feed measured, not a change of mind.
-  if (asksIf && /\brefund\b/iu.test(question) && !/\b(?:delay\w*|late)\b/iu.test(question)) return { topic: "refund", reason: "voluntary", ...typed };
-  if (asksIf && /\bsplit\b.*\bat\b/iu.test(question)) return { topic: "split_ticket" };
-  if (/\b(?:valid|dilys)\b|\boff.?peak\b.*\b(?:train|on the)\b/iu.test(question)) return { topic: "restriction" };
+  if (asksIf && /\brefund\b/iu.test(question) && !late) return { topic: "refund", reason: "voluntary", ...typed };
+  // "At 11:00" is when to travel, not where to split.
+  if (asksIf && /\bsplit\b.*\bat\b(?!\s*(?:\d|noon\b|midday\b|midnight\b))/iu.test(question)) return { topic: "split_ticket" };
+  if (/\b(?:valid|dilys)\b/iu.test(question) || (asksIf && /\boff.?peak\b.*\b(?:train|on the)\b/iu.test(question))) return { topic: "restriction" };
   return null;
 }
 

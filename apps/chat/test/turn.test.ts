@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { ReadOnlyToolName } from "@open-gbr/rail-tools";
+import type { ChatToolName } from "../src/tool-names.ts";
 import { ACCOUNT, asks, framesOf, makeWorld, MODEL_SETTINGS, modelStream, ofType, scriptModel, used, words } from "./support/world.ts";
 
 const { READ_ONLY_TOOL_NAMES } = await import("@open-gbr/rail-tools");
 const { encodeRsps3001Type06, RSPS3001_POSITIVE_TEST_VECTORS, RspTestSigner } = await import("@open-gbr/rail-core");
 const { Effect } = await import("effect");
+const { sourceOf } = await import("../src/tools.ts");
 const { proposalsFrom } = await import("../src/proposal.ts");
 const { buildDelayRepayScope, buildRailTicketScope } = await import("../../gateway/src/mandate.ts");
 
@@ -107,6 +108,21 @@ describe("a turn with no model", () => {
       expect([response.status, Number(response.headers.get("retry-after")) > 0]).toEqual([429, true]);
       expect(await response.json()).toMatchObject({ code: "chat_budget_exhausted", fields: { selfHost: expect.any(String) } });
     }
+  });
+
+  // admits: integration: the Journey Worker's word for its figures crosses the tool, and without it a card cannot say how far to trust a fare.
+  test("keeps a split search's source, so the card says how far to trust it", async () => {
+    const frames = await framesOf(await makeWorld(RULES).send({ ask: "PAD to CDF" }));
+    const [result] = ofType(frames, "tool_result");
+    if (!result?.ok) throw new Error("no answer");
+    expect(result.data).toMatchObject({ dataSource: expect.any(String) });
+    expect(result.provenance).not.toBe("unstated");
+  });
+
+  // admits: integration: a fault of the railway is answered without knowing the ticket, which a model often does not.
+  test("cites the clause for a missed connection when no ticket type was said", async () => {
+    const frames = await framesOf(await makeWorld(RULES).send({ ask: "I missed my connection" }));
+    expect(ofType(frames, "tool_result")).toMatchObject([{ data: { abstained: false, citations: [{ clause: "9.4" }] } }]);
   });
 });
 
@@ -305,6 +321,13 @@ describe("a turn with a model", () => {
   });
 });
 
+describe("where an answer came from", () => {
+  // admits: algorithmic: a live feed gone quiet still calls itself live, and a rule leaning on it would not warn.
+  test("does not call a stale feed live", () => {
+    expect(["fresh", "stale"].map((health) => sourceOf({ feed: { mode: "live", health } }))).toEqual(["live", "stale"]);
+  });
+});
+
 describe("what a claim is worth", () => {
   // admits: algorithmic: a return pays by the leg until two hours, then whole, and half an odd fare rounds up past what was paid.
   test("follows the ticket and the passenger's scheme, and is never more than the fare", () => {
@@ -316,7 +339,7 @@ describe("what a claim is worth", () => {
   });
 });
 
-// The dispatcher's type is the closed set of nine. This line stops compiling if a tool that changes something joins it.
-// @ts-expect-error a mutating tool is not a read-only one
-const mutating: ReadOnlyToolName = "rail_book_with_mandate";
+// The dispatcher's type is a closed set. This line stops compiling if a tool that changes something joins it.
+// @ts-expect-error a mutating tool is not one the concierge may run
+const mutating: ChatToolName = "rail_book_with_mandate";
 void mutating;

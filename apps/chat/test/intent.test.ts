@@ -54,3 +54,28 @@ describe("a question read without a model", () => {
     expect(readQuestion("I want my money back, it was late", undefined, back)).toMatchObject({ args: { farePence: 3_011, ticket: "return" } });
   });
 });
+
+const disruption = (kind: string) => ({ tool: "rail_lookup_policy", args: { topic: "disruption", disruption: kind, ticketType: "anytime" } });
+
+describe("a rights question read without a model", () => {
+  // admits: algorithmic: cancelling a ticket and a cancelled train share a word and have opposite answers, and rule words turn up in journey searches.
+  test("tells a change of mind from a fault of the railway, and leaves a journey search alone", () => {
+    const refund = { tool: "rail_lookup_policy", args: { topic: "refund", reason: "voluntary" } } as const;
+    const cases: readonly [string, object][] = [
+      ["Can I cancel my advance ticket?", { ...refund, args: { ...refund.args, ticketType: "advance" } }],
+      ["Can I cancel my booking?", refund],
+      ["Am I allowed to cancel my ticket?", refund],
+      ["Can I cancel my train ticket?", refund],
+      ["Can I get a refund if my train is cancelled?", disruption("cancelled")],
+      ["What happens if they cancelled my train?", disruption("cancelled")],
+      ["Can I cancel because the train is late?", disruption("delayed")],
+      ["I missed my connection", { args: { topic: "disruption", disruption: "missed_connection" } }],
+      ["I missed my connection on my advance ticket", { args: { disruption: "missed_connection", ticketType: "advance" } }],
+      ["Show me an off-peak train from PAD to CDF", { tool: "rail_live_departures" }],
+      ["Can I get a split ticket at 11:00 from PAD to CDF?", { tool: "rail_search_split_tickets" }],
+      ["Can I split my ticket at Reading?", { args: { topic: "split_ticket" } }],
+      ["Can I use my off-peak ticket on the 17:00 train?", { args: { topic: "restriction" } }],
+    ];
+    for (const [question, reading] of cases) expect([question, readQuestion(question, undefined, null)]).toMatchObject([question, reading]);
+  });
+});
