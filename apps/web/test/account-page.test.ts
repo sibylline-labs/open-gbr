@@ -97,7 +97,13 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       const device = await addDevice(context, page);
       await press(page, copy["account.create"]);
       await main(page).getByText(copy["account.passkeyOnly"]).waitFor();
-      expect(await main(page).getByRole("button", { name: named("saved.removeNamed", "Passkey") }).count()).toBe(0);
+      expect(await main(page).getByRole("button", { name: named("saved.removeNamed", copy["account.passkeyDefault"]) }).count()).toBe(0);
+      if (locale === "cy-GB") {
+        const text = await main(page).innerText();
+        expect(text).toContain("Cod pas");
+        expect(text).not.toContain("Passkey");
+        expect(text).not.toMatch(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/);
+      }
       await device.swap();
       await page.getByLabel(copy["account.label"]).fill("Phone");
       await press(page, copy["account.add"]);
@@ -141,12 +147,13 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
         await held.promise;
         await route.fulfill({ response });
       });
-      await press(page, named("account.passkeyRenameNamed", "Passkey"));
+      await press(page, named("account.passkeyRenameNamed", copy["account.passkeyDefault"]));
       const late = page.waitForResponse("**/api/account/passkeys/*");
       await press(page, copy["account.passkeySave"]);
       await answered.promise;
       await press(page, copy["account.signOut"]);
       await heading(page, copy["account.signIn"]).waitFor();
+      await main(page).getByText(copy["account.signedOut"]).waitFor();
       held.resolve();
       await (await late).finished();
       await page.waitForTimeout(200);
@@ -156,6 +163,7 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       // The device still holds the key it was removed from, and signing in with it opens nothing.
       await press(page, copy["account.signInPasskey"]);
       await main(page).getByText(copy["refusal.sign_in_refused"]).waitFor();
+      expect(await main(page).getByText(copy["account.signedOut"]).count()).toBe(0);
       expect(noise.filter((line) => !/status of 40[13]/.test(line))).toEqual([]);
       await leave(context);
     },

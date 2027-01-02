@@ -41,7 +41,7 @@ export interface NavHeaderProps {
 
 const LINK = "flex items-center text-ink-2 no-underline hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink";
 
-/** The bar across the top. Below `lg` its links and preferences move into a sheet. */
+/** The bar across the top. Below `xl` its links and preferences move into a sheet. */
 export function NavHeader({
   brand,
   items,
@@ -59,9 +59,9 @@ export function NavHeader({
   return (
     <>
       <header className={cn("reg-masthead", className)}>
-        <div className="mx-auto flex min-h-16 max-w-site items-center gap-2 px-4 sm:px-6 lg:gap-3">
-          <div className="mr-auto shrink-0 lg:mr-3">{brand}</div>
-          <nav aria-label={navLabel} className="mr-auto hidden self-stretch lg:flex">
+        <div className="mx-auto flex min-h-16 max-w-site items-center gap-2 px-4 sm:px-6 xl:gap-3">
+          <div className="mr-auto shrink-0 xl:mr-3">{brand}</div>
+          <nav aria-label={navLabel} className="mr-auto hidden self-stretch xl:flex">
             {items.map(({ href, label, quiet }) => (
               <Fragment key={href}>
                 {renderLink({
@@ -77,9 +77,9 @@ export function NavHeader({
               </Fragment>
             ))}
           </nav>
-          {preferences !== undefined && <div className="hidden shrink-0 lg:block">{preferences}</div>}
+          {preferences !== undefined && <div className="hidden shrink-0 xl:block">{preferences}</div>}
           {actions !== undefined && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-          <Button size="icon" aria-label={menuLabel} aria-haspopup="dialog" onClick={() => setOpen(true)} className="lg:hidden">
+          <Button size="icon" aria-label={menuLabel} aria-haspopup="dialog" onClick={() => setOpen(true)} className="xl:hidden">
             <Menu aria-hidden="true" />
           </Button>
         </div>
