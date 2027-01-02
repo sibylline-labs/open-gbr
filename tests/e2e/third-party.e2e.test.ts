@@ -169,8 +169,13 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
     await signIn();
     await search();
     const token = latest();
-    const live = await fetch(`${API}/v1/live/snapshot`, { headers: { authorization: `Bearer ${token}` } });
-    const { trains } = (await live.json()) as { trains: { id: string; berths?: unknown }[] };
+    const snapshot = async () => {
+      const live = await fetch(`${API}/v1/live/snapshot`, { headers: { authorization: `Bearer ${token}` } });
+      return (await live.json()) as { trains: { id: string; berths?: unknown }[] };
+    };
+    // The feed fills the snapshot after the topology is up, so the first read can hold no train yet.
+    await eventually(async () => (await snapshot()).trains.length > 0, true);
+    const { trains } = await snapshot();
     const asked: Record<string, string> = {
       "/v1/stations": "/v1/stations?q=lon",
       "/v1/fares": "/v1/fares?from=PAD&to=CDF&date=2027-01-12&railcard=YNG",
