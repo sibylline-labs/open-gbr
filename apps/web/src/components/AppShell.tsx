@@ -1,9 +1,10 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { routeContext } from "../lib/chat-context.ts";
+import { isFilmOffered, markFilmOffered } from "../lib/film.ts";
 import { t } from "../lib/i18n.ts";
 import { useApp } from "./AppState.tsx";
-import { BackfillNoticeModal } from "./BackfillNoticeModal.tsx";
+import { type FilmOpening, FilmDialog } from "./FilmDialog.tsx";
 import { Footer } from "./Footer.tsx";
 import { Header } from "./Header.tsx";
 import { HelpDrawer } from "./chat/HelpDrawer.tsx";
@@ -18,6 +19,17 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
   const route = useMemo(() => routeContext(location.pathname, location.search, tickets), [location, tickets]);
   // The address the drawer was opened on. A link followed from inside it changes the address, and so closes it.
   const [helpOn, setHelpOn] = useState<string | null>(null);
+
+  const [film, setFilm] = useState<FilmOpening | null>(null);
+
+  // Offered once to each new visitor. Only the browser knows who is new, so the server never draws it.
+  useEffect(() => {
+    if (!isFilmOffered()) setFilm("offered");
+  }, []);
+  const closeFilm = () => {
+    markFilmOffered();
+    setFilm(null);
+  };
 
   // A full page load moves focus to the new page by itself. A client navigation has to be told to.
   useEffect(() => {
@@ -36,14 +48,14 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
       <a href="#main-content" className="skip-link">
         {t(locale, "a11y.skipToMain")}
       </a>
-      <Header pathname={pathname} onHelp={() => setHelpOn(location.href)} />
+      <Header pathname={pathname} onHelp={() => setHelpOn(location.href)} onFilm={() => setFilm("asked")} />
       <main ref={main} id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {children}
       </main>
       <Footer locale={locale} />
       {/* A new one for each address, so the old one is not still fading over the page a link in it led to. */}
       <HelpDrawer key={location.href} open={helpOn === location.href} onOpenChange={(open) => setHelpOn(open ? location.href : null)} route={route} />
-      <BackfillNoticeModal />
+      <FilmDialog opening={film} onClose={closeFilm} />
     </div>
   );
 }
