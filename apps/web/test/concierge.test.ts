@@ -344,9 +344,9 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
       expect((await refused).status()).toBe(409);
 
       await page.getByRole("button", { name: EN["a11y.menu"], exact: true }).click();
-      await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.account"], exact: true }).click();
-      await page.waitForURL("**/account");
-      await page.getByRole("main").getByRole("button", { name: EN["account.signOut"], exact: true }).waitFor();
+      await page.getByRole("dialog", { name: EN["a11y.menu"] }).getByRole("link", { name: EN["nav.tickets"], exact: true }).click();
+      await page.waitForURL("**/tickets");
+      await page.getByRole("main").getByRole("article").first().waitFor();
       expect(await page.getByRole("main").getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
       await leave(context);
     },
