@@ -93,6 +93,7 @@ function makeRealTis() {
 function makeEnv(tis: TisBinding, journey?: JourneyBinding) {
   return {
     SESSION_SIGNING_KEY: TEST_SIGNING_KEY,
+    TIS_ATTESTATION_KEY: "test-tis-attestation-key",
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
     JOURNEY: journey ?? (Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding),
     TIS: tis,

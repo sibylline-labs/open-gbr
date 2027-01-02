@@ -77,7 +77,7 @@ export function startWebTopology({
         },
       },
       { appDir: "apps/journey" },
-      { appDir: "apps/darwin-ingest" },
+      { appDir: "apps/darwin-ingest", secrets: { TIS_ATTESTATION_KEY: "open-gbr-ui-tis-attestation-key-32b" } },
       {
         appDir: "apps/tis",
         vars: { HERA_LOCAL_WORKERD: "1" },

@@ -52,7 +52,7 @@ describe("buying through another app, in workerd", () => {
           secrets: { OAUTH_JWT_SIGNING_KEY: `v1:${key.pkcs8}` },
         }),
         { appDir: "apps/journey" },
-        { appDir: "apps/darwin-ingest" },
+        { appDir: "apps/darwin-ingest", secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
         { appDir: "apps/tis", vars: { HERA_LOCAL_WORKERD: "1" }, secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
       ],
       drivers: [serviceDriver(OPERATOR, { worker: "open-gbr-clients", exportName: "ClientsEntrypoint" })],

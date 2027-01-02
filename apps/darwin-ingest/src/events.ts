@@ -8,6 +8,7 @@ import {
   verifier,
 } from "@sibylline-labs/hera/v1";
 import { pence } from "@open-gbr/rail-core";
+import { attestTicketRequest } from "../../tis/src/attestation.ts";
 import { OPEN_GBR_DEFAULT_ORG_ID, type TisDelayRepayBinding } from "../../tis/src/contract.ts";
 import { toDelayEvents } from "./board.ts";
 import { assessDelayRepay, BoardQuery, DarwinDelayEvent } from "./contract.ts";
@@ -110,6 +111,7 @@ export const delaysDoorSpec = defineDoor({
 export const settleDelay = Hera.fn("Darwin.settleDelay")(function* (
   event: RecordedDarwinEvent,
   tis: HeraRpcClient<TisDelayRepayBinding> | undefined,
+  attestationKey: string | undefined,
   log: DarwinLogger,
 ) {
   yield* log.info("darwin.delay_repay_assessed", {
@@ -122,7 +124,7 @@ export const settleDelay = Hera.fn("Darwin.settleDelay")(function* (
   });
   if (tis === undefined) return;
 
-  const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
+  const signed = yield* attestTicketRequest(attestationKey, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, {
     kind: "darwin_event",
     eventId: event.eventId,
     boardingCrs: event.boardingCrs,
@@ -135,6 +137,8 @@ export const settleDelay = Hera.fn("Darwin.settleDelay")(function* (
     observedAt: event.observedAt,
     source: event.source,
   });
+
+  const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, signed);
 
   yield* log.info("darwin.delay_repay_settled", {
     eventId: receipt.eventId,

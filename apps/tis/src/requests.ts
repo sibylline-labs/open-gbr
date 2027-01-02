@@ -55,7 +55,11 @@ const QuotedTicket = HeraSchema.closedStruct({
   ),
 });
 
-export const IssueTicket = HeraSchema.closedStruct({ quote: QuotedTicket, mandate: VerifiedSpendMandate });
+export const IssueTicket = HeraSchema.closedStruct({
+  quote: QuotedTicket,
+  mandate: VerifiedSpendMandate,
+  attestation: Schema.String,
+});
 
 const PassengerClaim = HeraSchema.closedStruct({
   claimReconcileKey: Schema.String,
@@ -64,6 +68,7 @@ const PassengerClaim = HeraSchema.closedStruct({
   delayMinutes: Schema.Int,
   delayedToc: Schema.String,
   mandate: VerifiedSpendMandate,
+  attestation: Schema.String,
 });
 
 export const DarwinClaim = HeraSchema.closedStruct({
@@ -78,6 +83,7 @@ export const DarwinClaim = HeraSchema.closedStruct({
   scheduledDeparture: Schema.String,
   observedAt: Schema.String,
   source: Schema.Literals(["live", "published-timetable", "fixture"]),
+  attestation: Schema.String,
 });
 
 export const DelayRepayClaim = Schema.Union([PassengerClaim, DarwinClaim]);
@@ -145,9 +151,9 @@ type KeyDrift<A, B> = A extends string | number | boolean | null | undefined
 type NoDrift<Keys extends never> = Keys;
 
 export type SchemasMatchContract = [
-  NoDrift<KeyDrift<typeof IssueTicket.Type, IssueTicketRequest>>,
-  NoDrift<KeyDrift<typeof PassengerClaim.Type, DelayRepayClaimRequest>>,
-  NoDrift<KeyDrift<typeof DarwinClaim.Type, DarwinDelayEventClaimRequest>>,
+  NoDrift<KeyDrift<typeof IssueTicket.Type, Attested<IssueTicketRequest>>>,
+  NoDrift<KeyDrift<typeof PassengerClaim.Type, Attested<DelayRepayClaimRequest>>>,
+  NoDrift<KeyDrift<typeof DarwinClaim.Type, Attested<DarwinDelayEventClaimRequest>>>,
   NoDrift<KeyDrift<typeof ExportNightlyLennon.Type, ExportNightlyLennonRequest>>,
   NoDrift<KeyDrift<typeof ChangeTicket.Type, Attested<ChangeTicketRequest>>>,
   NoDrift<KeyDrift<typeof RefundTicket.Type, Attested<RefundTicketRequest>>>,

@@ -14,7 +14,7 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 1. `open-gbr-tis` (`TIS_ATTESTATION_KEY`, optional `OPERATOR_ALERT_EMAIL`)
 2. `open-gbr-journey` (no secrets)
 3. `open-gbr-live-ingest` (container image + optional `RDM_KAFKA_DARWIN`, `RDM_KAFKA_TD`, `RDM_KAFKA_TRUST`, `NROD_STOMP`)
-4. `open-gbr-darwin-ingest` (optional `RDM_DARWIN_API_KEY`)
+4. `open-gbr-darwin-ingest` (the same `TIS_ATTESTATION_KEY` as `tis`, optional `RDM_DARWIN_API_KEY`)
 5. `open-gbr-accounts` (`OTP_PEPPER`, min 32 chars)
 6. `open-gbr-clients` (`OTP_PEPPER` min 32 chars, `OAUTH_JWT_SIGNING_KEY`, optional `GITHUB_OAUTH_CLIENT_ID` & `GITHUB_OAUTH_CLIENT_SECRET`)
 7. `open-gbr-campaign` (`OTP_PEPPER`, min 32 chars)
@@ -26,7 +26,7 @@ Open GBR deploys strictly with the official GA **`cf` CLI** and typed `cloudflar
 
 | Worker | Secret | Required | Format / Behaviour When Unset |
 |---|---|---|---|
-| `open-gbr-tis` and `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | One value on both, 16 characters or more. `scripts/deploy.ts` gives both a new random one when either has none. It takes the old one off the gateway before it changes either, so if a deploy stops half way, the next one repairs it. If they differ, `tis` refuses refunds, changes and what an operator decides about an order. |
+| `open-gbr-tis`, `open-gbr-darwin-ingest` and `open-gbr-gateway` | `TIS_ATTESTATION_KEY` | Yes | One value on all three, 16 characters or more. `scripts/deploy.ts` gives all three a new random one when any lacks it. It takes the old one off the gateway before it changes any, so if a deploy stops half way, the next one repairs it. If they differ, `tis` refuses ticket issuance, Delay Repay, refunds, changes and what an operator decides about an order. |
 | `open-gbr-tis` | `OPERATOR_ALERT_EMAIL` | Optional | Recipient for `tis.order.needs_review@1` operator alerts sent by the `tis-events` queue consumer (without `reconcileKey`). Unset logs `tis.order_needs_review` without emailing. |
 | `open-gbr-gateway` | `SESSION_SIGNING_KEY` | Yes | Random key auto-generated on first deploy; signs gateway attestations to `tis`. |
 | `open-gbr-gateway` | `OPERATOR_ADMIN_TOKEN` | Optional | Minimum 32 characters. Opens `/v1/operator/*`: app suspension, and the queue of orders the railway never confirmed. Unset refuses everyone (`403`); `scripts/deploy.ts` warns that orders in review cannot be settled. |

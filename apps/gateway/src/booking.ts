@@ -41,6 +41,7 @@ import {
   splitLegsOf,
   type SplitLegSummary,
 } from "@open-gbr/rail-tools";
+import { attestTicketRequest } from "../../tis/src/attestation.ts";
 import {
   type CollectOrderRequest,
   OPEN_GBR_DEFAULT_ORG_ID,
@@ -68,7 +69,7 @@ export const ClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):
 
 /** What booking needs of the gateway's `api` door. */
 export interface BookingDoor {
-  readonly env: { readonly SESSION_SIGNING_KEY: string };
+  readonly env: { readonly SESSION_SIGNING_KEY: string; readonly TIS_ATTESTATION_KEY?: string };
   readonly clients: Pick<GatewayClients, "darwin" | "journey" | "tis">;
 }
 
@@ -456,9 +457,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   const signatures = yield* presentedSignatures(presented, options.httpRequest);
   const pickupSecret = yield* Effect.promise(() => orderPickupSecret(signatures, reconcileKey));
   const pickupHash = yield* Effect.promise(() => orderPickupHash(pickupSecret));
-  if (options.recordOrder !== undefined) yield* options.recordOrder(reconcileKey);
-  options.onOrder?.({ reconcileKey, pickupSecret });
-  const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, {
+  const issueRequest = yield* attestTicketRequest(door.env.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, {
     quote: {
       reconcileKey,
       pickupHash,
@@ -484,6 +483,9 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
       allowedDestinationCrs: to,
     },
   });
+  if (options.recordOrder !== undefined) yield* options.recordOrder(reconcileKey);
+  options.onOrder?.({ reconcileKey, pickupSecret });
+  const issued = yield* tis.issue(OPEN_GBR_DEFAULT_ORG_ID, issueRequest);
 
   return { verified, attestation, crsRoute, issued, tis };
 });
@@ -723,7 +725,7 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
   const { board, service, delay } = yield* lateService(darwin, claim, ticket);
 
   const legIndex = claim.leg === "return" ? 1 : 0;
-  const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
+  const claimRequest = yield* attestTicketRequest(door.env.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, {
     claimReconcileKey: `claim:${ticket.utn}:${legIndex}:${claim.serviceId}:${delay.minutes}`,
     utn: ticket.utn,
     legIndex,
@@ -736,6 +738,7 @@ export const claimDelayRepay = Hera.fn("Gateway.claimDelayRepay")(function* (
       allowedDestinationCrs: claim.to,
     },
   });
+  const receipt = yield* tis.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, claimRequest);
 
   return {
     ok: true as const,

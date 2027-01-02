@@ -55,7 +55,7 @@ key, or failing `HeraDst` conservation invariants.
 
 ## T4: Gateway attestation or tenant isolation bypassed
 
-**Shape:** `TisEntrypoint` accepts a money call without verifying the gateway HMAC attestation
+**Shape:** `TisEntrypoint` or `TisDelayRepayEntrypoint` accepts a money call (`issue`, `delayRepay`, `change`, `refund`) without verifying the caller's HMAC attestation
 (`TIS_ATTESTATION_KEY`) or accepts an `orgId` outside the single-tenant boundary / another tenant's
 ledger.
 
@@ -63,7 +63,8 @@ ledger.
 drain refunds.
 
 **Fingerprint:** `apps/tis/src/index.ts` or `tis-ledger.ts` skipping attestation verification
-(`requireAttestation` in `apps/tis/src/attestation.ts`, called by the `change` and `refund` doors) or
+(`requireAttestation` in `apps/tis/src/attestation.ts`, called by `issue`, `delayRepay` on both
+entrypoints, `change`, `refund`, and `recovery`) or
 bypassing tenant routing on `TisLedger`.
 
 **Typical severity:** critical.

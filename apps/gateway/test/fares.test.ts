@@ -43,6 +43,7 @@ function open() {
   });
   const env = {
     SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
+    TIS_ATTESTATION_KEY: "test-tis-attestation-key",
     JOURNEY: Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding,
     TIS: tis,
   };

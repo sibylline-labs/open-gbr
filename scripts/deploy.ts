@@ -101,7 +101,11 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
   {
     appDir: "apps/darwin-ingest",
     workerName: "open-gbr-darwin-ingest",
-    secrets: [{ name: "RDM_DARWIN_API_KEY", optional: true }],
+    secrets: [
+      { name: "RDM_DARWIN_API_KEY", optional: true },
+      // Signs automated Delay Repay events for `open-gbr-tis`, which refuses them under any other value.
+      { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
+    ],
   },
   {
     appDir: "apps/accounts",
@@ -139,7 +143,7 @@ export const DEPLOY_ORDER: readonly DeployTarget[] = [
     workerName: "open-gbr-gateway",
     secrets: [
       { name: "SESSION_SIGNING_KEY" },
-      // Signs refunds and changes for `open-gbr-tis`, which refuses them under any other value.
+      // Signs sales, Delay Repay claims, refunds, changes, and operator recovery decisions for `open-gbr-tis`.
       { name: "TIS_ATTESTATION_KEY", shared: true, minLength: 16 },
       // Opens the routes that suspend an app or settle an order in review. Without it they refuse everyone.
       {

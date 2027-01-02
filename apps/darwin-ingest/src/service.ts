@@ -15,6 +15,11 @@ import { type BoardSource, makeBoardSource } from "./source.ts";
 export interface DarwinIngestEnv {
   /** @pragma:key srn:secret:open-gbr-darwin-ingest/RDM_DARWIN_API_KEY */
   readonly RDM_DARWIN_API_KEY?: string;
+  /**
+   * The same value `open-gbr-tis` holds. Without it, Delay Repay events cannot be attested to TIS.
+   * @pragma:key srn:secret:open-gbr-darwin-ingest/TIS_ATTESTATION_KEY
+   */
+  readonly TIS_ATTESTATION_KEY?: string;
   /** Published timetable, so boards are real when no Darwin key is set. */
   readonly TIMETABLE_R2?: R2BinaryBucketLike;
   /** Live Network Rail running over that timetable. */
@@ -59,7 +64,8 @@ export const makeDarwin = (log: DarwinLogger) =>
           (result) => ({ ...result, stations: stations.length }),
         );
       },
-      delays: ({ clients }, event: DarwinDelayEvent) => settleDelay(event, clients.delayRepay, log),
+      delays: ({ env, clients }, event: DarwinDelayEvent) =>
+        settleDelay(event, clients.delayRepay, env.TIS_ATTESTATION_KEY, log),
     },
     { clients: darwinClients, singleTenant: { because: "Train times and delays are national and public." } },
   );

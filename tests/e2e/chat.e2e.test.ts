@@ -26,10 +26,13 @@ async function site(chat: { vars?: Record<string, string>; secrets?: Record<stri
       {
         appDir: "apps/gateway",
         vars: { PASSKEY_RP_ID: "localhost", PASSKEY_ORIGIN: origin },
-        secrets: { SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b" },
+        secrets: {
+          SESSION_SIGNING_KEY: "open-gbr-e2e-session-signing-key-32b",
+          TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b",
+        },
       },
       { appDir: "apps/journey" },
-      { appDir: "apps/darwin-ingest" },
+      { appDir: "apps/darwin-ingest", secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
       { appDir: "apps/tis", vars: { HERA_LOCAL_WORKERD: "1" }, secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" } },
       {
         appDir: "apps/accounts",

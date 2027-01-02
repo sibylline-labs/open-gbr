@@ -31,9 +31,15 @@ const RP_ID = "open-gbr.example";
 const ORIGIN = "https://open-gbr.example";
 const FIXED_NOW = 1_767_000_000;
 
-function makeEnv(tis: TisBinding, signingKey = TEST_SIGNING_KEY, journey?: JourneyBinding) {
+function makeEnv(
+  tis: TisBinding,
+  signingKey = TEST_SIGNING_KEY,
+  journey?: JourneyBinding,
+  attestationKey: string | null = "test-tis-attestation-key",
+) {
   return {
     SESSION_SIGNING_KEY: signingKey,
+    ...(attestationKey === null ? {} : { TIS_ATTESTATION_KEY: attestationKey }),
     DARWIN: new DarwinEntrypoint({} as never, {} as never),
     JOURNEY: journey ?? (Reflect.construct(JourneyEntrypoint, [{}, {}]) as JourneyBinding),
     TIS: tis,
@@ -660,6 +666,30 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     );
     expect(unboundJourney.status).toBe(503);
     expect(okTis.issueCalls).toHaveLength(0);
+
+    // Unset or short TIS_ATTESTATION_KEY fails closed with 503 before touching TIS; mismatched key fails 403 at TIS.
+    const noAttest = await fetchGateway(
+      new Request("https://gateway.test/v1/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "PAD", to: "CDF", mandate: proof }),
+      }),
+      makeEnv(okTis.tis, TEST_SIGNING_KEY, undefined, null),
+    );
+    expect(noAttest.status).toBe(503);
+    expect(okTis.issueCalls).toHaveLength(0);
+
+    const wrongAttest = await fetchGateway(
+      new Request("https://gateway.test/v1/tickets/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "PAD", to: "CDF", mandate: proof }),
+      }),
+      makeEnv(okTis.tis, TEST_SIGNING_KEY, undefined, "mismatched-attestation-key"),
+    );
+    expect(wrongAttest.status).toBe(403);
+    expect(okTis.issueCalls).toHaveLength(1);
+    expect(okTis.fulfilCalls).toHaveLength(0);
   });
 
   // admits: integration: the claim crosses barcode verification, the Mandate, Darwin's delay and the ledger; a hole in any one pays out money.
@@ -727,6 +757,25 @@ describe("gateway cryptographic Mandate verification & real TisEntrypoint RPC", 
     }
 
     const paid = await post(path, claim);
+    // Unset or mismatched TIS_ATTESTATION_KEY fails closed on Delay Repay claims too.
+    const noAttestClaim = await fetchGateway(
+      new Request(`https://gateway.test${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(claim),
+      }),
+      makeEnv(tis, TEST_SIGNING_KEY, undefined, null),
+    );
+    expect(noAttestClaim.status).toBe(503);
+    const wrongAttestClaim = await fetchGateway(
+      new Request(`https://gateway.test${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(claim),
+      }),
+      makeEnv(tis, TEST_SIGNING_KEY, undefined, "mismatched-attestation-key"),
+    );
+    expect(wrongAttestClaim.status).toBe(403);
     expect(paid.status).toBe(200);
     expect(paid.body.data).toMatchObject({
       utn,

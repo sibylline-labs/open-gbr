@@ -323,6 +323,7 @@ const approve = Hera.fn("Gateway.approveCheckout")(function* (
   if (tis === undefined) return yield* tisUnavailable();
   if (darwin === undefined) return yield* HeraError.serviceUnavailable("Delay Repay claims are not configured");
   yield* gatewaySigningKey(door.env.SESSION_SIGNING_KEY);
+  yield* gatewaySigningKey(door.env.TIS_ATTESTATION_KEY);
   const { userId: passenger } = yield* accounts.account(session);
   const signers = yield* accounts.passkeySigners(session);
 
