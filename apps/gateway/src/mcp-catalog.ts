@@ -21,8 +21,14 @@ const BOOK_WITH_MANDATE: McpToolDefinition = {
       date: { ...DATE, description: "Optional travel date (YYYY-MM-DD)" },
       departAfter: { ...CLOCK, description: "Optional earliest departure time (HH:MM)" },
       railcard: { type: "string", description: "Optional Railcard code (YNG, TSU, 2TR, NEW, SRN, FAM, DIS)" },
-      adults: { type: "integer", minimum: 1, maximum: 9, description: "Adults travelling (default: 1)" },
+      adults: { type: "integer", minimum: 0, maximum: 9, description: "Adults travelling (default: 1; use 0 with children >= 1 for a child ticket)" },
       children: { type: "integer", minimum: 0, maximum: 9, description: "Children travelling (default: 0)" },
+      passengerIndex: {
+        type: "integer",
+        minimum: 0,
+        maximum: 17,
+        description: "Optional 0-based passenger slot when issuing multiple individual passenger tickets under one Mandate",
+      },
       farePence: {
         type: "integer",
         minimum: 0,

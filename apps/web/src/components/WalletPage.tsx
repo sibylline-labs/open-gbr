@@ -9,7 +9,14 @@ import { t, type Locale } from "../lib/i18n.ts";
 import { usePendingOrders } from "../lib/orders.ts";
 import { keepWalletPageOffline, type StoredTrip, type WalletTicket } from "../lib/pwa-wallet.ts";
 import { stationName } from "../lib/stations.ts";
-import { googleWalletJson, ticketDisplay, ticketGoogleWallet, ticketPdf, ticketPkpass } from "../lib/ticket-files.ts";
+import {
+  googleWalletJson,
+  ticketDisplay,
+  ticketGoogleWallet,
+  ticketPdf,
+  ticketPkpass,
+  type TicketPortion,
+} from "../lib/ticket-files.ts";
 import { useApp } from "./AppState.tsx";
 import { ChangeTicket } from "./ChangeTicket.tsx";
 import { DelayClaim } from "./DelayClaim.tsx";
@@ -52,7 +59,7 @@ function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: S
     [
       t(locale, "summary.party"),
       [
-        t(locale, "party.adults", { count: trip.adults }),
+        ...(trip.adults > 0 ? [t(locale, "party.adults", { count: trip.adults })] : []),
         ...(trip.children > 0 ? [t(locale, "party.children", { count: trip.children })] : []),
       ].join(", "),
     ],
@@ -75,33 +82,37 @@ function TripFacts({ locale, trip }: { readonly locale: Locale; readonly trip: S
 
 const titleId = (utn: string): string => `ticket-${utn}`;
 
-function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly ticket: WalletTicket }) {
-  const { trip, utn, payloadHex, ended } = ticket;
-  const { saveTicket, tickets } = useApp();
+function EticketCoupon({
+  locale,
+  ticket,
+  portion,
+  heading,
+  showPortionHeading,
+}: {
+  readonly locale: Locale;
+  readonly ticket: WalletTicket;
+  readonly portion: TicketPortion;
+  readonly heading: string;
+  readonly showPortionHeading: boolean;
+}) {
+  const { utn, payloadHex, returnPayloadHex } = ticket;
   const queryClient = useQueryClient();
-  const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
-  // A change with no answer yet may already have voided this ticket.
-  const changing = usePendingOrders().some((order) => order.replaces === utn);
-  const end = async (how: NonNullable<WalletTicket["ended"]>) => {
-    await saveTicket({ ...ticket, ended: how });
-    // The button that was pressed goes away with its panel, and focus would go with it.
-    document.getElementById(titleId(how.replacedBy ?? utn))?.focus();
-  };
+  const barcodeKey = portion === "return" && returnPayloadHex !== undefined ? returnPayloadHex : payloadHex;
   const { data: eticket, error } = useQuery({
-    queryKey: ["eticket", payloadHex],
+    queryKey: ["eticket", portion, barcodeKey],
     staleTime: Number.POSITIVE_INFINITY,
     networkMode: "always",
-    queryFn: () => ticketDisplay(ticket),
-    enabled: ended === undefined,
+    queryFn: () => ticketDisplay(ticket, portion),
   });
   const [failure, setFailure] = useState<unknown>(null);
   const [google, setGoogle] = useState<"idle" | "asking" | "unconfigured">("idle");
+  const fileSuffix = returnPayloadHex === undefined ? "" : portion === "return" ? "-ret" : "-out";
   const addToGoogleWallet = async () => {
     const stillHere = sameSession(queryClient);
     setFailure(null);
     setGoogle("asking");
     try {
-      const pass = await ticketGoogleWallet(ticket);
+      const pass = await ticketGoogleWallet(ticket, portion);
       if (!stillHere()) {
         setGoogle("idle");
         return;
@@ -111,25 +122,88 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
         window.location.assign(pass.saveUrl);
         return;
       }
-      downloadBytes(googleWalletJson(pass), "application/json", `open-gbr-${utn}-google-wallet.json`);
+      downloadBytes(googleWalletJson(pass), "application/json", `open-gbr-${utn}${fileSuffix}-google-wallet.json`);
       setGoogle("unconfigured");
     } catch (reason) {
       setGoogle("idle");
       if (stillHere()) setFailure(reason);
     }
   };
-  const save = (make: (from: WalletTicket) => Promise<Uint8Array>, type: string, extension: string) => async () => {
+  const save = (make: (from: WalletTicket, part: TicketPortion) => Promise<Uint8Array>, type: string, extension: string) => async () => {
     setFailure(null);
     try {
-      downloadBytes(await make(ticket), type, `open-gbr-${utn}.${extension}`);
+      downloadBytes(await make(ticket, portion), type, `open-gbr-${utn}${fileSuffix}.${extension}`);
     } catch (reason) {
       setFailure(reason);
     }
   };
+  const barcodeAlt = t(locale, "wallet.barcodeAlt", { utn });
+  const portionLabel = t(locale, portion === "return" ? "results.inward" : "results.outward");
+
+  return (
+    <div data-coupon={portion} className="grid gap-4">
+      {showPortionHeading && <h3 className="text-row font-semibold text-ink">{portionLabel}</h3>}
+      {error && <Problem locale={locale} error={error} />}
+      {eticket && (
+        <div className="grid justify-center gap-3 md:grid-cols-[repeat(2,minmax(0,20rem))] md:gap-5">
+          <EticketHeader {...eticket} barcodeAlt={barcodeAlt} />
+          <EticketBlocks model={eticket.model} />
+        </div>
+      )}
+      <div className="grid gap-2 sm:flex sm:flex-wrap">
+        {eticket && (
+          <Sheet
+            title={showPortionHeading ? `${heading} \u2014 ${portionLabel}` : heading}
+            closeLabel={t(locale, "wallet.closeBarcode")}
+            className="w-screen"
+            trigger={
+              <Button size="sm" className="w-full sm:w-auto">
+                <Maximize2 aria-hidden="true" />
+                {t(locale, "wallet.fullScreen")}
+              </Button>
+            }
+          >
+            <div className="grid justify-items-center">
+              <EticketHeader {...eticket} barcodeAlt={barcodeAlt} barcodeFirst />
+            </div>
+          </Sheet>
+        )}
+        <Button size="sm" className="w-full sm:w-auto" onClick={save(ticketPdf, "application/pdf", "pdf")}>
+          <FileText aria-hidden="true" />
+          {t(locale, "wallet.pdf")}
+        </Button>
+        <Button size="sm" className="w-full sm:w-auto" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
+          <Download aria-hidden="true" />
+          {t(locale, "wallet.pkpass")}
+        </Button>
+        <Button size="sm" className="w-full sm:w-auto" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
+          <WalletCards aria-hidden="true" />
+          {t(locale, "wallet.google")}
+        </Button>
+      </div>
+      <p role="status" className="text-row text-ink-2 empty:hidden">
+        {google === "unconfigured" && t(locale, "wallet.googleUnconfigured")}
+      </p>
+      {failure !== null && <Problem locale={locale} error={failure} />}
+    </div>
+  );
+}
+
+function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly ticket: WalletTicket }) {
+  const { trip, utn, returnPayloadHex, ended } = ticket;
+  const { saveTicket, tickets } = useApp();
+  const replaces = tickets?.some((other) => other.ended?.replacedBy === utn) === true;
+  // A change with no answer yet may already have voided this ticket.
+  const changing = usePendingOrders().some((order) => order.replaces === utn);
+  const end = async (how: NonNullable<WalletTicket["ended"]>) => {
+    await saveTicket({ ...ticket, ended: how });
+    // The button that was pressed goes away with its panel, and focus would go with it.
+    document.getElementById(titleId(how.replacedBy ?? utn))?.focus();
+  };
   const heading = trip
     ? t(locale, "home.route", { from: stationName(trip.from, locale), to: stationName(trip.to, locale) })
     : ticket.corridorLabel;
-  const barcodeAlt = t(locale, "wallet.barcodeAlt", { utn });
+  const hasReturnCoupon = returnPayloadHex !== undefined;
 
   return (
     <Card render={<li />} className="list-none">
@@ -144,6 +218,11 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
               <span className="font-mono tabular-nums">
                 {trip.departure} {"\u2013"} {trip.arrival}
               </span>
+              {" \u00b7 "}
+              {[
+                ...(trip.adults > 0 ? [t(locale, "party.adults", { count: trip.adults })] : []),
+                ...(trip.children > 0 ? [t(locale, "party.children", { count: trip.children })] : []),
+              ].join(", ")}
             </p>
           )}
           {trip && <OtherStations locale={locale} trip={trip} />}
@@ -158,51 +237,29 @@ function TicketCard({ locale, ticket }: { readonly locale: Locale; readonly tick
         <p className="rounded-sm border border-danger/30 bg-danger/8 px-3 py-2 text-center text-ui font-semibold text-danger">
           {t(locale, "wallet.watermark")}
         </p>
-        {error && ended === undefined && <Problem locale={locale} error={error} />}
-        {eticket && ended === undefined && (
-          <div className="grid justify-center gap-3 md:grid-cols-[repeat(2,minmax(0,20rem))] md:gap-5">
-            <EticketHeader {...eticket} barcodeAlt={barcodeAlt} />
-            <EticketBlocks model={eticket.model} />
+        {ended === undefined && (
+          <div className="grid gap-5">
+            <EticketCoupon
+              locale={locale}
+              ticket={ticket}
+              portion="outward"
+              heading={heading}
+              showPortionHeading={hasReturnCoupon}
+            />
+            {hasReturnCoupon && (
+              <div className="border-t border-hairline pt-5">
+                <EticketCoupon
+                  locale={locale}
+                  ticket={ticket}
+                  portion="return"
+                  heading={heading}
+                  showPortionHeading
+                />
+              </div>
+            )}
           </div>
         )}
         <div className="grid gap-4 border-t border-hairline pt-5">
-          {ended === undefined && (
-            <div className="flex flex-wrap gap-2">
-              {eticket && (
-                <Sheet
-                  title={heading}
-                  closeLabel={t(locale, "wallet.closeBarcode")}
-                  className="w-screen"
-                  trigger={
-                    <Button size="sm">
-                      <Maximize2 aria-hidden="true" />
-                      {t(locale, "wallet.fullScreen")}
-                    </Button>
-                  }
-                >
-                  <div className="grid justify-items-center">
-                    <EticketHeader {...eticket} barcodeAlt={barcodeAlt} barcodeFirst />
-                  </div>
-                </Sheet>
-              )}
-              <Button size="sm" onClick={save(ticketPdf, "application/pdf", "pdf")}>
-                <FileText aria-hidden="true" />
-                {t(locale, "wallet.pdf")}
-              </Button>
-              <Button size="sm" onClick={save(ticketPkpass, "application/vnd.apple.pkpass", "pkpass")}>
-                <Download aria-hidden="true" />
-                {t(locale, "wallet.pkpass")}
-              </Button>
-              <Button size="sm" disabled={google === "asking"} onClick={() => void addToGoogleWallet()}>
-                <WalletCards aria-hidden="true" />
-                {t(locale, "wallet.google")}
-              </Button>
-            </div>
-          )}
-          <p role="status" className="text-row text-ink-2 empty:hidden">
-            {google === "unconfigured" && t(locale, "wallet.googleUnconfigured")}
-          </p>
-          {failure !== null && <Problem locale={locale} error={failure} />}
           {trip ? <TripFacts locale={locale} trip={trip} /> : <p className="text-row text-ink-2">{t(locale, "wallet.specimen")}</p>}
           {trip && ended === undefined && (
             <div>

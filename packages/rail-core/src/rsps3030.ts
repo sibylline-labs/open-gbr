@@ -310,15 +310,19 @@ export function formatRsps3030JourneySummary(couponType: CouponType, originCrs: 
   return `${JOURNEY_DIRECTION[couponType]}${originCrs.toUpperCase()} \u2013 ${destinationCrs.toUpperCase()}`;
 }
 
+function titleCaseFeedText(name: string): string {
+  const isFeedName = name === name.toUpperCase() && !/^[A-Z0-9]{3}$/.test(name);
+  return isFeedName
+    ? name.replace(/[A-Z0-9']+/g, (word) => (/\d/.test(word) ? word : `${word.charAt(0)}${word.slice(1).toLowerCase()}`))
+    : name;
+}
+
 /**
  * Field 00211. The fares feed names tickets in capitals, and the specification prints them in title
  * case with the class as part of the name (`Advance Single 1ST`). A bare ticket code stays a code.
  */
-function ticketTypeText(name: string, travelClass: Rsps3001TravelClass): string {
-  const isFeedName = name === name.toUpperCase() && !/^[A-Z0-9]{3}$/.test(name);
-  const text = isFeedName
-    ? name.replace(/[A-Z0-9']+/g, (word) => (/\d/.test(word) ? word : `${word.charAt(0)}${word.slice(1).toLowerCase()}`))
-    : name;
+export function formatRsps3030TicketName(name: string, travelClass: Rsps3001TravelClass = "standard"): string {
+  const text = titleCaseFeedText(name);
   return travelClass === "first" && !/\b(1ST|FIRST)\b/i.test(text) ? `${text} 1ST` : text;
 }
 
@@ -419,9 +423,9 @@ export function buildRsps3030DisplayModel(input: Rsps3030RenderInput): Rsps3030D
       journeySummary: formatRsps3030JourneySummary(input.couponType, input.originCrs, input.destinationCrs),
       origin: { name: input.originName.toUpperCase(), crs: input.originCrs.toUpperCase() },
       destination: { name: input.destinationName.toUpperCase(), crs: input.destinationCrs.toUpperCase() },
-      ticketType: { label: "TICKET TYPE", value: ticketTypeText(input.ticketTypeName, input.travelClass) },
+      ticketType: { label: "TICKET TYPE", value: formatRsps3030TicketName(input.ticketTypeName, input.travelClass) },
       // The route's text alone: its five-digit code is not part of field E0039.
-      route: { label: "ROUTE", value: input.routeDescription.replace(/\s*\(\d{5}\)$/, "") },
+      route: { label: "ROUTE", value: titleCaseFeedText(input.routeDescription.replace(/\s*\(\d{5}\)$/, "")) },
       status: { label: input.passengerType === "child" ? "CHILD" : "ADULT", value: input.railcardLabel ?? "\u2013" },
       columns: columns[format],
       utn,

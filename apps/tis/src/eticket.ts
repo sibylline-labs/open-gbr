@@ -14,6 +14,7 @@ import {
   bytesToHexUpper,
   decodeRsps3001Type06,
   encodeRsps3001Type06,
+  getGbStation,
   isoDateToRsps3001Days,
   mintPence,
   normalizeRailcardCode,
@@ -90,7 +91,7 @@ const STATION_META_BY_CRS: Readonly<Record<string, StationMeta>> = {
 
 function resolveStationMeta(crs: string): StationMeta {
   const upper = crs.toUpperCase();
-  return STATION_META_BY_CRS[upper] ?? { nlc: "0000", name: upper };
+  return STATION_META_BY_CRS[upper] ?? { nlc: "0000", name: getGbStation(upper)?.name ?? upper };
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +131,21 @@ export function makeTestSignerRspSigningLayer(
               () => new RspSigningPortError({ reasonCode: "invalid_valid_date", retryable: false }),
             ),
           );
+          const purchaseDateDays =
+            input.purchaseDate === undefined
+              ? startDateDays
+              : yield* isoDateToRsps3001Days(input.purchaseDate).pipe(
+                  Effect.mapError(
+                    () => new RspSigningPortError({ reasonCode: "invalid_purchase_date", retryable: false }),
+                  ),
+                );
+          const purchaseTimeMinutes = input.purchaseTimeMinutes ?? 0;
+          if (!Number.isSafeInteger(purchaseTimeMinutes) || purchaseTimeMinutes < 0 || purchaseTimeMinutes > 1439) {
+            return yield* new RspSigningPortError({
+              reasonCode: "invalid_purchase_time",
+              retryable: false,
+            });
+          }
 
           const railcardCode = input.railcard === undefined ? null : normalizeRailcardCode(input.railcard);
           if (input.railcard !== undefined && railcardCode === null) {
@@ -156,8 +172,8 @@ export function makeTestSignerRspSigningLayer(
             originNlc: origin.nlc,
             destinationNlc: destination.nlc,
             sellingNlc: origin.nlc,
-            passengerType: "adult",
-            couponType: "single",
+            passengerType: input.passengerType ?? "adult",
+            couponType: input.couponType ?? "single",
             discountStatusCode: discounted ? 40 : 0,
             routeCode: 0,
             startDateDays,
@@ -165,8 +181,8 @@ export function makeTestSignerRspSigningLayer(
             departTimeFlag: "none",
             noIpeFlag: true,
             purchaseDetails: {
-              purchaseDateDays: startDateDays,
-              purchaseTimeMinutes: 0,
+              purchaseDateDays,
+              purchaseTimeMinutes,
               purchasePricePence: farePence,
               discounted,
               validityCode: "01",
@@ -251,6 +267,8 @@ export const fulfilIssuedEticket = heraFn("Tis.fulfilIssuedEticket")(function* (
     isAccredited: !decoded.isUnaccreditedTestTicket,
   });
 
+  const restrictionCode = request.restrictionCode ?? decoded.payload.restrictionCode;
+
   const renderInput = {
     barcode: decoded.barcode,
     utn: decoded.utn,
@@ -273,11 +291,10 @@ export const fulfilIssuedEticket = heraFn("Tis.fulfilIssuedEticket")(function* (
     couponType: request.couponType ?? decoded.payload.couponType,
     validFromDate: decoded.startDateIso,
     validUntilDate: request.validUntilDate ?? decoded.startDateIso,
+    ...(decoded.purchaseDateIso !== null ? { purchaseDate: decoded.purchaseDateIso } : {}),
     ...(request.departureTime !== undefined ? { departureTime: request.departureTime } : {}),
     farePence,
-    ...(decoded.payload.restrictionCode !== undefined
-      ? { restrictionCode: decoded.payload.restrictionCode }
-      : {}),
+    ...(restrictionCode !== undefined ? { restrictionCode } : {}),
     ...(request.railcardLabel !== undefined ? { railcardLabel: request.railcardLabel } : {}),
     ...(decoded.payload.purchaseDetails?.purchaseReferenceCode !== undefined
       ? { purchaseReference: decoded.payload.purchaseDetails.purchaseReferenceCode }

@@ -20,10 +20,13 @@ export interface StoredTrip {
   readonly travelClass: "standard" | "first";
   readonly couponType: CouponType;
   readonly restrictionCode?: string;
+  readonly routeDescription?: string;
   /** The trains, in order. Absent on a ticket saved before the wallet kept them. */
   readonly legs?: readonly Rsps3030ItineraryLeg[];
   readonly adults: number;
   readonly children: number;
+  /** Zero-based slot when a multi-passenger purchase issues one ticket per passenger under one Mandate. */
+  readonly passengerIndex?: number;
   readonly railcard?: RailcardCode;
   readonly passengerName: string;
   readonly seats: SeatPreferences;
@@ -36,8 +39,10 @@ export interface WalletTicket {
   readonly corridorLabel: string;
   readonly fareDisplay: string;
   readonly watermark: string;
-  /** The signed 233-character barcode. */
+  /** The signed 233-character barcode (outward coupon on open returns). */
   readonly payloadHex: string;
+  /** Signed 233-character `RET:` barcode sharing `utn` with swapped origin/destination on open returns. */
+  readonly returnPayloadHex?: string;
   readonly savedAtIso: string;
   /** Shared by tickets bought together in one checkout so the wallet keeps them in travel order. */
   readonly basketId?: string;

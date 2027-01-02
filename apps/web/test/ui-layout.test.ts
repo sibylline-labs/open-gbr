@@ -498,9 +498,10 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       while (!(await stored())) await Bun.sleep(50);
       await context.setOffline(true);
       await page.reload();
-      const barcode = main(page).getByRole("article").getByRole("img");
-      await barcode.waitFor();
-      expect(await barcode.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+      const barcodes = main(page).getByRole("article").getByRole("img");
+      await barcodes.nth(2).waitFor();
+      expect(await barcodes.count()).toBe(3);
+      expect(await barcodes.first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
       await page.getByRole("status").filter({ hasText: EN["nav.offlineBadge"] }).first().waitFor();
       await leave(context);
     },
@@ -525,11 +526,68 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       await demoModal.waitFor({ state: "visible" });
       await demoModal.getByRole("button", { name: EN["demo.confirm"] }).click();
       await page.waitForURL("**/tickets");
-      await main(page).getByRole("article").nth(1).waitFor();
+      await main(page).getByRole("article").nth(5).waitFor();
       expect(await main(page).getByRole("article").getByRole("heading", { level: 2 }).allInnerTexts()).toEqual([
         "London Paddington to Penzance",
+        "London Paddington to Penzance",
+        "London Paddington to Penzance",
+        "Penzance to London Paddington",
+        "Penzance to London Paddington",
         "Penzance to London Paddington",
       ]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: real browser checkout, multi-passenger wallet rendering, OUT/RET coupon downloads, and single-payout Delay Repay across all Workers.
+  test(
+    "2 adults and 1 child on an open return produce 3 tickets (1 CHILD) with swapped OUT/RET coupons and single-payout Delay Repay",
+    async () => {
+      const context = await browser!.newContext({ acceptDownloads: true });
+      await dismissBackfill(context);
+      const page = await watched(context);
+      const noise = listen(page);
+      await buyTicket(page, `${SEARCH}&type=open_return`);
+      const articles = main(page).getByRole("article");
+      await articles.nth(2).waitFor();
+      expect(await articles.count()).toBe(3);
+
+      const cardTexts = await articles.allInnerTexts();
+      const childCards = cardTexts.filter((text) => text.includes("CHILD") && !text.includes("Adults: 0"));
+      const adultCards = cardTexts.filter((text) => text.includes("ADULT") && !text.includes("CHILD"));
+      expect(childCards).toHaveLength(1);
+      expect(adultCards).toHaveLength(2);
+      for (const text of cardTexts) {
+        expect(text).toContain("OUT: PAD \u2013 PNZ");
+        expect(text).toContain("RET: PNZ \u2013 PAD");
+      }
+
+      const first = articles.first();
+      const outCoupon = first.locator('[data-coupon="outward"]');
+      const retCoupon = first.locator('[data-coupon="return"]');
+      await outCoupon.getByRole("img").waitFor();
+      await retCoupon.getByRole("img").waitFor();
+      const [outFile] = await Promise.all([
+        page.waitForEvent("download"),
+        outCoupon.getByRole("button", { name: EN["wallet.pkpass"] }).click(),
+      ]);
+      const [retFile] = await Promise.all([
+        page.waitForEvent("download"),
+        retCoupon.getByRole("button", { name: EN["wallet.pkpass"] }).click(),
+      ]);
+      expect(outFile.suggestedFilename()).toEndWith("-out.pkpass");
+      expect(retFile.suggestedFilename()).toEndWith("-ret.pkpass");
+      expect(await Bun.file(await outFile.path()).text()).toStartWith("PK");
+      expect(await Bun.file(await retFile.path()).text()).toStartWith("PK");
+
+      await first.getByRole("button", { name: EN["claim.heading"] }).click();
+      await first.getByRole("button", { name: /^Claim £/ }).first().click();
+      await first.getByText(/^Paid £/).first().waitFor();
+      await first.getByRole("button", { name: /^Claim £/ }).first().click();
+      await first.getByText(/^Already paid/).first().waitFor();
+
+      expect(noise).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

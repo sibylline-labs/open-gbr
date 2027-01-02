@@ -14,7 +14,12 @@ Every sealed barcode is an exact **233-character** uppercase alphanumeric string
 | Segment | Length | Encoding & Contents |
 |---|---|---|
 | **Header** | `15` chars | Format identifier (`06`), 2-character `IssuingSystemID` (strictly `ZZ` in Open GBR), 11-character Appendix C 42-bit Base-30 Unique Ticket Number (`ZZ` + 9-char Base-30 sequence), and version marker. |
-| **Signed payload** | `218` chars | Base26-encoded 128-byte RSA-1024 PKCS#1 v1.5 signature block wrapping a 108-byte MSB-first bitfield (origin/destination NLC, travel date, fare in integer pence, class, coupon type, ticket code, restriction, Appendix E DEC 6-bit text fields) plus an 8-byte SHA-256 integrity seal. |
+| **Signed payload** | `218` chars | Base26-encoded 128-byte RSA-1024 PKCS#1 v1.5 signature block wrapping a 108-byte MSB-first bitfield (origin/destination NLC, travel date, real `Europe/London` purchase date/time, fare in integer pence, class, `adult`/`child` passenger type, `single`/`outward`/`return`/`season` coupon type, ticket code, restriction, Appendix E DEC 6-bit text fields) plus an 8-byte SHA-256 integrity seal. |
+
+### Per-Passenger & Open-Return Coupons (RSPS3001 §2.6.4 & RSPS3030 §3.8)
+
+- Each passenger in a multi-passenger purchase receives their own individual `ADULT` or `CHILD` eTicket with a distinct UTN (`passengerIndex` disambiguates same-fare passengers issued under one Mandate).
+- Open returns (`couponType: "return"`) sign two Type 06 barcodes sharing one UTN: an outward coupon (`couponType: "outward"`, UBI `UTN+O`, `OUT: FROM – TO`) and a return coupon (`couponType: "return"`, UBI `UTN+R`, `RET: TO – FROM` with swapped origin and destination). Delay Repay, refunds, exchanges, and LENNON settlement still key on the shared UTN so each journey is paid at most once.
 
 ### `RspSigningPort` & Fail-Closed Issuer Enforcement
 

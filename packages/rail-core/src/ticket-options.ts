@@ -25,6 +25,16 @@ export interface TicketOption extends RailcardEffect {
   readonly validForDeparture: boolean;
   /** One adult, after any Railcard. */
   readonly amountPence: Pence;
+  /** One adult at full undiscounted fare. */
+  readonly originalPence: Pence;
+  /** One child, after any applicable Railcard or statutory 50% discount. */
+  readonly childUnitPence: Pence;
+  /** How many adults in the party receive the Railcard discount (`0..adults`). */
+  readonly coveredAdults: number;
+  /** True when a presented Railcard (`FAM`/`NEW`) reduced the child fare below 50%. */
+  readonly childRailcardApplied: boolean;
+  /** Fares-feed route wording (e.g. `ANY PERMITTED`, `VIA YORK`). */
+  readonly routeDescription: string;
   /** Everyone travelling. */
   readonly partyTotalPence: Pence;
   readonly partyTotalDisplay: string;
@@ -99,6 +109,11 @@ export const priceTicketOptions = heraFn("RailCore.priceTicketOptions")(function
       restrictionCode,
       validForDeparture: yield* input.allows(restrictionCode),
       amountPence,
+      originalPence: original,
+      childUnitPence: party.childUnitPence,
+      coveredAdults: party.coveredAdults,
+      childRailcardApplied: party.childRailcardApplied,
+      routeDescription: fare.route.description,
       partyTotalPence: party.totalPence,
       partyTotalDisplay: formatGbp(party.totalPence),
       undiscountedPartyTotalPence: party.undiscountedPartyTotalPence,

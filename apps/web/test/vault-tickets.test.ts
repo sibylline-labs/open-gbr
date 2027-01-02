@@ -108,4 +108,35 @@ describe("moving a ticket between the wallet and the vault", () => {
       "OLDER000001",
     ]);
   });
+
+  // admits: algorithmic: verifies meta JSON round-trip of dual OUT/RET barcodes and deterministic multi-passenger basket ordering.
+  test("keeps returnPayloadHex through vault round trip and orders multi-passenger basket cleanly", () => {
+    const returnHex = "cd".repeat(116);
+    const withReturn: WalletTicket = {
+      ...ticket("RETPAIR0001", "2027-01-02T10:00:00.000Z"),
+      basketId: "party-1",
+      returnPayloadHex: returnHex,
+      trip: { ...trip, couponType: "return", passengerIndex: 0, routeDescription: "Any Permitted" },
+    };
+    const row = toSaved(withReturn)!;
+    expect(fromSaved(row)).toEqual(withReturn);
+
+    const adult2: WalletTicket = {
+      ...ticket("RETPAIR0002", "2027-01-02T10:00:01.000Z"),
+      basketId: "party-1",
+      returnPayloadHex: returnHex,
+      trip: { ...trip, couponType: "return", passengerIndex: 1 },
+    };
+    const child: WalletTicket = {
+      ...ticket("RETPAIR0003", "2027-01-02T10:00:02.000Z"),
+      basketId: "party-1",
+      returnPayloadHex: returnHex,
+      trip: { ...trip, couponType: "return", adults: 0, children: 1, passengerIndex: 2 },
+    };
+    expect(mergeTickets([child, adult2, withReturn], []).map(({ utn }) => utn)).toEqual([
+      "RETPAIR0001",
+      "RETPAIR0002",
+      "RETPAIR0003",
+    ]);
+  });
 });

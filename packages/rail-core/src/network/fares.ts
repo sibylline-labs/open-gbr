@@ -70,13 +70,57 @@ export interface GroupPricing extends RailcardEffect {
   readonly adults: number;
   readonly children: number;
   readonly adultUnitPence: Pence;
+  /** One adult at full undiscounted fare (used for adults beyond a Railcard's adult slot count). */
+  readonly fullAdultUnitPence: Pence;
   readonly childUnitPence: Pence;
+  /** How many adults actually received a Railcard discount on this fare (`0..adults`). */
+  readonly coveredAdults: number;
+  /** True when a presented Railcard (`FAM`/`NEW`) reduced the child fare below the statutory 50% rate. */
+  readonly childRailcardApplied: boolean;
   readonly totalPence: Pence;
   readonly totalDisplay: string;
   readonly throughTotalPence: Pence;
   readonly throughTotalDisplay: string;
   readonly savingsTotalPence: Pence;
   readonly savingsTotalDisplay: string;
+}
+
+/** One passenger's exact share of a priced party fare. */
+export interface PassengerFare {
+  readonly passengerType: "adult" | "child";
+  readonly farePence: Pence;
+  readonly railcard: RailcardCode | null;
+}
+
+/** Splits a priced party into one fare per passenger, summing strictly to the party total. */
+export function expandPassengerFares(input: {
+  readonly adults: number;
+  readonly children: number;
+  readonly railcard: RailcardCode | null;
+  readonly adultUnitPence: Pence;
+  readonly fullAdultUnitPence: Pence;
+  readonly childUnitPence: Pence;
+  readonly coveredAdults: number;
+  readonly childRailcardApplied: boolean;
+}): readonly PassengerFare[] {
+  const adults = Math.max(0, Math.trunc(input.adults));
+  const children = Math.max(0, Math.trunc(input.children));
+  const covered = Math.max(0, Math.min(adults, Math.trunc(input.coveredAdults)));
+  const passengers: PassengerFare[] = [];
+  for (let i = 0; i < covered; i++) {
+    passengers.push({ passengerType: "adult", farePence: input.adultUnitPence, railcard: input.railcard });
+  }
+  for (let i = covered; i < adults; i++) {
+    passengers.push({ passengerType: "adult", farePence: input.fullAdultUnitPence, railcard: null });
+  }
+  for (let i = 0; i < children; i++) {
+    passengers.push({
+      passengerType: "child",
+      farePence: input.childUnitPence,
+      railcard: input.childRailcardApplied ? input.railcard : null,
+    });
+  }
+  return passengers;
 }
 
 /** One priced cell in a journey's Standard / First Class fare matrix. */
@@ -519,9 +563,10 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
     else if (rc === "2TR") discountedAdultSlots += 2;
     else discountedAdultSlots += 1;
   }
-  const coveredAdults = Math.min(passengers.adults, discountedAdultSlots);
-  const fullFareAdults = Math.max(0, passengers.adults - coveredAdults);
+  const rawCoveredAdults = Math.min(passengers.adults, discountedAdultSlots);
+  const rawFullFareAdults = Math.max(0, passengers.adults - rawCoveredAdults);
 
+  const statutoryChildSplit = statutoryChildUnit(input.splitUndiscountedUnitPence);
   const childSplitUnit = yield* evalChildUnit(input.splitUndiscountedUnitPence);
   const childThroughUnit = yield* evalChildUnit(input.throughUndiscountedUnitPence);
 
@@ -531,8 +576,8 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
     childUnit: Pence,
   ): Pence => {
     let total = ZERO_PENCE;
-    for (let i = 0; i < coveredAdults; i++) total = addPence(total, coveredUnit);
-    for (let i = 0; i < fullFareAdults; i++) total = addPence(total, fullUnit);
+    for (let i = 0; i < rawCoveredAdults; i++) total = addPence(total, coveredUnit);
+    for (let i = 0; i < rawFullFareAdults; i++) total = addPence(total, fullUnit);
     for (let i = 0; i < passengers.children; i++) total = addPence(total, childUnit);
     return total;
   };
@@ -543,17 +588,25 @@ export const computeGroupPricing = heraFn("RailCore.computeGroupPricing")(functi
     input.throughUndiscountedUnitPence,
     childThroughUnit,
   );
-  const undiscountedPartyTotalPence = partyTotal(splitFull, splitFull, statutoryChildUnit(splitFull));
+  const undiscountedPartyTotalPence = partyTotal(splitFull, splitFull, statutoryChildSplit);
   const railcardApplied = totalPence < undiscountedPartyTotalPence;
 
   const savingsTotalPence = subtractPence(throughTotalPence, totalPence);
-  const adultUnitPence = coveredAdults > 0 ? input.splitUnitPence : input.splitUndiscountedUnitPence;
+  const coveredAdults = rawCoveredAdults > 0 && input.splitUnitPence < splitFull ? rawCoveredAdults : 0;
+  const adultUnitPence = coveredAdults > 0 ? input.splitUnitPence : splitFull;
+  const childRailcardApplied =
+    passengers.children > 0 &&
+    (primaryCard === "FAM" || primaryCard === "NEW") &&
+    childSplitUnit < statutoryChildSplit;
 
   return {
     adults: passengers.adults,
     children: passengers.children,
     adultUnitPence,
+    fullAdultUnitPence: splitFull,
     childUnitPence: childSplitUnit,
+    coveredAdults,
+    childRailcardApplied,
     totalPence,
     totalDisplay: formatGbp(totalPence),
     throughTotalPence,

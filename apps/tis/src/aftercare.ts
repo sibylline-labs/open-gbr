@@ -455,12 +455,13 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
     yield* openOrder(book, { ...key, amountPence: exchange.totalDuePence }, { kind: "ticket_change", request, lines: exchange.lines });
   }
   const issued = yield* Effect.gen(function* () {
-    const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
+    const { rars2HoldId, barcode, returnBarcode, todCtr } = yield* reserveAndSign({
       quote,
       header,
       originCrs,
       destinationCrs,
       farePence: newFarePence,
+      nowMs,
       resume: resume !== undefined,
     });
     const ticket = yield* mintIssuedTicket({
@@ -473,6 +474,7 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
       rars2HoldId,
       todCtr,
       barcode,
+      ...(returnBarcode === undefined ? {} : { returnBarcode }),
     });
 
     yield* db.transactWithOutbox(function* (tx) {

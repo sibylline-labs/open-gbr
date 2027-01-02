@@ -1,5 +1,5 @@
 import "@sibylline-labs/hera/testing/bun-preload";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { Effect } from "effect";
 import {
   forgeHeaderLiveTocIssuer,
@@ -245,5 +245,135 @@ describe("apps/tis RSPS3001 Type 06 & RSPS3030 eTicket fulfilment", () => {
         portsLayer,
       ),
     ).rejects.toThrow();
+  });
+
+  afterEach(() => void setSystemTime());
+
+  // admits: integration: exercises real TisLedger SQLite DO, RspTestSigner RSA-1024 Type 06 encoding, PDF 1.4, and .pkpass round-trip across child passengerType, real Europe/London purchase date, and dual OUT/RET open-return barcodes sharing one UTN.
+  test("tis_ledger_encodes_real_purchase_date_child_passenger_and_dual_return_barcodes", async () => {
+    setSystemTime(new Date("2027-01-02T14:25:00Z"));
+    const twins = createRailTwinSuite({ defaultRars2Capacity: 10 });
+    const signer = await Effect.runPromise(RspTestSigner.createEphemeral("zz-tis-test-03"));
+    const portsLayer = makeTestSignerTisPortsLayer(twins, signer);
+    const harness = HeraTest.makeTestTenantDoHarness(TisLedger, {
+      orgId: HeraTest.SAMPLE_IDS.orgId,
+      env: { TIS_ATTESTATION_KEY: "test-attestation-key" } as unknown as TisEnv,
+    });
+
+    const issued = await harness.instance.issueTicket(
+      {
+        quote: {
+          reconcileKey: "rk-eticket-child-return-01",
+          sequence9: "K7M89P2QR",
+          couponType: "return",
+          validDate: "2027-01-12",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-ref",
+          isReturnTicket: true,
+          delayRepayScheme: "dr15",
+          ticketCode: "SVR",
+          party: { adults: 0, children: 1, railcard: null },
+          seatReservation: { holdId: "hold-child-ret-01", trainKey: "GW:2027-01-12:10:16:PAD-CDF", seats: 1 },
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "CDF",
+              farePence: 6855,
+              ticketType: "SVR",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+          ],
+        },
+        mandate: makeMandate({ maxPence: 10_000 }),
+      },
+      portsLayer,
+    );
+
+    expect(issued.utn).toBe("ZZK7M89P2QR");
+    expect(issued.returnBarcode).toBeDefined();
+
+    // Idempotent replay restores BOTH outward and return barcodes from SQLite.
+    const replayed = await harness.instance.issueTicket(
+      {
+        quote: {
+          reconcileKey: "rk-eticket-child-return-01",
+          sequence9: "K7M89P2QR",
+          couponType: "return",
+          validDate: "2027-01-12",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-ref",
+          isReturnTicket: true,
+          delayRepayScheme: "dr15",
+          ticketCode: "SVR",
+          party: { adults: 0, children: 1, railcard: null },
+          seatReservation: { holdId: "hold-child-ret-01", trainKey: "GW:2027-01-12:10:16:PAD-CDF", seats: 1 },
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "CDF",
+              farePence: 6855,
+              ticketType: "SVR",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+          ],
+        },
+        mandate: makeMandate({ maxPence: 10_000 }),
+      },
+      portsLayer,
+    );
+    expect(replayed.returnBarcode?.payload).toBe(issued.returnBarcode?.payload);
+
+    const outDecoded = await Effect.runPromise(verifyEticketBarcode({ barcode233: issued.barcode.payload, verifier: signer }));
+    const retDecoded = await Effect.runPromise(verifyEticketBarcode({ barcode233: issued.returnBarcode!.payload, verifier: signer }));
+
+    expect(outDecoded.utn).toBe("ZZK7M89P2QR");
+    expect(retDecoded.utn).toBe("ZZK7M89P2QR");
+    expect(outDecoded.ubi).toBe("ZZK7M89P2QRO");
+    expect(retDecoded.ubi).toBe("ZZK7M89P2QRR");
+    expect(outDecoded.payload.couponType).toBe("outward");
+    expect(retDecoded.payload.couponType).toBe("return");
+    expect(outDecoded.payload.passengerType).toBe("child");
+    expect(retDecoded.payload.passengerType).toBe("child");
+    expect(outDecoded.payload.originNlc).toBe("1072");
+    expect(outDecoded.payload.destinationNlc).toBe("3087");
+    expect(retDecoded.payload.originNlc).toBe("3087");
+    expect(retDecoded.payload.destinationNlc).toBe("1072");
+    expect(outDecoded.startDateIso).toBe("2027-01-12");
+    expect(outDecoded.purchaseDateIso).toBe("2027-01-02");
+    expect(outDecoded.purchaseTimeHhmm).toBe("14:25");
+    expect(retDecoded.purchaseDateIso).toBe("2027-01-02");
+
+    // Fulfilled PDF & .pkpass print the real purchase date ("02 January 2027"), CHILD, and OUT:/RET: headers.
+    const outBundle = await Effect.runPromise(
+      fulfilIssuedEticket({
+        barcode233: issued.barcode.payload,
+        originCrs: "PAD",
+        destinationCrs: "CDF",
+        ticketTypeCode: "SVR",
+        ticketTypeName: "OFF-PEAK R",
+        routeDescription: "ANY PERMITTED",
+        verifier: signer,
+      }),
+    );
+    const retBundle = await Effect.runPromise(
+      fulfilIssuedEticket({
+        barcode233: issued.returnBarcode!.payload,
+        originCrs: "CDF",
+        destinationCrs: "PAD",
+        ticketTypeCode: "SVR",
+        ticketTypeName: "OFF-PEAK R",
+        routeDescription: "ANY PERMITTED",
+        verifier: signer,
+      }),
+    );
+
+    expect(outBundle.pkpass.passJson.boardingPass.headerFields[0]?.value).toBe("OUT: PAD \u2013 CDF");
+    expect(retBundle.pkpass.passJson.boardingPass.headerFields[0]?.value).toBe("RET: CDF \u2013 PAD");
+    expect(outBundle.pkpass.passJson.boardingPass.auxiliaryFields[0]?.label).toBe("CHILD");
+    expect(retBundle.pkpass.passJson.boardingPass.auxiliaryFields[0]?.label).toBe("CHILD");
+    expect(outBundle.pkpass.passJson.boardingPass.backFields.find((f) => f.key === "ticketDetails")?.value).toContain("Purchased on 02 January 2027");
+    expect(retBundle.pkpass.passJson.boardingPass.backFields.find((f) => f.key === "ticketDetails")?.value).toContain("Purchased on 02 January 2027");
+    expect(new TextDecoder("latin1").decode(outBundle.pdf.bytes)).toContain("Purchased on 02 January 2027");
+    expect(new TextDecoder("latin1").decode(retBundle.pdf.bytes)).toContain("RET: CDF");
   });
 });

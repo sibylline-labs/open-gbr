@@ -13,11 +13,17 @@ import {
   type DelayRepayResult,
   type DelayRepayScheme,
   formatGbp,
+  formatRsps3030TicketName,
   mintPence,
+  normalizeRailcardCode,
+  operatorName,
   type Pence,
+  RAIL_REPLACEMENT,
+  RAILCARD_RULES,
   RailcardQuerySchema,
   RSPS3001_BARCODE_LENGTH,
   RSPS3001_SPEC_VERSION,
+  type Rsps3030ItineraryLeg,
   type Rsps3030PassJson,
   orderPickupHash,
   orderPickupSecret,
@@ -85,8 +91,10 @@ export const IssueTicketRequest = Schema.Struct({
   ticketCode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Z0-9]{3}$/))),
   travelClass: Schema.optionalKey(Schema.Literals(["standard", "first"])),
   /** Everyone `farePence` is for, with the Railcard they hold. One adult without them. */
-  adults: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 }))),
+  adults: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
   children: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
+  /** Zero-based passenger slot when buying multiple individual tickets under one Mandate. */
+  passengerIndex: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 17 }))),
   mandate: Schema.optionalKey(Schema.Unknown),
 });
 export type IssueTicketRequest = typeof IssueTicketRequest.Type;
@@ -185,6 +193,8 @@ export interface IssuedTicketResponse {
   readonly gatewayAttestation: string;
   readonly mandate: VerifiedMandate;
   readonly eticket: FulfilledEticketResponse;
+  /** Separate `RET:` eTicket coupon sharing the same UTN with origin and destination swapped on open returns. */
+  readonly returnEticket?: FulfilledEticketResponse;
   readonly delayRepay: BookingDelayRepayStatus;
   readonly tisService: string;
 }
@@ -241,8 +251,15 @@ export const FareCodes = HeraError.codes("open_gbr", {
 });
 
 /** What everyone travelling pays for a train's split. Priced for one adult alone when the train has no party price. */
-const partySplitPence = ({ splitTicket, groupPricing }: PricedTrain, people: number): number | null =>
-  groupPricing?.totalPence ?? (people === 1 ? splitTicket.splitPence : null);
+const partySplitPence = (
+  { splitTicket, groupPricing }: PricedTrain,
+  sale: { readonly people: number; readonly adults?: number; readonly children?: number },
+): number | null => {
+  if (sale.adults === 0 && (sale.children ?? 0) > 0) {
+    return groupPricing?.childUnitPence === undefined ? null : groupPricing.childUnitPence * sale.children!;
+  }
+  return groupPricing?.totalPence ?? (sale.people === 1 ? splitTicket.splitPence : null);
+};
 
 /**
  * The fare a sale is for, with whose refund and change rules it follows, or `undefined` when this train sells no such
@@ -258,30 +275,67 @@ export function soldFare(
     /** What everyone travelling pays together. */
     readonly farePence: number;
     readonly people: number;
+    readonly adults?: number;
+    readonly children?: number;
     readonly kind: TicketOption["kind"];
     readonly ticketCode?: string;
     readonly travelClass?: TicketOption["travelClass"];
   },
-): { readonly band: TicketBand; readonly ticketCode: string; readonly isSplit: boolean } | undefined {
+):
+  | {
+      readonly band: TicketBand;
+      readonly ticketCode: string;
+      readonly travelClass: "standard" | "first";
+      readonly description: string;
+      readonly routeDescription: string;
+      readonly restrictionCode?: string;
+      readonly isSplit: boolean;
+    }
+  | undefined {
   const { ticketOptions = [], splitTicket } = train;
-  const options = ticketOptions.filter(
-    (option) =>
+  const childOnly = sale.adults === 0 && (sale.children ?? 0) > 0;
+  const options = ticketOptions.filter((option) => {
+    const expectedPence = childOnly ? option.childUnitPence * sale.children! : option.partyTotalPence;
+    return (
       option.validForDeparture &&
-      option.partyTotalPence === sale.farePence &&
+      expectedPence === sale.farePence &&
       option.kind === sale.kind &&
       (sale.ticketCode === undefined || option.ticketCode === sale.ticketCode) &&
-      (sale.travelClass === undefined || option.travelClass === sale.travelClass),
-  );
+      (sale.travelClass === undefined || option.travelClass === sale.travelClass)
+    );
+  });
   const isSplit =
     sale.kind === "single" &&
     sale.travelClass !== "first" &&
-    partySplitPence(train, sale.people) === sale.farePence &&
+    partySplitPence(train, sale) === sale.farePence &&
     splitTicket.legs.some(({ ticket }) => sale.ticketCode === undefined || ticket.code === sale.ticketCode);
   const parts = isSplit ? splitTicket.legs : [];
   const bands = new Set([...options.map(({ band }) => band), ...parts.map(({ ticket }) => ticketBand(ticket))]);
   const band = BAND_RULES.find((rule) => bands.has(rule));
-  const ticketCode = sale.ticketCode ?? parts[0]?.ticket.code ?? options[0]?.ticketCode;
-  return band === undefined || ticketCode === undefined ? undefined : { band, ticketCode, isSplit };
+  const matchedOption = options[0];
+  const matchedPart = parts[0];
+  const ticketCode = sale.ticketCode ?? matchedPart?.ticket.code ?? matchedOption?.ticketCode;
+  if (band === undefined || ticketCode === undefined) return undefined;
+  const travelClass = sale.travelClass ?? matchedOption?.travelClass ?? "standard";
+  const rawDescription = matchedOption?.description ?? matchedPart?.ticket.description ?? ticketCode;
+  const description =
+    isSplit && parts.length > 1
+      ? `${formatRsps3030TicketName(matchedPart?.ticket.description ?? ticketCode, travelClass)} (Condition 14 Split)`
+      : rawDescription;
+  const routeDescription =
+    isSplit && parts.length > 1
+      ? (matchedPart?.route?.description ?? "Any Permitted")
+      : (matchedOption?.routeDescription ?? matchedPart?.route?.description ?? "Any Permitted");
+  const restrictionCode = matchedOption?.restrictionCode ?? undefined;
+  return {
+    band,
+    ticketCode,
+    travelClass,
+    description,
+    routeDescription,
+    ...(restrictionCode === undefined ? {} : { restrictionCode }),
+    isSplit,
+  };
 }
 
 /** Has the ticketing Worker check the signature. With no binding to it, the barcode is refused. */
@@ -338,9 +392,13 @@ const assessCorridorDelayRepay = Hera.fn("Gateway.assessCorridorDelayRepay")(fun
     } satisfies BookingDelayRepayStatus;
   }
 
+  const isReturnTicket = input.couponType === "return";
+  const singleLegPence = isReturnTicket
+    ? yield* mintPence(Math.floor((input.farePence + 1) / 2)).pipe(Effect.orDie)
+    : input.farePence;
   const ticket = {
-    singleLegPence: input.farePence,
-    isReturnTicket: input.couponType === "return",
+    singleLegPence,
+    isReturnTicket,
     scheme: input.scheme,
   } as const;
 
@@ -391,7 +449,12 @@ export interface QuotedTicket {
   readonly names?: { readonly originName: string; readonly destinationName: string };
   readonly travelClass?: "standard" | "first";
   readonly ticketCode?: string;
+  readonly ticketName?: string;
+  readonly routeDescription?: string;
+  readonly restrictionCode?: string;
+  readonly itineraryLegs?: ReadonlyArray<Rsps3030ItineraryLeg>;
   readonly ticketBand?: TicketBand;
+  readonly passengerIndex?: number;
   readonly party: TicketParty;
 }
 
@@ -410,7 +473,7 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   presented: PresentedMandate,
   options: BookTicketOptions = {},
 ) {
-  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode, party } = quote;
+  const { from, to, travelDate, farePence, legs, couponType, scheme, departureTime, travelClass, ticketCode, passengerIndex, party } = quote;
   const band = quote.ticketBand;
   const crsRoute = formatCrsRoute(from, to);
   // Fail-closed cryptographic gate: executes BEFORE any access to the `tis` client.
@@ -435,9 +498,15 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   const { tis } = door.clients;
   if (tis === undefined) return yield* tisUnavailable();
 
-  const seed = `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}:${travelDate}`;
+  const seed = `${verified.chainDigest}:${crsRoute}:${farePence}:${couponType}:${travelDate}${passengerIndex === undefined ? "" : `:${passengerIndex}`}`;
   const sequence9 = yield* deriveSequence9(seed);
-  const reconcileKey = saleReconcileKey({ chainDigest: verified.chainDigest, crsRoute, farePence, couponType });
+  const reconcileKey = saleReconcileKey({
+    chainDigest: verified.chainDigest,
+    crsRoute,
+    farePence,
+    couponType,
+    ...(passengerIndex === undefined ? {} : { passengerIndex }),
+  });
 
   const tisLegs: readonly SplitTicketLegInput[] = legs.map((leg) => ({
     originCrs: leg.from,
@@ -490,6 +559,53 @@ export const sellQuoted = Hera.fn("Gateway.sellQuoted")(function* (
   return { verified, attestation, crsRoute, issued, tis };
 });
 
+/** Maps one fulfilled RSPS3030 bundle and signed barcode into the gateway API response shape. */
+function toFulfilledEticketResponse(input: {
+  readonly fulfilled: Awaited<ReturnType<NonNullable<GatewayClients["tis"]>["fulfilEticket"]>> extends Effect.Effect<infer B, any, any> ? B : never;
+  readonly barcode: { readonly issuingSystemId: string; readonly keyId: string; readonly signatureHex: string };
+  readonly from: CrsCode;
+  readonly to: CrsCode;
+  readonly couponType: CouponType;
+  readonly totalPence: Pence;
+}): FulfilledEticketResponse {
+  const { fulfilled, barcode, from, to, couponType, totalPence } = input;
+  return {
+    barcodeType: "06",
+    utn: fulfilled.utn,
+    ubi: fulfilled.ubi,
+    issuingSystemId: barcode.issuingSystemId,
+    couponType,
+    unaccreditedTestWatermark: TEST_UNACCREDITED_WATERMARK_SHORT,
+    watermarkBanner: fulfilled.watermark,
+    crsRoute: formatCrsRoute(from, to),
+    from,
+    to,
+    totalPence,
+    totalDisplay: formatGbp(totalPence),
+    barcode233: fulfilled.barcode233,
+    payload: fulfilled.barcode233,
+    validForRailTravel: false,
+    barrierAccepted: false,
+    rsps3001: {
+      specVersion: RSPS3001_SPEC_VERSION,
+      barcodeLength: fulfilled.barcode233.length,
+      originNlc: fulfilled.decoded.payload.originNlc,
+      destinationNlc: fulfilled.decoded.payload.destinationNlc,
+      startDateIso: fulfilled.decoded.startDateIso,
+      keyId: barcode.keyId,
+      signatureHex: barcode.signatureHex,
+    },
+    rsps3030: {
+      aztecSvg: fulfilled.aztecSvg.svg,
+      aztecSize: fulfilled.aztecSvg.symbol.size,
+      pdfByteLength: fulfilled.pdf.byteLength,
+      pkpassByteLength: fulfilled.pkpass.byteLength,
+      pkpassEntryNames: fulfilled.pkpass.entryNames,
+      pkpassPassJson: fulfilled.pkpass.passJson,
+    },
+  };
+}
+
 /** Sells a ticket and draws it: `RSPS3030` fulfilment metadata alongside live Delay Repay status. */
 const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
   door: BookingDoor,
@@ -497,21 +613,61 @@ const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
   presented: PresentedMandate,
   options: BookTicketOptions,
 ) {
-  const { from, to, legs, couponType, scheme, departureTime, names, travelClass } = quote;
+  const {
+    from,
+    to,
+    legs,
+    couponType,
+    scheme,
+    departureTime,
+    names,
+    travelClass,
+    ticketCode,
+    ticketName,
+    routeDescription,
+    restrictionCode,
+    itineraryLegs,
+    party,
+  } = quote;
   const { verified, attestation, crsRoute, issued, tis } = yield* sellQuoted(door, quote, presented, options);
 
-  const primaryTicketType = legs[0]?.ticketType ?? "SVR";
+  const primaryTicketType = ticketCode ?? legs[0]?.ticketType ?? "SVR";
+  const resolvedTicketName =
+    ticketName ?? (legs.length > 1 ? `${primaryTicketType} (Condition 14 Split)` : primaryTicketType);
+  const normalizedCard = party.railcard === null ? null : normalizeRailcardCode(party.railcard);
+  const railcardLabel = normalizedCard === null ? undefined : RAILCARD_RULES[normalizedCard].name;
+  const outwardCouponType: CouponType = issued.returnBarcode !== undefined ? "outward" : couponType;
+  const sharedFulfil = {
+    ticketTypeCode: primaryTicketType,
+    ticketTypeName: resolvedTicketName,
+    ...(routeDescription === undefined ? {} : { routeDescription }),
+    ...(travelClass === undefined ? {} : { travelClass }),
+    ...(restrictionCode === undefined ? {} : { restrictionCode }),
+    ...(railcardLabel === undefined ? {} : { railcardLabel }),
+  };
+
   const fulfilled = yield* tis.fulfilEticket({
     barcode233: issued.barcode.payload,
     originCrs: from,
     destinationCrs: to,
-    ticketTypeCode: primaryTicketType,
-    ticketTypeName: legs.length > 1 ? `${primaryTicketType} (Condition 14 Split)` : primaryTicketType,
-    couponType,
+    couponType: outwardCouponType,
     ...names,
-    ...(travelClass === undefined ? {} : { travelClass }),
+    ...sharedFulfil,
     ...(departureTime === undefined ? {} : { departureTime }),
+    ...(itineraryLegs !== undefined && itineraryLegs.length > 0 ? { itineraryLegs } : {}),
   });
+
+  const returnFulfilled =
+    issued.returnBarcode === undefined
+      ? undefined
+      : yield* tis.fulfilEticket({
+          barcode233: issued.returnBarcode.payload,
+          originCrs: to,
+          destinationCrs: from,
+          ...(names === undefined ? {} : { originName: names.destinationName, destinationName: names.originName }),
+          couponType: "return",
+          ...sharedFulfil,
+        });
 
   const delayRepay = yield* assessCorridorDelayRepay(door.clients.darwin, {
     from,
@@ -540,45 +696,48 @@ const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
     todCtr: issued.todCtr,
     gatewayAttestation: attestation,
     mandate: verified,
-    eticket: {
-      barcodeType: "06",
-      utn: fulfilled.utn,
-      ubi: fulfilled.ubi,
-      issuingSystemId: issued.barcode.issuingSystemId,
-      couponType,
-      unaccreditedTestWatermark: TEST_UNACCREDITED_WATERMARK_SHORT,
-      watermarkBanner: fulfilled.watermark,
-      crsRoute,
+    eticket: toFulfilledEticketResponse({
+      fulfilled,
+      barcode: issued.barcode,
       from,
       to,
+      couponType: outwardCouponType,
       totalPence: issued.totalPence,
-      totalDisplay: formatGbp(issued.totalPence),
-      barcode233: fulfilled.barcode233,
-      payload: fulfilled.barcode233,
-      validForRailTravel: false,
-      barrierAccepted: false,
-      rsps3001: {
-        specVersion: RSPS3001_SPEC_VERSION,
-        barcodeLength: fulfilled.barcode233.length,
-        originNlc: fulfilled.decoded.payload.originNlc,
-        destinationNlc: fulfilled.decoded.payload.destinationNlc,
-        startDateIso: fulfilled.decoded.startDateIso,
-        keyId: issued.barcode.keyId,
-        signatureHex: issued.barcode.signatureHex,
-      },
-      rsps3030: {
-        aztecSvg: fulfilled.aztecSvg.svg,
-        aztecSize: fulfilled.aztecSvg.symbol.size,
-        pdfByteLength: fulfilled.pdf.byteLength,
-        pkpassByteLength: fulfilled.pkpass.byteLength,
-        pkpassEntryNames: fulfilled.pkpass.entryNames,
-        pkpassPassJson: fulfilled.pkpass.passJson,
-      },
-    },
+    }),
+    ...(returnFulfilled === undefined || issued.returnBarcode === undefined
+      ? {}
+      : {
+          returnEticket: toFulfilledEticketResponse({
+            fulfilled: returnFulfilled,
+            barcode: issued.returnBarcode,
+            from: to,
+            to: from,
+            couponType: "return",
+            totalPence: issued.totalPence,
+          }),
+        }),
     delayRepay,
     tisService: "open-gbr-tis",
   } satisfies IssuedTicketResponse;
 });
+
+/** Ride legs (trains and rail-replacement buses) from a planned train, in RSPS3030 itinerary format. */
+function toItineraryLegs(train: PricedTrain): readonly Rsps3030ItineraryLeg[] {
+  const out: Rsps3030ItineraryLeg[] = [];
+  for (const leg of train.legs) {
+    if (leg.toc === null) continue;
+    out.push({
+      departureTime: leg.departure?.time ?? train.departure.time,
+      arrivalTime: leg.arrival?.time ?? train.arrival.time,
+      tocName: leg.mode === "BUS" ? `${operatorName(leg.toc)}${RAIL_REPLACEMENT}` : operatorName(leg.toc),
+      fromName: leg.from.name,
+      toName: leg.to.name,
+      fromCrs: leg.from.crs,
+      toCrs: leg.to.crs,
+    });
+  }
+  return out;
+}
 
 /**
  * The train and the fare a caller asks to buy, always at a price the journey service gives. With no price named, the
@@ -586,14 +745,18 @@ const issueQuoted = Hera.fn("Gateway.issueQuoted")(function* (
  */
 const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["clients"], asked: IssueTicketRequest) {
   const { from, to, date = DEFAULT_TRAVEL_DATE, departAfter, railcard, adults = 1, children = 0, couponType } = asked;
+  if (adults + children < 1) {
+    return yield* HeraError.badRequest("At least one passenger is required");
+  }
   // No train sells a season ticket, and a single's price does not buy one.
   if (couponType === "season") return yield* FareCodes.make("no_such_fare");
   const people = adults + children;
+  const childOnly = adults === 0 && children > 0;
   const query = {
     from,
     to,
     date,
-    adults,
+    adults: Math.max(1, adults),
     children,
     ...(departAfter === undefined ? {} : { departAfter }),
     ...(railcard === undefined ? {} : { railcard }),
@@ -603,7 +766,11 @@ const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["cl
       ? yield* Effect.map(lookUpCorridor(clients, query), ({ train, split }) => ({
           names: { originName: split.fromName, destinationName: split.toName },
           trains: [train],
-          price: people === 1 ? split.totalPence : partySplitPence(train, people),
+          price: childOnly
+            ? partySplitPence(train, { people, adults, children })
+            : people === 1
+              ? split.totalPence
+              : partySplitPence(train, { people, adults, children }),
         }))
       : // A fare quoted for a departure time belongs to that train, not to a cheaper one after it.
         yield* Effect.map(searchTrains(clients, { ...query, ...(departAfter === undefined ? {} : { limit: 1 }) }), (found) => ({
@@ -615,6 +782,8 @@ const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["cl
   const sale = {
     farePence: price,
     people,
+    adults,
+    children,
     kind: couponType === "return" ? "return" : "single",
     ...(asked.ticketCode === undefined ? {} : { ticketCode: asked.ticketCode }),
     ...(asked.travelClass === undefined ? {} : { travelClass: asked.travelClass }),
@@ -623,12 +792,24 @@ const findFare = Hera.fn("Gateway.findFare")(function* (clients: BookingDoor["cl
     const fare = soldFare(train, sale);
     if (fare === undefined) continue;
     const farePence = yield* mintPence(price);
-    // The parts of a split are priced for one adult, so a party's is sold as one ticket at the price of them all.
+    // The parts of a split are priced for one adult, so a party's or child's is sold as one ticket at its matched price.
     const legs: readonly SplitLegSummary[] =
-      fare.isSplit && people === 1
+      fare.isSplit && adults === 1 && children === 0
         ? yield* splitLegsOf(train)
         : [{ from, to, farePence, fareDisplay: formatGbp(farePence), ticketType: fare.ticketCode, tocCode: operatorOf(train) }];
-    return { names, train, farePence, legs, band: fare.band };
+    return {
+      names,
+      train,
+      farePence,
+      legs,
+      band: fare.band,
+      ticketCode: fare.ticketCode,
+      travelClass: fare.travelClass,
+      ticketName: fare.description,
+      routeDescription: fare.routeDescription,
+      ...(fare.restrictionCode === undefined ? {} : { restrictionCode: fare.restrictionCode }),
+      itineraryLegs: toItineraryLegs(train),
+    };
   }
   return yield* FareCodes.make("no_such_fare");
 });
@@ -639,7 +820,19 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
   rawInput: IssueTicketRequest,
   options: BookTicketOptions = {},
 ) {
-  const { names, train, farePence, legs, band } = yield* findFare(door.clients, rawInput);
+  const {
+    names,
+    train,
+    farePence,
+    legs,
+    band,
+    ticketCode,
+    travelClass,
+    ticketName,
+    routeDescription,
+    restrictionCode,
+    itineraryLegs,
+  } = yield* findFare(door.clients, rawInput);
   return yield* issueQuoted(
     door,
     {
@@ -652,9 +845,14 @@ export const bookTicketWithMandate = Hera.fn("Gateway.bookTicketWithMandate")(fu
       scheme: rawInput.scheme ?? "dr15",
       departureTime: train.departure.time,
       names,
-      ...(rawInput.travelClass === undefined ? {} : { travelClass: rawInput.travelClass }),
-      ...(rawInput.ticketCode === undefined ? {} : { ticketCode: rawInput.ticketCode }),
+      travelClass: rawInput.travelClass ?? travelClass,
+      ticketCode: rawInput.ticketCode ?? ticketCode,
+      ticketName,
+      routeDescription,
+      ...(restrictionCode === undefined ? {} : { restrictionCode }),
+      itineraryLegs,
       ticketBand: band,
+      ...(rawInput.passengerIndex === undefined ? {} : { passengerIndex: rawInput.passengerIndex }),
       party: { adults: rawInput.adults ?? 1, children: rawInput.children ?? 0, railcard: rawInput.railcard ?? null },
     },
     rawInput.mandate,

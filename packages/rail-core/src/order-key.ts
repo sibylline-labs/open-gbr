@@ -6,13 +6,16 @@ const DIGEST_CHARS = 24;
 /**
  * The key of a sale. The gateway and the page that sends the order both work it out from the signed proof, so a page
  * whose reply was lost still knows what to ask about. The accounts and the operator see it too, so it opens no ticket.
+ * Multi-passenger purchases under one Mandate pass `passengerIndex` so identical passengers keep distinct keys.
  */
-export const saleReconcileKey = ({ chainDigest, crsRoute, farePence, couponType }: {
+export const saleReconcileKey = ({ chainDigest, crsRoute, farePence, couponType, passengerIndex }: {
   readonly chainDigest: string;
   readonly crsRoute: string;
   readonly farePence: number;
   readonly couponType: CouponType;
-}): string => `sale:${chainDigest.slice(0, DIGEST_CHARS)}:${crsRoute}:${farePence}:${couponType}`;
+  readonly passengerIndex?: number;
+}): string =>
+  `sale:${chainDigest.slice(0, DIGEST_CHARS)}:${crsRoute}:${farePence}:${couponType}${passengerIndex === undefined ? "" : `:${passengerIndex}`}`;
 
 const sha256 = async (text: string): Promise<string> => {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
