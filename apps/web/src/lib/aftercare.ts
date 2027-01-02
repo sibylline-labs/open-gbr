@@ -123,6 +123,8 @@ export interface ChatChangeDetails {
   readonly travelClass: "standard" | "first";
   readonly newFarePence: Pence;
   readonly serviceId: string | null;
+  readonly boardAt?: string;
+  readonly alightAt?: string;
   readonly restrictionCode?: string;
   readonly legs?: readonly ChatChangeLeg[];
 }
@@ -234,6 +236,8 @@ export async function signForChatChange(
       travelClass: change.travelClass,
       newFarePence: change.newFarePence,
       serviceId: change.serviceId ?? undefined,
+      ...(change.boardAt === undefined ? {} : { boardAt: change.boardAt }),
+      ...(change.alightAt === undefined ? {} : { alightAt: change.alightAt }),
       ...(change.restrictionCode === undefined ? {} : { restrictionCode: change.restrictionCode }),
       ...(legs === undefined || legs.length === 0 ? {} : { legs }),
     },
