@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdNewPasskey, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, handOver, holdDevice, holdReply, launchBrowser, leave, listen, listenForActs, SESSION_OVER, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -284,7 +284,7 @@ describe.skipIf(browser === null)("the account page in Chrome", () => {
       await press(page, EN["account.create"]);
       await heading(page, EN["account.signedIn"]).waitFor();
       await device.swap();
-      const held = step === "prompt" ? await holdNewPasskey(page) : await holdReply(page, `**/api/account/passkeys/${step}`, "POST");
+      const held = step === "prompt" ? await holdDevice(page, "create") : await holdReply(page, `**/api/account/passkeys/${step}`, "POST");
       await press(page, EN["account.add"]);
       await held.asked;
 

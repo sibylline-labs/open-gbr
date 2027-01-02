@@ -104,7 +104,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
   const sign = () =>
     void approving.run(async () => {
       const stillHere = sameSession(queryClient);
-      let receipt: CheckoutReceipt;
+      let receipt: CheckoutReceipt | null;
       try {
         receipt = await approve(passenger, intent, purchase, stillHere);
       } catch (reason) {
@@ -113,7 +113,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
         if (stillHere()) await onRefused(reason);
         return;
       }
-      await onDone(receipt);
+      if (receipt !== null) await onDone(receipt);
     });
   const add = () =>
     void adding.run(async () => {

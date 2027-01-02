@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkPage, watch, type Watched } from "@sibylline-labs/ui/testing";
 import axe from "axe-core";
-import { chromium, type Browser, type BrowserContext, type Page, type Request } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page, type Request, type Route } from "playwright-core";
 import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
@@ -279,11 +279,8 @@ export async function signInUnseen(page: Page, email: string): Promise<void> {
   await post("/api/auth/email/verify", { email, code: data!.devCode });
 }
 
-/**
- * Signs the passenger out in another tab, which tells this one, then signs the next one up on the page. That takes a
- * passkey, so the page needs a device: the gateway sends one network ten codes a minute, and the tests share one.
- */
-export async function handOver(page: Page): Promise<void> {
+/** Signs the passenger out in another tab, which tells this one. */
+export async function signOutElsewhere(page: Page): Promise<void> {
   const words = DICTIONARIES["en-GB"];
   const other = await page.context().newPage();
   await other.goto(`${new URL(page.url()).origin}/account`, { waitUntil: "networkidle" });
@@ -291,7 +288,15 @@ export async function handOver(page: Page): Promise<void> {
   await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
   await other.close();
   await page.bringToFront();
-  await page.getByRole("main").getByRole("button", { name: words["account.create"], exact: true }).click();
+}
+
+/**
+ * Signs the passenger out in another tab, then signs the next one up on the page. That takes a passkey, so the page needs
+ * a device: the gateway sends one network ten codes a minute, and the tests share one.
+ */
+export async function handOver(page: Page): Promise<void> {
+  await signOutElsewhere(page);
+  await page.getByRole("main").getByRole("button", { name: DICTIONARIES["en-GB"]["account.create"], exact: true }).click();
 }
 
 /** What the service says once a session is over. */
@@ -326,27 +331,49 @@ export async function holdReply(page: Page, path: string, method: string, instea
   };
 }
 
-/** Holds what the device answers to the page's next request for a new passkey, as a passenger who takes their time would. */
-export async function holdNewPasskey(page: Page) {
-  const asked = Promise.withResolvers<void>();
-  await page.exposeFunction("passkeyMade", () => asked.resolve());
-  await page.evaluate(() => {
-    const held = window as unknown as { passkeyMade: () => void; handOverPasskey: () => void };
-    const create = navigator.credentials.create.bind(navigator.credentials);
-    navigator.credentials.create = async (options) => {
-      navigator.credentials.create = create;
-      const made = await create(options);
-      const answered = new Promise<void>((answer) => (held.handOverPasskey = answer));
-      held.passkeyMade();
-      await answered;
-      return made;
-    };
+/** Holds the page's next such request on its way out, so that the service answers it for whoever is signed in by then. */
+export async function holdRequest(page: Page, path: string, method: string) {
+  const asked = Promise.withResolvers<Route>();
+  let taken = false;
+  await page.route(path, (route) => {
+    if (taken || route.request().method() !== method) return route.fallback();
+    taken = true;
+    asked.resolve(route);
   });
   return {
     asked: asked.promise,
-    /** Gives the page the passkey, and time to act on it. */
+    /** Lets the request go, and gives the page time to act on its reply. */
     release: async () => {
-      await page.evaluate(() => (window as unknown as { handOverPasskey: () => void }).handOverPasskey());
+      const held = await asked.promise;
+      const arrived = page.waitForResponse((reply) => reply.request() === held.request());
+      await held.continue();
+      await arrived;
+      await page.waitForTimeout(500);
+    },
+  };
+}
+
+/** Holds what the device answers to the page's next request to make a passkey or to use one, as a slow passenger would. */
+export async function holdDevice(page: Page, kind: "create" | "get") {
+  const asked = Promise.withResolvers<void>();
+  await page.exposeFunction("deviceAnswered", () => asked.resolve());
+  await page.evaluate((held) => {
+    const site = window as unknown as { deviceAnswered: () => void; passAnswerOn: () => void };
+    const ask = navigator.credentials[held].bind(navigator.credentials);
+    navigator.credentials[held] = async (options?: object) => {
+      navigator.credentials[held] = ask;
+      const credential = await ask(options);
+      const passedOn = new Promise<void>((resolve) => (site.passAnswerOn = resolve));
+      site.deviceAnswered();
+      await passedOn;
+      return credential;
+    };
+  }, kind);
+  return {
+    asked: asked.promise,
+    /** Gives the page the device's answer, and time to act on it. */
+    release: async () => {
+      await page.evaluate(() => (window as unknown as { passAnswerOn: () => void }).passAnswerOn());
       await page.waitForTimeout(500);
     },
   };

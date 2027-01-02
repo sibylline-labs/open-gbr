@@ -55,10 +55,12 @@ const readAccount = async (init?: RequestInit) => (await callApi<{ readonly acco
 /**
  * Asked before a device prompt, which would be for the passkeys of whoever is signed in by now. Nobody signed in is for
  * the next request to refuse. The write still names its passenger, since the session can change during the prompt too.
+ * False once `stillHere` says that the page has moved on by itself: whoever it shows by then has nothing to be told.
  */
-export async function stillShown({ userId, onReplaced }: Passenger): Promise<void> {
+export async function stillShown({ userId, onReplaced }: Passenger, stillHere: () => boolean): Promise<boolean> {
   const account = await readAccount();
-  if (account === null || account.userId === userId) return;
+  if (!stillHere()) return false;
+  if (account === null || account.userId === userId) return true;
   const refusal = new ApiError(409, "passenger_changed", "Someone else is signed in now. Nothing was changed");
   await onReplaced(refusal);
   throw refusal;

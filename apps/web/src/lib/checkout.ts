@@ -33,23 +33,25 @@ export const priceOf = ({ maxPence }: Purchase): Pence => pence(maxPence);
 export const displayPence = (amount: number): string => formatGbp(pence(amount));
 
 /**
- * Asks the device for a passkey on the account, over this one purchase and its exact amount, and sends the proof. Once
- * `stillHere` says that the session is over, the device is not asked.
+ * Asks the device for a passkey on the account, over this one purchase and its exact amount, and sends the proof. Null
+ * once `stillHere` says that the session is over: nothing was sent, and nothing of the order is kept on the device.
  */
-export async function approve(passenger: Passenger, intent: string, purchase: Purchase, stillHere: () => boolean): Promise<CheckoutReceipt> {
+export async function approve(passenger: Passenger, intent: string, purchase: Purchase, stillHere: () => boolean): Promise<CheckoutReceipt | null> {
   const { order } = purchase;
   const most = priceOf(purchase);
   const scope = order.kind === "ticket" ? issueScope([`${order.from}-${order.to}`], most) : claimScope(order.utn, most);
-  await stillShown(passenger);
+  if (!(await stillShown(passenger, stillHere))) return null;
   const mandate = await signMandate("vault", scope, 1, intent, stillHere);
   const send = () => writeAs<CheckoutReceipt>(passenger, "POST", `/api/checkout/intents/${intent}/ceremony`, { mandate });
-  if (order.kind !== "ticket") return send();
+  if (order.kind !== "ticket") return stillHere() ? send() : null;
   const { from, to, date, departs: departure, arrives: arrival, railcard, legs } = order;
   const trip: StoredTrip = {
     ...singleAdultTrip({ from, to, date, departure, arrival, farePence: most, ticketType: legs[0]?.ticketType ?? "", isSplit: legs.length > 1, railcard }),
     signer: "vault",
   };
-  return sendOrder({ ...(await orderTokens(mandate, trip)), trip }, send, (receipt) => receipt.kind !== "ticket" || receipt.saved);
+  const tokens = await orderTokens(mandate, trip);
+  if (!stillHere()) return null;
+  return sendOrder({ ...tokens, trip }, send, (receipt) => receipt.kind !== "ticket" || receipt.saved);
 }
 
 /** Leaves for the app by way of this site's Worker, which knows the address. */
