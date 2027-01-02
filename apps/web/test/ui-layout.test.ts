@@ -1129,12 +1129,17 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     TIMEOUT_MS,
   );
 
-  // admits: integration: real font metrics and CSS flexbox decide whether desktop nav links wrap or overflow across en-GB/cy-GB and all three skins at 1280x840; happy-dom computes none of them.
-  test.each(["en-GB", "cy-GB"] as const)(
-    "desktop top navigation stays on one row without overflow (%s)",
-    async (locale) => {
+  // admits: integration: real font metrics and CSS flexbox decide whether desktop nav links wrap or overflow across en-GB/cy-GB and all three skins at 1024x768 and 1280x840; happy-dom computes none of them.
+  test.each([
+    ["en-GB", { width: 1024, height: 768 }],
+    ["cy-GB", { width: 1024, height: 768 }],
+    ["en-GB", VIEWPORTS[2]],
+    ["cy-GB", VIEWPORTS[2]],
+  ] as const)(
+    "desktop top navigation stays on one row without overflow (%s at %o)",
+    async (locale, viewport) => {
       const words = DICTIONARIES[locale];
-      const { page, context } = await openPage("/", VIEWPORTS[2], locale);
+      const { page, context } = await openPage("/", viewport, locale);
       for (const skin of SKIN_NAMES) {
         await page.evaluate((id) => {
           document.documentElement.dataset.skin = id;

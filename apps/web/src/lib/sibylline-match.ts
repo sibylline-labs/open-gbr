@@ -12,7 +12,7 @@ export const optionText = ({ label, hint }: SearchOption): string => (hint === u
 function rank({ label, hint, keywords }: SearchOption, query: string): number {
   const name = label.toLowerCase();
   if (hint?.toLowerCase() === query) return 0;
-  if (name.startsWith(query) || ` ${keywords ?? ""}`.toLowerCase().includes(` ${query}`)) return 1;
+  if (name.startsWith(query) || (keywords !== undefined && keywords !== "" && ` ${keywords}`.toLowerCase().includes(` ${query}`))) return 1;
   if (name.includes(` ${query}`)) return 2;
   return `${name} ${hint ?? ""} ${keywords ?? ""}`.toLowerCase().includes(query) ? 3 : Number.POSITIVE_INFINITY;
 }

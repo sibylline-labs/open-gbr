@@ -23,7 +23,11 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
       <Status live tone={isOffline ? "quiet" : "good"} className="whitespace-nowrap">
         {isOffline ? t(locale, "nav.offlineBadge") : t(locale, "nav.onlineBadge")}
       </Status>
-      <SkinSwitcher inUrl label={t(locale, "a11y.skinToggle")} className="xl:w-76" />
+      <SkinSwitcher
+        inUrl
+        label={t(locale, "a11y.skinToggle")}
+        className="lg:w-auto lg:shrink-0 xl:w-76 [&_button]:whitespace-nowrap lg:[&_button]:px-2 xl:[&_button]:px-3"
+      />
       <SegmentedControl
         size="sm"
         aria-label={t(locale, "a11y.languageToggle")}
@@ -33,7 +37,7 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
           { value: "en-GB", label: "EN" },
           { value: "cy-GB", label: "CY" },
         ]}
-        className="xl:w-28"
+        className="lg:w-auto lg:shrink-0 xl:w-28 [&_button]:whitespace-nowrap lg:[&_button]:px-2 xl:[&_button]:px-3"
       />
     </>
   );
@@ -88,15 +92,15 @@ export function Header({ pathname, onHelp, onFilm }: HeaderProps) {
           menuLabel={t(locale, "a11y.menu")}
           closeLabel={t(locale, "a11y.closeMenu")}
           preferences={
-            <div data-masthead-desktop-moved className="grid gap-3 xl:hidden">
+            <div data-masthead-desktop-moved className="grid gap-3 lg:flex lg:items-center lg:gap-2 xl:hidden">
               {preferences}
             </div>
           }
           actions={
             <>
-              {help("md", "max-sm:px-3 xl:hidden")}
-              {film("max-md:hidden xl:px-3.5")}
-              <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "group max-sm:px-3 xl:px-3.5" })}>
+              {help("md", "max-sm:px-3 lg:px-2.5 xl:hidden")}
+              {film("max-md:hidden lg:px-2.5 xl:px-3.5")}
+              <Link to="/tickets" className={buttonVariants({ variant: "secondary", className: "group max-sm:px-3 lg:px-2.5 xl:px-3.5" })}>
                 <Wallet aria-hidden="true" className="text-accent group-hover:text-inherit" />
                 <span className="max-sm:sr-only">{t(locale, "nav.wallet")}</span>
                 <span className="font-mono text-micro tabular-nums">{tickets?.filter(({ ended }) => ended === undefined).length ?? 0}</span>

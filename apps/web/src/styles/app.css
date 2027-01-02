@@ -116,15 +116,20 @@
 }
 
 /*
- * At xl (1280px+) the brand and preferences sit on the upper masthead row so every desktop nav
- * link (including longer Welsh labels) stays on one row without modifying the NavHeader component.
+ * Keep desktop nav links on one line and recover compact horizontal padding from lg (1024px+)
+ * so longer Welsh labels fit on a single row across tablet and desktop viewports without editing
+ * the installed NavHeader component. At xl (1280px+) the brand and preferences sit on the upper
+ * masthead row.
  */
+@media (min-width: 64rem) {
+  .site-masthead header nav a {
+    white-space: nowrap;
+    padding-inline: 0.5rem;
+  }
+}
 @media (min-width: 80rem) {
   .site-masthead header > div > div:has(> [data-masthead-desktop-moved]) {
     display: none;
-  }
-  .site-masthead header nav a {
-    white-space: nowrap;
   }
 }
 
