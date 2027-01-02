@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FeedHealth, LiveSnapshot, LiveTrain } from "@open-gbr/live-rail";
+import { CANCEL_REASONS, LATE_REASONS } from "../../../packages/live-rail/src/replay/network.ts";
 import { getGbStation, pence } from "@open-gbr/rail-core";
 import { mapGatewayDelayRepayPayload } from "../src/lib/corridors.ts";
 import { drawnAt, feedStatus, pictureStatus } from "../src/lib/feed-status.ts";
 import { liveView, parseLiveSearch } from "../src/lib/live-search.ts";
-import { lookupTrainsByStationTime, matchesFilter, refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
+import { localiseDelayReason, lookupTrainsByStationTime, matchesFilter, refundsFor, stopsAhead, trainsNamed, type LiveCall } from "../src/lib/live-trains.ts";
 import { createRailMap, metresBetween, placeTrain } from "../src/lib/rail-map.ts";
 import type { Position } from "../src/lib/polyline.ts";
 
@@ -217,5 +218,17 @@ describe("a chosen train", () => {
     expect(matchesFilter(gw, { operator: null, band: null, text: "Caerdydd" }, "cy-GB")).toBe(true);
     expect(matchesFilter(gw, { operator: null, band: null, text: "Caerdydd" }, "en-GB")).toBe(false);
     expect(matchesFilter(gw, { operator: null, band: null, text: "Cardiff" }, "cy-GB")).toBe(true);
+  });
+
+  // admits: contract: every replay delay/cancel reason must have a Welsh translation while unknown external feed text passes through verbatim.
+  test("localiseDelayReason translates known replay reasons in cy-GB and keeps unknown text verbatim", () => {
+    for (const english of [...Object.values(LATE_REASONS), ...Object.values(CANCEL_REASONS)]) {
+      expect(localiseDelayReason(english, "en-GB")).toBe(english);
+      const welsh = localiseDelayReason(english, "cy-GB");
+      expect(welsh).not.toBe(english);
+      expect(localiseDelayReason(`${english}.`, "cy-GB")).toBe(welsh);
+    }
+    const unknown = "A bespoke live feed disruption message";
+    expect(localiseDelayReason(unknown, "cy-GB")).toBe(unknown);
   });
 });
