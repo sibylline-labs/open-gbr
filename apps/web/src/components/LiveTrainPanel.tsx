@@ -52,6 +52,30 @@ function useMastheadHeight(): number {
   return height;
 }
 
+/** How much of the site footer is visible at the bottom of the viewport, so a desktop drawer stops cleanly above it. */
+function useFooterOverlap(): number {
+  const [overlap, setOverlap] = useState(0);
+  useEffect(() => {
+    const footer = document.querySelector<HTMLElement>("footer");
+    if (!footer) return undefined;
+    const measure = (): void => {
+      const next = Math.max(0, Math.ceil(window.innerHeight - footer.getBoundingClientRect().top));
+      setOverlap((current) => (current === next ? current : next));
+    };
+    measure();
+    window.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure, { passive: true });
+    const watch = new ResizeObserver(measure);
+    watch.observe(document.body);
+    return () => {
+      window.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+      watch.disconnect();
+    };
+  }, []);
+  return overlap;
+}
+
 const clock = (at: number): string => londonNow(new Date(at)).time;
 
 const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
@@ -239,6 +263,7 @@ export interface LiveTrainPanelProps {
 export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFollow, onChoose, isOnMap, onMap, onSignals, onClose }: LiveTrainPanelProps) {
   const isWide = useIsWide();
   const top = useMastheadHeight();
+  const bottom = useFooterOverlap();
   const only = named.length === 1 ? named[0]! : null;
   const { data, error, isPending } = useTrainDetail(live, id);
   // The picture is newer than the detail, which is read less often.
@@ -252,7 +277,7 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
     <Drawer open={name !== null} onOpenChange={(open) => !open && onClose()} side={isWide ? "right" : "bottom"} modal={false}>
       <DrawerContent
         data-train-panel=""
-        style={isWide ? { marginTop: top, height: `calc(100dvh - ${top}px)` } : {}}
+        style={isWide ? { marginTop: top, height: `calc(100dvh - ${top + bottom}px)` } : {}}
         className={cn(
           "m-0 flex max-w-none flex-col overflow-hidden border-hairline-strong bg-ground p-0 text-ink shadow-lift",
           isWide

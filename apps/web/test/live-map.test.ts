@@ -336,6 +336,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       const total = service.snapshot().trains.length;
       expect(total).toBeGreaterThan(60);
       const { context, page, noise } = await openLive("/live?view=map", service);
+      await mapReport(page).getByText(`Trains in view: ${total}.`).waitFor();
       const list = main(page).getByRole("region", { name: EN["trains.heading"] });
       await list.getByText(EN["trains.shown"].replace("{shown}", "60").replace("{total}", String(total))).waitFor();
       expect(await list.getByRole("listitem").count()).toBe(60);
@@ -375,6 +376,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       await connect(page, service);
       await page.goto(`${topology.url}/live?view=map&train=${train.rid}`);
       await page.evaluate(() => document.fonts.ready);
+      await mapReport(page).waitFor();
       await panel(page).getByRole("heading", { level: 2, name: `${train.headcode} i Caerdydd Canolog` }).waitFor();
       const row = main(page).getByRole("region", { name: cy["trains.heading"] }).getByRole("button", { name: new RegExp(`^${train.headcode}`) });
       await row.waitFor();
@@ -403,6 +405,15 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       expect(DESKTOP.width - (closeBox.x + closeBox.width)).toBeGreaterThanOrEqual(12);
       const offset = await close.evaluate((el) => getComputedStyle(el).outlineOffset);
       expect(Number.parseFloat(offset)).toBeLessThan(0);
+      await page.locator("footer").scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const p = document.querySelector<HTMLElement>("[data-train-panel]");
+        const f = document.querySelector<HTMLElement>("footer");
+        return p !== null && f !== null && p.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1;
+      }, undefined, { timeout: 5_000 });
+      const drawerBox = (await panel(page).boundingBox())!;
+      const footerBox = (await page.locator("footer").boundingBox())!;
+      expect(drawerBox.y + drawerBox.height).toBeLessThanOrEqual(footerBox.y + 1);
       expect(noise).toEqual([]);
       await leave(context);
     },
