@@ -1,6 +1,7 @@
 /** A builder's apps as the page sees them: what it asks the web Worker, and what a form's text says. */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import type { AppDetails, BuilderApp, BuilderPortal, ContactStarted, PublicJwk } from "../../../clients/src/contract.ts";
+import { vaultWriter } from "./account.ts";
 import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
 import type { TranslationKey } from "./i18n.ts";
 import { SITE_ORIGIN } from "./page-head.ts";
@@ -11,16 +12,21 @@ export const portalQuery = queryOptions({
   queryFn: async () => (await callApi<BuilderPortal>("/api/developers")).data,
 });
 
-/** Shows one app as it now is, or without it when it is gone. */
-export const showApp = (client: QueryClient, clientId: string, app: BuilderApp | null): void => {
-  client.setQueryData(portalQuery.queryKey, (portal) => {
-    if (portal === undefined) return portal;
+/**
+ * Taken when a request is sent, and used when its reply arrives: shows one app as it now is, or without it when it is
+ * gone, only while the session it was asked in is still the session. Says whether the app was shown.
+ */
+export const appShower = (client: QueryClient) => {
+  const keep = vaultWriter(client, portalQuery.queryKey);
+  return (clientId: string, app: BuilderApp | null): boolean => {
+    const portal = client.getQueryData(portalQuery.queryKey);
+    if (portal === undefined) return false;
     const known = portal.apps.some((held) => held.clientId === clientId);
     const apps = known
       ? portal.apps.flatMap((held) => (held.clientId === clientId ? (app ?? []) : held))
       : [...portal.apps, ...(app === null ? [] : [app])];
-    return { ...portal, apps };
-  });
+    return keep({ ...portal, apps });
+  };
 };
 
 const pathOf = (clientId: string): string => `/api/developers/apps/${clientId}`;

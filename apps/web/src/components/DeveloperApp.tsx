@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Mail, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { AppDetails, BuilderApp } from "../../../clients/src/contract.ts";
-import { deleteApp, setupPrompt, showApp, startContact, updateApp, verifyContact } from "../lib/developers.ts";
+import { appShower, deleteApp, setupPrompt, startContact, updateApp, verifyContact } from "../lib/developers.ts";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { DeveloperAppForm } from "./DeveloperAppForm.tsx";
 import { Problem } from "./Problem.tsx";
@@ -79,7 +79,12 @@ function ConfirmContact({ locale, app: { clientId, details }, guard }: PartProps
     event.preventDefault();
     setInvalid(code.length !== 6);
     if (code.length !== 6) return;
-    void action.run(guard(async () => showApp(queryClient, clientId, await verifyContact(clientId, code))));
+    void action.run(
+      guard(async () => {
+        const show = appShower(queryClient);
+        show(clientId, await verifyContact(clientId, code));
+      }),
+    );
   };
   return (
     <form noValidate onSubmit={verify} className="grid justify-items-start gap-4">
@@ -135,9 +140,10 @@ function DeleteApp({ locale, app: { clientId, details }, guard, onDeleted, onKee
   const action = useAction();
   const heading = `delete-${clientId}`;
   const erase = async () => {
+    const show = appShower(queryClient);
     await deleteApp(clientId);
     onDeleted();
-    showApp(queryClient, clientId, null);
+    show(clientId, null);
   };
   return (
     <div role="group" aria-labelledby={heading} className="grid justify-items-start gap-4">
@@ -200,7 +206,8 @@ export function DeveloperApp({ locale, app, guard, fresh, mayChange, onDeleted }
           onCancel={() => show(null)}
           onSend={(next) =>
             guard(async () => {
-              showApp(queryClient, clientId, await updateApp(clientId, next));
+              const showIt = appShower(queryClient);
+              showIt(clientId, await updateApp(clientId, next));
               show(null);
               setSaved(true);
               document.getElementById(heading)?.focus();
