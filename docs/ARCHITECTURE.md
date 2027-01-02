@@ -21,6 +21,7 @@ open-gbr/
 │   ├── chat/                   # DomainWorker — AI concierge: read-only rail tools, hard spend limits, offers to sign
 │   ├── darwin-ingest/          # IngestWorker — live National Rail Darwin LDBWS -> rail-events Delay Repay queue
 │   ├── live-ingest/            # IngestWorker — one container holding the live GB picture in memory, streamed once a second
+│   ├── ios/                    # SwiftUI iPhone demo — not a Worker, not built in CI
 │   └── web/                    # Bff — TanStack Start passenger UI, Aztec inspector, DST lab & live Pragma graph
 └── packages/
     ├── rail-core/              # Pure zero-I/O UK rail domain, split-ticket solver, RSPS3001/RSPS3030 codecs
