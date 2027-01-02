@@ -146,6 +146,9 @@ surfaces:
       T7. Delay Repay plus refunds never exceed a ticket's fare; a refunded or changed ticket takes
       no further payout and fails `verifyEticket`; a change keeps the old ticket valid until the
       new one commits.
+      T8. Passenger Assist opens only to a live ticket's signed barcode; what the passenger needs
+      stays in its row, leaves with a cancel, a refund or a change, and names nobody; silence past
+      the deadline reads `pending_timeout`, and an answer counts only for the revision it was given to.
 
   web:
     paths:

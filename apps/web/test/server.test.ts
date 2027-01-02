@@ -378,6 +378,39 @@ describe("open-gbr-web BFF Worker boundary", () => {
     expect(seen).toEqual([{ path: "/v1/chat/stream", authorization: `Bearer ${bearer}`, body: turn }]);
   });
 
+  // admits: boundary-io: this route carries health needs, and what it passes on or lets a cache keep is decided only here.
+  test("passes Passenger Assist on with the ticket alone, and lets nothing keep the answer", async () => {
+    const seen: { readonly path: string; readonly headers: Record<string, string>; readonly body: string }[] = [];
+    const env = {
+      GATEWAY: {
+        fetch: async (request: Request) => {
+          seen.push({ path: new URL(request.url).pathname, headers: Object.fromEntries(request.headers), body: await request.text() });
+          return new Response("{}", { headers: { "content-type": "application/json" } });
+        },
+      },
+    } as unknown as WebEnv;
+    const ask = (method: string, { body, path = "/api/assist", bound = env }: { body?: string; path?: string; bound?: WebEnv } = {}) =>
+      worker.fetch(
+        new Request(`https://open-gbr.example${path}`, {
+          method,
+          headers: { "x-rail-ticket": "ZZTICKET001", cookie: "__Host-open-gbr-session=secret", authorization: "Bearer secret" },
+          ...(body === undefined ? {} : { body }),
+        }),
+        bound,
+        mockCtx,
+      );
+
+    const refused = [await ask("DELETE"), await ask("POST", { body: "x".repeat(66_000) }), await ask("GET", { bound: {} as WebEnv })];
+    expect(refused.map(({ status }) => status)).toEqual([405, 413, 503]);
+    expect(seen).toEqual([]);
+
+    const answer = await ask("POST", { path: "/api/assist", body: "{}" });
+    expect([answer.status, answer.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    expect(seen).toMatchObject([{ path: "/v1/assist", body: "{}" }]);
+    expect(seen[0]!.headers["x-rail-ticket"]).toBe("ZZTICKET001");
+    expect([seen[0]!.headers["cookie"], seen[0]!.headers["authorization"]]).toEqual([undefined, undefined]);
+  });
+
   // admits: boundary-io: a WebSocket lives on the very response the gateway returned, and its upgrade and caller's address travel in headers.
   test("forwards /api/live/* one to one, hands an accepted socket back untouched, and never makes trains up", async () => {
     const seen: { readonly url: string; readonly upgrade: string | null; readonly ip: string | null }[] = [];

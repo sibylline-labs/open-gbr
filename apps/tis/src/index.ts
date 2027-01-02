@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import {
   Hera,
   HeraError,
+  HeraSchema,
   getTenantStub,
   type HeraRpcInvokeMeta,
   type HeraRpcResult,
@@ -14,6 +15,9 @@ import { requireAttestation } from "./attestation.ts";
 import type { Rsps3001DecodedBarcode } from "../../../packages/rail-core/src/index.ts";
 import {
   OPEN_GBR_DEFAULT_ORG_ID,
+  AssistAmend,
+  AssistAsk,
+  type AssistRequest,
   type Attested,
   type ChangeQuote,
   type ChangeQuoteRequest,
@@ -38,7 +42,7 @@ import {
   type TisDelayRepayBinding,
 } from "./contract.ts";
 import { fulfilIssuedEticket, verifyEticketBarcode } from "./eticket.ts";
-import { LennonExportPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
+import { LennonExportPort, PassengerAssistPort, Rars2Port, RcsPort, RspSigningPort, TicketVoidError, TodPort, type TisMandateError } from "./ports.ts";
 import { ChangeTicket, DelayRepayClaim, ExportNightlyLennon, IssueTicket, RefundTicket } from "./requests.ts";
 import { TisLedger, type TisEnv } from "./tis-ledger.ts";
 
@@ -169,6 +173,13 @@ const recordOf = (env: TisEnv, barcode233: string): Effect.Effect<TicketRecord, 
     return { ...facts, travelClass: payload.travelClass, travelDate: facts.travelDate ?? startDateIso };
   });
 
+/** The ticket a signed, live barcode proves, and the ledger that holds it. */
+const ticketInHand = (env: TisEnv, barcode233: string) =>
+  Effect.gen(function* () {
+    const { utn } = yield* verifyLiveTicket(env, barcode233);
+    return { utn, ledger: yield* ledgerOf(env) };
+  });
+
 /** What a caller admitted at the `issue` door may ask for. */
 const issueOperations = (env: TisEnv) => ({
   issue: (request: IssueTicketRequest): Effect.Effect<IssuedTicketPayload, HeraError> =>
@@ -180,6 +191,24 @@ const issueOperations = (env: TisEnv) => ({
     Effect.andThen(verifyLiveTicket(env, request.barcode233), fulfilIssuedEticket(request)),
   verifyEticket: (barcode233: string) => verifyLiveTicket(env, barcode233),
   ticketRecord: (barcode233: string) => recordOf(env, barcode233),
+  requestAssist: (barcode233: string, ask: unknown) =>
+    Effect.gen(function* () {
+      const { utn, ledger } = yield* ticketInHand(env, barcode233);
+      const decoded = yield* HeraSchema.decode(AssistAsk, ask);
+      return yield* unwrapDoRpcResult(() => ledger.requestAssistRpc(utn, decoded));
+    }),
+  readAssist: (barcode233: string) =>
+    Effect.flatMap(ticketInHand(env, barcode233), ({ utn, ledger }) => unwrapDoRpcResult(() => ledger.readAssistRpc(utn))),
+  amendAssist: (barcode233: string, requestId: string, ask: unknown) =>
+    Effect.gen(function* () {
+      const { utn, ledger } = yield* ticketInHand(env, barcode233);
+      const decoded = yield* HeraSchema.decode(AssistAmend, ask);
+      return yield* unwrapDoRpcResult(() => ledger.amendAssistRpc(utn, requestId, decoded));
+    }),
+  cancelAssist: (barcode233: string, requestId: string) =>
+    Effect.flatMap(ticketInHand(env, barcode233), ({ utn, ledger }) =>
+      unwrapDoRpcResult(() => ledger.cancelAssistRpc(utn, requestId)),
+    ),
   quoteChange: (request: ChangeQuoteRequest): Effect.Effect<ChangeQuote, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.quoteChangeRpc(request))),
   quoteRefund: (request: RefundQuoteRequest): Effect.Effect<RefundQuote, HeraError> =>
@@ -211,6 +240,7 @@ const tis = Hera.createWorker<TisEnv>()(
       tod: () => TodPort,
       rspSigning: () => RspSigningPort,
       lennonExport: () => LennonExportPort,
+      passengerAssist: () => PassengerAssistPort,
     },
     singleTenant: { because: "Each deployment is one retailer with one ledger." },
   },
@@ -295,6 +325,44 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
       service: service.name,
       handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.ticketRecord(barcode233)),
     })(barcode233, meta);
+  }
+
+  requestAssist(orgId: OrgId, barcode233: string, ask: AssistAsk, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>> {
+    return Hera.rpcMethod({
+      name: "requestAssist",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.requestAssist(barcode233, ask)),
+    })(null, meta);
+  }
+
+  readAssist(orgId: OrgId, barcode233: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<readonly AssistRequest[]>> {
+    return Hera.rpcMethod({
+      name: "readAssist",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.readAssist(barcode233)),
+    })(null, meta);
+  }
+
+  amendAssist(
+    orgId: OrgId,
+    barcode233: string,
+    requestId: string,
+    ask: AssistAmend,
+    meta?: HeraRpcInvokeMeta,
+  ): Promise<HeraRpcResult<AssistRequest>> {
+    return Hera.rpcMethod({
+      name: "amendAssist",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.amendAssist(barcode233, requestId, ask)),
+    })(null, meta);
+  }
+
+  cancelAssist(orgId: OrgId, barcode233: string, requestId: string, meta?: HeraRpcInvokeMeta): Promise<HeraRpcResult<AssistRequest>> {
+    return Hera.rpcMethod({
+      name: "cancelAssist",
+      service: service.name,
+      handler: () => Effect.flatMap(openIssueFor(orgId, this.env), (door) => door.cancelAssist(barcode233, requestId)),
+    })(null, meta);
   }
 
   quoteChange(

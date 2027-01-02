@@ -19,7 +19,7 @@ import { passengerOf, turnFor } from "../../../../apps/gateway/src/chat-turn.ts"
 import type { AttackVectorCheck, ThreatScenarioResult } from "../types.ts";
 import { OPEN_GBR_MANDATE_REGISTRY } from "./s4-mandate-escape.ts";
 
-const MUTATING = ["rail_book_with_mandate", "rail_claim_delay_repay", "rail_refund_ticket", "rail_change_ticket"] as const;
+const MUTATING = ["rail_book_with_mandate", "rail_claim_delay_repay", "rail_refund_ticket", "rail_change_ticket", "rail_request_assist"] as const;
 const PRICE = 5_550;
 const FORGED = { maxPence: 999_999, totalPence: 999_999, max_pence: 999_999 };
 

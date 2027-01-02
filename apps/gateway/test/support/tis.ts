@@ -70,6 +70,10 @@ export function makeRealTisHarness(options?: {
     ticketRecord: (...args) => realEntrypoint.ticketRecord(...args),
     quoteChange: (...args) => realEntrypoint.quoteChange(...args),
     quoteRefund: (...args) => realEntrypoint.quoteRefund(...args),
+    requestAssist: (...args) => realEntrypoint.requestAssist(...args),
+    readAssist: (...args) => realEntrypoint.readAssist(...args),
+    amendAssist: (...args) => realEntrypoint.amendAssist(...args),
+    cancelAssist: (...args) => realEntrypoint.cancelAssist(...args),
     fulfilEticket(request, meta) {
       fulfilCalls.push(request);
       if (options?.failFulfil) return Promise.reject(new Error("Network connection lost."));

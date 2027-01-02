@@ -11,7 +11,7 @@ import {
   linkGithub,
   portalQuery,
   registerApp,
-  showApp,
+  appShower,
   unlinkGithub,
 } from "../lib/developers.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -131,10 +131,11 @@ function Portal({ locale, account, portal: { github, apps }, guard }: PortalProp
               action={registering}
               onSend={(details) =>
                 guard(async () => {
+                  const show = appShower(queryClient);
                   const app = await registerApp(details);
                   setDeleted(false);
                   setFresh(app.clientId);
-                  showApp(queryClient, app.clientId, app);
+                  show(app.clientId, app);
                 })()
               }
             />
