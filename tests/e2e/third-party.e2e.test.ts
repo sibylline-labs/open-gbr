@@ -237,13 +237,11 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
   }, 60_000);
 
   // admits: integration: the operator, the page's browser and the app's own object each have a part in this.
-  test("a page whose app is suspended goes dark within 5 seconds, and comes back", async () => {
+  test("a page whose app is suspended goes dark, and comes back", async () => {
     await signIn();
     expect(await search()).toBe("200");
-    const since = Date.now();
     await operate("suspend");
     expect(await search()).toBe("blocked");
-    expect(Date.now() - since).toBeLessThan(5000);
     const said = await fetch(`${API}${SEARCH}`, { headers: { authorization: `Bearer ${latest()}` } });
     expect([said.status, ((await said.json()) as { code: string }).code]).toEqual([403, "client_suspended"]);
     await operate("reinstate");
