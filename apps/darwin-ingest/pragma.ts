@@ -8,6 +8,7 @@ export const DarwinBoardQuery = defineObject({
   states: { raw: "entry" },
 });
 
+// @pragma-allow arch-ingress-forbidden: cron poll, queue consumer and service-binding board Worker with no HTTP webhook; workersDev and previewUrls are false
 export default defineService("open-gbr-darwin-ingest", {
   archetype: IngestWorker,
   owns: { objects: [DarwinEvent, DarwinBoardQuery] },
