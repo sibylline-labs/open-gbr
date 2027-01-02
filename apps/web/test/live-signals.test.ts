@@ -243,7 +243,8 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
       const page = await watched(context);
       await page.goto(`${topology.url}/live?view=signals&area=D1`);
       const region = diagram(page, "D1");
-      await region.locator("[data-berth]").first().waitFor();
+      // Wait for the drawn diagram and snapshot rather than an occupied berth: D1 empties for ~259s every 6h in the replay.
+      await region.locator("[data-signal-at]").first().waitFor();
       await main(page).getByRole("button", { name: EN["map.zoomIn"] }).click();
       const size = () => region.evaluate((element) => [element.scrollWidth, element.scrollLeft]);
       const before = await size();
