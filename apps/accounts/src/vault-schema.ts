@@ -1,6 +1,6 @@
 /**
- * The tables of one passenger's vault. Triggers make `consent_events` append-only. The one on INSERT is for
- * `INSERT OR REPLACE`, which removes the old row without running the DELETE trigger.
+ * The tables of one passenger's vault. Triggers make `consent_events` append-only and keep an ended `saved_tickets`
+ * row final. The ones on INSERT are for `INSERT OR REPLACE`, which removes the old row without running the DELETE trigger.
  */
 import type { HeraMigration } from "@sibylline-labs/hera/durable-object";
 
@@ -93,6 +93,18 @@ export const VAULT_MIGRATIONS: readonly HeraMigration[] = [
       "ALTER TABLE preferences ADD COLUMN delay_repay_auto_claim INTEGER NOT NULL DEFAULT 0 CHECK (delay_repay_auto_claim IN (0, 1))",
       "CREATE UNIQUE INDEX one_railcard_per_code ON railcards (code)",
       "CREATE UNIQUE INDEX one_commute_per_route ON saved_commutes (origin_crs, dest_crs)",
+    ],
+  },
+  {
+    version: 3,
+    name: "saved_ticket_ended",
+    sql: [
+      "ALTER TABLE saved_tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'live' CHECK (status IN ('live', 'ended'))",
+      "ALTER TABLE saved_tickets ADD COLUMN ended_how TEXT CHECK (ended_how IN ('refunded', 'changed', 'ended'))",
+      "ALTER TABLE saved_tickets ADD COLUMN ended_paid_back_pence INTEGER CHECK (ended_paid_back_pence IS NULL OR (typeof(ended_paid_back_pence) = 'integer' AND ended_paid_back_pence >= 0))",
+      "ALTER TABLE saved_tickets ADD COLUMN ended_replaced_by TEXT CHECK (ended_replaced_by IS NULL OR length(ended_replaced_by) = 11)",
+      "CREATE TRIGGER saved_tickets_ended_once BEFORE UPDATE ON saved_tickets WHEN OLD.status = 'ended' BEGIN SELECT RAISE(ABORT, 'saved_tickets ended state is final'); END",
+      "CREATE TRIGGER saved_tickets_ended_once_replace BEFORE INSERT ON saved_tickets WHEN EXISTS (SELECT 1 FROM saved_tickets WHERE utn = NEW.utn AND status = 'ended') BEGIN SELECT RAISE(ABORT, 'saved_tickets ended state is final'); END",
     ],
   },
 ];
