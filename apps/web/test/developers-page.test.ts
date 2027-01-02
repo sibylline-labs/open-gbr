@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
-import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
+import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
@@ -285,6 +285,54 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       await press(page, EN["developers.githubLink"]);
       await page.waitForURL("https://github.com/**");
       await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: two passkey-only accounts with the same default label must render distinct identities on /developers across English and Welsh.
+  test(
+    "tells two passkey-only accounts apart on the developers page in English and Welsh",
+    async () => {
+      const cy = DICTIONARIES["cy-GB"];
+      const origin = url().replace("/developers", "");
+      const accountOf = async (page: Page) =>
+        ((await (await page.request.get(`${origin}/api/account`)).json()) as { account: { userId: string; passkeys: { id: string; label: string }[] } }).account;
+
+      const first = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      await dismissBackfill(first);
+      await first.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "en-GB"));
+      first.setDefaultTimeout(8_000);
+      const pageA = await watched(first);
+      await addDevice(first, pageA);
+      const noiseA = listen(pageA);
+      await pageA.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await press(pageA, EN["account.create"]);
+      await main(pageA).getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
+      const alice = await accountOf(pageA);
+      await pageA.goto(url(), { waitUntil: "networkidle" });
+      await said(pageA, t("en-GB", "ceremony.signedInPasskey", { label: alice.passkeys[0]!.label, id: alice.userId.slice(-6) }));
+      expect(await defectsByWidth(pageA)).toEqual(ALL_CLEAN);
+      expect(noiseA).toEqual([]);
+      await leave(first);
+
+      const second = await browser!.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+      await dismissBackfill(second);
+      await second.addInitScript(() => localStorage.setItem("open-gbr:locale:v1", "cy-GB"));
+      second.setDefaultTimeout(8_000);
+      const pageB = await watched(second);
+      await addDevice(second, pageB);
+      const noiseB = listen(pageB);
+      await pageB.goto(`${origin}/account`, { waitUntil: "networkidle" });
+      await press(pageB, cy["account.create"]);
+      await main(pageB).getByRole("heading", { name: cy["account.signedIn"], exact: true }).waitFor();
+      const bob = await accountOf(pageB);
+      expect(bob.passkeys[0]!.label).toBe(alice.passkeys[0]!.label);
+      expect(bob.userId.slice(-6)).not.toBe(alice.userId.slice(-6));
+      await pageB.goto(url(), { waitUntil: "networkidle" });
+      await said(pageB, t("cy-GB", "ceremony.signedInPasskey", { label: bob.passkeys[0]!.label, id: bob.userId.slice(-6) }));
+      expect(await defectsByWidth(pageB)).toEqual(ALL_CLEAN);
+      expect(noiseB).toEqual([]);
+      await leave(second);
     },
     TIMEOUT_MS,
   );

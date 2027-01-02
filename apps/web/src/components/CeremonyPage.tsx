@@ -247,7 +247,16 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   const [over, setOver] = useState(false);
   const [refusal, setRefusal] = useState<unknown>(null);
   const [receipt, setReceipt] = useState<CheckoutReceipt | null>(null);
+  const switching = useAction();
   const recovered = useRef<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const wasSignedIn = useRef(false);
+  useEffect(() => {
+    if (wasSignedIn.current && account === null && document.activeElement === document.body) {
+      contentRef.current?.querySelector("h2")?.focus();
+    }
+    if (account !== undefined) wasSignedIn.current = signedIn;
+  }, [account, signedIn]);
   useEffect(() => {
     if (!signedIn || intent === null || view?.kind !== "closed" || view.reason !== "used") return;
     const attempt = `${account.userId}:${intent}`;
@@ -269,9 +278,11 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     recovered.current = null;
     setOver(ended);
     setRefusal(null);
+    switching.clear();
     forgetReplaced();
     return sessionChanged(queryClient);
   };
+  const switchAccount = () => void switching.run(() => signOut().then(() => change(false)));
   const onRefused = async (reason: unknown) => {
     // The page already says so at its top, and shows who is signed in.
     if (refusedAs(reason, "passenger_changed")) return;
@@ -302,9 +313,17 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
           <Status tone="bad">{t(locale, "ceremony.closed")}</Status>
           <p className="text-row text-ink-2">{t(locale, "ceremony.closed.unknown")}</p>
           {account && <SignedInAs locale={locale} account={account} />}
-          <Link to="/" className={buttonVariants()}>
-            {t(locale, "consent.home")}
-          </Link>
+          {switching.refusal !== null && <Problem locale={locale} error={switching.refusal} />}
+          <div className="flex flex-wrap gap-3">
+            {intent !== null && account && (
+              <Button disabled={switching.busy} onClick={switchAccount}>
+                {t(locale, "account.switchAccount")}
+              </Button>
+            )}
+            <Link to="/" className={buttonVariants()}>
+              {t(locale, "consent.home")}
+            </Link>
+          </div>
         </Outcome>
       );
     }
@@ -351,7 +370,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   };
   return (
     <Page title={t(locale, "ceremony.heading")}>
-      <div className="grid gap-6">{content()}</div>
+      <div ref={contentRef} className="grid gap-6">{content()}</div>
     </Page>
   );
 }
