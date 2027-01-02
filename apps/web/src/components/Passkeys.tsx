@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
-import { accountQuery, removePasskey, renamePasskey, signersQuery } from "../lib/account.ts";
+import { accountQuery, type Passenger, removePasskey, renamePasskey, signersQuery } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
@@ -15,6 +15,7 @@ import { Status } from "@/components/ui/status";
 export interface PasskeysProps {
   readonly locale: Locale;
   readonly account: Account;
+  readonly passenger: Passenger;
   /** The session ended somewhere else. */
   readonly onOver: () => Promise<unknown>;
   /** A change is about to be made, which what the page last said was before. */
@@ -26,7 +27,7 @@ export interface PasskeysProps {
 const takeFocus = (node: HTMLElement | null) => node?.focus();
 
 /** The passkeys on an account, each with a way to rename it and, while something else signs in, to remove it. */
-export function Passkeys({ locale, account, onOver, onChange, onSignInAgain }: PasskeysProps) {
+export function Passkeys({ locale, account, passenger, onOver, onChange, onSignInAgain }: PasskeysProps) {
   const queryClient = useQueryClient();
   const action = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -73,7 +74,7 @@ export function Passkeys({ locale, account, onOver, onChange, onSignInAgain }: P
     event.preventDefault();
     const name = label.trim();
     setNameless(name === "");
-    if (name !== "") void change(() => renamePasskey(id, name), t(locale, "account.passkeyRenamed"));
+    if (name !== "") void change(() => renamePasskey(passenger, id, name), t(locale, "account.passkeyRenamed"));
   };
   const problem = action.refusal !== null && (
     <Problem locale={locale} error={action.refusal}>
@@ -180,7 +181,7 @@ export function Passkeys({ locale, account, onOver, onChange, onSignInAgain }: P
                         size="sm"
                         variant="danger"
                         disabled={action.busy}
-                        onClick={() => change(() => removePasskey(id), t(locale, "account.passkeyRemoved", { name }))}
+                        onClick={() => change(() => removePasskey(passenger, id), t(locale, "account.passkeyRemoved", { name }))}
                       >
                         <Trash2 aria-hidden="true" />
                         {t(locale, "account.passkeyRemoveConfirm")}

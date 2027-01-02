@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { DELAY_REPAY_PAYOUTS, type DelayRepayPreference } from "../../../accounts/src/contract.ts";
-import { delayRepayQuery, saveDelayRepay, vaultWriter } from "../lib/account.ts";
+import { delayRepayQuery, type Passenger, saveDelayRepay, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -16,7 +16,7 @@ import { Status } from "@/components/ui/status";
 const STARTING: DelayRepayPreference = { scheme: "dr15", autoClaim: false, payout: "original_method" };
 
 /** Which Delay Repay threshold to look at, whether to claim, and how to be paid. */
-export function SavedDelayRepay({ locale }: { readonly locale: Locale }) {
+export function SavedDelayRepay({ locale, passenger }: { readonly locale: Locale; readonly passenger: Passenger }) {
   const queryClient = useQueryClient();
   const { data: kept, error } = useQuery(delayRepayQuery);
   const action = useAction();
@@ -35,7 +35,7 @@ export function SavedDelayRepay({ locale }: { readonly locale: Locale }) {
     event.preventDefault();
     const write = vaultWriter(queryClient, delayRepayQuery.queryKey);
     void action.run(async () => {
-      if (!write(await saveDelayRepay(draft))) return;
+      if (!write(await saveDelayRepay(passenger, draft))) return;
       setSaved(true);
     });
   };

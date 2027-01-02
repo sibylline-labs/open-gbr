@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
 import type { SkinName } from "../src/lib/sibylline-skin-names.ts";
@@ -437,6 +438,34 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: the page's own idea of who is signed in and the cookie it sends part only when another tab changes the cookie, so only a browser over the real vaults shows whose account a save lands in.
+  test(
+    "a save from a page that still shows the last passenger is refused, and the page then shows who is signed in",
+    async () => {
+      const { context, page } = await open("/account");
+      await arrive(page, "leaver-stale@example.com");
+      await handOver(page, "arrival-stale@example.com", "in another tab that cannot say so");
+      await main(page).getByText("leaver-stale@example.com").waitFor();
+      // On a phone the form is screens below the top of the page, where what happened is said.
+      await page.setViewportSize({ width: 375, height: 812 });
+      await sendRailcard(page, "DIS");
+
+      await main(page).getByText(EN["refusal.passenger_changed"]).waitFor();
+      await main(page).getByText("arrival-stale@example.com").waitFor();
+      await region(page, EN["saved.railcards.heading"]).getByText(EN["saved.railcards.none"]).waitFor();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+
+      // The next save is the new passenger's own, and the notice goes once they move on.
+      await addRailcard(page, "YNG");
+      await main(page).getByRole("button", { name: EN["account.signOut"], exact: true }).click();
+      await main(page).getByText(EN["account.signedOut"]).waitFor();
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: a tab asks who is signed in once for each thing it is told, and only a browser with both tabs open shows an answer that comes after a newer one.
   test(
     "an answer about the last session that comes late does not end the next passenger's",
@@ -542,8 +571,11 @@ describe.skipIf(browser === null)("saved travel data in Chrome", () => {
         await signIn(page, "en-GB", `${device}@example.com`);
         const put = (path: string, body: unknown) =>
           page.evaluate(
-            async ([url, json]) => (await fetch(url!, { method: "PUT", headers: { "content-type": "application/json" }, body: json! })).status,
-            [path, JSON.stringify(body)] as const,
+            async ([url, json, header]) => {
+              const { account } = (await (await fetch("/api/account")).json()) as { account: { userId: string } };
+              return (await fetch(url, { method: "PUT", headers: { "content-type": "application/json", [header]: account.userId }, body: json })).status;
+            },
+            [path, JSON.stringify(body), PASSENGER_HEADER] as const,
           );
         expect(await put("/api/account/railcards", { code: "YNG", label: "Mine", expiresOn: "2030-06-30", isDefault: true })).toBe(200);
         expect(await put("/api/account/railcards", { code: "DIS", isDefault: false })).toBe(200);

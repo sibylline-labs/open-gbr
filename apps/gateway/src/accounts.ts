@@ -7,6 +7,8 @@
  *    and never from the body.
  *  - Every public POST is counted against its caller's network before the accounts Worker hears of it. With no
  *    limiter, it is refused.
+ *  - A request that names a passenger other than its bearer's is refused before any Worker hears of it. The web Worker
+ *    sends no account write without a name.
  *  - A deleted account takes its apps with it.
  */
 import * as Effect from "effect/Effect";
@@ -30,6 +32,7 @@ import {
   RailcardInput,
   TicketImport,
 } from "../../accounts/src/contract.ts";
+import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { ClientId } from "../../clients/src/contract.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
@@ -87,6 +90,13 @@ export const presentedSession = Hera.fn("Gateway.presentedSession")(function* (r
 
 type Claim = Effect.Success<ReturnType<typeof presentedSession>>;
 
+/** The claim in a request's bearer, unless the request was meant for another passenger. */
+const namedSession = Hera.fn("Gateway.namedSession")(function* (request: Request) {
+  const claim = yield* presentedSession(request);
+  const named = request.headers.get(PASSENGER_HEADER);
+  return named === null || named === claim.userId ? claim : yield* AccountsCodes.make("passenger_changed");
+});
+
 /** Public sign-in routes, and account routes that need `Authorization: Bearer`. */
 export function makeAccountsRoutes({
   env,
@@ -106,7 +116,7 @@ export function makeAccountsRoutes({
     use: (claim: Claim) => Effect.Effect<A, E, R>,
     limit?: { readonly counted: true; readonly route?: string },
   ) => {
-    const member = Effect.flatMap(presentedSession(request), use);
+    const member = Effect.flatMap(namedSession(request), use);
     return limit === undefined ? member : Effect.andThen(count(request, env.SIGN_IN_LIMIT, limit.route), member);
   };
 
