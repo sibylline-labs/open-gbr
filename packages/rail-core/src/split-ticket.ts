@@ -28,6 +28,12 @@ import {
   type RestrictionEvalResult,
 } from "./restrictions.ts";
 import { evaluatePermittedRoute, type RouteCheckResult } from "./routeing.ts";
+import { getGbStation } from "./stations/index.ts";
+
+function isLseRegion(crs: string): boolean {
+  const station = getGbStation(crs);
+  return station !== undefined && (station.region === "L" || station.region === "SE" || station.region === "EA");
+}
 
 export interface CallingStop {
   readonly crs: string;
@@ -409,6 +415,7 @@ export const optimizeJourneySplit = heraFn("RailCore.optimizeJourneySplit")(func
       const segDeparture = fromStop.departure ?? fromStop.arrival ?? journey.departure;
       const segDayOffset = Math.floor(segDeparture / 1440);
       const segDate = segDayOffset > 0 ? addDays(date, segDayOffset) : date;
+      const inLse = isLseRegion(fromStop.crs) && isLseRegion(toStop.crs);
 
       let chosen: EvaluatedFareOption | null = null;
       for (const fare of candidates) {
@@ -450,6 +457,8 @@ export const optimizeJourneySplit = heraFn("RailCore.optimizeJourneySplit")(func
             travelClass: fare.ticket.travelClass,
             routeCode: fare.route.code,
             originCrs: fromStop.crs,
+            inNetworkArea: inLse,
+            whollyInLondonSouthEast: inLse,
             minimumFareTriggeredByRestriction: restriction.minimumFareApplies,
             feedData: dataset.railcardData,
             ...(bankHolidays ? { bankHolidays } : {}),
