@@ -29,10 +29,13 @@ export interface Passenger {
   readonly userId: Account["userId"];
   /** The browser is signed in as someone else by now, so the page has to show them and say what was refused. */
   readonly onReplaced: (refusal: unknown) => Promise<void>;
+  /** They are trying again, so what was refused before is no longer news. */
+  readonly onSend: () => void;
 }
 
 /** Sends a write in a passenger's name. The service refuses it when the session is no longer theirs. */
-export async function writeAs<T>({ userId, onReplaced }: Passenger, method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+export async function writeAs<T>({ userId, onReplaced, onSend }: Passenger, method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+  onSend();
   try {
     const { data } = await callApi<T>(path, {
       method,

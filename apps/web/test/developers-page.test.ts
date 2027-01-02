@@ -171,9 +171,10 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       await said(page, EN["developers.none"]);
       expect(await field(page, EN["developers.contact"]).inputValue()).toBe("arrival-builder@example.com");
 
-      // The next app is the new builder's own.
+      // The next app is the new builder's own, and the page does not go on saying that it was refused.
       await fill();
       await said(page, EN["developers.registered"]);
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
       await leave(context);
     },
     TIMEOUT_MS,

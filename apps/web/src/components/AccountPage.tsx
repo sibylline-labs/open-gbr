@@ -329,14 +329,14 @@ function SignedIn({ locale, account, passenger, onOver }: SignedInProps) {
 
 /** Signing in and up, and what a passenger's account holds. Nothing else on the site needs it. */
 export function AccountPage() {
-  const { locale, onReplaced, forgetReplaced } = useApp();
+  const { locale, passengerFor, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error, refetch } = useQuery(accountQuery);
   const [notice, setNotice] = useState<Notice | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const shown = useRef<boolean>(undefined);
   const signedIn = account === undefined ? undefined : account !== null;
-  const passenger: Passenger | null = account ? { userId: account.userId, onReplaced } : null;
+  const passenger = account ? passengerFor(account.userId) : null;
 
   // The button that was pressed goes away with its view and the focus with it, so the new view's heading takes it.
   useEffect(() => {

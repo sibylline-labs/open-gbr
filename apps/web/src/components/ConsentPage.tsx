@@ -47,7 +47,7 @@ interface AskProps {
 }
 
 function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: AskProps) {
-  const { onReplaced } = useApp();
+  const { passengerFor } = useApp();
   const action = useAction();
   const [left, setLeft] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -57,7 +57,7 @@ function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: As
   }, []);
   const answer = (allow: boolean) =>
     void action.run(async () => {
-      await onDecide({ userId: account.userId, onReplaced }, allow);
+      await onDecide(passengerFor(account.userId), allow);
       setLeft(true);
     });
   const waiting = action.busy || left;

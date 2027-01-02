@@ -85,7 +85,7 @@ interface AskProps {
 }
 
 function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAgain }: AskProps) {
-  const { onReplaced } = useApp();
+  const { passengerFor } = useApp();
   const queryClient = useQueryClient();
   const { data: signers, error } = useQuery(signersQuery);
   const approving = useAction();
@@ -97,7 +97,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
   }, []);
   const { name, returnsTo, order, maxPence, expiresAt } = purchase;
   const ticket = order.kind === "ticket";
-  const passenger = { userId: account.userId, onReplaced };
+  const passenger = passengerFor(account.userId);
   const canSign = signers?.some(({ rpId }) => rpId === window.location.hostname);
   const until = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
 

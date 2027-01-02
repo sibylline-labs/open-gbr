@@ -152,7 +152,7 @@ const TONES = { linked: "good", cancelled: "quiet" } as const satisfies Partial<
 
 /** Where builders register the apps that call the public API. */
 export function DevelopersPage({ search: { github: returned } }: { readonly search: DevelopersSearch }) {
-  const { locale, onReplaced, forgetReplaced } = useApp();
+  const { locale, passengerFor, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error: accountError } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
@@ -166,7 +166,7 @@ export function DevelopersPage({ search: { github: returned } }: { readonly sear
   /** Runs an action, and shows the sign-in when the session turns out to be over. */
   const guardFor = ({ userId }: Account): Guard => (action) => async () => {
     try {
-      await action({ userId, onReplaced });
+      await action(passengerFor(userId));
     } catch (reason) {
       if (!(reason instanceof ApiError && reason.code === "unauthenticated")) throw reason;
       await change(true);
