@@ -767,6 +767,28 @@ export const LONDON_TRANSFER_LINKS: readonly LondonTransferLink[] = [
   { from: "MAN", to: "MCV", mode: "METRO", minutes: 12 },
 ];
 
+const TRANSFERS_BY_CRS: ReadonlyMap<string, readonly LondonTransferLink[]> = (() => {
+  const map = new Map<string, LondonTransferLink[]>();
+  const push = (link: LondonTransferLink) => {
+    const list = map.get(link.from);
+    if (list) list.push(link);
+    else map.set(link.from, [link]);
+  };
+  for (const link of LONDON_TRANSFER_LINKS) {
+    push(link);
+    push({ ...link, from: link.to, to: link.from });
+  }
+  return map;
+})();
+
+/** Outgoing fixed transfer links from a terminal (London and regional city-centre pairs). */
+export const transferLinksFrom = (crs: string): readonly LondonTransferLink[] =>
+  TRANSFERS_BY_CRS.get(crs) ?? [];
+
+/** True when two distinct stations share a fixed cross-terminal transfer link (bidirectional). */
+export const areLinkedTerminals = (a: string, b: string): boolean =>
+  transferLinksFrom(a).some(({ to }) => to === b);
+
 /** Great-circle distance in miles between two GB stations. */
 export function greatCircleMiles(a: Pick<GbStation, "lat" | "lon">, b: Pick<GbStation, "lat" | "lon">): number {
   const dLat = (b.lat - a.lat) * DEG_TO_RAD;
