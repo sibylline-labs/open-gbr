@@ -137,8 +137,8 @@ describe("journey worker", () => {
     });
   });
 
-  // admits: integration: verifies Condition 19 non-stop exclusion and £0-fee split savings across stopping vs express ECML trains.
-  test("returns Condition 19 split savings only when the train calls at the split station", async () => {
+  // admits: integration: verifies Condition 14 non-stop exclusion and £0-fee split savings across stopping vs express ECML trains.
+  test("returns Condition 14 split savings only when the train calls at the split station", async () => {
     const response = await get("/v1/journeys/search?from=KGX&to=EDB&date=2027-01-12&departAfter=08:00&limit=2");
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
@@ -167,7 +167,7 @@ describe("journey worker", () => {
         splitStations: ["PBO"],
       },
     });
-    // 08:30 passes PBO non-stop -> Condition 19 forbids splitting at PBO.
+    // 08:30 passes PBO non-stop -> Condition 14 forbids splitting at PBO.
     expect(body.journeys[1]).toMatchObject({
       departure: { time: "08:30" },
       splitTicket: {

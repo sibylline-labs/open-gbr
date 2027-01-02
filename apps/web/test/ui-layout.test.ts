@@ -10,11 +10,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
-import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
+import { FILM_OFFERED_KEY, FILM_SRC } from "../src/lib/film.ts";
 import { SKIN_LABELS, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 import { NAV_ROUTES } from "../src/lib/nav.ts";
 import { createWebFetchHandler } from "../src/server/gateway.ts";
-import { addDevice, CLEAN, defects, defectsBySkin, dismissBackfill, launchBrowser, leave, listen, settled, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, CLEAN, defects, defectsBySkin, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, settled, startWebTopology, watched } from "./browser.ts";
 
 const VIEWPORTS = [
   { width: 375, height: 812 },
@@ -705,35 +705,66 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
     TIMEOUT_MS,
   );
 
-  // admits: integration: SSR hydration, localStorage persistence, Escape/backdrop dismissal and contrast across skins exist only in a browser.
+  // admits: integration: hydration, localStorage and contrast across skins exist only in a browser.
   test(
-    "the backfill notice modal appears once on a fresh visit, passes accessibility checks and stays dismissed",
+    "the film is offered once to a new visitor, fetches nothing until it is played, and stays dismissed",
     async () => {
       const context = await browser!.newContext({ viewport: VIEWPORTS[2], reducedMotion: "reduce" });
       const page = await watched(context);
       const noise = listen(page);
+      const fetched: string[] = [];
+      await page.route(FILM_SRC, (route) => {
+        fetched.push(route.request().url());
+        return route.fulfill({ contentType: "video/mp4", body: "" });
+      });
       await page.goto(topology.url, { waitUntil: "networkidle" });
       await page.evaluate(() => document.fonts.ready);
 
-      const dialog = page.getByRole("dialog", { name: EN["backfill.title"] });
-      await dialog.waitFor({ state: "visible" });
-      expect(await dialog.getByRole("heading", { level: 2 }).innerText()).toBe(EN["backfill.title"]);
-      expect(await dialog.getAttribute("aria-modal")).toBe("true");
-      expect(await defectsBySkin(page)).toEqual(CLEAN);
+      const dialog = page.getByRole("dialog", { name: EN["film.title"] });
+      await dialog.getByRole("button", { name: EN["film.play"], exact: true }).waitFor();
+      expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
+      expect(fetched).toEqual([]);
 
-      await dialog.getByRole("button", { name: EN["backfill.dismiss"], exact: true }).click();
+      // Asked for again at once, while the first dialog is still fading.
+      await dialog.getByRole("button", { name: EN["film.dismiss"], exact: true }).click();
+      const asked = page.waitForRequest(FILM_SRC);
+      await page.getByRole("button", { name: EN["film.watch"], exact: true }).click();
+      await asked;
+      await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
-      expect(await page.evaluate((key) => localStorage.getItem(key), BACKFILL_DISMISSED_KEY)).toBe("1");
-
-      await page.reload({ waitUntil: "networkidle" });
-      await page.evaluate(() => document.fonts.ready);
-      expect(await page.getByRole("dialog", { name: EN["backfill.title"] }).count()).toBe(0);
+      expect(await page.evaluate((key) => localStorage.getItem(key), FILM_OFFERED_KEY)).toBe("1");
 
       await page.goto(`${topology.url}/live`, { waitUntil: "networkidle" });
-      await page.evaluate(() => document.fonts.ready);
-      expect(await page.getByRole("dialog", { name: EN["backfill.title"] }).count()).toBe(0);
+      expect(await dialog.count()).toBe(0);
 
       expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: the page's own security policy decides whether the browser may ask for the film at all.
+  test.each(["en-GB", "cy-GB"] as const)(
+    "the header's film button fits every width and plays the film (%s)",
+    async (locale) => {
+      const words = DICTIONARIES[locale];
+      const { page, context } = await openPage("/", VIEWPORTS[0], locale);
+      await page.route(FILM_SRC, (route) => route.fulfill({ contentType: "video/mp4", body: "" }));
+      const open = page.getByRole("button", { name: words["film.watch"], exact: true });
+      const wrong: string[] = [];
+      for (const width of [375, 640, 767, 768, 1024, 1279, 1280]) {
+        await page.setViewportSize({ width, height: 840 });
+        await open.waitFor();
+        wrong.push(...(await defects(page)).map((defect) => `${width}: ${defect}`));
+      }
+      expect(wrong).toEqual([]);
+      const asked = page.waitForRequest(FILM_SRC);
+      await open.click();
+      await asked;
+
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog", { name: words["film.title"] }).waitFor({ state: "hidden" });
+      expect(await open.evaluate((button) => button === document.activeElement)).toBe(true);
       await leave(context);
     },
     TIMEOUT_MS,

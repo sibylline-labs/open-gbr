@@ -94,7 +94,7 @@ curl -s -X POST https://opengbr.sibylline.group/mcp \
 
 #### Step 3: Call a read-only rail tool and read a resource [agent]
 
-Call `rail_search_split_tickets` to check the cheapest NRCoT Condition 19 split on London Paddington (`PAD`) to Cardiff Central (`CDF`):
+Call `rail_search_split_tickets` to check the cheapest NRCoT Condition 14 split on London Paddington (`PAD`) to Cardiff Central (`CDF`):
 
 ```bash
 curl -s -X POST https://opengbr.sibylline.group/mcp \

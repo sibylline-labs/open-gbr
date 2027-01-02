@@ -1,7 +1,7 @@
 /**
  * Pure zero-I/O Great Britain nationwide distance-calibrated integer-pence fare engine,
  * Standard/First × Advance/Off-Peak/Anytime/Return fare matrix, real Railcard discount
- * integration, multi-passenger pricing, and NRCoT Condition 19 split-ticket optimizer.
+ * integration, multi-passenger pricing, and NRCoT Condition 14 split-ticket optimizer.
  *
  * Zero floating-point currency math: every fare, discount, split, and group total is
  * computed strictly in exact integer `Pence`.
@@ -107,7 +107,7 @@ export interface JourneyFareMatrix {
   };
 }
 
-/** One planned nationwide journey paired with Condition 19 split, fare matrix, and party totals. */
+/** One planned nationwide journey paired with Condition 14 split, fare matrix, and party totals. */
 export interface PlannedNationalJourneyItem {
   readonly journey: Journey;
   readonly splitTicket: JourneySplitResult;
@@ -733,7 +733,7 @@ const evaluateNationalJourney = heraFn("RailCore.evaluateNationalJourney")(funct
     }
   }
 
-  // Condition 19 DP over eligible scheduled calling points (ties favour fewer tickets / through).
+  // Condition 14 DP over eligible scheduled calling points (ties favour fewer tickets / through).
   const dp = Array.from({ length: m }, () => Number.POSITIVE_INFINITY);
   const legCount = Array.from({ length: m }, () => Number.POSITIVE_INFINITY);
   const prevIdx = Array.from({ length: m }, () => -1);
@@ -940,7 +940,7 @@ const evaluateNationalJourney = heraFn("RailCore.evaluateNationalJourney")(funct
 });
 
 /**
- * Pure Effect v4 nationwide UK multi-hop journey, fare-matrix, Railcard, and Condition 19
+ * Pure Effect v4 nationwide UK multi-hop journey, fare-matrix, Railcard, and Condition 14
  * split-ticket planner for any valid Great Britain station pair (`dataSource: "national-network-model"`).
  */
 export const planNationalJourneys = heraFn("RailCore.planNationalJourneys")(function* (
@@ -1066,7 +1066,7 @@ function rideBetween(journey: Journey, from: string, to: string): Journey {
 
 /**
  * Prices an externally-supplied real timetable `Journey` (e.g. from a published National Rail
- * timetable snapshot) using the integer-pence fare estimator and Condition 19 split-ticket DP
+ * timetable snapshot) using the integer-pence fare estimator and Condition 14 split-ticket DP
  * strictly over the real train's own calling points.
  */
 export const evaluatePublishedJourneyWithModelFares = heraFn(

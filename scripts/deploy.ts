@@ -778,7 +778,7 @@ export async function runLiveSmoke(domain: string): Promise<void> {
   console.log(`  OK: GET / -> 200 text/html (${html.length} chars)`);
   await checkStaticFiles(smokeFetch);
 
-  // 3. Live WEB -> GATEWAY -> JOURNEY Cardiff <-> Paddington Condition 19 split-finder
+  // 3. Live WEB -> GATEWAY -> JOURNEY Cardiff <-> Paddington Condition 14 split-finder
   const journeyRes = await smokeFetch(
     "/api/journeys?corridor=cdf-pad&band=anytime&date=2027-01-12",
     { headers: { accept: "application/json" } },

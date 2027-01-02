@@ -8,7 +8,7 @@ import axe from "axe-core";
 import { chromium, type Browser, type BrowserContext, type Page, type Request, type Route } from "playwright-core";
 import { freePort, startTopology, type TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
-import { BACKFILL_DISMISSED_KEY } from "../src/components/BackfillNoticeModal.tsx";
+import { FILM_OFFERED_KEY } from "../src/lib/film.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
 import { SKIN_NAMES, type SkinName } from "../src/lib/sibylline-skin-names.ts";
 
@@ -137,11 +137,11 @@ export function listen(page: Page): string[] {
   return noise;
 }
 
-/** Opens the site as someone who has already read its notice about missing data. */
+/** Opens the site as someone who has already been offered its film. */
 export async function dismissBackfill(context: BrowserContext): Promise<void> {
   await context.addInitScript((key) => {
     localStorage.setItem(key, "1");
-  }, BACKFILL_DISMISSED_KEY);
+  }, FILM_OFFERED_KEY);
 }
 
 /** The largest radius any skin gives. `watch` reads `UI_FRAMES` itself and gives each page its own directory. */
@@ -290,6 +290,67 @@ export async function signOutElsewhere(page: Page): Promise<void> {
   await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
   await other.close();
   await page.bringToFront();
+}
+
+/** Waits until the page starts no new request and keeps none open for `idleMs`. */
+export async function waitForQuiet(page: Page, idleMs = 400, maxMs = 5_000): Promise<void> {
+  const inflight = new Set<Request>();
+  let lastActivity = Date.now();
+  const start = (req: Request) => {
+    inflight.add(req);
+    lastActivity = Date.now();
+  };
+  const done = (req: Request) => {
+    inflight.delete(req);
+    lastActivity = Date.now();
+  };
+  page.on("request", start);
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  const deadline = Date.now() + maxMs;
+  try {
+    while (Date.now() < deadline) {
+      if (inflight.size === 0 && Date.now() - lastActivity >= idleMs) return;
+      await page.waitForTimeout(50);
+    }
+  } finally {
+    page.off("request", start);
+    page.off("requestfinished", done);
+    page.off("requestfailed", done);
+  }
+}
+
+/** Signs a new passenger in on another tab (signing out first when asked), and waits for this tab to hear it and settle. */
+export async function signInElsewhere(page: Page, { signOutFirst = false, email }: { signOutFirst?: boolean; email?: string } = {}): Promise<void> {
+  const words = DICTIONARIES["en-GB"];
+  const context = page.context();
+  const other = await context.newPage();
+  await other.goto(`${new URL(page.url()).origin}/account`, { waitUntil: "networkidle" });
+  if (signOutFirst) {
+    await other.getByRole("main").getByRole("button", { name: words["account.signOut"], exact: true }).click();
+    await other.getByRole("main").getByRole("heading", { name: words["account.signIn"], exact: true }).waitFor();
+  }
+  const heard = page.waitForResponse(async (reply) => {
+    if (new URL(reply.url()).pathname !== "/api/account" || reply.request().method() !== "GET" || !reply.ok()) return false;
+    const body = (await reply.json().catch(() => null)) as { readonly account?: unknown } | null;
+    return body?.account !== null && body?.account !== undefined;
+  });
+  if (email !== undefined) {
+    await other.getByLabel(words["account.email"]).fill(email);
+    await other.getByRole("main").getByRole("button", { name: words["account.sendCode"], exact: true }).click();
+    const code = await shownCode(other, "en-GB");
+    await other.getByLabel(words["account.code"]).fill(code);
+    await other.getByRole("main").getByRole("button", { name: words["account.useCode"], exact: true }).click();
+  } else {
+    await addDevice(context, other);
+    await other.getByRole("main").getByRole("button", { name: words["account.create"], exact: true }).click();
+  }
+  await other.getByRole("main").getByRole("heading", { name: words["account.signedIn"], exact: true }).waitFor();
+  await other.close();
+  await page.bringToFront();
+  await heard;
+  await page.waitForLoadState("networkidle");
+  await waitForQuiet(page);
 }
 
 /**

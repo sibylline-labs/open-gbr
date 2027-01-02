@@ -21,7 +21,7 @@ export const LLMS_CURATED_HEADER = `# Open GBR Documentation
 
 ## Pillars at a Glance
 
-- **Fares & Ticketing** (https://opengbr.sibylline.group/docs/ticketing): All 2,632 GB stations, RSPS5045/5046/5047 fares and Routeing Guide, £0-fee NRCoT Condition 19 split-ticketing, 7 Railcards, RSPS3001 Type 06 Aztec + RSPS3030 PDF/Apple/Google Wallet fulfilment, and Darwin-verified DR15/DR30 Delay Repay.
+- **Fares & Ticketing** (https://opengbr.sibylline.group/docs/ticketing): All 2,632 GB stations, RSPS5045/5046/5047 fares and Routeing Guide, £0-fee NRCoT Condition 14 split-ticketing, 7 Railcards, RSPS3001 Type 06 Aztec + RSPS3030 PDF/Apple/Google Wallet fulfilment, and Darwin-verified DR15/DR30 Delay Repay.
 - **Live Rail & Signals** (https://opengbr.sibylline.group/docs/live-rail): Memory-only 1 Hz live GB train engine (\`WS /v1/live/stream?frames=gzip\`), Traksy-style TD signalling berth schematics, explicit \`FeedHealth\` provenance, and 2-minute National Rail / Network Rail feed setup.
 - **Build & OAuth Apps** (https://opengbr.sibylline.group/docs/developers): OAuth 2.1 public API (\`https://api.opengbr.sibylline.group\`) with PKCE (\`S256\`) for browser apps (\`spa\`), \`private_key_jwt\` / workload OIDC for server apps (\`bff\`), exact-origin CORS, and EU-resident passwordless passenger vaults.
 - **Agents & Verification** (https://opengbr.sibylline.group/docs/agents): Streamable HTTP \`/mcp\` server (18 tools, 3 resources), WebAuthn passkey \`@sibylline-labs/mandate\` spend caps, 1,000-seed \`HeraDst\`, 8-vector Threat-Sim, Pragma 2.0 static boundaries, and GA \`cf\` CLI self-hosting.
@@ -100,7 +100,7 @@ Guide: https://opengbr.sibylline.group/docs/quickstart
 ## Pillar 1: Fares, Split-Ticketing, RSPS3001/RSPS3030 & Delay Repay
 
 - **Exact integer pence (\`Pence\`):** Branded minor-unit integers enforced statically by \`ast-grep\` and \`@sibylline-labs/pragma/finance\`. Zero floating-point pounds anywhere.
-- **Fares, Routeing & £0-fee Condition 19 splits (\`open-gbr-journey\`):**
+- **Fares, Routeing & £0-fee Condition 14 splits (\`open-gbr-journey\`):**
   - \`GET /v1/stations?q=<text>[&limit=1-50]\` across all 2,632 GB stations.
   - \`GET /v1/fares?from=<CRS>&to=<CRS>&date=<YYYY-MM-DD>[&railcard=...&departAt=HH:MM&adults=1-9&children=0-9&ticketType=single|return|open_return]\`.
   - \`GET /v1/journeys/search\` returns \`splitTicket\` (£0 booking fee), \`ticketOptions\` with \`validForDeparture\`, \`undiscountedPartyTotalPence\`, \`railcardApplied\`, \`railcardExclusion\`, and \`dataSource\` (\`published\` vs \`modelled\`).

@@ -72,8 +72,9 @@ export async function refundTicket(
   ask: RefundAsk,
   { maxPence }: RefundQuote,
   signer: SignerKind,
+  stillHere: () => boolean,
 ): Promise<{ readonly netRefundPence: Pence }> {
-  const send = await signForRefund({ utn, payloadHex }, ask, maxPence, signer);
+  const send = await signForRefund({ utn, payloadHex }, ask, maxPence, signer, stillHere);
   return send();
 }
 
@@ -83,8 +84,9 @@ export async function signForRefund(
   ask: RefundAsk,
   maxPence: Pence,
   signer: SignerKind,
+  stillHere: () => boolean,
 ): Promise<() => Promise<{ readonly netRefundPence: Pence }>> {
-  const mandate = await signMandate(signer, refundScope(utn, maxPence), 1);
+  const mandate = await signMandate(signer, refundScope(utn, maxPence), 1, undefined, stillHere);
   return () => postSigned("/api/tickets/refund", { barcode233: payloadHex, ...ask, mandate });
 }
 
@@ -120,9 +122,10 @@ async function prepareChange(
   next: ReplacementDetails,
   maxPence: Pence,
   signer: SignerKind,
+  stillHere: () => boolean,
 ): Promise<(keep: (created: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
   const { utn, trip, corridorLabel, payloadHex } = ticket;
-  const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1);
+  const mandate = await signMandate(signer, changeScope(utn, `${trip.from}-${trip.to}`, maxPence), 1, undefined, stillHere);
   const { restrictionCode: _old, legs: _oldLegs, ...kept } = trip;
   const changed = (farePence: Pence): StoredTrip => ({
     ...kept,
@@ -177,6 +180,7 @@ export async function signForChatChange(
   change: ChatChangeDetails,
   maxPence: Pence,
   signer: SignerKind,
+  stillHere: () => boolean,
 ): Promise<(keep: (next: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
   const legs = change.legs?.map((leg) =>
     rideLeg({
@@ -204,6 +208,7 @@ export async function signForChatChange(
     },
     maxPence,
     signer,
+    stillHere,
   );
 }
 
@@ -244,6 +249,7 @@ export async function changeTicket(
   { maxPence, newFarePence }: ChangeQuote,
   signer: SignerKind,
   keep: (next: WalletTicket) => Promise<void>,
+  stillHere: () => boolean,
 ): Promise<void> {
   const { train, fare } = ask.selection;
   const send = await prepareChange(
@@ -262,6 +268,7 @@ export async function changeTicket(
     },
     maxPence,
     signer,
+    stillHere,
   );
   await send(keep);
 }

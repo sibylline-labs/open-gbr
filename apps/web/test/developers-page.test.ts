@@ -5,7 +5,7 @@ import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, t, type Locale } from "../src/lib/i18n.ts";
-import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, defectsByWidth, dismissBackfill, handOver, holdReply, launchBrowser, leave, listen, saysReplaced, SESSION_OVER, shownCode, signInUnseen, signOutElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -181,6 +181,24 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
       // The next app is the new builder's own, and the page does not go on saying that it was refused.
       await fill();
       await said(page, EN["developers.registered"]);
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: BroadcastChannel sign-out in another tab clears a 409 passenger_changed banner only when real tabs share a session cookie and channel.
+  test(
+    "signing out in another tab clears the passenger_changed refusal banner",
+    async () => {
+      const { context, page } = await open("replaced-leaver@example.com");
+      await signInUnseen(page, "replaced-arrival@example.com");
+      await fillApp(page, "Cheap Trains");
+      await press(page, EN["developers.register"]);
+      await saysReplaced(page, "replaced-arrival@example.com");
+
+      await signOutElsewhere(page);
+      await said(page, EN["developers.signInFirst"]);
       expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
       await leave(context);
     },

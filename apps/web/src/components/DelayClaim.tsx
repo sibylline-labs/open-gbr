@@ -1,9 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
+import { sameSession } from "../lib/account.ts";
 import { claimDelayRepay, type ClaimReceipt } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
-import { useVaultSigner } from "../lib/use-vault-signer.ts";
+import { ticketSigner, useVaultSigner } from "../lib/use-vault-signer.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
 import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
@@ -31,6 +33,7 @@ export const claimOutcome = (receipt: ClaimReceipt, locale: Locale): string =>
 function LegClaim({ locale, ticket, leg }: LegClaimProps) {
   const { trip } = ticket;
   const { signedIn } = useApp();
+  const queryClient = useQueryClient();
   const hasVaultPasskey = useVaultSigner(signedIn);
   const isReturn = trip.couponType === "return";
   const { data, error, isPending } = useTicketBoard(trip, leg);
@@ -42,7 +45,12 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     setRefusal(null);
     setOutcome(null);
     try {
-      setOutcome(claimOutcome(await claimDelayRepay(ticket, leg, row.serviceId, hasVaultPasskey ? "vault" : trip.signer), locale));
+      setOutcome(
+        claimOutcome(
+          await claimDelayRepay(ticket, leg, row.serviceId, ticketSigner(hasVaultPasskey, trip.signer), sameSession(queryClient)),
+          locale,
+        ),
+      );
     } catch (reason) {
       setRefusal(reason);
     }

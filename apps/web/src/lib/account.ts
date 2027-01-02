@@ -1,6 +1,7 @@
 /** The passenger's account as the page sees it. The session is a cookie that nothing here can read. */
 import { base64UrlDecode, base64UrlEncode } from "@sibylline-labs/mandate";
-import { type DataTag, type QueryClient, type QueryKey, queryOptions } from "@tanstack/react-query";
+import { type DataTag, type QueryClient, type QueryKey, notifyManager, queryOptions } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 import type {
   Account,
   AssistProfile,
@@ -68,7 +69,16 @@ export async function stillShown({ userId, onReplaced }: Passenger, stillHere: (
 
 /** Counts the sessions a client has seen end, so a reply can tell whether the one it was asked in is still the one. */
 const sessions = new WeakMap<QueryClient, number>();
+const sessionListeners = new WeakMap<QueryClient, Set<() => void>>();
 const sessionOf = (client: QueryClient): number => sessions.get(client) ?? 0;
+const listenersOf = (client: QueryClient): Set<() => void> => {
+  let listeners = sessionListeners.get(client);
+  if (listeners === undefined) {
+    listeners = new Set();
+    sessionListeners.set(client, listeners);
+  }
+  return listeners;
+};
 
 /** Counts explicit session handovers separately from focus refetches, so a late 409 is silent after a handover. */
 const handovers = new WeakMap<QueryClient, number>();
@@ -78,6 +88,10 @@ const handoverOf = (client: QueryClient): number => handovers.get(client) ?? 0;
 const dropVault = (client: QueryClient): void => {
   sessions.set(client, sessionOf(client) + 1);
   client.removeQueries({ predicate: ({ queryKey: [name] }) => typeof name === "string" && name.startsWith("vault-") });
+  // Notify through Query's scheduler so useSameSession flushes with accountQuery instead of rendering a torn session.
+  notifyManager.schedule(() => {
+    for (const listener of listenersOf(client)) listener();
+  });
 };
 
 /** `null` when nobody is signed in. Read again on every return to the page, since another tab may have signed out. */
@@ -97,6 +111,26 @@ export const accountQuery = queryOptions({
 export const sameSession = (client: QueryClient) => {
   const asked = sessionOf(client);
   return () => sessionOf(client) === asked;
+};
+
+/** Whether the session a component rendered in is still the session. Re-renders whenever `dropVault` ends one. */
+export const useSameSession = (client: QueryClient): (() => boolean) => {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const listeners = listenersOf(client);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    [client],
+  );
+  const asked = useSyncExternalStore(
+    subscribe,
+    () => sessionOf(client),
+    () => 0,
+  );
+  return useCallback(() => sessionOf(client) === asked, [client, asked]);
 };
 
 /** Taken when a request is sent: whether no explicit session handover has run since. */
@@ -236,18 +270,26 @@ async function makePasskey(creation: PasskeyCreation, name: string) {
   };
 }
 
-export async function signUpWithPasskey(name: string): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: another tab has changed it by then. */
+export async function signUpWithPasskey(name: string, stillHere: () => boolean): Promise<boolean> {
   const { data: creation } = await postApi<PasskeyCreation>("/api/auth/passkey/register/start", {});
-  await changingCookie(postApi("/api/auth/passkey/register/finish", await makePasskey(creation, name)));
+  if (!stillHere()) return false;
+  const passkey = await makePasskey(creation, name);
+  if (!stillHere()) return false;
+  await changingCookie(postApi("/api/auth/passkey/register/finish", passkey));
+  return true;
 }
 
-export async function signInWithPasskey(): Promise<void> {
+/** Goes no further once `stillHere` says that the session it was started in is over: another tab has changed it by then. */
+export async function signInWithPasskey(stillHere: () => boolean): Promise<boolean> {
   const { data: request } = await postApi<PasskeyRequest>("/api/auth/passkey/start", {});
+  if (!stillHere()) return false;
   const credential = await askDevice(() =>
     navigator.credentials.get({
       publicKey: { rpId: request.rpId, challenge: decode(request.challenge), userVerification: "required" },
     }),
   );
+  if (!stillHere()) return false;
   const response = credential.response as AuthenticatorAssertionResponse;
   await changingCookie(
     postApi("/api/auth/passkey/verify", {
@@ -258,6 +300,7 @@ export async function signInWithPasskey(): Promise<void> {
       signature: encode(response.signature),
     }),
   );
+  return true;
 }
 
 export const startEmail = async (email: string): Promise<EmailStarted> =>

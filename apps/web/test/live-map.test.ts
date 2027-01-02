@@ -397,7 +397,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       expect(await row.innerText()).toContain("Caerdydd Canolog");
       expect(await row.innerText()).not.toContain("Cardiff Central");
       expect(await panel(page).getByRole("button", { name: cy["train.following"] }).getAttribute("aria-pressed")).toBe("true");
-      // Every Welsh desktop nav link stays on one line and clears the brand mark cleanly at 1280px.
+      // The Welsh desktop nav links share one height, wrapped or not, and clear the brand mark at 1280px.
       const navTops = await page.locator("header nav a").evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().height)));
       expect(Math.max(...navTops) - Math.min(...navTops)).toBeLessThanOrEqual(2);
       const [brandBox, firstNavBox] = [

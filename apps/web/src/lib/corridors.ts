@@ -2,7 +2,7 @@
  * Thin browser- & Worker-safe UI adapter over `@open-gbr/rail-core`.
  *
  * All timetables, fares, 2-char restriction codes, National Routeing Guide maps,
- * NRCoT Condition 19 split-ticketing, Railcard discounts (including £12/£13
+ * NRCoT Condition 14 split-ticketing, Railcard discounts (including £12/£13
  * morning floors and the 16-25 July/August exemption), and Delay Repay math
  * execute directly inside `@open-gbr/rail-core` (`buildRailDataset(seedFeeds())`).
  * Zero duplicated fare tables or hand-rolled discount arithmetic live here.
@@ -480,7 +480,7 @@ function buildPricedFromJourney(
 
 /**
  * Evaluates a corridor using `@open-gbr/rail-core`'s real timetable planner (`planJourneys`),
- * NRCoT Condition 19 split-ticket + restriction + routeing optimizer (`optimizeJourneySplit`),
+ * NRCoT Condition 14 split-ticket + restriction + routeing optimizer (`optimizeJourneySplit`),
  * and Railcard engine (`evaluateRailcardDiscount`).
  */
 export function priceCorridorFromCore(
@@ -663,9 +663,9 @@ export const SIX_REAL_WALLS: readonly RealWall[] = [
     titleEn: "UK Fares & Routeing Guide Legacy Rules (RSPS5045)",
     titleCy: "Rheolau Etifeddol Prisiau a Chymorth Llwybro (RSPS5045)",
     summaryEn:
-      "Map chains, shortest-route + 3 miles, negative/positive easements, Maltese Cross transfers, 2-char restriction codes, Railcard minimum fares, and NRCoT Condition 19 splits — modeled as pure, auditable Effect + TypeScript.",
+      "Map chains, shortest-route + 3 miles, negative/positive easements, Maltese Cross transfers, 2-char restriction codes, Railcard minimum fares, and NRCoT Condition 14 splits — modeled as pure, auditable Effect + TypeScript.",
     summaryCy:
-      "Cadwyni map, llwybr byrraf + 3 milltir, codau cyfyngu 2-nod, prisiau isaf Cerdyn Rheilffordd, a hollti Amod 19 — wedi\u2019u modelu mewn TypeScript pur y gellir ei archwilio.",
+      "Cadwyni map, llwybr byrraf + 3 milltir, codau cyfyngu 2-nod, prisiau isaf Cerdyn Rheilffordd, a hollti Amod 14 — wedi\u2019u modelu mewn TypeScript pur y gellir ei archwilio.",
   },
   {
     number: 5,

@@ -185,6 +185,7 @@ describe("what the page asks the concierge", () => {
         },
         pence(1_000),
         "test",
+        () => true,
       );
       let savedTicket: WalletTicket | undefined;
       const created = await send(async (next) => {

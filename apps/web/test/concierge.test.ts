@@ -1,10 +1,10 @@
 /** The concierge's drawer and page in real Chrome, over the built Workers answering by rule. See `ui-layout.test.ts`. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { BrowserContext, Page, Route } from "playwright-core";
+import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale, t } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
+import { addDevice, ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, holdReply, launchBrowser, leave, listen, listenForActs, signInElsewhere, startWebTopology, watched } from "./browser.ts";
 
 const TIMEOUT_MS = 120_000;
 const PHONE = { width: 375, height: 812 } as const;
@@ -787,6 +787,66 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         expect(body).not.toContain(pickupSecret);
       }
       expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+// Own browser and topology so the main concierge suite stays under the gateway's 20 requests / 60s CHAT_LIMIT.
+describe.skipIf(browser === null)("the concierge on session change", () => {
+  let ownBrowser: Browser | null = null;
+  let own: TopologyHandle;
+  const ownSite = () => `http://localhost:${new URL(own.url).port}`;
+  beforeAll(async () => {
+    ownBrowser = await launchBrowser();
+    own = await startWebTopology({ pinned: true, concierge: true });
+  }, TIMEOUT_MS);
+  afterAll(async () => {
+    await ownBrowser?.close();
+    await own?.dispose();
+  }, TIMEOUT_MS);
+
+  // admits: integration: ConciergeProvider ending on session switch, vault signer lookup and WebAuthn prompt meet only in a browser over the built Workers.
+  test.each(["buy", "claim"] as const)(
+    "a held signers reply during a concierge %s offer after another tab switches passenger opens no prompt",
+    async (kind) => {
+      const context = await ownBrowser!.newContext({ viewport: PHONE, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), "en-GB");
+      context.setDefaultTimeout(15_000);
+      const page = await watched(context);
+      await addDevice(context, page);
+      await page.goto(`${ownSite()}/account`, { waitUntil: "networkidle" });
+      await page.getByRole("main").getByRole("button", { name: EN["account.create"], exact: true }).click();
+      await page.getByRole("main").getByRole("heading", { name: EN["account.signedIn"], exact: true }).waitFor();
+
+      await page.goto(`${ownSite()}${RESULTS}`, { waitUntil: "networkidle" });
+      let held: Awaited<ReturnType<typeof holdReply>>;
+      if (kind === "buy") {
+        await openHelp(page);
+        await drawer(page).getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
+        const offer = drawer(page).locator('[data-offer="rail:ticket_issue"]');
+        await offer.getByRole("radio", { name: EN["chat.sign.signer.vault"] }).waitFor();
+        held = await holdReply(page, "**/api/account/signers", "GET");
+        await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
+      } else {
+        await buy(page);
+        await page.goto(`${ownSite()}/tickets`, { waitUntil: "networkidle" });
+        await openHelp(page);
+        await drawer(page).getByRole("button", { name: EN["chat.askClaim"] }).click();
+        await drawer(page).getByRole("group", { name: EN["chat.tool.rail_check_delay_repay"] }).getByText(EN["chat.delay.unknown"]).first().waitFor();
+        const offer = drawer(page).locator('[data-offer="rail:delay_repay"]').first();
+        await offer.getByRole("radio", { name: EN["chat.sign.signer.vault"] }).waitFor();
+        held = await holdReply(page, "**/api/account/signers", "GET");
+        await offer.getByRole("button", { name: EN["chat.sign.claimButton"] }).click();
+      }
+      await held.asked;
+
+      await signInElsewhere(page, { signOutFirst: true });
+      const acts = await listenForActs(page);
+      await held.release();
+      expect(acts).toEqual([]);
       await leave(context);
     },
     TIMEOUT_MS,

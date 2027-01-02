@@ -190,15 +190,16 @@ export function SignedOut({
   readonly onAttempt?: () => void;
   readonly onSignedIn: () => Promise<unknown>;
 }) {
+  const queryClient = useQueryClient();
   const { data: methods, error } = useQuery(signInMethodsQuery);
   const signIn = useAction();
   const byEmail = useAction();
   const signUp = useAction();
   const [codeSent, setCodeSent] = useState(false);
   const busy = signIn.busy || byEmail.busy || signUp.busy;
-  const then = (action: () => Promise<unknown>) => async () => {
-    await action();
-    await onSignedIn();
+  const then = (action: (stillHere: () => boolean) => Promise<boolean>) => async () => {
+    const stillHere = sameSession(queryClient);
+    if (await action(stillHere)) await onSignedIn();
   };
   if (error) return <Problem locale={locale} error={error} />;
   if (methods === undefined) return <Status tone="busy">{t(locale, "account.checking")}</Status>;
@@ -249,7 +250,7 @@ export function SignedOut({
             disabled={busy}
             onClick={() => {
               onAttempt?.();
-              void signUp.run(then(() => signUpWithPasskey("Open GBR")));
+              void signUp.run(then((stillHere) => signUpWithPasskey("Open GBR", stillHere)));
             }}
           >
             <UserPlus aria-hidden="true" />
@@ -371,6 +372,8 @@ export function AccountPage() {
   const content = useRef<HTMLDivElement>(null);
   const shown = useRef<boolean>(undefined);
   const signedIn = account === undefined ? undefined : account !== null;
+  // A sign-in in another tab brings a session here without calling `change(null)`, so any earlier notice no longer holds.
+  if (signedIn && notice !== null) setNotice(null);
   const passenger = account ? passengerFor(account.userId) : null;
 
   // The button that was pressed goes away with its view and the focus with it, so the new view's heading takes it.

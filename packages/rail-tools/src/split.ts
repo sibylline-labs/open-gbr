@@ -233,7 +233,7 @@ export const searchTrains = Hera.fn("RailTools.searchTrains")(function* (
 });
 
 /**
- * The train with the cheapest £0-fee Condition 19 split, from RSPS5045/5046/5047 timetables and Routeing Guide
+ * The train with the cheapest £0-fee Condition 14 split, from RSPS5045/5046/5047 timetables and Routeing Guide
  * validation. A train with no split price is passed over, whatever fares it sells.
  */
 export const lookUpCorridor = Hera.fn("RailTools.lookUpCorridor")(function* (
