@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page, Route } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
+import { newcomer } from "../../../tests/e2e/support/site.ts";
 import { DICTIONARIES, type Locale, t } from "../src/lib/i18n.ts";
 import { ALL_CLEAN, CLEAN, defectsBySkin, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, startWebTopology, watched } from "./browser.ts";
 
@@ -28,7 +29,13 @@ interface Visit {
 }
 
 async function visit(path: string, locale: Locale = "en-GB", storage?: Awaited<ReturnType<BrowserContext["storageState"]>>, viewport = SCREEN): Promise<Visit> {
-  const context = await browser!.newContext({ viewport, hasTouch: viewport.width <= 480, reducedMotion: "reduce", ...(storage ? { storageState: storage } : {}) });
+  const context = await browser!.newContext({
+    viewport,
+    hasTouch: viewport.width <= 480,
+    reducedMotion: "reduce",
+    extraHTTPHeaders: newcomer(),
+    ...(storage ? { storageState: storage } : {}),
+  });
   await dismissBackfill(context);
   await context.addInitScript((saved) => localStorage.setItem("open-gbr:locale:v1", saved), locale);
   context.setDefaultTimeout(15_000);
@@ -674,7 +681,7 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
         },
         [orderKey, pickupSecret, futureDate] as const,
       );
-      await page.reload({ waitUntil: "networkidle" });
+      await reload(page);
       await page.route(`**/api/orders/${encodeURIComponent(orderKey)}/status`, (route) =>
         route.fulfill({
           status: 200,
