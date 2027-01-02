@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
-import { claimDelayRepay } from "../lib/booking.ts";
+import { claimDelayRepay, type ClaimReceipt } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { useVaultSigner } from "../lib/use-vault-signer.ts";
@@ -20,6 +20,14 @@ interface LegClaimProps {
   readonly leg: TicketLeg;
 }
 
+/** What came of a claim, in words. */
+export const claimOutcome = (receipt: ClaimReceipt, locale: Locale): string =>
+  receipt.duplicate
+    ? t(locale, "claim.duplicate", { amount: receipt.refundDisplay })
+    : receipt.eligible
+      ? t(locale, "claim.paid", { amount: receipt.refundDisplay, total: receipt.cumulativePaidDisplay })
+      : t(locale, "claim.nothingMore", { total: receipt.cumulativePaidDisplay });
+
 function LegClaim({ locale, ticket, leg }: LegClaimProps) {
   const { trip } = ticket;
   const { signedIn } = useApp();
@@ -34,14 +42,7 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
     setRefusal(null);
     setOutcome(null);
     try {
-      const receipt = await claimDelayRepay(ticket, leg, row.serviceId, hasVaultPasskey ? "vault" : trip.signer);
-      setOutcome(
-        receipt.duplicate
-          ? t(locale, "claim.duplicate", { amount: receipt.refundDisplay })
-          : receipt.eligible
-            ? t(locale, "claim.paid", { amount: receipt.refundDisplay, total: receipt.cumulativePaidDisplay })
-            : t(locale, "claim.nothingMore", { total: receipt.cumulativePaidDisplay }),
-      );
+      setOutcome(claimOutcome(await claimDelayRepay(ticket, leg, row.serviceId, hasVaultPasskey ? "vault" : trip.signer), locale));
     } catch (reason) {
       setRefusal(reason);
     }
