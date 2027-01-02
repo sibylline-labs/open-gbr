@@ -64,7 +64,7 @@ export function SavedAssist({ locale, passenger }: { readonly locale: Locale; re
         // Another tab withdrew consent after this one read what was kept, so nothing is kept now. Say so, keep everything
         // typed, and leave agreeing to the passenger: the next save records it first.
         if (!(await write(null))) return;
-        setEdits(sent);
+        setEdits((now) => ({ ...sent, ...now }));
         setAgreedEdit(null);
         return;
       }
