@@ -1,8 +1,8 @@
 /** A builder's apps as the page sees them: what it asks the web Worker, and what a form's text says. */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import type { AppDetails, BuilderApp, BuilderPortal, ContactStarted, PublicJwk } from "../../../clients/src/contract.ts";
-import { vaultWriter } from "./account.ts";
-import { ApiError, callApi, deleteApi, postApi, putApi } from "./api.ts";
+import { type Passenger, vaultWriter, writeAs } from "./account.ts";
+import { ApiError, callApi } from "./api.ts";
 import type { TranslationKey } from "./i18n.ts";
 import { SITE_ORIGIN } from "./page-head.ts";
 
@@ -31,20 +31,20 @@ export const appShower = (client: QueryClient) => {
 
 const pathOf = (clientId: string): string => `/api/developers/apps/${clientId}`;
 
-export const registerApp = async (app: AppDetails): Promise<BuilderApp> =>
-  (await postApi<BuilderApp>("/api/developers/apps", app)).data;
-export const updateApp = async (clientId: string, app: AppDetails): Promise<BuilderApp> =>
-  (await putApi<BuilderApp>(pathOf(clientId), app)).data;
-export const deleteApp = (clientId: string) => deleteApi(pathOf(clientId));
-export const startContact = async (clientId: string): Promise<ContactStarted> =>
-  (await postApi<ContactStarted>(`${pathOf(clientId)}/contact/start`, {})).data;
-export const verifyContact = async (clientId: string, code: string): Promise<BuilderApp> =>
-  (await postApi<BuilderApp>(`${pathOf(clientId)}/contact/verify`, { code })).data;
-export const unlinkGithub = () => deleteApi("/api/developers/github");
+export const registerApp = (passenger: Passenger, app: AppDetails) =>
+  writeAs<BuilderApp>(passenger, "POST", "/api/developers/apps", app);
+export const updateApp = (passenger: Passenger, clientId: string, app: AppDetails) =>
+  writeAs<BuilderApp>(passenger, "PUT", pathOf(clientId), app);
+export const deleteApp = (passenger: Passenger, clientId: string) => writeAs(passenger, "DELETE", pathOf(clientId));
+export const startContact = (passenger: Passenger, clientId: string) =>
+  writeAs<ContactStarted>(passenger, "POST", `${pathOf(clientId)}/contact/start`, {});
+export const verifyContact = (passenger: Passenger, clientId: string, code: string) =>
+  writeAs<BuilderApp>(passenger, "POST", `${pathOf(clientId)}/contact/verify`, { code });
+export const unlinkGithub = (passenger: Passenger) => writeAs(passenger, "DELETE", "/api/developers/github");
 
 /** Leaves for GitHub. The page is on its way out once this resolves. */
-export async function linkGithub(): Promise<void> {
-  const { authorizeUrl } = (await postApi<{ readonly authorizeUrl: string }>("/api/developers/github/start", {})).data;
+export async function linkGithub(passenger: Passenger): Promise<void> {
+  const { authorizeUrl } = await writeAs<{ readonly authorizeUrl: string }>(passenger, "POST", "/api/developers/github/start", {});
   if (new URL(authorizeUrl).origin !== "https://github.com") throw new ApiError(0, "unavailable", "Not a GitHub address");
   window.location.assign(authorizeUrl);
 }

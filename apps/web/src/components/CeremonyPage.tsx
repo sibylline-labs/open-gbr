@@ -16,6 +16,7 @@ import { useApp } from "./AppState.tsx";
 import { longDate } from "./JourneySummary.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
+import { SignedInAs } from "./SignedInAs.tsx";
 import { useAction } from "./use-action.ts";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -84,7 +85,7 @@ interface AskProps {
 }
 
 function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAgain }: AskProps) {
-  const { onReplaced } = useApp();
+  const { passengerFor } = useApp();
   const queryClient = useQueryClient();
   const { data: signers, error } = useQuery(signersQuery);
   const approving = useAction();
@@ -96,6 +97,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
   }, []);
   const { name, returnsTo, order, maxPence, expiresAt } = purchase;
   const ticket = order.kind === "ticket";
+  const passenger = passengerFor(account.userId);
   const canSign = signers?.some(({ rpId }) => rpId === window.location.hostname);
   const until = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
 
@@ -103,7 +105,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
     void approving.run(async () => {
       let receipt: CheckoutReceipt;
       try {
-        receipt = await approve(intent, purchase);
+        receipt = await approve(passenger, intent, purchase);
       } catch (reason) {
         // The device's own refusals have the status 0, and leave the purchase as it was.
         if (!(reason instanceof ApiError) || reason.status === 0) throw reason;
@@ -114,7 +116,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
     });
   const add = () =>
     void adding.run(async () => {
-      await addPasskey({ userId: account.userId, onReplaced }, account.email ?? "Open GBR", "");
+      await addPasskey(passenger, account.email ?? "Open GBR", "");
       await queryClient.invalidateQueries({ queryKey: signersQuery.queryKey });
     });
 
@@ -124,9 +126,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
         <h2 id="ask-heading" ref={heading} tabIndex={-1} className="type-h3 wrap-anywhere text-ink outline-none">
           {t(locale, ticket ? "ceremony.asksTicket" : "ceremony.asksClaim", { name })}
         </h2>
-        <p className="text-row wrap-anywhere text-ink-2">
-          {account.email === null ? t(locale, "ceremony.signedInPasskey") : t(locale, "consent.signedInAs", { email: account.email })}
-        </p>
+        <SignedInAs locale={locale} account={account} />
       </div>
       <Order locale={locale} order={order} />
       <div className="grid gap-2">
@@ -251,6 +251,8 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
     return sessionChanged(queryClient);
   };
   const onRefused = async (reason: unknown) => {
+    // The page already says so at its top, and shows who is signed in.
+    if (refusedAs(reason, "passenger_changed")) return;
     // The button was at the foot of a long card, and what happened is said at the top.
     window.scrollTo(0, 0);
     if (refusedAs(reason, "unauthenticated")) return change(true);
@@ -277,6 +279,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
         <Outcome>
           <Status tone="bad">{t(locale, "ceremony.closed")}</Status>
           <p className="text-row text-ink-2">{t(locale, "ceremony.closed.unknown")}</p>
+          {account && <SignedInAs locale={locale} account={account} />}
           <Link to="/" className={buttonVariants()}>
             {t(locale, "consent.home")}
           </Link>
@@ -311,6 +314,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
           <Closed locale={locale} intent={intent} view={view} />
         ) : (
           <Ask
+            key={account.userId}
             locale={locale}
             account={account}
             intent={intent}

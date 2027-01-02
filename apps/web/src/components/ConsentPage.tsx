@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Account } from "../../../accounts/src/contract.ts";
 import type { ConsentView } from "../../../clients/src/contract.ts";
-import { accountQuery, sessionChanged } from "../lib/account.ts";
+import { accountQuery, type Passenger, sessionChanged } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { consentQuery, decide } from "../lib/consent.ts";
 import { t, type Locale } from "../lib/i18n.ts";
@@ -12,6 +12,7 @@ import { SignedOut } from "./AccountPage.tsx";
 import { useApp } from "./AppState.tsx";
 import { Page } from "./Page.tsx";
 import { Problem } from "./Problem.tsx";
+import { SignedInAs } from "./SignedInAs.tsx";
 import { useAction } from "./use-action.ts";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -42,10 +43,11 @@ interface AskProps {
   readonly locale: Locale;
   readonly account: Account;
   readonly ask: Extract<ConsentView, { kind: "ask" }>;
-  readonly onDecide: (allow: boolean) => Promise<unknown>;
+  readonly onDecide: (passenger: Passenger, allow: boolean) => Promise<unknown>;
 }
 
 function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: AskProps) {
+  const { passengerFor } = useApp();
   const action = useAction();
   const [left, setLeft] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -55,7 +57,7 @@ function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: As
   }, []);
   const answer = (allow: boolean) =>
     void action.run(async () => {
-      await onDecide(allow);
+      await onDecide(passengerFor(account.userId), allow);
       setLeft(true);
     });
   const waiting = action.busy || left;
@@ -65,9 +67,7 @@ function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: As
         <h2 id="ask-heading" ref={heading} tabIndex={-1} className="type-h3 wrap-anywhere text-ink outline-none">
           {t(locale, "consent.asks", { name })}
         </h2>
-        {account.email !== null && (
-          <p className="text-row wrap-anywhere text-ink-2">{t(locale, "consent.signedInAs", { email: account.email })}</p>
-        )}
+        <SignedInAs locale={locale} account={account} />
       </div>
       <ul className="grid list-none divide-y divide-hairline border-y border-hairline p-0">
         {scopes.map((scope) => (
@@ -97,7 +97,7 @@ function Ask({ locale, account, ask: { name, returnsTo, scopes }, onDecide }: As
 
 /** Where a passenger lets another app act for them, or does not. */
 export function ConsentPage({ request }: { readonly request: string }) {
-  const { locale } = useApp();
+  const { locale, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error: accountError } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
@@ -105,11 +105,12 @@ export function ConsentPage({ request }: { readonly request: string }) {
   const [over, setOver] = useState(false);
   const change = (ended: boolean) => {
     setOver(ended);
+    forgetReplaced();
     return sessionChanged(queryClient);
   };
-  const onDecide = async (allow: boolean) => {
+  const onDecide = async (passenger: Passenger, allow: boolean) => {
     try {
-      await decide(request, allow);
+      await decide(passenger, request, allow);
     } catch (reason) {
       if (!isOver(reason)) throw reason;
       await change(true);
@@ -140,7 +141,7 @@ export function ConsentPage({ request }: { readonly request: string }) {
           </>
         )}
         {signedIn && view?.kind === "refused" && <Refused locale={locale} reason={view.reason} back={view.back} />}
-        {signedIn && view?.kind === "ask" && <Ask locale={locale} account={account} ask={view} onDecide={onDecide} />}
+        {signedIn && view?.kind === "ask" && <Ask key={account.userId} locale={locale} account={account} ask={view} onDecide={onDecide} />}
       </div>
     </Page>
   );

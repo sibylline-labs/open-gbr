@@ -20,21 +20,22 @@ export function siteWorkers({ vars = {}, secrets = {} }: { readonly vars?: Setti
   ];
 }
 
-/** What a page that shows the passenger behind `cookie` names in its account writes. */
+/** What a page that shows the passenger behind `cookie` names in its writes. */
 export function namedIn(cookie: string): Record<string, string> {
   const userId = /=gbr_([0-9A-Z]{26})_/.exec(cookie)?.[1];
   return userId === undefined ? {} : { [PASSENGER_HEADER]: userId };
 }
 
-/** A signed-in browser on the site. It follows no redirect. */
+/** A signed-in browser on the site. It follows no redirect. `shown` is whom a page left open from an earlier session still names. */
 export async function signedIn(topology: TopologyHandle, email: string) {
   let cookie = "";
   const origin = new URL(topology.url).origin;
-  const ask = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
+  const ask = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST", shown?: string) => {
+    const named = shown === undefined ? namedIn(cookie) : { [PASSENGER_HEADER]: shown };
     const response = await fetch(`${origin}${path}`, {
       method,
       redirect: "manual",
-      headers: { origin, "content-type": "application/json", cookie, ...namedIn(cookie) },
+      headers: { origin, "content-type": "application/json", cookie, ...named },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const [set] = response.headers.getSetCookie();
@@ -47,6 +48,9 @@ export async function signedIn(topology: TopologyHandle, email: string) {
   return ask;
 }
 export type Ask = Awaited<ReturnType<typeof signedIn>>;
+export const userIdOf = async (ask: Ask): Promise<string> => (await ask("/api/account")).body.account.userId;
+/** The refusal of a write that was meant for a passenger who is not the one signed in. */
+export const MISDIRECTED = { status: 409, body: { code: "passenger_changed" } };
 
 /** Registers an app and confirms its contact address. */
 export async function activated(ask: Ask, details: unknown): Promise<string> {

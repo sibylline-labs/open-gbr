@@ -4,7 +4,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import type { TopologyHandle } from "../../../scripts/e2e/harness.ts";
 import { EMPTY_DRAFT, readDraft, readKey } from "../src/lib/developers.ts";
 import { DICTIONARIES, type Locale } from "../src/lib/i18n.ts";
-import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, shownCode, startWebTopology, watched } from "./browser.ts";
+import { ALL_CLEAN, defectsByWidth, dismissBackfill, launchBrowser, leave, listen, saysReplaced, shownCode, signInUnseen, startWebTopology, watched } from "./browser.ts";
 
 const EN = DICTIONARIES["en-GB"];
 const TIMEOUT_MS = 60_000;
@@ -149,6 +149,32 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
         expect(await button(page, cy["developers.register"]).count()).toBe(linked === null ? 0 : 1);
         expect(await defectsByWidth(page)).toEqual(ALL_CLEAN);
       }
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
+  // admits: integration: whom the page shows and whose cookie it sends part only in a browser, where an app would be registered to the wrong builder.
+  test(
+    "an app registered on a page that still shows the last builder is refused, and the page then shows who is signed in",
+    async () => {
+      const { context, page } = await open("leaver-builder@example.com");
+      const fill = async () => {
+        await field(page, EN["developers.name"]).fill("Cheap Trains");
+        await field(page, EN["developers.origins"]).fill("https://cheap-trains.example");
+        await field(page, EN["developers.redirects"]).fill("https://cheap-trains.example/signed-in");
+        await press(page, EN["developers.register"]);
+      };
+      await signInUnseen(page, "arrival-builder@example.com");
+      await fill();
+      await saysReplaced(page, "arrival-builder@example.com");
+      await said(page, EN["developers.none"]);
+      expect(await field(page, EN["developers.contact"]).inputValue()).toBe("arrival-builder@example.com");
+
+      // The next app is the new builder's own, and the page does not go on saying that it was refused.
+      await fill();
+      await said(page, EN["developers.registered"]);
+      expect(await main(page).getByText(EN["refusal.passenger_changed"]).count()).toBe(0);
       await leave(context);
     },
     TIMEOUT_MS,

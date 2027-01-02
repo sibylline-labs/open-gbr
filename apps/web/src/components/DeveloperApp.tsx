@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Mail, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { AppDetails, BuilderApp } from "../../../clients/src/contract.ts";
+import type { Passenger } from "../lib/account.ts";
 import { appShower, deleteApp, setupPrompt, startContact, updateApp, verifyContact } from "../lib/developers.ts";
 import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { DeveloperAppForm } from "./DeveloperAppForm.tsx";
@@ -14,7 +15,8 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Status } from "@/components/ui/status";
 
-export type Guard = (action: () => Promise<unknown>) => () => Promise<unknown>;
+/** Turns an action into one for the passenger the page is showing. */
+export type Guard = (action: (passenger: Passenger) => Promise<unknown>) => () => Promise<unknown>;
 
 const TONES = { pending_contact: "ask", active: "good", suspended: "bad" } as const;
 
@@ -74,15 +76,15 @@ function ConfirmContact({ locale, app: { clientId, details }, guard }: PartProps
   const [sent, setSent] = useState<{ readonly devCode?: string } | null>(null);
   const [code, setCode] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const send = () => void action.run(guard(async () => setSent(await startContact(clientId))));
+  const send = () => void action.run(guard(async (passenger) => setSent(await startContact(passenger, clientId))));
   const verify = (event: FormEvent) => {
     event.preventDefault();
     setInvalid(code.length !== 6);
     if (code.length !== 6) return;
     void action.run(
-      guard(async () => {
+      guard(async (passenger) => {
         const show = appShower(queryClient);
-        show(clientId, await verifyContact(clientId, code));
+        show(clientId, await verifyContact(passenger, clientId, code));
       }),
     );
   };
@@ -139,9 +141,9 @@ function DeleteApp({ locale, app: { clientId, details }, guard, onDeleted, onKee
   const queryClient = useQueryClient();
   const action = useAction();
   const heading = `delete-${clientId}`;
-  const erase = async () => {
+  const erase = async (passenger: Passenger) => {
     const show = appShower(queryClient);
-    await deleteApp(clientId);
+    await deleteApp(passenger, clientId);
     onDeleted();
     show(clientId, null);
   };
@@ -205,9 +207,9 @@ export function DeveloperApp({ locale, app, guard, fresh, mayChange, onDeleted }
           action={changing}
           onCancel={() => show(null)}
           onSend={(next) =>
-            guard(async () => {
+            guard(async (passenger) => {
               const showIt = appShower(queryClient);
-              showIt(clientId, await updateApp(clientId, next));
+              showIt(clientId, await updateApp(passenger, clientId, next));
               show(null);
               setSaved(true);
               document.getElementById(heading)?.focus();

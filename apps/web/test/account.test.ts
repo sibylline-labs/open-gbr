@@ -184,24 +184,38 @@ describe("the profile, the export and the deletion", () => {
 
 describe("the passenger a page was showing", () => {
   // admits: boundary-io: the gateway is sent only the headers copied by hand, so a name that is not copied, or not asked for, lets a write land in whichever account the cookie opens by then.
-  test("is asked of every account write and passed on, and of nothing else", async () => {
+  test("is asked of every write the session opens and passed on, and of nothing else", async () => {
     const { ask, seen } = site(() => Response.json({ data: [] }));
     for (const [path, method] of [
       ["/api/account", "DELETE"],
       ["/api/account/railcards", "PUT"],
       ["/api/account/apps/01JGBR0000000000000000000A", "DELETE"],
       ["/api/account/passkeys/start", "POST"],
+      ["/api/oauth/decision", "POST"],
+      ["/api/developers/apps", "POST"],
+      ["/api/developers/apps/01JGBR0000000000000000000A", "PUT"],
+      ["/api/developers/apps/01JGBR0000000000000000000A", "DELETE"],
+      ["/api/developers/apps/01JGBR0000000000000000000A/contact/start", "POST"],
+      ["/api/developers/apps/01JGBR0000000000000000000A/contact/verify", "POST"],
+      ["/api/developers/github/start", "POST"],
+      ["/api/developers/github", "DELETE"],
+      ["/api/checkout/intents/01JGBR0000000000000000000A/ceremony", "POST"],
     ] as const) {
       for (const shown of ["", "someone"]) {
         const refused = await ask(path, { method, cookie: COOKIE, shown });
-        expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([400, "passenger_required"]);
+        expect([path, refused.status, ((await refused.json()) as { code: string }).code]).toEqual([path, 400, "passenger_required"]);
       }
     }
     expect(seen).toEqual([]);
     expect((await ask("/api/account/railcards", { method: "PUT", cookie: COOKIE })).status).toBe(200);
     expect((await ask("/api/account/railcards", { method: "GET", cookie: COOKIE, shown: "" })).status).toBe(200);
     expect((await ask("/api/auth/sign-out", { cookie: COOKIE, shown: "" })).status).toBe(200);
-    expect(seen.map(({ headers }) => headers.get(PASSENGER_HEADER))).toEqual([USER, null, null]);
+    // What an app asks for is read by a POST, since it is too long for an address. It changes nothing.
+    expect((await ask("/api/oauth/consent", { cookie: COOKIE, shown: "" })).status).toBe(200);
+    for (const path of ["/api/oauth/decision", "/api/developers/apps", "/api/checkout/intents/01JGBR0000000000000000000A/ceremony"]) {
+      expect((await ask(path, { cookie: COOKIE })).status).toBe(200);
+    }
+    expect(seen.map(({ headers }) => headers.get(PASSENGER_HEADER))).toEqual([USER, null, null, null, USER, USER, USER]);
   });
 });
 

@@ -3,7 +3,7 @@ import { type SoftPasskey, softPasskey } from "../../apps/accounts/test/support/
 import { makeKey } from "../../apps/clients/test/support/keys.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { serviceDriver } from "./support/drivers.ts";
-import { activated, agreedToken, type Ask, signedIn, siteWorkers } from "./support/site.ts";
+import { activated, agreedToken, type Ask, MISDIRECTED, signedIn, siteWorkers, userIdOf } from "./support/site.ts";
 
 const ISSUER = "https://rail.example";
 const API = "https://api.rail.example";
@@ -33,7 +33,7 @@ const terms = (intentId: string, scope: string) => {
 const ticketScope = (maxPence: number) => `mandate:rail:ticket_issue?crs_route=PAD-CDF&max_pence=${maxPence}`;
 
 const view = async (ask: Ask, intentId: string) => ask(`/api/checkout/intents/${intentId}`);
-const approve = (ask: Ask, intentId: string, mandate: unknown) => ask(`/api/checkout/intents/${intentId}/ceremony`, { mandate });
+const approve = (ask: Ask, intentId: string, mandate: unknown, shown?: string) => ask(`/api/checkout/intents/${intentId}/ceremony`, { mandate }, "POST", shown);
 const told = ({ status, body }: { status: number; body: any }) => [status, body.code ?? "ok"];
 
 describe("buying through another app, in workerd", () => {
@@ -112,6 +112,9 @@ describe("buying through another app, in workerd", () => {
     const { intentId, maxPence } = await opened();
     expect(told(await view(eve!, intentId))).toEqual([404, "intent_not_found"]);
     expect(told(await approve(eve!, intentId, await eves!.prove(terms(intentId, ticketScope(maxPence)))))).toEqual([404, "intent_not_found"]);
+    // A good proof from a page that shows somebody else spends nothing.
+    const proof = await adas!.prove(terms(intentId, ticketScope(maxPence)));
+    expect(await approve(ada!, intentId, proof, await userIdOf(eve!))).toMatchObject(MISDIRECTED);
     expect((await view(ada!, intentId)).body.data.kind).toBe("ask");
     expect((await ada!(`/ceremony/return?intent=${intentId}`)).to).toBe(`/ceremony?intent=${intentId}`);
 

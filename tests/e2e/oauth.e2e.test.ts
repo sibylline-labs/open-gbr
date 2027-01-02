@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { makeKey, nowSeconds, read, s256, type TestKey } from "../../apps/clients/test/support/keys.ts";
 import { startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { serviceDriver } from "./support/drivers.ts";
-import { activated, type Ask, eventually, newcomer, signedIn, siteWorkers } from "./support/site.ts";
+import { activated, type Ask, eventually, MISDIRECTED, newcomer, signedIn, siteWorkers } from "./support/site.ts";
 
 const ISSUER = "https://rail.example";
 const API = "https://api.rail.example";
@@ -101,6 +101,9 @@ describe("signing in to apps, in workerd", () => {
     const clientId = await activated(ada, spa);
     const asked = await ada("/api/oauth/consent", { request: await authorize(clientId) });
     expect(asked.body.data).toEqual({ kind: "ask", name: "Cheap Trains", returnsTo: ORIGIN, scopes: ["rail:read", "account:read"] });
+    // A page that still shows another passenger answers for nobody.
+    const answer = { request: await authorize(clientId), allow: true };
+    expect(await ada("/api/oauth/decision", answer, "POST", "01JGBR0000000000000000000B")).toMatchObject(MISDIRECTED);
     const first = await redeem(clientId, await allow(clientId));
     expect(first).toMatchObject({ status: 200, body: { token_type: "Bearer", expires_in: 300, scope: "rail:read account:read" } });
     expect([first.headers.get("cache-control"), first.headers.get("access-control-allow-origin")]).toEqual(["no-store", ORIGIN]);
