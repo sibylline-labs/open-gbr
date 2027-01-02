@@ -9,6 +9,7 @@ import { ALL_CLEAN, addDevice, defectsByWidth, dismissBackfill, launchBrowser, l
 /** `UI_PHONE=1` runs the journey on a touch phone, for filming. */
 const START = process.env.UI_PHONE ? { width: 390, height: 844 } : { width: 1280, height: 840 };
 const TIMEOUT_MS = 90_000;
+const EN = DICTIONARIES["en-GB"];
 const TRAVEL_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 const SEARCH = `from=PAD&to=PNZ&date=${TRAVEL_DATE}&time=10:00&adults=1&children=0`;
 
@@ -149,4 +150,60 @@ describe.skipIf(browser === null)("the wallet across a guest and an account", ()
     TIMEOUT_MS,
   );
   }
+
+  // admits: integration: the session changing while a second ticket is still on sale, and what the wallet then uploads, meet only in a browser.
+  test(
+    "a return bought while the passenger changes keeps the later ticket out of the next account",
+    async () => {
+      const context = await browser!.newContext({ viewport: START, reducedMotion: "reduce" });
+      await dismissBackfill(context);
+      context.setDefaultTimeout(10_000);
+      const page = await watched(context);
+      const noise = listen(page);
+
+      let passenger = "usr_01J00000000000000000000001";
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: { userId: passenger, email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => route.fulfill({ json: { data: [] } }));
+      /** Whose name each upload to an account went in. */
+      const uploads: (string | undefined)[] = [];
+      await context.route("**/api/account/tickets/import", (route) => {
+        uploads.push(route.request().headers()[PASSENGER_HEADER]);
+        return route.fulfill({ json: { data: { added: 1, total: uploads.length } } });
+      });
+      const second = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let sales = 0;
+      await page.route("**/api/tickets/issue", async (route) => {
+        if (++sales === 2) {
+          second.resolve();
+          await release.promise;
+        }
+        await route.fallback();
+      });
+
+      await page.goto(`${site()}/checkout?${SEARCH}&type=return&returnDate=${TRAVEL_DATE}&returnTime=16:00`, { waitUntil: "networkidle" });
+      await main(page).getByRole("button", { name: EN["checkout.test"] }).click();
+      await page.getByRole("dialog", { name: EN["demo.modalTitle"] }).getByRole("button", { name: EN["demo.confirm"] }).click();
+      await second.promise;
+      expect(uploads).toEqual([passenger]);
+
+      // A return to the page finds that another passenger's session has taken the first one's place.
+      const first = passenger;
+      passenger = "usr_01J00000000000000000000002";
+      const read = page.waitForResponse("**/api/account");
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await read;
+      release.resolve();
+
+      // Both were paid for, so the device keeps both.
+      await page.waitForURL("**/tickets");
+      await main(page).getByRole("article").nth(1).waitFor();
+      expect(uploads).toEqual([first]);
+      expect(noise).toEqual([]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

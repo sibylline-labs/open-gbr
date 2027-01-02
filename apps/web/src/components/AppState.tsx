@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { setSkin } from "@/lib/sibylline-skin";
 import { isSkinName } from "@/lib/sibylline-skin-names";
-import { accountQuery, importTickets, type Passenger, sessionChanged, vaultTicketsQuery } from "../lib/account.ts";
+import { accountQuery, importTickets, type Passenger, sameSession, sessionChanged, vaultTicketsQuery } from "../lib/account.ts";
 import type { Locale } from "../lib/i18n.ts";
 import {
   clearOfflineTickets,
@@ -56,7 +56,10 @@ export interface AppState {
   readonly saveToAccount: () => Promise<void>;
   /** The account's tickets could not be read. The device's own still show. */
   readonly vaultError: unknown;
-  /** `deviceOnly` keeps it out of the account of whoever is signed in, who may not be the one who bought it. */
+  /**
+   * Also uploads it to the signed-in passenger's account, unless the session has changed by the time it arrives.
+   * `deviceOnly` keeps it out of any account, for a caller that can't tell whose it is.
+   */
   readonly saveTicket: (ticket: WalletTicket, options?: { readonly deviceOnly?: boolean }) => Promise<void>;
   readonly clearTickets: () => Promise<void>;
   readonly isOffline: boolean;
@@ -94,6 +97,8 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
   const passengerFor = useCallback((shown: Passenger["userId"]): Passenger => ({ userId: shown, onReplaced, onSend: forgetReplaced }), [onReplaced, forgetReplaced]);
   const userId = account?.userId;
   const passenger = useMemo(() => (userId === undefined ? null : passengerFor(userId)), [userId, passengerFor]);
+  // Bound to this passenger's session so a checkout that outlives a switch or sign-out skips the upload.
+  const stillSame = useMemo(() => (passenger === null ? null : sameSession(queryClient)), [passenger, queryClient]);
   const { data: saved, error: vaultError } = useQuery({ ...vaultTicketsQuery, enabled: signedIn });
   const vaultTickets = useMemo(
     () => (saved ?? []).flatMap((row) => fromSaved(row) ?? []),
@@ -180,10 +185,10 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
         setTickets(await saveOfflineTicket(ticket));
         // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
         // wallet offers to save it.
-        const row = passenger === null || deviceOnly ? null : toSaved(ticket);
+        const row = passenger === null || !stillSame?.() || deviceOnly ? null : toSaved(ticket);
         if (passenger !== null && row !== null) {
           await importTickets(passenger, [row]).then(
-            () => queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }),
+            () => (stillSame?.() ? queryClient.invalidateQueries({ queryKey: vaultTicketsQuery.queryKey }) : undefined),
             () => undefined,
           );
         }
@@ -194,7 +199,7 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       },
       isOffline,
     }),
-    [locale, tickets, isOffline, account, saved, signedIn, userId, passenger, replaced, passengerFor, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
+    [locale, tickets, isOffline, account, saved, signedIn, userId, passenger, stillSame, replaced, passengerFor, forgetReplaced, unsaved, saveToAccount, vaultError, vaultTickets, queryClient],
   );
   return <Context value={state}>{children}</Context>;
 }
