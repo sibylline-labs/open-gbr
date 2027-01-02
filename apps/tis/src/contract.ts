@@ -593,9 +593,10 @@ export interface TisBinding {
     request: Attested<ResolveOrderRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<ResolvedOrder>>;
+  /** Exports the nightly LENNON settlement batch. Needs an attestation signed under `TIS_ATTESTATION_KEY`. */
   exportNightlyLennon(
     orgId: OrgId,
-    request: ExportNightlyLennonRequest,
+    request: Attested<ExportNightlyLennonRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<LennonNightlyExport>>;
   fulfilEticket(

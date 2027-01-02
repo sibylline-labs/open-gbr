@@ -97,7 +97,7 @@ export const clients = {
     env.JOURNEY && Hera.httpRpcClient(env.JOURNEY, { service: "journey", propagate: true }),
   tis: (env: GatewayBindings): HeraRpcClient<TisBinding> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes, AssistCodes] }),
-  /** The two doors that take only requests this Worker has signed. */
+  /** Aftercare money doors (like `tis.issue`, `tis.delayRepay`, `tis.exportNightlyLennon`, and `recovery.resolveOrder`, they accept only requests attested under `TIS_ATTESTATION_KEY`). */
   ticketChange: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "change">> | undefined =>
     env.TIS && Hera.rpcClient(env.TIS, { service: "tis", codes: [OrderCodes] }),
   ticketRefund: (env: GatewayBindings): HeraRpcClient<Pick<TisBinding, "refund">> | undefined =>

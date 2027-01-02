@@ -195,3 +195,22 @@ attestation.
 
 **Check mode:** deterministic. `apps/tis/test/tis-ledger.test.ts`, `apps/gateway/test/mandate.test.ts`,
 and `apps/darwin-ingest/test/worker.test.ts`.
+
+## T12: Unattested `exportNightlyLennon` or persisted attestation token
+
+**Shape:** `TisEntrypoint.exportNightlyLennon` accepts a request without a verified `TIS_ATTESTATION_KEY`
+HMAC attestation, or any attested `TisEntrypoint` / `TisDelayRepayEntrypoint` handler forwards the
+ephemeral `attestation` property to `TisLedger` RPCs where `openOrder` can persist it into
+`tis_recovery_cases.payload_json`.
+
+**Why it kills:** leaves the nightly LENNON settlement rail (`executePaymentRail`) open without caller
+attestation, or leaks ephemeral HMAC tokens into SQLite recovery payloads.
+
+**Fingerprint:** `apps/tis/src/index.ts` bypassing `callAttestedLedger` / `requireAttestation` on
+`exportNightlyLennon`, `apps/tis/src/requests.ts` omitting `attestation: Schema.String` from
+`ExportNightlyLennon`, or any `TisEntrypoint` handler forwarding `request` without stripping
+`attestation` before invoking `TisLedger`.
+
+**Typical severity:** high.
+
+**Check mode:** deterministic. `apps/tis/test/tis-ledger.test.ts`.

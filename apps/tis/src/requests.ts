@@ -93,6 +93,7 @@ export const ExportNightlyLennon = HeraSchema.closedStruct({
   reconcileKey: Schema.String,
   businessDate: Schema.String,
   mandate: VerifiedSpendMandate,
+  attestation: Schema.String,
 });
 
 const VerifiedChangeMandate = HeraSchema.closedStruct({
@@ -154,7 +155,7 @@ export type SchemasMatchContract = [
   NoDrift<KeyDrift<typeof IssueTicket.Type, Attested<IssueTicketRequest>>>,
   NoDrift<KeyDrift<typeof PassengerClaim.Type, Attested<DelayRepayClaimRequest>>>,
   NoDrift<KeyDrift<typeof DarwinClaim.Type, Attested<DarwinDelayEventClaimRequest>>>,
-  NoDrift<KeyDrift<typeof ExportNightlyLennon.Type, ExportNightlyLennonRequest>>,
+  NoDrift<KeyDrift<typeof ExportNightlyLennon.Type, Attested<ExportNightlyLennonRequest>>>,
   NoDrift<KeyDrift<typeof ChangeTicket.Type, Attested<ChangeTicketRequest>>>,
   NoDrift<KeyDrift<typeof RefundTicket.Type, Attested<RefundTicketRequest>>>,
   NoDrift<KeyDrift<typeof ResolveOrder.Type, Attested<ResolveOrderRequest>>>,
