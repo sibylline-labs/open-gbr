@@ -482,6 +482,12 @@ export const TIS_LEDGER_MIGRATIONS: ReadonlyArray<HeraMigration> = [
   },
   RECOVERY_MIGRATION,
   REVIEW_ALERTS_MIGRATION,
+  {
+    // Open returns sign an outward (OUT:) and a return (RET:) barcode sharing one UTN (RSPS3001 §2.6.4).
+    version: 7,
+    name: "007_tis_return_barcode",
+    sql: ["ALTER TABLE tis_tickets ADD COLUMN return_barcode_json TEXT"],
+  },
 ];
 
 interface ClaimRow {
@@ -806,13 +812,14 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
         }
 
         return yield* Effect.gen(function* () {
-          // Reserve the seat, sign the barcode, and give out a station collection reference if one was asked for.
-          const { rars2HoldId, barcode, todCtr } = yield* reserveAndSign({
+          // Reserve the seat, sign the barcode(s), and give out a station collection reference if one was asked for.
+          const { rars2HoldId, barcode, returnBarcode, todCtr } = yield* reserveAndSign({
             quote,
             header,
             originCrs,
             destinationCrs,
             farePence: reserved.totalPence,
+            nowMs,
             resume: resume !== undefined,
           });
 
@@ -827,6 +834,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
             rars2HoldId,
             todCtr,
             barcode,
+            ...(returnBarcode === undefined ? {} : { returnBarcode }),
           });
 
           yield* db.transactWithOutbox(function* (tx) {
