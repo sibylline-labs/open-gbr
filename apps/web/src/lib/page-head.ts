@@ -27,6 +27,7 @@ export type PageRoutePath =
   | "/oauth/consent"
   | "/ceremony"
   | "/live"
+  | "/support"
   | "/proofs"
   | "/architecture"
   | "/cost-of-ownership"
@@ -241,6 +242,28 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       footerNote: "Network Rail & RDM feeds",
     },
   },
+  "/support": {
+    path: "/support",
+    title: "Help with your journey | Open GBR",
+    description:
+      "Ask about UK rail fares, split tickets, late trains and Delay Repay. Nothing is bought or claimed until you sign for it.",
+    image: "/og/support.png",
+    imageAlt:
+      "Open GBR Help. Ask about your journey, sign for it yourself. Fares, late trains and Delay Repay looked up for you, in English and Welsh.",
+    card: {
+      badge: "Help \u00b7 EN + CY",
+      line1: "Ask about your journey,",
+      line2Prefix: "",
+      line2Emphasis: "sign for it yourself",
+      subtitle: "Fares, late trains & Delay Repay looked up for you, each with its source",
+      stats: [
+        { value: "You sign", label: "every purchase & claim" },
+        { value: "EN + CY", label: "English and Welsh" },
+        { value: "Offline", label: "ticket numbers & key rules" },
+      ],
+      footerNote: "Demonstrator: not valid for travel",
+    },
+  },
   "/proofs": {
     path: "/proofs",
     title: "Proofs: Try to Break It | Open GBR",
@@ -336,7 +359,7 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       "Run Open GBR yourself, call its rail API and connect an AI agent over MCP. MIT-licensed and open source.",
     image: "/og/docs.png",
     imageAlt:
-      "Open GBR Developer guide. Run UK rail retail, or wire an agent. 15 MCP tools over Streamable HTTP, zero-key local boot and MIT license.",
+      "Open GBR Developer guide. Run UK rail retail, or wire an agent. 17 MCP tools over Streamable HTTP, zero-key local boot and MIT license.",
     card: {
       badge: "API · MCP · MIT",
       line1: "Run UK rail retail,",
@@ -344,7 +367,7 @@ export const PAGE_HEADS: Readonly<Record<PageRoutePath, PageHead>> = {
       line2Emphasis: "wire an agent",
       subtitle: "Open HTTP API, Streamable HTTP MCP server & self-hosting guide",
       stats: [
-        { value: "15 MCP tools", label: "Streamable HTTP server" },
+        { value: "17 MCP tools", label: "Streamable HTTP server" },
         { value: "Zero keys", label: "boots locally in seconds" },
         { value: "MIT", label: "fork & deploy anywhere" },
       ],

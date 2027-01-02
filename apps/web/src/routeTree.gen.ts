@@ -20,6 +20,7 @@ import { Route as LiveRouteImport } from './routes/live'
 import { Route as OpenLetterRouteImport } from './routes/open-letter'
 import { Route as ProofsRouteImport } from './routes/proofs'
 import { Route as ResultsRouteImport } from './routes/results'
+import { Route as SupportRouteImport } from './routes/support'
 import { Route as TicketsRouteImport } from './routes/tickets'
 import { Route as DocsIndexRouteImport } from './routes/docs.index'
 import { Route as DocsSplatRouteImport } from './routes/docs.$'
@@ -80,6 +81,11 @@ const ResultsRoute = ResultsRouteImport.update({
   path: '/results',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SupportRoute = SupportRouteImport.update({
+  id: '/support',
+  path: '/support',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TicketsRoute = TicketsRouteImport.update({
   id: '/tickets',
   path: '/tickets',
@@ -113,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/open-letter': typeof OpenLetterRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
+  '/support': typeof SupportRoute
   '/tickets': typeof TicketsRoute
   '/docs/$': typeof DocsSplatRoute
   '/oauth/consent': typeof OauthConsentRoute
@@ -130,6 +137,7 @@ export interface FileRoutesByTo {
   '/open-letter': typeof OpenLetterRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
+  '/support': typeof SupportRoute
   '/tickets': typeof TicketsRoute
   '/docs/$': typeof DocsSplatRoute
   '/oauth/consent': typeof OauthConsentRoute
@@ -148,6 +156,7 @@ export interface FileRoutesById {
   '/open-letter': typeof OpenLetterRoute
   '/proofs': typeof ProofsRoute
   '/results': typeof ResultsRoute
+  '/support': typeof SupportRoute
   '/tickets': typeof TicketsRoute
   '/docs/$': typeof DocsSplatRoute
   '/oauth/consent': typeof OauthConsentRoute
@@ -167,6 +176,7 @@ export interface FileRouteTypes {
     | '/open-letter'
     | '/proofs'
     | '/results'
+    | '/support'
     | '/tickets'
     | '/docs/$'
     | '/oauth/consent'
@@ -184,6 +194,7 @@ export interface FileRouteTypes {
     | '/open-letter'
     | '/proofs'
     | '/results'
+    | '/support'
     | '/tickets'
     | '/docs/$'
     | '/oauth/consent'
@@ -201,6 +212,7 @@ export interface FileRouteTypes {
     | '/open-letter'
     | '/proofs'
     | '/results'
+    | '/support'
     | '/tickets'
     | '/docs/$'
     | '/oauth/consent'
@@ -219,6 +231,7 @@ export interface RootRouteChildren {
   OpenLetterRoute: typeof OpenLetterRoute
   ProofsRoute: typeof ProofsRoute
   ResultsRoute: typeof ResultsRoute
+  SupportRoute: typeof SupportRoute
   TicketsRoute: typeof TicketsRoute
   DocsSplatRoute: typeof DocsSplatRoute
   OauthConsentRoute: typeof OauthConsentRoute
@@ -304,6 +317,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResultsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/support': {
+      id: '/support'
+      path: '/support'
+      fullPath: '/support'
+      preLoaderRoute: typeof SupportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tickets': {
       id: '/tickets'
       path: '/tickets'
@@ -347,6 +367,7 @@ const rootRouteChildren: RootRouteChildren = {
   OpenLetterRoute: OpenLetterRoute,
   ProofsRoute: ProofsRoute,
   ResultsRoute: ResultsRoute,
+  SupportRoute: SupportRoute,
   TicketsRoute: TicketsRoute,
   DocsSplatRoute: DocsSplatRoute,
   OauthConsentRoute: OauthConsentRoute,

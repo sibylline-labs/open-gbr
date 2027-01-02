@@ -153,4 +153,53 @@ describe.skipIf(browser === null)("the developers page in Chrome", () => {
     },
     TIMEOUT_MS,
   );
+
+  // admits: integration: the reply crosses a held request and a change of builder in the same browser, which only a page can stage.
+  test(
+    "an app reply that arrives after its builder signed out is not shown to the next builder",
+    async () => {
+      const en = EN;
+      const { context, page } = await open("first-builder@example.com");
+      await field(page, en["developers.name"]).fill("First Builders App");
+      await field(page, en["developers.origins"]).fill("https://first.example");
+      await field(page, en["developers.redirects"]).fill("https://first.example/signed-in");
+      await press(page, en["developers.register"]);
+      await said(page, en["developers.registered"]);
+
+      const held: Array<() => Promise<void>> = [];
+      await page.route("**/api/developers/apps/*", async (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        const reply = await route.fetch();
+        expect(reply.ok()).toBe(true);
+        held.push(() => route.fulfill({ response: reply }));
+      });
+      await press(page, "Change First Builders App");
+      await field(page, en["developers.name"]).first().fill("First Builders Renamed");
+      await press(page, en["developers.save"]);
+      for (let tries = 0; held.length === 0; tries++) {
+        if (tries > 200) throw new Error("the save never reached the held route");
+        await page.waitForTimeout(50);
+      }
+
+      const other = await context.newPage();
+      await other.goto(`http://localhost:${new URL(topology.url).port}/account`, { waitUntil: "networkidle" });
+      await other.getByRole("main").getByRole("button", { name: en["account.signOut"], exact: true }).click();
+      await other.getByRole("main").getByRole("heading", { name: en["account.signIn"], exact: true }).waitFor();
+      await other.close();
+      await page.bringToFront();
+      await field(page, en["account.email"]).fill("second-builder@example.com");
+      await press(page, en["account.sendCode"]);
+      await field(page, en["account.code"]).fill(await shownCode(page, "en-GB"));
+      await press(page, en["account.useCode"]);
+      await said(page, en["developers.none"]);
+
+      await Promise.all(held.map((release) => release()));
+      await page.waitForTimeout(250);
+      expect(await main(page).getByText("First Builders Renamed").count()).toBe(0);
+      expect(await main(page).getByText("First Builders App").count()).toBe(0);
+      await said(page, en["developers.none"]);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
 });

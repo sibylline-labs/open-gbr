@@ -48,6 +48,8 @@ Inside their vault, a signed-in passenger can save:
 - **Delay Repay preference (`PUT /v1/account/delay-repay`):** Scheme (`dr15`/`dr30`), `autoClaim`, and payout (`original_method`, `bank_transfer`, or `rail_voucher`).
 - **Passenger Assist (`PUT /v1/account/assist-profile`):** Wheelchair, ramp, visual/hearing aid, and notes (up to 500 chars). Because accessibility needs are UK GDPR special-category health data, saving fails with **`409 consent_required`** unless the latest append-only event in `POST /v1/account/consents` granted `assist_profile`. Withdrawing `assist_profile` consent deletes the profile in the same SQLite transaction.
 
+On [`/tickets`](/tickets), each ticket has a **Passenger Assist** form that this profile fills in. Sending it asks the train companies on that journey for help (`POST /v1/assist`) and shows whether they have answered. Nobody needs an account for that: the ticket's own barcode is enough. If no company answers in time, the page says so and explains how to turn up and go. Cancelling a request deletes what it said.
+
 #### Step 4: See and revoke connected apps
 
 **Connected apps** on [`/account`](/account) lists every app you let act for you: its name, origins, scopes and the date you agreed. **Revoke** (`DELETE /v1/account/apps/{clientId}`) ends its grant at once, so its next refresh answers `invalid_grant`. An access token it already holds still works until it expires, at most 5 minutes later.

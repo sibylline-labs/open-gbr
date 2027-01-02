@@ -36,7 +36,7 @@ describe("Open GBR site docs structural audit & agent discovery", () => {
     expect(report.metrics.totalPages).toBe(50);
     expect(report.metrics.pillarBlocks).toBe(4);
     expect(report.metrics.buyerStories).toBe(16);
-    expect(report.metrics.documentedMcpTools).toBe(15);
+    expect(report.metrics.documentedMcpTools).toBe(17);
     expect(report.metrics.documentedMcpResources).toBe(3);
     expect(report.metrics.documentedPublicReads).toBe(9);
     expect(report.metrics.llmsOverviewBytes).toBeGreaterThanOrEqual(8_000);

@@ -49,15 +49,21 @@ export const accountQuery = queryOptions({
   },
 });
 
+/** Taken when a request is sent: whether the session it was sent in is still the session. */
+export const sameSession = (client: QueryClient) => {
+  const asked = sessionOf(client);
+  return () => sessionOf(client) === asked;
+};
+
 /**
  * Taken when a save or removal is sent, and used when its reply arrives: the reply is stored only while the session it
  * was asked in is still the session. One that arrives after sign-out belongs to the passenger who left, and the next one
  * must not be shown it. Says whether the reply was kept.
  */
 export const vaultWriter = <T>(client: QueryClient, key: DataTag<QueryKey, T, Error>) => {
-  const asked = sessionOf(client);
+  const held = sameSession(client);
   return (data: T): boolean => {
-    if (sessionOf(client) !== asked) return false;
+    if (!held()) return false;
     client.setQueryData(key, () => data);
     return true;
   };

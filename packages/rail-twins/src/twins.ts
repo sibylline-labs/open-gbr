@@ -1,7 +1,9 @@
 import { makeDstRandom } from "@sibylline-labs/hera/dst";
+import { createPassengerAssistTwin, type PassengerAssistTwin } from "./passenger-assist-twin.ts";
+import { consumeOneShotFault, makeFaultState, type TwinFaultCode, type TwinFaultState, type TwinResult } from "./twin-faults.ts";
 
 /**
- * Pure browser-safe deterministic Rail Twins (`RARS2`, `RCS`, `ToD`, `RSP` test signer, `LENNON`).
+ * Pure browser-safe deterministic Rail Twins (`RARS2`, `RCS`, `ToD`, `RSP` test signer, `LENNON`, Passenger Assist).
  *
  * Imports zero `node:*`, `cloudflare:*`, or `effect` runtime modules so the same twins back
  * both `apps/tis` (`FinancialWorker`) tests/dev mode and browser-based DST Seed Labs.
@@ -72,42 +74,6 @@ export function allocateMultiTocRevenuePence(
     pence: b.floor + (bonus.has(b.index) ? 1 : 0),
   }));
 }
-
-export type TwinFaultCode =
-  | "timeout_after_mutation"
-  | "transient_unavailable"
-  | "quota_exhausted"
-  | "channel_revoked";
-
-export interface TwinFaultState {
-  timeoutAfterMutation: boolean;
-  transientUnavailable: boolean;
-  quotaExhausted: boolean;
-  channelRevoked: boolean;
-  nextOneShotFault: TwinFaultCode | null;
-}
-
-function makeFaultState(initial?: Partial<Omit<TwinFaultState, "nextOneShotFault">>): TwinFaultState {
-  return {
-    timeoutAfterMutation: initial?.timeoutAfterMutation ?? false,
-    transientUnavailable: initial?.transientUnavailable ?? false,
-    quotaExhausted: initial?.quotaExhausted ?? false,
-    channelRevoked: initial?.channelRevoked ?? false,
-    nextOneShotFault: null,
-  };
-}
-
-function consumeOneShotFault(state: TwinFaultState, match: TwinFaultCode): boolean {
-  if (state.nextOneShotFault === match) {
-    state.nextOneShotFault = null;
-    return true;
-  }
-  return false;
-}
-
-export type TwinResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly code: string; readonly retryable: boolean; readonly message: string };
 
 // ---------------------------------------------------------------------------
 // 1. RARS2 Seat Quota Twin
@@ -782,6 +748,7 @@ export interface RailTwinSuite {
   readonly tod: TodTwin;
   readonly rspSigning: RspSigningTwin;
   readonly lennon: LennonTwin;
+  readonly passengerAssist: PassengerAssistTwin;
 }
 
 export function createRailTwinSuite(options?: {
@@ -790,6 +757,7 @@ export function createRailTwinSuite(options?: {
   readonly disallowedRcsFlows?: ReadonlySet<string>;
   readonly todSeed?: number;
   readonly rspKeyId?: string;
+  readonly assistAnswerAfterMs?: number;
 }): RailTwinSuite {
   const rars2Opts: Parameters<typeof createRars2Twin>[0] = {
     ...(options?.defaultRars2Capacity !== undefined ? { defaultCapacity: options.defaultRars2Capacity } : {}),
@@ -803,5 +771,6 @@ export function createRailTwinSuite(options?: {
     tod: createTodTwin(options?.todSeed !== undefined ? { seed: options.todSeed } : undefined),
     rspSigning: createRspSigningTwin(options?.rspKeyId !== undefined ? { keyId: options.rspKeyId } : undefined),
     lennon: createLennonTwin(),
+    passengerAssist: createPassengerAssistTwin(options?.assistAnswerAfterMs !== undefined ? { answerAfterMs: options.assistAnswerAfterMs } : undefined),
   };
 }

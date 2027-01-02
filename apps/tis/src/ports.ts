@@ -2,6 +2,8 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { HeraError } from "@sibylline-labs/hera/core";
 import { defineClient } from "@sibylline-labs/hera/v1/descriptors";
 import type {
+  AssistAnswer,
+  AssistBookingInput,
   HotlistReason,
   LennonBatchSubmitInput,
   LennonSettledBatch,
@@ -42,6 +44,12 @@ export const todClient = defineClient({
 
 export const rspSigningClient = defineClient({
   to: "srn:res:rsp/service/signing",
+  via: "https",
+  in: ["srn:obj:tis/ticket#issued"],
+});
+
+export const passengerAssistClient = defineClient({
+  to: "srn:res:rdg/service/passenger-assist",
   via: "https",
   in: ["srn:obj:tis/ticket#issued"],
 });
@@ -107,6 +115,16 @@ export class LennonExportPortError extends HeraError.define("LennonExportPortErr
   code: "lennon_unavailable",
   status: 503,
   publicMessage: "LENNON nightly settlement export failed",
+  fields: {
+    reasonCode: Schema.String,
+    retryable: Schema.Boolean,
+  },
+}) {}
+
+export class PassengerAssistPortError extends HeraError.define("PassengerAssistPortError", {
+  code: "passenger_assist_unavailable",
+  status: 503,
+  publicMessage: "The Passenger Assist desk could not be reached",
   fields: {
     reasonCode: Schema.String,
     retryable: Schema.Boolean,
@@ -194,7 +212,18 @@ export class LennonExportPort extends Context.Service<LennonExportPort, LennonEx
   "open-gbr/tis/LennonExportPort",
 ) {}
 
-export type TisPorts = Rars2Port | RcsPort | TodPort | RspSigningPort | LennonExportPort;
+export interface PassengerAssistPortShape {
+  /** Asks every train company on the leg for help. Safe to repeat: the newest revision stands, and a cancel is final. */
+  readonly book: (input: AssistBookingInput) => Effect.Effect<AssistAnswer, PassengerAssistPortError>;
+  readonly lookup: (requestId: string) => Effect.Effect<AssistAnswer | null, PassengerAssistPortError>;
+  readonly cancel: (requestId: string) => Effect.Effect<void, PassengerAssistPortError>;
+}
+
+export class PassengerAssistPort extends Context.Service<PassengerAssistPort, PassengerAssistPortShape>()(
+  "open-gbr/tis/PassengerAssistPort",
+) {}
+
+export type TisPorts = Rars2Port | RcsPort | TodPort | RspSigningPort | LennonExportPort | PassengerAssistPort;
 
 /** The hotlist half of `RspSigningPort`, shared by every signer. */
 export const twinHotlist = (
@@ -210,8 +239,11 @@ export const twinHotlist = (
   isHotlisted: (utn) => Effect.sync(() => twin.isHotlisted(utn)),
 });
 
+const assistFailure = (res: { readonly code: string; readonly retryable: boolean }) =>
+  Effect.fail(new PassengerAssistPortError({ reasonCode: res.code, retryable: res.retryable }));
+
 /**
- * Wires all five typed Pragma external rail ports to deterministic fault-injected Rail Twins
+ * Wires all six typed Pragma external rail ports to deterministic fault-injected Rail Twins
  * from `packages/rail-twins` (pure browser-safe, zero accredited RDG credentials required).
  */
 export function makeTwinBackedTisPortsLayer(
@@ -304,5 +336,26 @@ export function makeTwinBackedTisPortsLayer(
     }),
   );
 
-  return Layer.mergeAll(rars2Layer, rcsLayer, todLayer, rspSigningLayer, lennonLayer);
+  const passengerAssistLayer = Layer.succeed(
+    PassengerAssistPort,
+    PassengerAssistPort.of({
+      book: (input) =>
+        Effect.suspend(() => {
+          const res = twins.passengerAssist.book(input, Date.now());
+          return res.ok ? Effect.succeed(res.value) : assistFailure(res);
+        }),
+      lookup: (requestId) =>
+        Effect.suspend(() => {
+          const res = twins.passengerAssist.lookup(requestId, Date.now());
+          return res.ok ? Effect.succeed(res.value) : assistFailure(res);
+        }),
+      cancel: (requestId) =>
+        Effect.suspend(() => {
+          const res = twins.passengerAssist.cancel(requestId);
+          return res.ok ? Effect.void : assistFailure(res);
+        }),
+    }),
+  );
+
+  return Layer.mergeAll(rars2Layer, rcsLayer, todLayer, rspSigningLayer, lennonLayer, passengerAssistLayer);
 }

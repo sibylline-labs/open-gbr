@@ -17,6 +17,7 @@ import {
   type TicketBand,
 } from "../../../packages/rail-core/src/index.ts";
 import type { RspSignedBarcode, TocRevenueAllocation } from "../../../packages/rail-twins/src/index.ts";
+import { endAssistFor } from "./assist.ts";
 import type {
   ChangeQuote,
   ChangeQuoteRequest,
@@ -314,6 +315,7 @@ export const refundTicket = Hera.fn("Tis.refundTicket")(function* (db: HeraSqlCl
     yield* insertJournalLines(tx, refundReconcileKey, refund.lines, nowMs);
     yield* completeReconcileKey(tx, refundReconcileKey);
     yield* oweRailSettlement(tx, ticket, "refunded");
+    yield* endAssistFor(tx, utn, nowMs);
     yield* tx.enqueueOutbox({
       type: "tis.ticket.refunded@1",
       payload: {
@@ -531,6 +533,7 @@ const commitChange = Hera.fn("Tis.commitChange")(function* (
       yield* insertJournalLines(tx, exchangeReconcileKey, exchange.lines, nowMs);
       yield* completeReconcileKey(tx, exchangeReconcileKey);
       yield* oweRailSettlement(tx, old, "exchanged");
+      yield* endAssistFor(tx, oldUtn, nowMs);
       yield* tx.enqueueOutbox({
         type: "tis.ticket.exchanged@1",
         payload: {
