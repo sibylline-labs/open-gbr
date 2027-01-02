@@ -7,6 +7,7 @@
  *    and never from the body.
  *  - Every public POST is counted against its caller's network before the accounts Worker hears of it. With no
  *    limiter, it is refused.
+ *  - What makes a browser known to an address comes in a header. One that is not well formed is left out, and refuses nobody.
  *  - A request that names a passenger other than its bearer's is refused before any Worker hears of it. The web Worker
  *    sends no write in a session without a name.
  *  - A deleted account takes its apps with it.
@@ -24,6 +25,8 @@ import {
   DelayRepayPreference,
   EmailStart,
   EmailVerify,
+  KnownBrowser,
+  offerKnown,
   PasskeyAssertion,
   PasskeyName,
   PasskeyRegistration,
@@ -46,6 +49,8 @@ const CLOSE_AGAIN = Schedule.exponential("100 millis");
 
 /** @pragma:obj srn:obj:accounts/session#presented (entry) */
 export type PresentedBearer = string;
+/** Holds the `known` of an earlier sign-in by email. */
+const KNOWN_BROWSER_HEADER = "x-open-gbr-known";
 
 export interface AccountsEnv {
   readonly SIGN_IN_LIMIT?: HeraRateLimitBinding;
@@ -68,6 +73,11 @@ export function clientNetwork(address: string | null): string {
 }
 
 export const networkOf = (request: Request): string => clientNetwork(request.headers.get("cf-connecting-ip"));
+
+const knownBrowser = (request: Request): KnownBrowser | undefined => {
+  const known = request.headers.get(KNOWN_BROWSER_HEADER);
+  return Schema.is(KnownBrowser)(known) ? known : undefined;
+};
 
 /** Counts one try at `route`, which is the request's own path unless that path names a thing. */
 export const count = (
@@ -181,7 +191,12 @@ export function makeAccountsRoutes({
       path: "/v1/auth/email/start",
       body: EmailStart,
       handler: ({ request, body }) =>
-        Effect.andThen(count(request, env.EMAIL_LIMIT), accounts.startEmail({ ...body, network: networkOf(request) })),
+        Effect.andThen(
+          count(request, env.EMAIL_LIMIT),
+          offerKnown(knownBrowser(request), (offered) =>
+            accounts.startEmail({ ...body, network: networkOf(request), ...offered }),
+          ),
+        ),
     }),
     Hera.publicRoute({
       ...post,

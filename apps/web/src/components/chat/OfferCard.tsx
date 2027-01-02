@@ -13,7 +13,7 @@ import { signForClaim, signForTrip } from "../../lib/booking.ts";
 import type { Item } from "../../lib/chat.ts";
 import { t, type Locale } from "../../lib/i18n.ts";
 import type { SignerKind } from "../../lib/mandate-signer.ts";
-import { isForTrain, usePendingOrders } from "../../lib/orders.ts";
+import { isForTrain, singleAdultTrip, usePendingOrders } from "../../lib/orders.ts";
 import type { StoredTrip, WalletTicket } from "../../lib/pwa-wallet.ts";
 import { stationName } from "../../lib/stations.ts";
 import { useVaultSigner } from "../../lib/use-vault-signer.ts";
@@ -30,30 +30,13 @@ type OfferItem = Extract<Item, { kind: "offer" }>;
 type BuyOffer = Extract<OfferItem["offer"], { kind: "rail:ticket_issue" }>;
 type Sign = (signer: SignerKind) => Promise<Send>;
 
-const NO_SEATS = { quiet: false, table: false, window: false, power: false } as const;
-
 /** The trip as the wallet keeps it, or null when its train is not known. */
 function tripOf(offer: BuyOffer, quote: OfferItem["quote"]): Omit<StoredTrip, "signer"> | null {
   const [first] = quote?.legs ?? [];
   if (quote === null || first === undefined || quote.departureTime === null || quote.arrivalTime === null) return null;
+  const { from, to, date, maxPence: farePence } = offer;
   const railcard = offer.railcard === null ? null : normalizeRailcardCode(offer.railcard);
-  return {
-    from: offer.from,
-    to: offer.to,
-    date: offer.date,
-    departure: quote.departureTime,
-    arrival: quote.arrivalTime,
-    farePence: offer.maxPence,
-    ticketCode: first.ticketType,
-    ticketName: quote.isSplit ? "Split tickets" : first.ticketType,
-    travelClass: "standard",
-    couponType: "single",
-    adults: 1,
-    children: 0,
-    ...(railcard ? { railcard } : {}),
-    passengerName: "",
-    seats: NO_SEATS,
-  };
+  return singleAdultTrip({ from, to, date, departure: quote.departureTime, arrival: quote.arrivalTime, farePence, ticketType: first.ticketType, isSplit: quote.isSplit, railcard });
 }
 
 /** How to sign an offer, or null when this page does not hold what it takes. */

@@ -7,17 +7,19 @@ export const AFTERCARE_CIRCUMSTANCES = ["passenger_choice", "disruption", "aband
 export type AftercareCircumstance = (typeof AFTERCARE_CIRCUMSTANCES)[number];
 
 export const DEFAULT_ADMIN_FEE_PENCE: Pence = pence(500);
-/** No fee above this is ever applied. National Rail allows at most £5 on a voluntary refund (condition 29.2), the default. */
-export const MAX_ADMIN_FEE_PENCE: Pence = pence(1000);
+/** National Rail Conditions of Travel (30 July 2026) condition 29.2 caps voluntary refund fees at £5 (£10 Season Tickets only). */
+export const MAX_REFUND_ADMIN_FEE_PENCE: Pence = pence(500);
+/** Booking changes sit outside condition 29.2, so their ceiling remains £10 (with the £5 default). */
+export const MAX_CHANGE_ADMIN_FEE_PENCE: Pence = pence(1000);
 
 /** Only the two named circumstances waive anything; an unknown one is treated as the passenger's choice. */
 function railwayAtFault(circumstance: AftercareCircumstance): boolean {
   return circumstance === "disruption" || circumstance === "abandoned_journey";
 }
 
-function adminFee(circumstance: AftercareCircumstance, asked: Pence = DEFAULT_ADMIN_FEE_PENCE): Pence {
+function adminFee(circumstance: AftercareCircumstance, ceiling: Pence, asked: Pence = DEFAULT_ADMIN_FEE_PENCE): Pence {
   if (railwayAtFault(circumstance)) return ZERO_PENCE;
-  return asked > MAX_ADMIN_FEE_PENCE ? MAX_ADMIN_FEE_PENCE : asked;
+  return asked > ceiling ? ceiling : asked;
 }
 
 export interface RefundabilityInput {
@@ -58,7 +60,7 @@ export function evaluateRefundability(input: RefundabilityInput): Refundability 
   const unusedPence = subtractPence(totalPence, usedLegPence);
   const unpaidPence = subtractPence(totalPence, alreadyPaidPence);
   const grossPence = unusedPence < unpaidPence ? unusedPence : unpaidPence;
-  const adminFeePence = adminFee(circumstance, input.adminFeePence);
+  const adminFeePence = adminFee(circumstance, MAX_REFUND_ADMIN_FEE_PENCE, input.adminFeePence);
   const netPence = subtractPence(grossPence, adminFeePence);
   if (netPence === ZERO_PENCE) return { refundable: false, reason: "nothing_to_refund" };
   return { refundable: true, grossPence, adminFeePence, netPence };
@@ -104,7 +106,7 @@ export type TicketChangeQuote =
 export function quoteTicketChange(input: TicketChangeInput): TicketChangeQuote {
   if (input.departed) return { changeable: false, reason: "already_departed" };
   const fareDifferencePence = subtractPence(input.newFarePence, input.oldFarePence);
-  const adminFeePence = adminFee(input.circumstance, input.adminFeePence);
+  const adminFeePence = adminFee(input.circumstance, MAX_CHANGE_ADMIN_FEE_PENCE, input.adminFeePence);
   return {
     changeable: true,
     fareDifferencePence,
