@@ -55,13 +55,13 @@ function OrderCard({ locale, order, onIssued }: { readonly locale: Locale; reado
     if (standing !== "issued") return;
     void (async () => {
       if (ticket !== null) {
-        await saveTicket(toWalletTicket(order, ticket), true);
+        await saveTicket(toWalletTicket(order, ticket), { deviceOnly: true });
         onIssued();
         // A device with no room keeps the order, which is all that can fetch the ticket again.
         if (!hasOfflineTicket(ticket.utn)) return;
         const old = tickets?.find((held) => held.utn === replaces);
         // On the device alone, like the new one: whoever is signed in may not be the one who changed it.
-        if (old) await saveTicket({ ...old, ended: { how: "changed", replacedBy: ticket.utn } }, true);
+        if (old) await saveTicket({ ...old, ended: { how: "changed", replacedBy: ticket.utn } }, { deviceOnly: true });
         // The old one may be among the account's tickets, which have yet to answer.
         else if (replaces !== undefined && !ticketsComplete) return;
       }

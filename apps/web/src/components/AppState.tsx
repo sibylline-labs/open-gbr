@@ -42,6 +42,8 @@ export interface AppState {
   readonly ticketsComplete: boolean;
   /** Whether a passenger is signed in. `false` until that is known. */
   readonly signedIn: boolean;
+  /** Whose session the page holds. Null while signed out, and while that is not known. */
+  readonly passengerId: string | null;
   /** How many of this device's tickets the account does not hold yet. Zero while signed out. */
   readonly unsaved: number;
   /** Keeps this device's tickets in the account. Resolves when they are there, rejects with the refusal. */
@@ -49,7 +51,7 @@ export interface AppState {
   /** The account's tickets could not be read. The device's own still show. */
   readonly vaultError: unknown;
   /** `deviceOnly` keeps it out of the account of whoever is signed in, who may not be the one who bought it. */
-  readonly saveTicket: (ticket: WalletTicket, deviceOnly?: boolean) => Promise<void>;
+  readonly saveTicket: (ticket: WalletTicket, options?: { readonly deviceOnly?: boolean }) => Promise<void>;
   readonly clearTickets: () => Promise<void>;
   readonly isOffline: boolean;
 }
@@ -140,10 +142,11 @@ export function AppStateProvider({ initialLocale = "en-GB", children }: AppState
       tickets: tickets === null ? null : mergeTickets(tickets, signedIn ? vaultTickets : []),
       ticketsComplete: tickets !== null && (account === null || saved !== undefined),
       signedIn,
+      passengerId: account?.userId ?? null,
       unsaved,
       saveToAccount,
       vaultError: signedIn ? vaultError : null,
-      saveTicket: async (ticket, deviceOnly = false) => {
+      saveTicket: async (ticket, { deviceOnly = false } = {}) => {
         setTickets(await saveOfflineTicket(ticket));
         // A signed-in passenger's new ticket goes to the account too. If that fails it stays on the device, and the
         // wallet offers to save it.

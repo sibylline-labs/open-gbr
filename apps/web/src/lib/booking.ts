@@ -1,4 +1,5 @@
 /** Buys the chosen trains and claims Delay Repay, both through the gateway to the ticketing system. */
+import type { MandateOfflineProof } from "@sibylline-labs/mandate";
 import { type CouponType, pence } from "@open-gbr/rail-core";
 import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
@@ -74,6 +75,55 @@ export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, cho
   };
 }
 
+async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof): Promise<WalletTicket> {
+  const { data } = await postApi<IssuedTicket>("/api/tickets/issue", {
+    from: trip.from,
+    to: trip.to,
+    date: trip.date,
+    departAfter: trip.departure,
+    farePence: trip.farePence,
+    ticketCode: trip.ticketCode,
+    travelClass: trip.travelClass,
+    couponType: trip.couponType satisfies CouponType,
+    adults: trip.adults,
+    children: trip.children,
+    ...(trip.railcard ? { railcard: trip.railcard } : {}),
+    mandate,
+  });
+  return {
+    utn: data.eticket.utn,
+    corridorLabel: `${trip.from} -> ${trip.to}`,
+    fareDisplay: data.fareDisplay,
+    watermark: data.eticket.watermarkBanner,
+    payloadHex: data.eticket.barcode233,
+    savedAtIso: new Date().toISOString(),
+    trip,
+  };
+}
+
+/** Writes the order down before it is sent, and keeps it written down until `keep` has left the ticket on the device. */
+const placeTicket = async (
+  trip: StoredTrip,
+  mandate: MandateOfflineProof,
+  keep: (ticket: WalletTicket) => Promise<void>,
+  notBought?: StoredTrip,
+): Promise<WalletTicket> =>
+  sendOrder(
+    { ...(await orderTokens(mandate, trip)), trip, ...(notBought ? { notBought } : {}) },
+    async () => {
+      const ticket = await issueTicket(trip, mandate);
+      await keep(ticket);
+      return ticket;
+    },
+    ({ utn }) => hasOfflineTicket(utn),
+  );
+
+/** Signs for one trip at its own fare. What comes back sends that one proof, as often as it is called: one proof sells one ticket. */
+export async function signForTrip(trip: StoredTrip): Promise<(keep: (ticket: WalletTicket) => Promise<void>) => Promise<WalletTicket>> {
+  const mandate = await signMandate(trip.signer, issueScope([`${trip.from}-${trip.to}`], trip.farePence), 1);
+  return (keep) => placeTicket(trip, mandate, keep);
+}
+
 /** One signature covers every ticket in the basket. The first that is refused, or has no clear answer, stops the rest. */
 export async function buyTickets(
   request: CheckoutRequest,
@@ -87,35 +137,7 @@ export async function buyTickets(
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
   const mandate = await signMandate(request.signer, scope, trips.length);
 
-  for (const [at, trip] of trips.entries()) {
-    const notBought = trips[at + 1];
-    await sendOrder({ ...(await orderTokens(mandate, trip)), trip, ...(notBought ? { notBought } : {}) }, async () => {
-      const { data } = await postApi<IssuedTicket>("/api/tickets/issue", {
-        from: trip.from,
-        to: trip.to,
-        date: trip.date,
-        departAfter: trip.departure,
-        farePence: trip.farePence,
-        ticketCode: trip.ticketCode,
-        travelClass: trip.travelClass,
-        couponType: trip.couponType satisfies CouponType,
-        adults: trip.adults,
-        children: trip.children,
-        ...(trip.railcard ? { railcard: trip.railcard } : {}),
-        mandate,
-      });
-      await onIssued({
-        utn: data.eticket.utn,
-        corridorLabel: `${trip.from} -> ${trip.to}`,
-        fareDisplay: data.fareDisplay,
-        watermark: data.eticket.watermarkBanner,
-        payloadHex: data.eticket.barcode233,
-        savedAtIso: new Date().toISOString(),
-        trip,
-      });
-      return data.eticket.utn;
-    }, hasOfflineTicket);
-  }
+  for (const [at, trip] of trips.entries()) await placeTicket(trip, mandate, onIssued, trips[at + 1]);
 }
 
 export interface ClaimReceipt {
@@ -125,22 +147,19 @@ export interface ClaimReceipt {
   readonly cumulativePaidDisplay: string;
 }
 
-export async function claimDelayRepay(
+/** Signs a claim on one ticket, for up to its fare. What comes back sends that one proof. */
+export async function signForClaim(
   ticket: WalletTicket & { readonly trip: StoredTrip },
   leg: "outward" | "return",
   serviceId: string,
   signer: SignerKind = ticket.trip.signer,
-): Promise<ClaimReceipt> {
+): Promise<() => Promise<ClaimReceipt>> {
   const { trip, utn, payloadHex } = ticket;
   const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
   const mandate = await signMandate(signer, claimScope(utn, trip.farePence), 1);
-  const { data } = await postApi<ClaimReceipt>("/api/tickets/delay-repay", {
-    barcode233: payloadHex,
-    from,
-    to,
-    leg,
-    serviceId,
-    mandate,
-  });
-  return data;
+  return async () =>
+    (await postApi<ClaimReceipt>("/api/tickets/delay-repay", { barcode233: payloadHex, from, to, leg, serviceId, mandate })).data;
 }
+
+export const claimDelayRepay = async (...claim: Parameters<typeof signForClaim>): Promise<ClaimReceipt> =>
+  (await signForClaim(...claim))();

@@ -421,6 +421,13 @@ sequenceDiagram
 * **No key, no guess.** Without `CHAT_LLM_API_KEY` and `CHAT_LLM_BASE_URL` a turn answers `503 chat_model_unconfigured`. `CHAT_MODE=deterministic` answers common questions from the tools with no model and no key, which is how `cf dev` runs.
 * **Little is shared, and nothing is kept.** The model sees the conversation, the page's route, and the passenger's Railcards and the journeys, dates and fares of their latest tickets. Ticket numbers, barcodes and accessibility needs stay out of its prompt. The budget ledger holds hashes and counts, and the log holds no message.
 
+**On the page** (`apps/web/src/components/chat/`), Help in the header and `/support` show one conversation, held in the page's memory. It ends when the page does, or when the passenger signs out.
+
+* **The passenger signs what they see.** The card builds the Mandate scope from the route, ticket and cap it shows, and does not read the offer's own `scope` or `submitTo`. The signature goes straight to `/api/tickets/issue` or `/api/tickets/delay-repay`. A question has no field that could carry one.
+* **A lost reply does not buy twice.** With no answer to a signed request, the page sends the same signature again. The ledger sells one ticket for one proof.
+* **Each look-up says where it came from**, and a train whose delay is not known is called unknown, never "nothing owed".
+* **With no signal**, Help shows the ticket numbers on the device and six of the travel conditions. Its code loads with every page, so it still opens in a tunnel.
+
 Set both model secrets once. `CHAT_LLM_BASE_URL` is a secret because a Cloudflare AI Gateway address holds an account id:
 
 ```bash

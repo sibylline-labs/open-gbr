@@ -2,6 +2,7 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-r
 import type { ReactNode } from "react";
 import { AppShell } from "../components/AppShell.tsx";
 import { AppStateProvider } from "../components/AppState.tsx";
+import { ConciergeProvider } from "../components/chat/ConciergeState.tsx";
 import { NotFound } from "../components/NotFound.tsx";
 import { SKIN_BOOT_SCRIPT } from "@/lib/sibylline-skin";
 import { HOME_PAGE, pageHead, SITE_META } from "@/lib/page-head";
@@ -33,9 +34,11 @@ export const Route = createRootRoute({
 function Root() {
   return (
     <AppStateProvider>
-      <AppShell>
-        <Outlet />
-      </AppShell>
+      <ConciergeProvider>
+        <AppShell>
+          <Outlet />
+        </AppShell>
+      </ConciergeProvider>
     </AppStateProvider>
   );
 }

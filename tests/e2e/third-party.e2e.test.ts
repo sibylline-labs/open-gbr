@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Schema from "effect/Schema";
 import { makeKey, type TestKey } from "../../apps/clients/test/support/keys.ts";
 import { DICTIONARIES } from "../../apps/web/src/lib/i18n.ts";
-import { dismissBackfill, launchBrowser } from "../../apps/web/test/browser.ts";
+import { addDevice, dismissBackfill, launchBrowser } from "../../apps/web/test/browser.ts";
 import { freePort, startTopology, type TopologyHandle } from "../../scripts/e2e/harness.ts";
 import { SEARCH, servePage, serveServer } from "./support/cheap-trains.ts";
 import { activated, eventually, newcomer, OPERATOR_TOKEN, signedIn, siteWorkers } from "./support/site.ts";
@@ -82,11 +82,7 @@ describe.skipIf(browser === null)("somebody else's app, in Chrome and on a serve
     await dismissBackfill(context);
     context.setDefaultTimeout(10_000);
     page = await context.newPage();
-    const cdp = await context.newCDPSession(page);
-    await cdp.send("WebAuthn.enable");
-    await cdp.send("WebAuthn.addVirtualAuthenticator", {
-      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-    });
+    await addDevice(context, page);
     await page.goto(`${SITE}/account`, { waitUntil: "networkidle" });
     await page.getByRole("main").getByRole("button", { name: en["account.create"], exact: true }).click();
     await page.getByRole("main").getByRole("heading", { name: en["account.signedIn"], exact: true }).waitFor();
