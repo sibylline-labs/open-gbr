@@ -471,10 +471,22 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       expect(await ticket.getByRole("status").innerText()).toBe(EN["wallet.googleUnconfigured"]);
 
       await ticket.getByRole("button", { name: EN["claim.heading"] }).click();
-      await ticket.getByRole("button", { name: /^Claim £/ }).first().click();
-      await ticket.getByText(/^Paid £/).waitFor();
-      await ticket.getByRole("button", { name: /^Claim £/ }).first().click();
-      await ticket.getByText(/^Already paid/).waitFor();
+      const claimBtn = ticket.getByRole("button", { name: /^Claim £/ }).first();
+      const claimLabel = await claimBtn.innerText();
+      const claimReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tickets/delay-repay");
+      await claimBtn.click();
+      const claimPayload = (await claimReq).postDataJSON();
+      await ticket.getByText(/^Paid £.+\. This ticket has now paid back £/).waitFor();
+      expect(await ticket.getByRole("button", { name: claimLabel, exact: true }).count()).toBe(0);
+      const claimedRow = ticket.locator('[data-claimed="true"]');
+      expect(await claimedRow.count()).toBe(1);
+      await claimedRow.getByText(/^Paid £[\d.]+$/).waitFor();
+      const replay = await page.request.post(`${new URL(page.url()).origin}/api/tickets/delay-repay`, {
+        headers: { origin: new URL(page.url()).origin },
+        data: claimPayload,
+      });
+      expect(replay.status()).toBe(200);
+      expect(await replay.json()).toMatchObject({ data: { duplicate: true } });
 
       expect({ documents, noise }).toEqual({ documents: 1, noise: [] });
       await leave(context);
@@ -582,10 +594,22 @@ describe.skipIf(browser === null)("web UI in Chrome", () => {
       expect(await Bun.file(await retFile.path()).text()).toStartWith("PK");
 
       await first.getByRole("button", { name: EN["claim.heading"] }).click();
-      await first.getByRole("button", { name: /^Claim £/ }).first().click();
-      await first.getByText(/^Paid £/).first().waitFor();
-      await first.getByRole("button", { name: /^Claim £/ }).first().click();
-      await first.getByText(/^Already paid/).first().waitFor();
+      const claimBtn = first.getByRole("button", { name: /^Claim £/ }).first();
+      const claimLabel = await claimBtn.innerText();
+      const claimReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tickets/delay-repay");
+      await claimBtn.click();
+      const claimPayload = (await claimReq).postDataJSON();
+      await first.getByText(/^Paid £.+\. This ticket has now paid back £/).first().waitFor();
+      expect(await first.getByRole("button", { name: claimLabel, exact: true }).count()).toBe(0);
+      const claimedRow = first.locator('[data-claimed="true"]');
+      expect(await claimedRow.count()).toBe(1);
+      await claimedRow.getByText(/^Paid £[\d.]+$/).waitFor();
+      const replay = await page.request.post(`${new URL(page.url()).origin}/api/tickets/delay-repay`, {
+        headers: { origin: new URL(page.url()).origin },
+        data: claimPayload,
+      });
+      expect(replay.status()).toBe(200);
+      expect(await replay.json()).toMatchObject({ data: { duplicate: true } });
 
       expect(noise).toEqual([]);
       await leave(context);
