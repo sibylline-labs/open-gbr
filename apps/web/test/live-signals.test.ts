@@ -101,7 +101,11 @@ describe.skipIf(browser === null)("the berth diagram in Chrome", () => {
         expect(new URL(page.url()).search).toBe(`?view=signals&train=${held.rid}&area=D3`);
         expect(await standing()).toEqual(onMap);
         expect(await page.evaluate(() => (window as unknown as { shifted: number }).shifted)).toBe(0);
-        // The panel leaves the train's berth in sight.
+        // The panel leaves the train's berth in sight, once the diagram has scrolled to it.
+        await page.waitForFunction((element) => {
+          const { x, y, width, height } = element!.getBoundingClientRect();
+          return element!.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        }, await berth.elementHandle(), { timeout: 5_000 });
         expect(await berth.evaluate((element) => {
           const { x, y, width, height } = element.getBoundingClientRect();
           return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
