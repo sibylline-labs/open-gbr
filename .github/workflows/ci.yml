@@ -80,7 +80,8 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "job results: $RESULTS"
-          [ -n "$RESULTS" ] || exit 1
+          set -- $RESULTS
+          [ "$#" -gt 0 ] || exit 1
           for result in $RESULTS; do
             [ "$result" = "success" ] || exit 1
           done

@@ -15,17 +15,32 @@ test("CI discovers every file name bun test runs", () => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), body);
     };
-    const found = ["a/x.test.ts", "a/x.test.tsx", "a/x.spec.ts", "a/x_test.ts", "a/x.test.mjs", "b/y.spec.jsx"];
+    const found = [
+      "a/x.test.ts", "a/x.test.tsx", "a/x.spec.ts", "a/x_test.ts", "a/x_spec.js", "a/x.test.mjs", "a/x.test.cts",
+      "a/upper.TEST.ts", "a/upper.SPEC.tsx", "a/upper_TEST.js", "b/y.spec.jsx",
+    ];
     for (const path of found) touch(`apps/${path}`);
     touch("packages/p/browser.test.ts", 'import { open } from "./browser.ts";\n');
-    for (const path of ["notes.ts", "contest.ts", "x.test.ts.snap", "x.tests.ts", "latest.tsx"]) touch(`apps/a/${path}`);
+    // A string literal that only mentions a browser import is not one, as this very file shows.
+    touch("packages/p/literal.test.ts", "touch('import { open } from \"./browser.ts\";');\n");
+    for (const path of ["notes.ts", "contest.ts", "x.test.ts.snap", "x.tests.ts", "latest.tsx", "x.test.mtsx", "x.test.ctsx", "x.test.mjsx", "x.test.cjsx"]) {
+      touch(`apps/a/${path}`);
+    }
 
     const { unit, browser } = testFiles(root);
-    expect([...unit].toSorted()).toEqual(found.map((path) => `./apps/${path}`).toSorted());
+    expect([...unit].toSorted()).toEqual([...found.map((path) => `./apps/${path}`), "./packages/p/literal.test.ts"].toSorted());
     expect(browser).toEqual(["./packages/p/browser.test.ts"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// admits: a file that mentions a browser import inside a string (this one) is classed as a Chrome test and then
+// skipped by the unit gate, so the regression test never runs in `test`.
+test("this file is run by the unit gate, not the browser gate", () => {
+  const { unit, browser } = testFiles(repoRoot);
+  expect(unit).toContain("./packages/rail-tools/test/ci-pipeline.test.ts");
+  expect(browser).not.toContain("./packages/rail-tools/test/ci-pipeline.test.ts");
 });
 
 // admits: the aggregator is the one check branch protection requires; an empty needs list (renamed or removed jobs)
@@ -40,6 +55,7 @@ test("the ci aggregator step fails closed unless every result is success", () =>
 
   expect(exitFor("success success")).toBe(0);
   expect(exitFor("")).toBe(1);
+  for (const blank of [" ", "   ", "\t", "\n", " \n\t "]) expect(exitFor(blank)).toBe(1);
   expect(exitFor("success failure")).toBe(1);
   expect(exitFor("success cancelled")).toBe(1);
   expect(exitFor("success skipped")).toBe(1);
