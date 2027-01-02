@@ -85,8 +85,8 @@ const operations = (
   checkoutOrder: (body: typeof ByCheckout.Type) => checkout.checkoutOrder(env, body),
   settleCheckout: (body: typeof CheckoutSettled.Type) => checkout.settleCheckout(env, body),
   refundCheckout: (body: typeof ByCheckout.Type) => checkout.refundCheckout(env, body),
-  suspendApp: (ref: ClientRef) => Effect.andThen(registeredClient(env, ref.clientId).suspend({}), findClient(env, ref)),
-  reinstateApp: (ref: ClientRef) => Effect.andThen(registeredClient(env, ref.clientId).reinstate({}), findClient(env, ref)),
+  suspendApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).operate({ to: "suspend" }),
+  reinstateApp: ({ clientId }: ClientRef) => registeredClient(env, clientId).operate({ to: "reinstate" }),
   purgeApp: (ref: ClientRef) => developers.purgeApp(env, ref),
 });
 

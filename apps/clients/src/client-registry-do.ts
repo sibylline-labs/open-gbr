@@ -22,7 +22,7 @@ import { type ClientsEnv, SERVICE } from "./env.ts";
 import { log } from "./log.ts";
 import { sendNotice } from "./mail.ts";
 import { githubAccount, grantsOf, registeredClient, registryKey } from "./namer.ts";
-import { answer } from "./rpc.ts";
+import { answer, objectClient } from "./rpc.ts";
 import { REGISTRY_MIGRATIONS } from "./schema.ts";
 
 const MINUTE = 60 * 1000;
@@ -45,6 +45,7 @@ const Admission = HeraSchema.closedStruct({ needsGithub: Schema.Boolean });
 const AddApp = HeraSchema.closedStruct({ needsGithub: Schema.Boolean, clientId: ClientId });
 const OpenState = HeraSchema.closedStruct({ stateHash: Schema.String, verifier: Schema.String });
 const SpendState = HeraSchema.closedStruct({ stateHash: Schema.String });
+const Operation = HeraSchema.closedStruct({ to: Schema.Literals(["suspend", "reinstate"]) });
 const Profile = HeraSchema.closedStruct({ id: Schema.Int, login: Schema.String, createdAt: Schema.String });
 
 type Tx = HeraKeyedSyncTx<string>;
@@ -105,6 +106,23 @@ export class ClientRegistryDO extends Base {
     /** The name that a row written before the registry was Hera's holds. */
     revoke: Base.jobs.endGrants,
   };
+
+  // ── operator ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Suspends or reinstates the app, and answers its mode too, so that nothing is asked after the change. The mode is
+   * read first: `mayReplace` never lets it change.
+   */
+  operate(input: typeof Operation.Encoded, meta?: HeraRpcInvokeMeta) {
+    return answer("registry.operate", Operation, input, ({ to }) =>
+      Effect.gen({ self: this }, function* () {
+        const own = objectClient<ClientRegistryDO>(this);
+        const app = yield* own.credentials({});
+        if (app === null) return yield* ClientsCodes.make("invalid_client");
+        const standing = yield* own[to]({});
+        return { ...standing, clientId: ClientId.make(this.#name()), mode: app.details.mode };
+      }), meta);
+  }
 
   // ── builder ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -335,6 +353,7 @@ export type AppMethods = Pick<
   | "retire"
   | "suspend"
   | "reinstate"
+  | "operate"
   | "spend"
 > & {
   readonly read: Answers<"read", BuilderApp | null>;
