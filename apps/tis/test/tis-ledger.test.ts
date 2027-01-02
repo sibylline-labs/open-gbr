@@ -703,9 +703,26 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
       issue.ticketRecord(stranger, ""),
       issue.quoteChange(stranger, {} as never),
       issue.quoteRefund(stranger, {} as never),
-      repay.delayRepay(stranger, claim),
+      repay.delayRepay(stranger, darwinClaim),
     ]);
     expect(replies.map((reply) => !reply.ok && reply.status)).toEqual(Array(7).fill(403));
+    expect(opened).toBe(0);
+  });
+
+  // admits: boundary-io: RPC erases TypeScript types across Worker boundaries, so runtime refusal of passenger claims on the Darwin-only entrypoint must be pinned before opening TisLedger.
+  test("refuses a passenger claim sent to TisDelayRepayEntrypoint, and opens no ledger for it", async () => {
+    let opened = 0;
+    const TisLedgerNs = { jurisdiction: () => void opened++ } as unknown as TisEnv["TisLedger"];
+    const env: TisEnv = { TIS_ATTESTATION_KEY: "test-attestation-key", TisLedger: TisLedgerNs };
+    const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+    const reply = await repay.delayRepay(
+      OPEN_GBR_DEFAULT_ORG_ID,
+      claim as unknown as DarwinDelayEventClaimRequest,
+    );
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) {
+      expect(reply.status).toBe(400);
+    }
     expect(opened).toBe(0);
   });
 
