@@ -12,7 +12,7 @@ const UTN = /^[A-Z0-9]{11}$/;
 export function toSaved(ticket: WalletTicket): SavedTicket | null {
   const { trip, utn, payloadHex } = ticket;
   if (trip === undefined || !UTN.test(utn)) return null;
-  const { corridorLabel, fareDisplay, watermark, savedAtIso, basketId, ended } = ticket;
+  const { corridorLabel, fareDisplay, watermark, savedAtIso, basketId, returnPayloadHex, ended } = ticket;
   return {
     utn,
     barcode233: payloadHex,
@@ -26,6 +26,7 @@ export function toSaved(ticket: WalletTicket): SavedTicket | null {
       watermark,
       savedAtIso,
       ...(basketId === undefined ? {} : { basketId }),
+      ...(returnPayloadHex === undefined ? {} : { returnPayloadHex }),
       trip,
     }),
     ...(ended === undefined ? {} : { ended }),
@@ -49,6 +50,7 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
     text(notes["savedAtIso"]),
   ];
   const basketId = text(notes["basketId"]);
+  const returnPayloadHex = text(notes["returnPayloadHex"]);
   const trip = notes["trip"] as StoredTrip | undefined;
   if (corridorLabel === null || fareDisplay === null || watermark === null || savedAtIso === null) return null;
   if (typeof trip !== "object" || trip === null || Number(trip.farePence) !== row.farePence) return null;
@@ -58,6 +60,7 @@ export function fromSaved(row: SavedTicket): WalletTicket | null {
     fareDisplay,
     watermark,
     payloadHex: row.barcode233,
+    ...(returnPayloadHex === null ? {} : { returnPayloadHex }),
     savedAtIso,
     ...(basketId === null ? {} : { basketId }),
     trip,
@@ -92,7 +95,11 @@ export function orderTickets(tickets: readonly WalletTicket[]): readonly WalletT
   return tickets.toSorted((a, b) => {
     if (a.basketId !== undefined && a.basketId === b.basketId) {
       const byTravel = travelKey(a).localeCompare(travelKey(b));
-      return byTravel !== 0 ? byTravel : a.savedAtIso.localeCompare(b.savedAtIso);
+      if (byTravel !== 0) return byTravel;
+      const aIndex = a.trip?.passengerIndex;
+      const bIndex = b.trip?.passengerIndex;
+      if (aIndex !== undefined && bIndex !== undefined && aIndex !== bIndex) return aIndex - bIndex;
+      return a.savedAtIso.localeCompare(b.savedAtIso);
     }
     const aGroup = a.basketId === undefined ? a.savedAtIso : (newestByBasket.get(a.basketId) ?? a.savedAtIso);
     const bGroup = b.basketId === undefined ? b.savedAtIso : (newestByBasket.get(b.basketId) ?? b.savedAtIso);

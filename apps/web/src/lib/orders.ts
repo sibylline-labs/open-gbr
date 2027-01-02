@@ -108,9 +108,15 @@ export const singleAdultTrip = ({
 /** What asks about an order and collects its ticket. The gateway works out the same from the same proof. */
 export async function orderTokens(
   mandate: MandateOfflineProof,
-  { from, to, farePence, couponType }: Pick<StoredTrip, "from" | "to" | "farePence"> & { readonly couponType: CouponType },
+  { from, to, farePence, couponType, passengerIndex }: Pick<StoredTrip, "from" | "to" | "farePence" | "passengerIndex"> & { readonly couponType: CouponType },
 ): Promise<CollectOrderRequest> {
-  const reconcileKey = saleReconcileKey({ chainDigest: await computeProofChainDigest(mandate), crsRoute: `${from}-${to}`, farePence, couponType });
+  const reconcileKey = saleReconcileKey({
+    chainDigest: await computeProofChainDigest(mandate),
+    crsRoute: `${from}-${to}`,
+    farePence,
+    couponType,
+    ...(passengerIndex === undefined ? {} : { passengerIndex }),
+  });
   return { reconcileKey, pickupSecret: await orderPickupSecret(mandate, reconcileKey) };
 }
 
@@ -168,12 +174,16 @@ export async function fetchOrder({ reconcileKey, pickupSecret }: CollectOrderReq
 }
 
 /** The ticket as the wallet keeps it. */
-export const toWalletTicket = ({ trip }: PendingOrder, { utn, barcode233, totalPence }: NonNullable<OrderNews["ticket"]>): WalletTicket => ({
+export const toWalletTicket = (
+  { trip }: PendingOrder,
+  { utn, barcode233, returnBarcode233, totalPence }: NonNullable<OrderNews["ticket"]>,
+): WalletTicket => ({
   utn,
   corridorLabel: `${trip.from} -> ${trip.to}`,
   fareDisplay: formatGbp(pence(totalPence)),
   watermark: TEST_UNACCREDITED_WATERMARK_BANNER,
   payloadHex: barcode233,
+  ...(returnBarcode233 === undefined ? {} : { returnPayloadHex: returnBarcode233 }),
   savedAtIso: new Date().toISOString(),
   trip,
 });

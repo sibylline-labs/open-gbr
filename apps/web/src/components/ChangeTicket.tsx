@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { formatGbp } from "@open-gbr/rail-core";
+import { formatGbp, pence } from "@open-gbr/rail-core";
 import { sameSession } from "../lib/account.ts";
 import { ApiError } from "../lib/api.ts";
 import { type ChangeQuote, changeTicket, quoteChange } from "../lib/aftercare.ts";
@@ -44,6 +44,7 @@ export function ChangeTicket({ locale, ticket, end, held = false }: AftercarePro
     clear();
     setQuote(null);
   };
+  const childOnly = trip.adults === 0 && trip.children > 0;
   const find = () => {
     forget();
     setPicked({});
@@ -53,7 +54,7 @@ export function ChangeTicket({ locale, ticket, end, held = false }: AftercarePro
       date,
       time,
       type,
-      adults: trip.adults,
+      adults: Math.max(1, trip.adults),
       children: trip.children,
       ...(trip.railcard === undefined ? {} : { railcard: trip.railcard }),
     });
@@ -140,13 +141,15 @@ export function ChangeTicket({ locale, ticket, end, held = false }: AftercarePro
                   forget();
                   setPicked({ train: chosen.train.departure.time, fare: next });
                 }}
-                options={fares.map(({ id, band, travelClass, totalPence }) => ({
+                options={fares.map(({ id, band, travelClass, totalPence, childUnitPence }) => ({
                   value: id,
                   label: t(locale, "fare.named", {
                     band: t(locale, `fare.${band === "split" ? "advance" : band}`),
                     travelClass: t(locale, `fare.${travelClass}`),
                   }),
-                  hint: formatGbp(totalPence),
+                  hint: formatGbp(
+                    childOnly && childUnitPence !== undefined ? pence(childUnitPence * trip.children) : totalPence,
+                  ),
                 }))}
               />
             </Field>

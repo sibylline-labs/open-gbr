@@ -3,7 +3,8 @@ import { pence } from "@open-gbr/rail-core";
 import type { Passenger } from "../src/lib/account.ts";
 import { ApiError } from "../src/lib/api.ts";
 import { settleIssuedOrder } from "../src/lib/order-recovery.ts";
-import { OrderOpenError, type PendingOrder, readPendingOrders, sendOrder } from "../src/lib/orders.ts";
+import { issueScope, signMandate } from "../src/lib/mandate-signer.ts";
+import { OrderOpenError, orderTokens, type PendingOrder, readPendingOrders, sendOrder, toWalletTicket } from "../src/lib/orders.ts";
 import { hasOfflineTicket, saveOfflineTicket, type StoredTrip, type WalletTicket } from "../src/lib/pwa-wallet.ts";
 
 afterEach(() => void Reflect.deleteProperty(globalThis, "window"));
@@ -204,4 +205,29 @@ test("a fare that has gone ends a new order, and not one that was already sent",
   expect(readPendingOrders().map(({ reconcileKey }) => reconcileKey)).toEqual(["sale:gone"]);
   await send(new ApiError(403, "forbidden", "Refused"));
   expect(readPendingOrders()).toEqual([]);
+});
+
+// admits: boundary-io: verifies orderTokens produces distinct reconcile keys per passengerIndex matching gateway and toWalletTicket preserves returnBarcode233 on Slide 11 collection.
+test("orderTokens produces distinct reconcile keys per passengerIndex and preserves returnBarcode233 on collection", async () => {
+  Reflect.set(globalThis, "window", { location: { hostname: "opengbr.test", origin: "https://opengbr.test" } });
+  const mandate = await signMandate("test", issueScope(["PAD-CDF"], pence(6_020)), 3);
+  const base = { from: "PAD", to: "CDF", farePence: pence(6_020), couponType: "return" as const };
+  const slot0 = await orderTokens(mandate, { ...base, passengerIndex: 0 });
+  const slot1 = await orderTokens(mandate, { ...base, passengerIndex: 1 });
+  expect(slot0.reconcileKey).not.toBe(slot1.reconcileKey);
+  expect(slot0.pickupSecret).not.toBe(slot1.pickupSecret);
+
+  const pending: PendingOrder = {
+    ...slot0,
+    savedAtIso: "2027-01-02T10:00:00.000Z",
+    trip: { from: "PAD", to: "CDF", farePence: pence(6_020), couponType: "return", passengerIndex: 0 } as StoredTrip,
+  };
+  const walletTicket = toWalletTicket(pending, {
+    utn: "ZZ123456789",
+    barcode233: "A".repeat(233),
+    returnBarcode233: "B".repeat(233),
+    totalPence: pence(6_020),
+  });
+  expect(walletTicket.payloadHex).toBe("A".repeat(233));
+  expect(walletTicket.returnPayloadHex).toBe("B".repeat(233));
 });

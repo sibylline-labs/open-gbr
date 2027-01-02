@@ -1,6 +1,6 @@
 /** Buys the chosen trains and claims Delay Repay, both through the gateway to the ticketing system. */
 import type { MandateOfflineProof } from "@sibylline-labs/mandate";
-import { type CouponType, pence, type Rsps3030ItineraryLeg } from "@open-gbr/rail-core";
+import { type CouponType, expandPassengerFares, pence, type Rsps3030ItineraryLeg } from "@open-gbr/rail-core";
 import { postApi } from "./api.ts";
 import { addDays, type PlannableSearch } from "./journey-search.ts";
 import { isReplacementBus, isRide, journeyEnds, type Selection, type Train } from "./journeys.ts";
@@ -29,6 +29,7 @@ export interface CheckoutRequest {
 interface IssuedTicket {
   readonly fareDisplay: string;
   readonly eticket: { readonly utn: string; readonly barcode233: string; readonly watermarkBanner: string };
+  readonly returnEticket?: { readonly barcode233: string };
 }
 
 /** One ride leg (train or rail-replacement bus) formatted as a ticket itinerary entry. */
@@ -84,6 +85,7 @@ export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, cho
     travelClass: fare.travelClass,
     couponType: search.type === "open_return" ? "return" : "single",
     ...(fare.restrictionCode ? { restrictionCode: fare.restrictionCode } : {}),
+    ...(fare.routeDescription ? { routeDescription: fare.routeDescription } : {}),
     legs: toLegs(train),
     adults: search.adults,
     children: search.children,
@@ -92,6 +94,47 @@ export function toTrip(request: Omit<CheckoutRequest, "outward" | "inward">, cho
     seats: request.seats,
     signer: request.signer,
   };
+}
+
+/**
+ * Expands a party selection into one `StoredTrip` per passenger (`adult` or `child`), each carrying its own exact
+ * integer-pence fare and applicable Railcard so every passenger receives their own RSPS3030 barcode (Section 3.8).
+ */
+export function toPassengerTrips(
+  request: Omit<CheckoutRequest, "outward" | "inward">,
+  chosen: Selection,
+  direction: "outward" | "return",
+): readonly StoredTrip[] {
+  const base = toTrip(request, chosen, direction);
+  const { fare } = chosen;
+  if (
+    fare.adultUnitPence === undefined ||
+    fare.fullAdultUnitPence === undefined ||
+    fare.childUnitPence === undefined ||
+    fare.coveredAdults === undefined ||
+    fare.childRailcardApplied === undefined
+  ) {
+    return [base];
+  }
+  const { railcard: _baseRailcard, ...withoutRailcard } = base;
+  const passengers = expandPassengerFares({
+    adults: base.adults,
+    children: base.children,
+    railcard: base.railcard ?? null,
+    adultUnitPence: fare.adultUnitPence,
+    fullAdultUnitPence: fare.fullAdultUnitPence,
+    childUnitPence: fare.childUnitPence,
+    coveredAdults: fare.coveredAdults,
+    childRailcardApplied: fare.childRailcardApplied,
+  });
+  return passengers.map((passenger, index): StoredTrip => ({
+    ...withoutRailcard,
+    farePence: passenger.farePence,
+    adults: passenger.passengerType === "adult" ? 1 : 0,
+    children: passenger.passengerType === "child" ? 1 : 0,
+    ...(passengers.length > 1 ? { passengerIndex: index } : {}),
+    ...(passenger.railcard === null ? {} : { railcard: passenger.railcard }),
+  }));
 }
 
 /** What buys a trip. The gateway prices the fare again for this train and everyone named here, and sells at no other price. */
@@ -106,6 +149,7 @@ export const issueRequest = (trip: StoredTrip, mandate: MandateOfflineProof) => 
   couponType: trip.couponType satisfies CouponType,
   adults: trip.adults,
   children: trip.children,
+  ...(trip.passengerIndex === undefined ? {} : { passengerIndex: trip.passengerIndex }),
   ...(trip.railcard ? { railcard: trip.railcard } : {}),
   mandate,
 });
@@ -118,6 +162,7 @@ async function issueTicket(trip: StoredTrip, mandate: MandateOfflineProof, baske
     fareDisplay: data.fareDisplay,
     watermark: data.eticket.watermarkBanner,
     payloadHex: data.eticket.barcode233,
+    ...(data.returnEticket === undefined ? {} : { returnPayloadHex: data.returnEticket.barcode233 }),
     savedAtIso: new Date().toISOString(),
     ...(basketId === undefined ? {} : { basketId }),
     trip,
@@ -151,15 +196,15 @@ export async function signForTrip(
   return (keep) => placeTicket(trip, mandate, keep);
 }
 
-/** One signature covers every ticket in the basket. The first that is refused, or has no clear answer, stops the rest. */
+/** One signature covers every passenger and direction in the basket. The first that is refused, or has no clear answer, stops the rest. */
 export async function buyTickets(
   request: CheckoutRequest,
   onIssued: (ticket: WalletTicket) => Promise<void>,
   stillHere: () => boolean,
 ): Promise<void> {
   const trips = [
-    toTrip(request, request.outward, "outward"),
-    ...(request.inward ? [toTrip(request, request.inward, "return")] : []),
+    ...toPassengerTrips(request, request.outward, "outward"),
+    ...(request.inward ? toPassengerTrips(request, request.inward, "return") : []),
   ];
   const cap = pence(Math.max(...trips.map((trip) => trip.farePence)));
   const scope = issueScope(trips.map(({ from, to }) => `${from}-${to}`), cap);
@@ -184,11 +229,12 @@ export async function signForClaim(
   signer: SignerKind,
   stillHere: () => boolean,
 ): Promise<() => Promise<ClaimReceipt>> {
-  const { trip, utn, payloadHex } = ticket;
+  const { trip, utn, payloadHex, returnPayloadHex } = ticket;
+  const barcode233 = leg === "return" && returnPayloadHex !== undefined ? returnPayloadHex : payloadHex;
   const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
   const mandate = await signMandate(signer, claimScope(utn, trip.farePence), 1, undefined, stillHere);
   return async () =>
-    (await postApi<ClaimReceipt>("/api/tickets/delay-repay", { barcode233: payloadHex, from, to, leg, serviceId, mandate })).data;
+    (await postApi<ClaimReceipt>("/api/tickets/delay-repay", { barcode233, from, to, leg, serviceId, mandate })).data;
 }
 
 export const claimDelayRepay = async (...claim: Parameters<typeof signForClaim>): Promise<ClaimReceipt> =>

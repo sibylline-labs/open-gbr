@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { TicketOption } from "@open-gbr/rail-core";
 import { pence } from "@open-gbr/rail-core";
-import { toTrip } from "../src/lib/booking.ts";
+import { issueRequest, toPassengerTrips, toTrip } from "../src/lib/booking.ts";
 import { parseJourneySearch, toPlannable } from "../src/lib/journey-search.ts";
 import { advanceNeedsQuota, selectFare, SPLIT_FARE, splitIsBestDeal, trainKey, type FareChoice, type Selection, type Train } from "../src/lib/journeys.ts";
 
@@ -82,4 +82,81 @@ test("splitIsBestDeal requires a positive saving and strictly lower price than e
   expect(splitIsBestDeal([choice(SPLIT_FARE, 5000, 1000), choice("ADV", 5000)])).toBe(false);
   expect(splitIsBestDeal([choice(SPLIT_FARE, 5000, 0), choice("SOS", 6000)])).toBe(false);
   expect(splitIsBestDeal([choice("SOS", 6000)])).toBe(false);
+});
+
+// admits: algorithmic: verifies party expansion into per-passenger trips, railcard allocation per passenger, child adults=0/children=1 representation, and passengerIndex forwarding.
+test("toPassengerTrips expands 2 adults and 1 child into three per-passenger trips with distinct passengerIndex", () => {
+  const leg = {
+    trainUid: "G1",
+    toc: "GW",
+    from: { crs: "PAD", name: "London Paddington" },
+    to: { crs: "CDF", name: "Cardiff Central" },
+    departure: at("10:16"),
+    arrival: at("12:04"),
+    calls: [],
+  };
+  const chosen = {
+    train: { departure: at("10:16"), arrival: at("12:04"), legs: [leg] },
+    fare: {
+      id: "SVR",
+      band: "offPeak",
+      travelClass: "standard",
+      totalPence: pence(17_935),
+      undiscountedPence: pence(25_775),
+      railcardExclusion: null,
+      savingPence: pence(0),
+      ticketCode: "SVR",
+      description: "Off-Peak Return",
+      routeDescription: "Any Permitted",
+      adultUnitPence: pence(6_855),
+      fullAdultUnitPence: pence(10_385),
+      childUnitPence: pence(4_225),
+      coveredAdults: 2,
+      childRailcardApplied: false,
+    },
+  } as unknown as Selection;
+
+  const trips = toPassengerTrips(
+    {
+      search: {
+        from: "PAD",
+        to: "CDF",
+        date: "2027-01-12",
+        time: "10:00",
+        type: "open_return",
+        adults: 2,
+        children: 1,
+        railcard: "2TR",
+      },
+      passengerName: "Ada Byron",
+      seats: { quiet: false, table: false, window: false, power: false },
+      signer: "device",
+    } as unknown as Parameters<typeof toPassengerTrips>[0],
+    chosen,
+    "outward",
+  );
+
+  expect(trips).toHaveLength(3);
+  expect(trips.map(({ adults, children, farePence, passengerIndex, railcard, couponType, routeDescription }) => ({
+    adults,
+    children,
+    farePence,
+    passengerIndex,
+    railcard,
+    couponType,
+    routeDescription,
+  }))).toEqual([
+    { adults: 1, children: 0, farePence: pence(6_855), passengerIndex: 0, railcard: "2TR", couponType: "return", routeDescription: "Any Permitted" },
+    { adults: 1, children: 0, farePence: pence(6_855), passengerIndex: 1, railcard: "2TR", couponType: "return", routeDescription: "Any Permitted" },
+    { adults: 0, children: 1, farePence: pence(4_225), passengerIndex: 2, railcard: undefined, couponType: "return", routeDescription: "Any Permitted" },
+  ]);
+  expect(trips.reduce((sum, item) => sum + item.farePence, 0)).toBe(17_935);
+  expect(issueRequest(trips[2]!, {} as never)).toMatchObject({
+    adults: 0,
+    children: 1,
+    farePence: 4_225,
+    passengerIndex: 2,
+    couponType: "return",
+  });
+  expect(issueRequest(trips[2]!, {} as never)).not.toHaveProperty("railcard");
 });

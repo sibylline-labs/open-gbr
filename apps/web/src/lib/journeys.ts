@@ -131,6 +131,12 @@ export interface FareChoice {
   readonly ticketCode: string;
   readonly description: string;
   readonly restrictionCode?: string;
+  readonly routeDescription?: string;
+  readonly adultUnitPence?: Pence;
+  readonly fullAdultUnitPence?: Pence;
+  readonly childUnitPence?: Pence;
+  readonly coveredAdults?: number;
+  readonly childRailcardApplied?: boolean;
 }
 
 /** Cheapest first. An open return is sold as a return ticket; every other trip is made of singles. */
@@ -151,6 +157,12 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
       ticketCode: option.ticketCode,
       description: option.description,
       ...(option.restrictionCode ? { restrictionCode: option.restrictionCode } : {}),
+      ...(option.routeDescription ? { routeDescription: option.routeDescription } : {}),
+      adultUnitPence: option.amountPence,
+      fullAdultUnitPence: option.originalPence,
+      childUnitPence: option.childUnitPence,
+      coveredAdults: option.coveredAdults,
+      childRailcardApplied: option.childRailcardApplied,
     });
   }
   const { splitTicket, groupPricing } = train;
@@ -165,6 +177,11 @@ export function fareChoices(train: Train, trip: TripType): readonly FareChoice[]
       savingPence: groupPricing.savingsTotalPence,
       ticketCode: splitTicket.legs[0]?.ticket.code ?? "SOS",
       description: "Split tickets",
+      adultUnitPence: groupPricing.adultUnitPence,
+      fullAdultUnitPence: groupPricing.fullAdultUnitPence,
+      childUnitPence: groupPricing.childUnitPence,
+      coveredAdults: groupPricing.coveredAdults,
+      childRailcardApplied: groupPricing.childRailcardApplied,
     });
   }
   return [...cheapest.values()].toSorted((a, b) => a.totalPence - b.totalPence);
