@@ -11,7 +11,6 @@ import {
   runReadOnlyTool,
 } from "@open-gbr/rail-tools";
 import {
-  type BookingDoor,
   bookTicketWithMandate,
   type BookTicketOptions,
   claimDelayRepay,
@@ -19,6 +18,17 @@ import {
   IssueTicketRequest,
   openBarcodeWithTis,
 } from "./booking.ts";
+import {
+  type AftercareDoor,
+  ChangeQuoteRequest,
+  ChangeTicketRequest,
+  changeTicket,
+  quoteTicketChange,
+  quoteTicketRefund,
+  RefundQuoteRequest,
+  RefundTicketRequest,
+  refundTicket,
+} from "./aftercare.ts";
 import type { GatewayClients } from "./clients.ts";
 import { serveAtEdge } from "./edge.ts";
 import { MCP_RESOURCES, MCP_TOOLS } from "./mcp-catalog.ts";
@@ -199,10 +209,10 @@ function runToolEffect<A, E>(
 
 /**
  * Streamable HTTP MCP server mounted at `/mcp` (`POST`, `GET` 405, `DELETE` 204).
- * Wires all 11 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
+ * Wires all 15 UK rail tools and 3 resources over Hera routes, service bindings, and Mandate verification.
  */
 export function makeMcpHandler(
-  door: BookingDoor & { readonly clients: Pick<GatewayClients, "live"> },
+  door: AftercareDoor & { readonly clients: Pick<GatewayClients, "live"> },
   options: Omit<BookTicketOptions, "httpRequest" | "rawBody"> = {},
 ) {
   const ports: RailReadPorts = { ...door.clients, openBarcode: openBarcodeWithTis(door.clients) };
@@ -229,6 +239,14 @@ export function makeMcpHandler(
             ? Effect.fail(new InvalidToolArgumentsError({}))
             : Effect.flatMap(decodeArgs(DelayRepayClaim, args), (claim) => claimDelayRepay(door, claim, signed)),
         );
+      case "rail_quote_refund":
+        return answer(Effect.flatMap(decodeArgs(RefundQuoteRequest, args), (asked) => quoteTicketRefund(door, asked)));
+      case "rail_refund_ticket":
+        return answer(Effect.flatMap(decodeArgs(RefundTicketRequest, args), (asked) => refundTicket(door, asked, signed)));
+      case "rail_quote_change":
+        return answer(Effect.flatMap(decodeArgs(ChangeQuoteRequest, args), (asked) => quoteTicketChange(door, asked)));
+      case "rail_change_ticket":
+        return answer(Effect.flatMap(decodeArgs(ChangeTicketRequest, args), (asked) => changeTicket(door, asked, signed)));
       default:
         return Effect.succeed(mcpResponse(request, jsonRpcError(id, -32602, "Unknown MCP tool"), 200, sessionId));
     }
@@ -267,7 +285,7 @@ export function makeMcpHandler(
             tis: tis !== undefined,
             liveIngest: live !== undefined,
           },
-          mandateTools: ["rail_book_with_mandate", "rail_claim_delay_repay"],
+          mandateTools: ["rail_book_with_mandate", "rail_claim_delay_repay", "rail_refund_ticket", "rail_change_ticket"],
         });
       }
       default:

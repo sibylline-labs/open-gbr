@@ -275,6 +275,8 @@ const TicketOrder = HeraSchema.closedStruct({
   departs: clock,
   arrives: clock,
   railcard: Schema.NullOr(RailcardCode),
+  /** Whose refund and change rules the ticket will follow. Without one it follows Advance rules. */
+  ticketBand: Schema.optionalKey(Schema.Literals(["advance", "offPeak", "anytime"])),
   legs: some(
     HeraSchema.closedStruct({ from: crs, to: crs, farePence: wholePence, ticketType: words(16), tocCode: text("[A-Z0-9]{2}", 2) }),
     LEGS_PER_TICKET,

@@ -5,7 +5,7 @@ pillar: Platform & Evaluation
 tier: security-platform
 ---
 
-Open GBR treats security boundaries as mechanically enforced invariants rather than documentation promises. Every boundary below is verified in CI by `pragma lint --strict`, `ast-grep`, `oxlint`, `workerd` E2E tests, and the 7-vector threat simulator.
+Open GBR treats security boundaries as mechanically enforced invariants rather than documentation promises. Every boundary below is verified in CI by `pragma lint --strict`, `ast-grep`, `oxlint`, `workerd` E2E tests, and the 8-vector threat simulator.
 
 ## Custody & Isolation Matrix
 
@@ -20,7 +20,7 @@ Open GBR treats security boundaries as mechanically enforced invariants rather t
 
 ## Fail-Closed Defaults Across the Stack
 
-- **Unverified or missing Mandate:** `POST /v1/tickets/issue`, `POST /v1/tickets/delay-repay`, `rail_book_with_mandate`, and `rail_claim_delay_repay` fail closed with HTTP `403` before invoking `open-gbr-tis`.
+- **Unverified or missing Mandate:** `POST /v1/tickets/issue`, `POST /v1/tickets/{delay-repay,refund,change}`, `rail_book_with_mandate`, `rail_claim_delay_repay`, `rail_refund_ticket`, and `rail_change_ticket` fail closed with HTTP `403` before invoking `open-gbr-tis`.
 - **Missing secrets or bindings:** Missing `OTP_PEPPER` or `EMAIL_FROM` answers `503` rather than silently bypassing verification; missing `OAUTH_JWT_SIGNING_KEY` answers `503` before spending any authorization code; missing `GATEWAY` binding fails ticketing writes with `503 gateway_unbound`.
 - **Live operator impersonation:** `RspTestSigner` enforces `IssuingSystemID = "ZZ"`. Any barcode claiming a live TOC issuer ID fails closed at both sign and verify time.
 - **Public door isolation:** `https://api.opengbr.sibylline.group` strips `Cookie` headers before routing, rejects all non-GET and `/mcp` paths, and enforces `4.5s` isolate standing caches so a suspended app loses access within 5 seconds.

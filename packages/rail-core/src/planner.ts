@@ -50,6 +50,16 @@ export interface Journey {
   readonly legs: readonly JourneyLeg[];
 }
 
+/** A Tube, walk or tram between two stations. A rail replacement bus has an operator, so it is not one. */
+export const isFixedLink = ({ toc, mode }: JourneyLeg): boolean => toc === null && mode !== undefined && mode !== "RAIL";
+
+/** The legs from the first train to the last, without a fixed link at either end. */
+export const trainsOf = ({ legs }: Journey): readonly JourneyLeg[] =>
+  legs.slice(
+    Math.max(0, legs.findIndex((leg) => !isFixedLink(leg))),
+    legs.findLastIndex((leg) => !isFixedLink(leg)) + 1,
+  );
+
 export interface JourneySearch {
   readonly from: string;
   readonly to: string;

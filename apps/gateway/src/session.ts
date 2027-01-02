@@ -3,9 +3,12 @@ import * as Effect from "effect/Effect";
 import { fn as heraFn } from "@sibylline-labs/hera/core";
 import { AccountsCodes, presentBearer } from "../../accounts/src/contract.ts";
 
+/** @pragma:obj srn:obj:accounts/session#presented (entry) */
+export type PresentedBearer = string;
+
 /** The claim in a request's bearer, for the accounts Worker to check. */
 export const presentedSession = heraFn("Gateway.presentedSession")(function* (request: Request) {
-  const bearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
+  const bearer: PresentedBearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
   const claim = yield* Effect.promise(() => presentBearer(bearer));
   return claim ?? (yield* AccountsCodes.make("unauthenticated"));
 });

@@ -2,13 +2,12 @@ import { useState } from "react";
 import { formatGbp } from "@open-gbr/rail-core";
 import { claimDelayRepay, type ClaimReceipt } from "../lib/booking.ts";
 import type { DepartureBoardRow } from "../lib/corridors.ts";
-import { useBoard } from "../lib/departures.ts";
 import { t, type Locale } from "../lib/i18n.ts";
-import { useDelayRepayPreference } from "../lib/use-saved.ts";
 import { useVaultSigner } from "../lib/use-vault-signer.ts";
 import type { StoredTrip, WalletTicket } from "../lib/pwa-wallet.ts";
 import { useApp } from "./AppState.tsx";
 import { Problem } from "./Problem.tsx";
+import { type TicketLeg, useTicketBoard } from "./use-ticket-board.ts";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Status } from "@/components/ui/status";
@@ -18,7 +17,7 @@ const MOST_TRAINS = 4;
 interface LegClaimProps {
   readonly locale: Locale;
   readonly ticket: WalletTicket & { readonly trip: StoredTrip };
-  readonly leg: "outward" | "return";
+  readonly leg: TicketLeg;
 }
 
 /** What came of a claim, in words. */
@@ -33,18 +32,8 @@ function LegClaim({ locale, ticket, leg }: LegClaimProps) {
   const { trip } = ticket;
   const { signedIn } = useApp();
   const hasVaultPasskey = useVaultSigner(signedIn);
-  const scheme = useDelayRepayPreference().data?.scheme ?? "dr15";
   const isReturn = trip.couponType === "return";
-  const [from, to] = leg === "outward" ? [trip.from, trip.to] : [trip.to, trip.from];
-  // Half of a return, rounded up as the ledger rounds it.
-  const farePence = isReturn ? Math.floor((trip.farePence + 1) / 2) : trip.farePence;
-  const { data, error, isPending } = useBoard({
-    station: from,
-    to,
-    farePence,
-    ticket: isReturn ? "return" : "single",
-    scheme,
-  });
+  const { data, error, isPending } = useTicketBoard(trip, leg);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<unknown>(null);
 

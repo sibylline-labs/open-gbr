@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { DELAY_REPAY_PAYOUTS, type DelayRepayPreference } from "../../../accounts/src/contract.ts";
-import { delayRepayQuery, saveDelayRepay } from "../lib/account.ts";
+import { delayRepayQuery, saveDelayRepay, vaultWriter } from "../lib/account.ts";
 import { t, type Locale } from "../lib/i18n.ts";
 import { Problem } from "./Problem.tsx";
 import { useAction } from "./use-action.ts";
@@ -33,8 +33,9 @@ export function SavedDelayRepay({ locale }: { readonly locale: Locale }) {
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
+    const write = vaultWriter(queryClient, delayRepayQuery.queryKey);
     void action.run(async () => {
-      queryClient.setQueryData(delayRepayQuery.queryKey, await saveDelayRepay(draft));
+      if (!write(await saveDelayRepay(draft))) return;
       setSaved(true);
     });
   };

@@ -15,6 +15,8 @@ Try nudging a real Mandate by `+£0.01` against the live Worker on [`/proofs`](/
 |---|---|---|---|
 | `rail:ticket_issue` | `crs_route` (sorted set of `CRS-CRS` pairs), `max_pence` (`0–100,000,000` integer) | `exp_seconds: 900`, `max_depth: 2`, `max_uses: 1` | `"Issue UK rail tickets on {crs_route} up to {max_pence} pence"` |
 | `rail:delay_repay` | `ticket_utn` (set of 11-char UTNs), `max_pence` (`0–100,000,000` integer) | `exp_seconds: 900`, `max_depth: 1`, `max_uses: 1` | `"Claim Delay Repay on ticket {ticket_utn} up to {max_pence} pence"` |
+| `rail:ticket_refund` | `ticket_utn`, `max_pence` | `exp_seconds: 900`, `max_depth: 1`, `max_uses: 1` | `"Refund ticket {ticket_utn} for up to {max_pence} pence"` |
+| `rail:ticket_change` | `ticket_utn`, `crs_route`, `max_pence` | `exp_seconds: 900`, `max_depth: 1`, `max_uses: 1` | `"Change ticket {ticket_utn} on {crs_route} for up to {max_pence} pence"` |
 
 :::steps
 #### Step 1: Build the canonical scope URI for a passenger approval
@@ -42,7 +44,7 @@ const repayScope = buildDelayRepayScope({
 
 #### Step 2: Present the passkey-signed proof via JSON body or HTTP PoP headers
 
-`open-gbr-gateway` accepts proofs on both `POST /v1/tickets/issue`, `POST /v1/tickets/delay-repay`, and MCP tools `rail_book_with_mandate` / `rail_claim_delay_repay` in either form:
+`open-gbr-gateway` accepts proofs on `POST /v1/tickets/{issue,delay-repay,refund,change}` and on the MCP tools `rail_book_with_mandate`, `rail_claim_delay_repay`, `rail_refund_ticket` and `rail_change_ticket`, in either form:
 
 1. **Offline `mandate-proof@1` bundle** in the `mandate` JSON field (`verifyOfflineProof`), or
 2. **HTTP Edge Proof-of-Possession headers** (`x-mandate-proof`, `signature`, `signature-input`, `content-digest`) verified via `verifyHttpRequest`.
@@ -55,7 +57,7 @@ Before calling `TisEntrypoint`, `verifyMandate()` verifies all of the following:
 - **Monotonic parameter coverage (`narrows()`):**
   - Ticket price `farePence <= max_pence` (even `+1p` returns `403` `not_covered`).
   - Requested `from-to` pair is a member of `crs_route` (swapping `PAD-CDF` to `PAD-EDB` returns `403`).
-  - For Delay Repay, the decoded barcode's 11-char UTN is a member of `ticket_utn`.
+  - For Delay Repay, a refund or a change, the barcode's 11-char UTN is a member of `ticket_utn`.
 
 #### Step 4: Verify the spend-cap escape defence in CI [agent]
 

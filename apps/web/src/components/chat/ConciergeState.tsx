@@ -3,11 +3,13 @@
  *
  * Invariants:
  *  - It lives in this page's memory, above both, so closing the drawer neither loses an answer nor offers a signed purchase again.
- *  - It ends with the session it was held in, since it can name that passenger's tickets.
+ *  - It ends with the session it was held in, since it can name that passenger's tickets. Its answer is dropped, its
+ *    signatures are forgotten, and nothing still on its way may write to the next one.
+ *  - Every change of passenger starts a new session with the concierge.
  *  - A signature goes from `signForTrip` or `signForClaim` straight to the ticket route. It is never part of a question.
  *  - When no reply comes to a signed request, the same signature is sent again and no new one is made.
  */
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RouteContext } from "../../../../chat/src/contract.ts";
 import { ApiError } from "../../lib/api.ts";
 import type { ClaimReceipt } from "../../lib/booking.ts";
@@ -58,30 +60,48 @@ export function useConcierge(): Concierge {
   return state;
 }
 
+/** What is still on its way in one conversation. It is let go whole when the conversation ends. */
+const pending = () => ({ settling: new Set<string>(), unanswered: new Map<string, Send>() });
+
 /** The server may have acted on a request it did not answer. */
 const isUnanswered = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
 
 export function ConciergeProvider({ children }: { readonly children: ReactNode }) {
-  const { locale, saveTicket, signedIn } = useApp();
+  const { locale, saveTicket, passengerId } = useApp();
   const [turns, setTurns] = useState<readonly Turn[]>([]);
   const [deals, setDeals] = useState<Readonly<Record<string, Deal>>>({});
   const [mode, setMode] = useState<Mode | null>(null);
   const [turnsLeft, setTurnsLeft] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
-  const [wasSignedIn, setWasSignedIn] = useState(signedIn);
-  if (wasSignedIn !== signedIn) {
-    setWasSignedIn(signedIn);
-    if (!signedIn) {
-      setTurns([]);
-      setDeals({});
-      setTurnsLeft(null);
-      setDraft("");
-    }
-  }
   const session = useRef<string | null>(null);
   const running = useRef<AbortController | null>(null);
-  const settling = useRef(new Set<string>());
-  const unanswered = useRef(new Map<string, Send>());
+  const held = useRef(pending());
+  const passenger = useRef(passengerId);
+
+  const end = useCallback(() => {
+    running.current?.abort();
+    session.current = null;
+    held.current = pending();
+    setTurns([]);
+    setDeals({});
+    setTurnsLeft(null);
+  }, []);
+
+  // Before the next paint, so the next passenger is never shown the last one's words.
+  useLayoutEffect(() => {
+    const was = passenger.current;
+    if (was === passengerId) return;
+    passenger.current = passengerId;
+    // Signing in keeps what was asked while signed out: it was nobody else's.
+    if (was === null) {
+      session.current = null;
+      setTurnsLeft(null);
+      return;
+    }
+    end();
+    setDraft("");
+    setMode(null);
+  }, [passengerId, end]);
 
   const start = useCallback(
     async (before: readonly Turn[], question: string, route: RouteContext) => {
@@ -115,22 +135,29 @@ export function ConciergeProvider({ children }: { readonly children: ReactNode }
 
   const settle = useCallback(
     async (offerId: string, sign: () => Promise<Send>) => {
-      if (settling.current.has(offerId)) return;
-      settling.current.add(offerId);
-      const become = (deal: Deal) => setDeals((now) => ({ ...now, [offerId]: deal }));
+      const mine = held.current;
+      const asker = passenger.current;
+      if (mine.settling.has(offerId)) return;
+      mine.settling.add(offerId);
+      const become = (deal: Deal) => {
+        if (held.current === mine) setDeals((now) => ({ ...now, [offerId]: deal }));
+      };
       become({ state: "signing" });
       try {
-        const send = unanswered.current.get(offerId) ?? (await sign());
-        unanswered.current.set(offerId, send);
+        const send = mine.unanswered.get(offerId) ?? (await sign());
+        // A passkey prompt can outlast the conversation, and what it signed is then not sent.
+        if (held.current !== mine) return;
+        mine.unanswered.set(offerId, send);
         const receipt = await send();
-        unanswered.current.delete(offerId);
-        if (receipt.kind === "bought") await saveTicket(receipt.ticket);
+        mine.unanswered.delete(offerId);
+        // Paid for, so the device keeps it whoever is here now. Only the passenger who bought it gets it in an account.
+        if (receipt.kind === "bought") await saveTicket(receipt.ticket, { deviceOnly: passenger.current !== asker });
         become({ state: "settled", receipt });
       } catch (error) {
-        if (!isUnanswered(error)) unanswered.current.delete(offerId);
-        become({ state: "refused", error, signed: unanswered.current.has(offerId) });
+        if (!isUnanswered(error)) mine.unanswered.delete(offerId);
+        become({ state: "refused", error, signed: mine.unanswered.has(offerId) });
       } finally {
-        settling.current.delete(offerId);
+        mine.settling.delete(offerId);
       }
     },
     [saveTicket],
@@ -158,15 +185,10 @@ export function ConciergeProvider({ children }: { readonly children: ReactNode }
         const acted = last.items.some(({ id }) => Object.hasOwn(deals, id));
         void start(acted ? turns : turns.slice(0, -1), last.question, route);
       },
-      restart: () => {
-        running.current?.abort();
-        session.current = null;
-        setTurns([]);
-        setTurnsLeft(null);
-      },
+      restart: end,
       settle,
     }),
-    [turns, deals, mode, turnsLeft, answering, draft, start, settle],
+    [turns, deals, mode, turnsLeft, answering, draft, start, settle, end],
   );
   return <Context value={state}>{children}</Context>;
 }

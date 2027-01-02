@@ -143,7 +143,7 @@ describe("buying through another app, in workerd", () => {
     expect([headers.get("access-control-allow-origin"), headers.get("access-control-allow-methods")]).toEqual([ORIGIN, "POST"]);
 
     const mandate = await adas!.prove(terms("req_direct", ticketScope(20_000)));
-    for (const path of ["/v1/tickets/issue", "/v1/tickets/delay-repay"]) {
+    for (const path of ["/v1/tickets/issue", "/v1/tickets/delay-repay", "/v1/tickets/refund", "/v1/tickets/refund/quote", "/v1/tickets/change", "/v1/tickets/change/quote"]) {
       for (const proof of [undefined, mandate]) {
         expect(told(await post(path, { ...TRIP, mandate: proof }))).toEqual([403, "ceremony_required"]);
       }

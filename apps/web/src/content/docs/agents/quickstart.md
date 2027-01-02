@@ -59,7 +59,7 @@ curl -s -X POST https://opengbr.sibylline.group/mcp \
       {
         "uri": "open-gbr://capabilities",
         "mimeType": "application/json",
-        "text": "{\"protocolVersion\":\"2025-03-26\",\"tools\":[\"rail_search_split_tickets\",\"rail_live_departures\",\"rail_book_with_mandate\",\"rail_inspect_eticket\",\"rail_check_delay_repay\",\"rail_search_stations\",\"rail_get_fares\",\"rail_live_trains\",\"rail_live_train_detail\",\"rail_live_signals\",\"rail_claim_delay_repay\"],\"resources\":[\"open-gbr://live/health\",\"open-gbr://railcards\",\"open-gbr://capabilities\"],\"backends\":{\"journey\":true,\"darwin\":true,\"tis\":true,\"liveIngest\":true},\"mandateTools\":[\"rail_book_with_mandate\",\"rail_claim_delay_repay\"]}"
+        "text": "{\"protocolVersion\":\"2025-03-26\",\"tools\":[\"rail_search_split_tickets\",\"rail_live_departures\",\"rail_book_with_mandate\",\"rail_inspect_eticket\",\"rail_check_delay_repay\",\"rail_search_stations\",\"rail_get_fares\",\"rail_live_trains\",\"rail_live_train_detail\",\"rail_live_signals\",\"rail_claim_delay_repay\",\"rail_quote_refund\",\"rail_refund_ticket\",\"rail_quote_change\",\"rail_change_ticket\"],\"resources\":[\"open-gbr://live/health\",\"open-gbr://railcards\",\"open-gbr://capabilities\"],\"backends\":{\"journey\":true,\"darwin\":true,\"tis\":true,\"liveIngest\":true},\"mandateTools\":[\"rail_book_with_mandate\",\"rail_claim_delay_repay\",\"rail_refund_ticket\",\"rail_change_ticket\"]}"
       }
     ]
   }
@@ -110,4 +110,4 @@ curl -s -o /dev/null -w "%{http_code}\n" -X DELETE https://opengbr.sibylline.gro
 ## Next Steps
 
 - Learn how WebAuthn passkey Mandates bound agent bookings in [Cap Agent Rail Spend](/docs/guides/cap-agent-rail-spend).
-- Run the 7-vector adversarial suite locally in [Run Threat Simulation](/docs/guides/run-threat-sim).
+- Run the 8-vector adversarial suite locally in [Run Threat Simulation](/docs/guides/run-threat-sim).

@@ -1,5 +1,5 @@
 /** What the public read routes take and answer. The handlers in `routes.ts` are held to these, and the API's document is made from them. */
-import { CrsCode, normalizeRailcardCode, RailcardCodeSchema, RailcardQuerySchema, toIsoDate, type RailcardCode } from "@open-gbr/rail-core";
+import { CrsCode, normalizeRailcardCode, RailcardCodeSchema, RailcardQuerySchema, StationGroupId, toIsoDate, type RailcardCode } from "@open-gbr/rail-core";
 import * as Schema from "effect/Schema";
 
 const text = (pattern: RegExp, description: string) =>
@@ -41,7 +41,9 @@ export const StationsQuery = Schema.Struct({
   limit: Schema.optionalKey(StationLimit),
 });
 
-const trip = { from: CrsCode, to: CrsCode, date: TravelDate };
+/** One station, or a city and so any of its stations. */
+export const StationOrGroup = Schema.Union([CrsCode, StationGroupId]);
+const trip = { from: StationOrGroup, to: StationOrGroup, date: TravelDate };
 const party = {
   time: Schema.optionalKey(ClockTime),
   ticketType: Schema.optionalKey(TicketSearch),
@@ -74,9 +76,18 @@ const DataSource = Schema.Literals([
   "national-network-model",
 ]).annotate({ identifier: "DataSource", description: "Where the answer came from. Show it: modelled fares are not published ones" });
 
-const Place = Schema.Struct({ crs: Schema.String, name: Schema.String }).annotate({ identifier: "Place" });
+const Place = Schema.Struct({
+  crs: Schema.String.annotate({ description: "A station code, or the group id when a search was for a city" }),
+  name: Schema.String,
+}).annotate({ identifier: "Place" });
 /** The nationwide directory says more of a station than a live snapshot does. */
 const FoundStation = Schema.Struct({
+  kind: Schema.optionalKey(
+    Schema.Literal("group").annotate({ description: "Present on a city. Its `crs` is a group id, which fares and journey searches take as `from` or `to`" }),
+  ),
+  memberCrs: Schema.optionalKey(strings.annotate({ description: "On a city: the codes of its stations, the principal one first" })),
+  description: Schema.optionalKey(Schema.String.annotate({ description: "On a city: the names of its stations" })),
+  nameCy: Schema.optionalKey(Schema.String.annotate({ description: "On a city: its name in Welsh" })),
   crs: Schema.String,
   name: Schema.String,
   aliases: strings,
@@ -118,6 +129,8 @@ const Ticket = Schema.Struct({
 const Route = Schema.Struct({ code: Schema.String, description: Schema.String }).annotate({ identifier: "Route" });
 
 const Fare = Schema.Struct({
+  from: Schema.optionalKey(Place.annotate({ description: "When the search was for a city: the station this fare is from" })),
+  to: Schema.optionalKey(Place.annotate({ description: "When the search was for a city: the station this fare is to" })),
   amountPence: Pence,
   display: Display,
   originalPence: Schema.optionalKey(Pence),
@@ -267,6 +280,18 @@ const Journey = Schema.Struct({
   ticketOptions: Schema.Array(TicketOption),
 }).annotate({ identifier: "Journey" });
 
+const ServiceAdvisory = Schema.Struct({
+  code: Schema.Literals(["diverted", "alternative_station", "no_later_trains"]).annotate({
+    description:
+      "diverted: the station asked for has direct trains on most dates with this day of the week, has none on this one, and these trains use another station. alternative_station: these trains use another station, and that is not out of the ordinary. no_later_trains: nothing runs after the time asked for",
+  }),
+  direction: Schema.Literals(["outward", "return"]),
+  end: Schema.Literals(["origin", "destination"]).annotate({ description: "Which end of the journey it is about" }),
+  asked: Place,
+  used: Schema.Array(Place).annotate({ description: "The stations the trains use. A journey includes the way between them and the one asked for" }),
+  lastDeparture: Schema.optionalKey(Moment.annotate({ description: "With no_later_trains: when the day's last journey sets out" })),
+}).annotate({ identifier: "ServiceAdvisory" });
+
 export const JourneysReply = Schema.Struct({
   dataSource: DataSource,
   returnDataSource: Schema.optionalKey(DataSource),
@@ -278,5 +303,8 @@ export const JourneysReply = Schema.Struct({
   timetable: Schema.Struct({ validFrom: maybe(Schema.String), validTo: maybe(Schema.String) }),
   journeys: Schema.Array(Journey),
   returnJourneys: Schema.optionalKey(Schema.Array(Journey)),
+  advisories: Schema.optionalKey(
+    Schema.Array(ServiceAdvisory).annotate({ description: "What to tell a passenger about the stations or times found. Absent when there is nothing to say" }),
+  ),
   fares: Schema.Array(Fare),
 });

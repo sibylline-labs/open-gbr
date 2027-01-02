@@ -11,8 +11,8 @@ import {
   RecordMailto,
   SendMpEmail,
   SignOpenLetter,
-  StartVerification,
-  VerifyCode,
+  StartVerificationFrom,
+  VerifyCodeFrom,
   WithdrawSignature,
 } from "./contract.ts";
 import { type CampaignEnv, SERVICE } from "./env.ts";
@@ -39,14 +39,14 @@ export class CampaignEntrypoint extends WorkerEntrypoint<CampaignEnv> implements
   startVerification(input: Input<"startVerification">, meta?: HeraRpcInvokeMeta) {
     return answer(
       "startVerification",
-      StartVerification,
+      StartVerificationFrom,
       input,
       (body) => campaign(this.env, (door) => door.startVerification(body)),
       meta,
     );
   }
   verifyCode(input: Input<"verifyCode">, meta?: HeraRpcInvokeMeta) {
-    return answer("verifyCode", VerifyCode, input, (body) => campaign(this.env, (door) => door.verifyCode(body)), meta);
+    return answer("verifyCode", VerifyCodeFrom, input, (body) => campaign(this.env, (door) => door.verifyCode(body)), meta);
   }
   signLetter(input: Input<"signLetter">, meta?: HeraRpcInvokeMeta) {
     return answer("signLetter", SignOpenLetter, input, (body) => campaign(this.env, (door) => door.signLetter(body)), meta);

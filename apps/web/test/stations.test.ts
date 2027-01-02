@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { matchOptions } from "../src/lib/sibylline-match.ts";
-import { stationOptions } from "../src/lib/stations.ts";
+import { stationAndCityOptions, stationOptions } from "../src/lib/stations.ts";
 
 const codes = (query: string) => matchOptions(stationOptions("en-GB"), query).map((option) => option.value);
 
@@ -21,4 +21,17 @@ test("a typed code or name still finds its station first", () => {
   expect(codes("ths")[0]).toBe("THS");
   expect(codes("thurso")[0]).toBe("THS");
   expect(codes("padd")[0]).toBe("PAD");
+});
+
+// admits: algorithmic: a city is placed among 2,632 sorted stations and must still come first when its name is typed in either language.
+test("a city stands above its stations, and its name finds it first", () => {
+  const options = stationAndCityOptions("en-GB");
+  expect(options.slice(0, 3).map(({ value }) => value)).toEqual(["GRP:LONDON", "PAD", "EUS"]);
+  expect(options.length).toBe(stationOptions("en-GB").length + 15);
+  const first = (query: string) => matchOptions(options, query)[0]?.value;
+  for (const city of ["London", "Manchester", "Birmingham", "Glasgow", "Bristol", "Cardiff", "Edinburgh", "Liverpool", "Exeter", "Wakefield", "Bradford", "Southend", "Wigan", "Reading", "Dorchester"]) {
+    expect(first(city)).toBe(`GRP:${city.toUpperCase()}`);
+  }
+  expect(first("man")).toBe("MAN");
+  expect(matchOptions(stationAndCityOptions("cy-GB"), "llundain")[0]).toMatchObject({ value: "GRP:LONDON", label: "Llundain", hint: "Unrhyw orsaf" });
 });

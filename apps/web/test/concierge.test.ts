@@ -228,6 +228,83 @@ describe.skipIf(browser === null)("the concierge in Chrome", () => {
     TIMEOUT_MS,
   );
 
+  // admits: integration: who is signed in, a request still on its way and the wallet's upload meet only in a browser.
+  test(
+    "another passenger in the same page gets a new conversation, with nothing of the last one still running",
+    async () => {
+      const { page, context, asked } = await visit(RESULTS);
+      let passenger: string | null = "usr_01J00000000000000000000001";
+      await context.route("**/api/account", (route) =>
+        route.fulfill({ json: { data: { account: passenger === null ? null : { userId: passenger, email: null, passkeys: [] } } } }),
+      );
+      await context.route("**/api/account/*", (route) => route.fulfill({ json: { data: [] } }));
+      const uploads: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().endsWith("/api/account/tickets/import")) uploads.push(request.url());
+      });
+      /** What a return to the page does when another passenger's session has taken the last one's place. */
+      const become = async (next: string | null) => {
+        passenger = next;
+        const read = page.waitForResponse("**/api/account");
+        await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+        await read;
+      };
+      await page.reload({ waitUntil: "networkidle" });
+      await openHelp(page);
+      const sheet = drawer(page);
+      await sheet.getByRole("button", { name: t("en-GB", "chat.askBuy", TRIP) }).click();
+      const offer = sheet.locator('[data-offer="rail:ticket_issue"]');
+      await answered(page);
+
+      const issue = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<void>();
+      await page.route("**/api/tickets/issue", async (route) => {
+        const reply = await route.fetch();
+        await issue.promise;
+        await route.fulfill({ response: reply });
+      });
+      await page.route("**/api/chat/stream", async (route) => {
+        await answer.promise;
+        await route.abort().catch(() => undefined);
+      });
+      const signed = page.waitForRequest("**/api/tickets/issue");
+      await offer.getByRole("button", { name: /^Sign and buy for £/ }).click();
+      await signed;
+      await sheet.getByRole("textbox").fill("help");
+      await sheet.getByRole("button", { name: EN["chat.send"] }).click();
+      await sheet.getByRole("button", { name: EN["chat.stop"] }).waitFor();
+      const dropped = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/chat/stream"));
+
+      await become("usr_01J00000000000000000000002");
+      await dropped;
+      await page.waitForFunction(() => document.querySelectorAll("[data-turn]").length === 0);
+      const sold = page.waitForResponse("**/api/tickets/issue");
+      issue.resolve();
+      await sold;
+      answer.resolve();
+      await page.unroute("**/api/chat/stream");
+      await sheet.getByRole("textbox").fill("help");
+      await sheet.getByRole("button", { name: EN["chat.send"] }).click();
+      await answered(page);
+      const [first, , last] = asked.map((body) => JSON.parse(body) as { sessionId: string; messages: unknown[] });
+      expect(last!.sessionId).not.toBe(first!.sessionId);
+      expect(last!.messages).toHaveLength(1);
+      expect(await sheet.locator("[data-offer]").count()).toBe(0);
+      // The ticket was paid for, so the device keeps it. It is not the next passenger's to hold in their account.
+      await page.waitForFunction(() => localStorage.getItem("open-gbr:offline-tickets:v1")?.includes('"utn"'));
+      expect(uploads).toEqual([]);
+
+      await become(null);
+      await page.waitForFunction(() => document.querySelectorAll("[data-turn]").length === 0);
+      await sheet.getByRole("textbox").fill("help");
+      await sheet.getByRole("button", { name: EN["chat.send"] }).click();
+      await answered(page);
+      expect((JSON.parse(asked.at(-1)!) as { sessionId: string }).sessionId).not.toBe(last!.sessionId);
+      await leave(context);
+    },
+    TIMEOUT_MS,
+  );
+
   // admits: integration: aborting a fetch, a dead network and a refusal reach the page as three different failures.
   test(
     "an answer can be stopped and asked for again, and a refusal says why",

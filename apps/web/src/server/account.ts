@@ -19,7 +19,7 @@ const BEARER_RE = /^gbr_[0-9A-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
 /** What a route does to the session: nothing, start one, use one, end one, or erase the account it opens. */
 type Session = "none" | "starts" | "uses" | "ends" | "erases";
-type Method = "GET" | "POST" | "PUT" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 interface Route {
   readonly methods: Readonly<Partial<Record<Method, Session>>>;
 }
@@ -56,9 +56,10 @@ const ROUTES: Readonly<Record<string, Route>> = {
   "/api/oauth/decision": { methods: { POST: "uses" } },
 };
 
-/** Routes that name one thing in the address: a saved Railcard or commute, or an app. Only the shapes the gateway takes get through. */
+/** Routes that name one thing in the address: a passkey, a saved Railcard or commute, or an app. Only the shapes the gateway takes get through. */
 const ITEM_ROUTES: readonly (readonly [RegExp, Route])[] = [
   [/^\/api\/account\/(?:railcards\/[0-9A-Z]{3}|commutes\/[0-9a-f]{8}-[0-9a-f-]{27})$/, { methods: { DELETE: "uses" } }],
+  [/^\/api\/account\/passkeys\/[A-Za-z0-9_-]{1,1024}$/, { methods: { PATCH: "uses", DELETE: "uses" } }],
   [/^\/api\/account\/apps\/[0-9A-Z]{26}$/, { methods: { DELETE: "uses" } }],
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}$/, { methods: { PUT: "uses", DELETE: "uses" } }],
   [/^\/api\/developers\/apps\/[0-9A-Z]{26}\/contact\/(?:start|verify)$/, { methods: { POST: "uses" } }],
@@ -234,7 +235,7 @@ export async function handleAccount(request: Request, env: WebEnv, url: URL): Pr
     return reply(gatewayUnbound("Gateway binding required for accounts", `${url.pathname} requires the open-gbr-gateway service binding`));
   }
 
-  const body = method === "POST" || method === "PUT" ? await readCappedBody(request) : null;
+  const body = method !== "GET" && method !== "DELETE" ? await readCappedBody(request) : null;
   if (body instanceof Response) return reply(body);
   const headers = onward(request, null);
   const asPassenger = onward(request, bearer);

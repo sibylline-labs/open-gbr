@@ -11,7 +11,7 @@ Open GBR's documentation is built for both human browsers and fetch-constrained 
 
 | Endpoint | Host | Format & Budget | Purpose |
 |---|---|---|---|
-| `GET /llms-overview.txt` | `opengbr.sibylline.group` | `text/plain` (`8–32 KiB`) | **Fetch this first.** Single-fetch plain-English reference covering all 4 pillars, all 11 MCP tools, OAuth 2.1 flows, RSPS3001/RSPS3030 codecs, Six Real Walls, and self-hosting commands. |
+| `GET /llms-overview.txt` | `opengbr.sibylline.group` | `text/plain` (`8–32 KiB`) | **Fetch this first.** Single-fetch plain-English reference covering all 4 pillars, all 15 MCP tools, OAuth 2.1 flows, RSPS3001/RSPS3030 codecs, Six Real Walls, and self-hosting commands. |
 | `GET /llms-full.txt` | `opengbr.sibylline.group` | `text/plain` | Complete concatenated Markdown documentation corpus in one file for offline indexing or long-context ingestion. |
 | `GET /docs/<slug>.md` | `opengbr.sibylline.group` | `text/markdown` | Raw Markdown source (with YAML frontmatter) for any individual documentation page, including `/docs/index.md`. |
 | `GET /openapi.json` | Both hosts | `application/json` | Live OpenAPI 3.1 schema generated directly from `apps/gateway/src/reads.ts` and `checkout.ts` (checked in CI by `openapi-fresh`). |
@@ -33,7 +33,7 @@ x-content-type-options: nosniff
 
 ---
 title: Quickstart
-description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 7-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
+description: Boot Open GBR locally with zero API keys, query £0-fee split-tickets, run the 8-vector threat simulator, and verify the full 10-Worker stack in under two minutes.
 pillar: Start Here
 tier: quickstart
 ---

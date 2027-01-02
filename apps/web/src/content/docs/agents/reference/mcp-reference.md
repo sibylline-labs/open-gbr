@@ -1,6 +1,6 @@
 ---
 title: MCP Tools & Resources
-description: Complete schema reference for all 11 UK rail tools and 3 JSON resources exposed by Open GBR's Streamable HTTP MCP server at https://opengbr.sibylline.group/mcp.
+description: Complete schema reference for all 15 UK rail tools and 3 JSON resources exposed by Open GBR's Streamable HTTP MCP server at https://opengbr.sibylline.group/mcp.
 pillar: Agents & Verification
 tier: reference
 ---
@@ -9,13 +9,13 @@ Endpoint: **`POST https://opengbr.sibylline.group/mcp`** (and `DELETE` to close 
 
 Every tool validates inputs with an Effect `Schema` (`additionalProperties: false`; invalid arguments return JSON-RPC `-32602`). Every monetary field is exact integer `Pence`.
 
-## All 11 MCP Tools
+## All 15 MCP Tools
 
 | Tool Name | Required Inputs | Optional Inputs | Behaviour & Authority |
 |---|---|---|---|
-| `rail_search_split_tickets` | `from`, `to` (CRS) | `date`, `departAfter`, `limit` (`1–20`), `railcard`, `throughOnly`, `adults` (`1–9`), `children` (`0–9`), `railcards` (`1–9`), `ticketType` (`single`\|`return`\|`open_return`), `returnDate`, `returnTime` | Computes the cheapest £0-fee NRCoT Condition 19 split-ticket itinerary via `open-gbr-journey`. |
-| `rail_search_stations` | *(none)* | `q` (max 60 chars), `limit` (`1–50`, default `15`) | Autocomplete and station lookup across all 2,632 GB stations via `open-gbr-journey`. |
-| `rail_get_fares` | `from`, `to` (CRS) | `date`, `departAt`, `railcards`, `ticketType`, `adults`, `children` | Full `RSPS5045` fare table with Railcard-discounted pence, struck-through original pence, minimum-fare rules, and restriction codes. |
+| `rail_search_split_tickets` | `from`, `to` (CRS or city id) | `date`, `departAfter`, `limit` (`1–20`), `railcard`, `throughOnly`, `adults` (`1–9`), `children` (`0–9`), `railcards` (`1–9`), `ticketType` (`single`\|`return`\|`open_return`), `returnDate`, `returnTime` | Computes the cheapest £0-fee NRCoT Condition 19 split-ticket itinerary via `open-gbr-journey`. For a city id such as `GRP:LONDON`, compares its stations and returns the real ones of the cheapest journey in `from`, `to` and `crsRoute`, ready to book. `boardAt` and `alightAt` name the stations the trains use, and `advisories` report a diverted terminal. |
+| `rail_search_stations` | *(none)* | `q` (max 60 chars), `limit` (`1–50`, default `15`) | Autocomplete and station lookup across all 2,632 GB stations via `open-gbr-journey`. A city with several stations comes first, with `kind: "group"` and its id in `crs`. |
+| `rail_get_fares` | `from`, `to` (CRS or city id) | `date`, `departAt`, `railcards`, `ticketType`, `adults`, `children` | Full `RSPS5045` fare table with Railcard-discounted pence, struck-through original pence, minimum-fare rules, and restriction codes. |
 | `rail_live_departures` | `crs` | `to`, `rows` (`1–20`, default `10`) | Live Darwin `LDBWS`, R2 published timetable + live overlay, or labelled fixture board via `open-gbr-darwin-ingest`. |
 | `rail_live_trains` | *(none)* | At most one of `area` (`^[A-Z0-9]{2}$`), `bbox` (`w,s,e,n`), `train` (max 80 chars) | Live GB train positions, delays, headcodes, operators, and `FeedHealth` via `open-gbr-live-ingest`. |
 | `rail_live_train_detail` | `train` | *(none)* | Calling points, current berth, delay and reason, train ahead, and Delay Repay eligibility for one live train. |
@@ -24,6 +24,10 @@ Every tool validates inputs with an Effect `Schema` (`additionalProperties: fals
 | `rail_inspect_eticket` | `barcode` or `payload` (`233–300` chars) | `utn` (`^[A-Za-z0-9]{11}$`) | Cryptographically verifies and decodes a 233-character `RSPS3001` Type 06 barcode via `TisEntrypoint.verifyEticket`. |
 | `rail_check_delay_repay` | `crs`, `farePence` (`>= 0`) | `to`, `rows` (`1–20`), `ticket` (`single`\|`return`), `scheme` (`dr15`\|`dr30`) | Evaluates DR15 / DR30 refunds in exact integer pence against live Darwin departures. |
 | `rail_claim_delay_repay` | `barcode233`, `from`, `to`, `leg` (`outward`\|`return`), `serviceId` | `mandate` | Verifies `rail:delay_repay` Mandate (`ticket_utn` + `max_pence`), reads delay from Darwin (rejects stray delay keys with `-32602`), and settles idempotently in `TisLedger`. |
+| `rail_quote_refund` | `barcode233` | `serviceId`, `outwardUsed` | What a refund would pay: fare, used half, Delay Repay already paid, fee and net. Moves nothing and needs no Mandate. |
+| `rail_refund_ticket` | `barcode233` | `serviceId`, `outwardUsed`, `mandate` | Verifies a `rail:ticket_refund` Mandate (`ticket_utn` + `max_pence`), then refunds and ends the ticket. The same Mandate again returns the same receipt. |
+| `rail_quote_change` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `serviceId` | What moving to another train on the route would cost. Moves nothing and holds no seat. |
+| `rail_change_ticket` | `barcode233`, `date`, `departs`, `ticketCode` | `travelClass`, `serviceId`, `mandate` | Verifies a `rail:ticket_change` Mandate (`ticket_utn` + `crs_route` + `max_pence`), then swaps the ticket. The same Mandate again returns the same new ticket. |
 
 ## All 3 MCP Resources (`resources/list`, `resources/read`)
 
@@ -33,7 +37,7 @@ All resources return `mimeType: "application/json"`:
 |---|---|---|
 | `open-gbr://live/health` | Live feed health | Current `{ at, feed }` provenance from `open-gbr-live-ingest`. |
 | `open-gbr://railcards` | Railcards | All 7 supported Railcard codes with adult/child permille discounts, minimum fares, weekday start times, and network-area flags. |
-| `open-gbr://capabilities` | Server capabilities | Protocol version, all 11 tool names, all 3 resource URIs, connected backend flags (`journey`, `darwin`, `tis`, `liveIngest`), and `mandateTools`. |
+| `open-gbr://capabilities` | Server capabilities | Protocol version, all 15 tool names, all 3 resource URIs, connected backend flags (`journey`, `darwin`, `tis`, `liveIngest`), and `mandateTools`. |
 
 ## Supported JSON-RPC Methods
 

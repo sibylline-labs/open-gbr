@@ -1,3 +1,4 @@
+import { shareAStation } from "@open-gbr/rail-core";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpDown, Search } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -57,7 +58,7 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
   const missing = t(locale, "search.stationNeeded");
   const errors = {
     from: from ? undefined : missing,
-    to: !to ? missing : to === from ? t(locale, "search.sameStation") : undefined,
+    to: !to ? missing : from && shareAStation(from, to) ? t(locale, "search.sameStation") : undefined,
     returnDate: type === "return" && returnDate < date ? t(locale, "search.returnTooEarly") : undefined,
   };
 
@@ -98,6 +99,7 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
       {/* On a phone, Swap shares the row of the second label, so the two fields sit together at full width. */}
       <div className="grid grid-cols-1 items-start gap-4 sm:gap-3 sm:grid-cols-[1fr_auto_1fr]">
         <StationField
+          cities
           locale={locale}
           label={t(locale, "search.fromLabel")}
           value={from}
@@ -117,6 +119,7 @@ export function SearchForm({ now, initial = {} }: SearchFormProps) {
           <ArrowUpDown aria-hidden="true" className="sm:rotate-90" />
         </Button>
         <StationField
+          cities
           locale={locale}
           label={t(locale, "search.toLabel")}
           value={to}
