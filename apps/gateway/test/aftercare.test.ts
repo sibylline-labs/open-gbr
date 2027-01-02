@@ -11,7 +11,7 @@ import type { JourneyBinding } from "../src/index.ts";
 
 const { JourneyEntrypoint } = await import("../../journey/src/index.ts");
 const { makeRealTisHarness } = await import("./support/tis.ts");
-const { bandOf } = await import("../src/booking.ts");
+const { soldFare } = await import("../src/booking.ts");
 const { createRailTwinSuite } = await import("../../../packages/rail-twins/src/index.ts");
 const { makeTestSignerTisPortsLayer } = await import("../../tis/src/index.ts");
 const { buildDelayRepayScope, buildRailTicketScope, buildTicketChangeScope, buildTicketRefundScope, createGatewayFetch } = await import("../src/index.ts");
@@ -130,6 +130,8 @@ function open(services: readonly DepartureService[] = [], onRecord: Partial<Tick
   return { post, buy, money, issueSeats, seats, verify: (barcode233: string) => real.verifyEticket(barcode233), loseNext: () => void (toLose = 1), loseRailway };
 }
 
+/** The seeded fares to Cardiff have no Advance. */
+const ADVANCE = { to: "PNZ", departAfter: "10:06", ticketCode: "ADV", farePence: 8_315 } as const;
 const REFUND = "/v1/tickets/refund";
 const CHANGE = "/v1/tickets/change";
 const refundMandate = (utn: string, maxPence: number) => sign(buildTicketRefundScope({ utn, maxPence: pence(maxPence) }));
@@ -171,8 +173,7 @@ describe("refunds", () => {
     const { post, buy, money } = open([train({ serviceId: "other", scheduledDeparture: "09:18", cancelled: true })]);
     const { barcode233, utn } = await buy();
     const other = await buy({ departAfter: "09:18", ticketCode: "SDS", farePence: 14_950 });
-    // An Advance price under an Anytime code: the sale stands, and the ticket follows Advance rules.
-    const advance = await buy({ ticketCode: "SDS", farePence: 2_000 });
+    const advance = await buy(ADVANCE);
     const ask = { barcode233 };
     const expired = await sign(buildTicketRefundScope({ utn, maxPence: pence(5_520) }), -5);
     const rows: ReadonlyArray<readonly [string, string, unknown, number, string]> = [
@@ -200,18 +201,18 @@ describe("refunds", () => {
   // admits: integration: who is at fault comes from the board, the booked train from the ledger, and the waiver from the rules.
   test("waives the fee and the Advance rule only for the ticket's own disrupted train", async () => {
     const { post, buy } = open([
-      train({ serviceId: "mine", cancelled: true }),
+      train({ serviceId: "mine", scheduledDeparture: ADVANCE.departAfter, cancelled: true }),
       train({ serviceId: "next", scheduledDeparture: "09:18", cancelled: true }),
       train({ serviceId: "slow", scheduledDeparture: "14:18", delay: { minutes: 14, basis: "arrival" } }),
       train({ serviceId: "late", scheduledDeparture: "15:18", delay: { minutes: 15, basis: "arrival" } }),
     ]);
-    const advance = await buy({ ticketCode: "SDS", farePence: 2_000 });
+    const advance = await buy(ADVANCE);
     const flexible = await buy();
     at(`${DAY}T09:00:00Z`);
     const ask = (ticket: { barcode233: string }, serviceId?: string) =>
       post(`${REFUND}/quote`, { barcode233: ticket.barcode233, ...(serviceId === undefined ? {} : { serviceId }) });
     expect(told(await ask(advance, "next"))).toEqual([409, "other_train"]);
-    expect((await ask(advance, "mine")).body.data).toMatchObject({ circumstance: "disruption", adminFeePence: 0, netPence: 2_000 });
+    expect((await ask(advance, "mine")).body.data).toMatchObject({ circumstance: "disruption", adminFeePence: 0, netPence: ADVANCE.farePence });
     expect(told(await ask(flexible, "slow"))).toEqual([409, "train_not_disrupted"]);
     expect((await ask(flexible, "late")).body.data).toMatchObject({ circumstance: "disruption", netPence: 6_020 });
     expect(told(await ask(flexible))).toEqual([409, "ticket_already_valid"]);
@@ -349,7 +350,7 @@ describe("changes", () => {
     expect(issueSeats).toEqual([2, 3]);
     expect(family.utn).toBeTruthy();
 
-    const withCard = await buy({ railcard: "DIS" });
+    const withCard = await buy({ railcard: "DIS", farePence: 4_005 });
     const cardDecoded = await verify(withCard.barcode233);
     expect(cardDecoded.ok && cardDecoded.value.payload).toMatchObject({
       hasDiscountCardNumber: true,
@@ -423,8 +424,9 @@ test("a change with no clear answer over MCP says what to ask about and collect 
   expect((await call("rail_check_order_status", { reconcileKey, pickupSecret })).structuredContent).toMatchObject({ status: "reconciling" });
 });
 
-const option = (ticketCode: string, band: "advance" | "offPeak" | "anytime", partyTotalPence: number, kind = "single") =>
-  ({ ticketCode, band, partyTotalPence, kind, travelClass: "standard" }) as never;
+const option = (ticketCode: string, band: "advance" | "offPeak" | "anytime", partyTotalPence: number, kind = "single", validForDeparture = true) =>
+  ({ ticketCode, band, partyTotalPence, kind, travelClass: "standard", validForDeparture }) as never;
+const bandOf = (...sale: Parameters<typeof soldFare>) => soldFare(...sale)?.band;
 const leg = (code: string, description: string) => ({ ticket: { code, description } }) as never;
 
 // admits: algorithmic: the caller names the code and the price, so a fare that fits only one of them must not pick up flexible rules.
@@ -433,11 +435,11 @@ test("a sale takes its band from a fare that matches the code and the price", ()
     ticketOptions: [option("SDS", "anytime", 9_000), option("FAP", "advance", 3_000), option("SVR", "offPeak", 9_000, "return")],
     splitTicket: { splitPence: 5_000, legs: [leg("SDS", "ANYTIME DAY S"), leg("XYZ", "ADVANCE SINGLE")] },
   } as never;
-  const single = { kind: "single" } as const;
+  const single = { kind: "single", people: 1 } as const;
   expect(bandOf(sold, { ...single, farePence: 9_000, ticketCode: "SDS" })).toBe("anytime");
   expect(bandOf(sold, { ...single, farePence: 3_000, ticketCode: "SDS" })).toBeUndefined();
   expect(bandOf(sold, { ...single, farePence: 3_000 })).toBe("advance");
-  expect(bandOf(sold, { kind: "return", farePence: 9_000 })).toBe("offPeak");
+  expect(bandOf(sold, { ...single, kind: "return", farePence: 9_000 })).toBe("offPeak");
   // One Advance part makes the whole split Advance, whatever its first code is.
   expect(bandOf(sold, { ...single, farePence: 5_000, ticketCode: "SDS" })).toBe("advance");
   const flexible = { ticketOptions: [], splitTicket: { splitPence: 5_000, legs: [leg("SDS", "ANYTIME DAY S")] } } as never;
@@ -447,4 +449,11 @@ test("a sale takes its band from a fare that matches the code and the price", ()
   expect(bandOf(flexible, { ...split, ticketCode: "ADV" })).toBeUndefined();
   expect(bandOf(flexible, { ...split, travelClass: "first" })).toBeUndefined();
   expect(bandOf(flexible, { ...split, kind: "return" })).toBeUndefined();
+  // One adult's split price does not pay for two, and a party's price is not one adult's.
+  expect(bandOf(flexible, { ...split, people: 2 })).toBeUndefined();
+  const party = { ...(flexible as object), groupPricing: { totalPence: 10_000 } } as never;
+  expect(bandOf(party, { ...split, people: 2, farePence: 10_000 })).toBe("anytime");
+  expect(bandOf(party, { ...split, people: 2 })).toBeUndefined();
+  const barred = { ...(flexible as object), ticketOptions: [option("SSS", "offPeak", 3_000, "single", false)] } as never;
+  expect(bandOf(barred, { ...single, farePence: 3_000 })).toBeUndefined();
 });
