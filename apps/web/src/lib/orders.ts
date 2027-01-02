@@ -19,6 +19,8 @@ export interface PendingOrder extends CollectOrderRequest {
   readonly notBought?: Pick<StoredTrip, "from" | "to">;
   /** For a change: the UTN of the ticket that the new one replaces. */
   readonly replaces?: string;
+  /** For a third-party checkout: the intent waiting on this order. */
+  readonly intentId?: string;
 }
 
 /** The order may still become a ticket, and the passenger's tickets page says so. */

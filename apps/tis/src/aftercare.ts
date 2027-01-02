@@ -16,7 +16,6 @@ import {
   type AftercareCircumstance,
   type TicketBand,
 } from "../../../packages/rail-core/src/index.ts";
-import type { RspSignedBarcode, TocRevenueAllocation } from "../../../packages/rail-twins/src/index.ts";
 import { endAssistFor } from "./assist.ts";
 import type {
   ChangeQuote,
@@ -34,6 +33,7 @@ import type {
 } from "./contract.ts";
 import { checkSellable, giveBackRail, reserveAndSign } from "./fulfilment.ts";
 import {
+  allocationsOf,
   completeReconcileKey,
   insertIssuedTicket,
   insertJournalLines,
@@ -43,6 +43,7 @@ import {
   requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
+  ticketRowToPayload,
   writeReconcileKey,
   type ReconcileKind,
   type TicketRow,
@@ -201,8 +202,6 @@ const readTicket = Hera.fn("Tis.readTicket")(function* (db: HeraSqlClient, utn: 
   if (ticket.status !== "issued") return yield* new TisLedgerError({ reason: "ticket_not_issued" });
   return { ticket, payouts: yield* readPayouts(db, utn) };
 });
-
-const allocationsOf = (ticket: TicketRow) => JSON.parse(ticket.allocations_json) as readonly TocRevenueAllocation[];
 
 export const isTicketVoid = Hera.fn("Tis.isTicketVoid")(function* (db: HeraSqlClient, utn: string) {
   const rows = db.isInitialized()
@@ -407,17 +406,7 @@ export const changeTicket = Hera.fn("Tis.changeTicket")(function* (book: OrderBo
       fareDifferencePence: yield* mintPence(row.fare_diff_pence),
       adminFeePence: yield* mintPence(row.admin_fee_pence),
       totalDuePence: yield* mintPence(row.total_due_pence),
-      ticket: {
-        utn: row.utn,
-        reconcileKey: row.reconcile_key,
-        originCrs: row.origin_crs,
-        destinationCrs: row.destination_crs,
-        totalPence: yield* mintPence(row.total_pence),
-        tocAllocations: allocationsOf(row),
-        rars2HoldId: row.rars2_hold_id,
-        todCtr: row.tod_ctr,
-        barcode: JSON.parse(row.barcode_json) as RspSignedBarcode,
-      },
+      ticket: yield* ticketRowToPayload(row),
       duplicate: true,
     } satisfies TicketExchangeReceipt;
   }

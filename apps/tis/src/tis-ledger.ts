@@ -21,8 +21,6 @@ import {
   createRailTwinSuite,
   type LennonJournalLine,
   type LennonSettledBatch,
-  type RspSignedBarcode,
-  type TocRevenueAllocation,
 } from "../../../packages/rail-twins/src/index.ts";
 import {
   changeTicket,
@@ -70,6 +68,7 @@ import type {
 import { makeTestSignerTisPortsLayer } from "./eticket.ts";
 import { checkSellable, reserveAndSign } from "./fulfilment.ts";
 import {
+  allocationsOf,
   completeReconcileKey,
   insertIssuedTicket,
   insertJournalLines,
@@ -80,6 +79,7 @@ import {
   requireUnclaimed,
   requireUnmoved,
   TICKET_COLUMNS,
+  ticketRowToPayload,
   writeReconcileKey,
   type JournalRow,
   type TicketRow,
@@ -732,18 +732,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           const existing = existingRows[0];
           if (existing) {
             yield* requireSameBuyer(db, quote);
-            const mintedTotal = yield* mintPence(existing.total_pence);
-            return {
-              utn: existing.utn,
-              reconcileKey: existing.reconcile_key,
-              originCrs: existing.origin_crs,
-              destinationCrs: existing.destination_crs,
-              totalPence: mintedTotal,
-              tocAllocations: JSON.parse(existing.allocations_json) as readonly TocRevenueAllocation[],
-              rars2HoldId: existing.rars2_hold_id,
-              todCtr: existing.tod_ctr,
-              barcode: JSON.parse(existing.barcode_json) as RspSignedBarcode,
-            } satisfies IssuedTicketPayload;
+            return yield* ticketRowToPayload(existing);
           }
         }
 
@@ -1117,7 +1106,7 @@ export class TisLedger extends TenantDurableObject.configure<TisEnv>({
           continue;
         }
 
-        const allocations = JSON.parse(ticket.allocations_json) as readonly TocRevenueAllocation[];
+        const allocations = allocationsOf(ticket);
         const fallbackToc = allocations[0]?.tocCode ?? "ZZ";
         const candidateToc = request.delayedToc?.toUpperCase() ?? "";
         const delayedToc = TOC_CODE_RE.test(candidateToc) ? candidateToc : fallbackToc;

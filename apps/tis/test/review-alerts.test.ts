@@ -1,5 +1,5 @@
 import "@sibylline-labs/hera/testing/bun-preload";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Effect } from "effect";
 import type { ReviewAlertEnv, TisEventEnvelope } from "../src/review-alerts.ts";
 import type { TisEnv } from "../src/tis-ledger.ts";
@@ -401,5 +401,42 @@ describe("tis-events review alerts", () => {
     const serialized = JSON.stringify(sent[0]);
     expect(serialized).toContain("evt-valid-after-bad-001");
     expect(serialized).not.toContain(SECRET_RECONCILE_KEY);
+  });
+
+  // admits: integration: spans queueDoor, TisEventEnvelope decode, handleReviewAlert, createHeraLogger, and TisLedger stub; verifies a foreign orgId logs tis.review_alert_invalid without reconcileKey or refused orgId, leaves the ledger uninitialized, sends no email, and acks cleanly.
+  test("rejects a foreign orgId on tisWorker.queue without opening the ledger, emailing, or logging body fields", async () => {
+    const foreignOrgId = "org_01JOTHER000000000000000000";
+    const sent: Array<Record<string, unknown>> = [];
+    const warnings: string[] = [];
+    const warnSpy = spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    });
+    const mailer = {
+      async send(message: Record<string, unknown>) {
+        sent.push(message);
+        return { messageId: `msg-${sent.length}` };
+      },
+    } as unknown as SendEmail;
+    const { doInstance, harness } = setup();
+    const { batch, outcomes } = makeQueueBatch([
+      makeEnvelope({ id: "evt-foreign-org-001", orgId: foreignOrgId }),
+    ]);
+
+    try {
+      const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+      await tisWorker.queue(batch, makeWorkerEnv(doInstance, mailer), ctx);
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    expect(outcomes).toEqual([{ kind: "ackAll" }]);
+    expect(sent).toHaveLength(0);
+    expect(harness.instance.isInitialized()).toBe(false);
+    const invalidLogs = warnings.filter((line) => line.includes("tis.review_alert_invalid"));
+    expect(invalidLogs).toHaveLength(1);
+    expect(invalidLogs[0]).toContain("evt-foreign-org-001");
+    expect(invalidLogs[0]).toContain("org_mismatch");
+    expect(invalidLogs[0]).not.toContain(SECRET_RECONCILE_KEY);
+    expect(invalidLogs[0]).not.toContain(foreignOrgId);
   });
 });

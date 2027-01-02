@@ -14,6 +14,7 @@ import {
   ByBuilder,
   ByCheckout,
   ByPassenger,
+  CheckoutOrderKey,
   CheckoutSettled,
   ClientRef,
   type ClientsBinding,
@@ -106,8 +107,17 @@ export class ClientsEntrypoint extends WorkerEntrypoint<ClientsEnv> implements C
   spendCheckout(input: Input<"spendCheckout">, meta?: HeraRpcInvokeMeta) {
     return answer("spendCheckout", ByCheckout, input, (body) => registry(this.env, (door) => door.spendCheckout(body)), meta);
   }
+  recordCheckoutOrder(input: Input<"recordCheckoutOrder">, meta?: HeraRpcInvokeMeta) {
+    return answer("recordCheckoutOrder", CheckoutOrderKey, input, (body) => registry(this.env, (door) => door.recordCheckoutOrder(body)), meta);
+  }
+  checkoutOrder(input: Input<"checkoutOrder">, meta?: HeraRpcInvokeMeta) {
+    return answer("checkoutOrder", ByCheckout, input, (body) => registry(this.env, (door) => door.checkoutOrder(body)), meta);
+  }
   settleCheckout(input: Input<"settleCheckout">, meta?: HeraRpcInvokeMeta) {
     return answer("settleCheckout", CheckoutSettled, input, (body) => registry(this.env, (door) => door.settleCheckout(body)), meta);
+  }
+  refundCheckout(input: Input<"refundCheckout">, meta?: HeraRpcInvokeMeta) {
+    return answer("refundCheckout", ByCheckout, input, (body) => registry(this.env, (door) => door.refundCheckout(body)), meta);
   }
   suspendApp(input: Input<"suspendApp">, meta?: HeraRpcInvokeMeta) {
     return answer("suspendApp", ClientRef, input, (body) => registry(this.env, (door) => door.suspendApp(body)), meta);

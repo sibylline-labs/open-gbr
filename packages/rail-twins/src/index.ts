@@ -1,4 +1,4 @@
-export * from "./twin-faults.ts";
+export type { TwinFaultCode, TwinFaultState, TwinResult } from "./twin-faults.ts";
 export * from "./twins.ts";
 export * from "./passenger-assist-twin.ts";
 export * from "./rars2-twin.ts";
