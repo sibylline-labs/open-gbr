@@ -236,7 +236,7 @@ describe.skipIf(browser === null)("the live page in Chrome", () => {
       const list = main(page).getByRole("region", { name: EN["trains.heading"] });
       await list.getByText(EN["trains.part"]).waitFor();
       const box = asked.findLast((url) => url.includes("/stream"))!;
-      expect(box).toMatch(/\/stream\?bbox=[-\d.,]+&frames=gzip$/);
+      expect(box).toMatch(/\/stream\?bbox=[-\d.,]+&frames=gzip-compact$/);
       expect(await badge(page).innerText()).toBe(EN["feed.fresh"]);
 
       const [west, south, east, north] = new URL(box).searchParams.get("bbox")!.split(",").map(Number);

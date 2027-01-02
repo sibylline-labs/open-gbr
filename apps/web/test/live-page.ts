@@ -1,5 +1,5 @@
 /** Opens the live page on a live service whose clock and faults the test controls. */
-import { scopeDelta, snapBox, type LiveScope } from "@open-gbr/live-rail";
+import { createWireEncoder, scopeDelta, snapBox, type LiveScope, type WireEncoder } from "@open-gbr/live-rail";
 import type { Browser, BrowserContext, BrowserContextOptions, Page, WebSocketRoute } from "playwright-core";
 import { DICTIONARIES } from "../src/lib/i18n.ts";
 import { dismissBackfill, listen, watched } from "./browser.ts";
@@ -22,7 +22,7 @@ const lastOf = (url: string): string => decodeURIComponent(new URL(url).pathname
 
 /** Puts `service` behind the page's `/api/live/*`. The result moves its clock on and streams what changed. */
 export async function connect(page: Page, service: LiveService, onStream: (url: string) => void = () => {}): Promise<(ms: number, isFrozen?: boolean) => void> {
-  const sockets = new Map<WebSocketRoute, LiveScope>();
+  const sockets = new Map<WebSocketRoute, { readonly scope: LiveScope; readonly encoder: WireEncoder | null }>();
   await page.route("**/api/live/snapshot*", (route) => route.fulfill({ json: service.snapshot(scopeOf(route.request().url())) }));
   await page.route("**/api/live/trains/*", (route) => {
     const train = service.train(lastOf(route.request().url()));
@@ -38,13 +38,19 @@ export async function connect(page: Page, service: LiveService, onStream: (url: 
   await page.routeWebSocket("**/api/live/stream*", (socket) => {
     onStream(socket.url());
     const scope = scopeOf(socket.url());
-    sockets.set(socket, scope);
+    const isCompact = new URL(socket.url()).searchParams.get("frames") === "gzip-compact";
+    const encoder = isCompact ? createWireEncoder() : null;
+    sockets.set(socket, { scope, encoder });
     socket.onClose(() => void sockets.delete(socket));
-    socket.send(JSON.stringify(service.snapshot(scope)));
+    const snap = service.snapshot(scope);
+    socket.send(JSON.stringify(encoder ? encoder.snapshot(snap) : snap));
   });
   return (ms, isFrozen) => {
     const delta = service.advance(ms, isFrozen);
-    for (const [socket, scope] of sockets) socket.send(JSON.stringify(scopeDelta(delta, scope)));
+    for (const [socket, { scope, encoder }] of sockets) {
+      const scoped = scopeDelta(delta, scope);
+      socket.send(JSON.stringify(encoder ? encoder.delta(scoped) : scoped));
+    }
   };
 }
 

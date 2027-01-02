@@ -1041,74 +1041,55 @@ export function createStationTimetablePlanner(
     return manifest;
   });
 
+  const readCached = <T>(
+    cache: Map<string, T>,
+    key: string,
+    parse: (raw: unknown) => T,
+  ): Effect.Effect<T | undefined, StationTimetableError> =>
+    Effect.gen(function* () {
+      const hit = cache.get(key);
+      if (hit !== undefined) {
+        cache.delete(key);
+        cache.set(key, hit);
+        return hit;
+      }
+      const bytes = yield* Effect.tryPromise({
+        try: () => store.getBytes(key),
+        catch: () => new StationTimetableError({ key, reason: "storage_read_failed" }),
+      });
+      if (bytes === null) return undefined;
+      const decoded = yield* Effect.tryPromise({
+        try: async () => parse(JSON.parse(await decodeShardPayload(bytes))),
+        catch: () => new StationTimetableError({ key, reason: "corrupt_shard" }),
+      });
+      if (cache.size >= maxCachedShards) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(key, decoded);
+      return decoded;
+    });
+
   const loadStationShard = heraFn("RailCore.loadStationShard")(function* (crs: string, dow: number) {
     const upper = crs.toUpperCase();
     const isBucketed = !shardedSet.has(upper) && bucketCount > 0;
     const key = stationShardKey(upper, dow, shardedSet, bucketCount);
 
     if (isBucketed) {
-      const bucketHit = bucketCache.get(key);
-      if (bucketHit !== undefined) {
-        bucketCache.delete(key);
-        bucketCache.set(key, bucketHit);
-        return bucketHit.get(upper) ?? [];
-      }
-      const bytes = yield* Effect.tryPromise({
-        try: () => store.getBytes(key),
-        catch: () => new StationTimetableError({ key, reason: "storage_read_failed" }),
+      const bucket = yield* readCached(bucketCache, key, (parsed) => {
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new Error("bucket payload is not an object");
+        }
+        const byStation = new Map<string, readonly DecodedTrip[]>();
+        for (const [stationCrs, rawList] of Object.entries(parsed as Record<string, unknown>)) {
+          byStation.set(stationCrs.toUpperCase(), parseShardTrips(rawList));
+        }
+        return byStation;
       });
-      if (bytes === null) {
-        return [] as readonly DecodedTrip[];
-      }
-      const decodedBucket = yield* Effect.tryPromise({
-        try: async () => {
-          const text = await decodeShardPayload(bytes);
-          const parsed = JSON.parse(text) as unknown;
-          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-            throw new Error("bucket payload is not an object");
-          }
-          const byStation = new Map<string, readonly DecodedTrip[]>();
-          for (const [stationCrs, rawList] of Object.entries(parsed as Record<string, unknown>)) {
-            byStation.set(stationCrs.toUpperCase(), parseShardTrips(rawList));
-          }
-          return byStation;
-        },
-        catch: () => new StationTimetableError({ key, reason: "corrupt_shard" }),
-      });
-      if (bucketCache.size >= maxCachedShards) {
-        const oldest = bucketCache.keys().next().value;
-        if (oldest !== undefined) bucketCache.delete(oldest);
-      }
-      bucketCache.set(key, decodedBucket);
-      return decodedBucket.get(upper) ?? [];
+      return bucket?.get(upper) ?? [];
     }
 
-    const hit = shardCache.get(key);
-    if (hit !== undefined) {
-      shardCache.delete(key);
-      shardCache.set(key, hit);
-      return hit;
-    }
-    const bytes = yield* Effect.tryPromise({
-      try: () => store.getBytes(key),
-      catch: () => new StationTimetableError({ key, reason: "storage_read_failed" }),
-    });
-    if (bytes === null) {
-      return [] as readonly DecodedTrip[];
-    }
-    const decoded = yield* Effect.tryPromise({
-      try: async () => {
-        const text = await decodeShardPayload(bytes);
-        return parseShardTrips(JSON.parse(text));
-      },
-      catch: () => new StationTimetableError({ key, reason: "corrupt_shard" }),
-    });
-    if (shardCache.size >= maxCachedShards) {
-      const oldest = shardCache.keys().next().value;
-      if (oldest !== undefined) shardCache.delete(oldest);
-    }
-    shardCache.set(key, decoded);
-    return decoded;
+    return (yield* readCached(shardCache, key, parseShardTrips)) ?? [];
   });
 
   const planJourneys = heraFn("RailCore.planStationTimetableJourneys")(function* (
