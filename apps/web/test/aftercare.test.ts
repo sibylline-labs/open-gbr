@@ -11,6 +11,12 @@ const SCREEN = process.env.UI_DESK
   ? ({ viewport: { width: 1280, height: 840 }, reducedMotion: "reduce" } as const)
   : ({ viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: "reduce" } as const);
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+/**
+ * Days until the first Saturday at least a week off. The seed timetable runs Monday to Friday, so a weekend is sold from
+ * the modelled network on any date, and there the cheapest ticket is an Advance, which a late train it was not for does
+ * not refund. Travelling on a day counted from today would sell different tickets on different weekdays.
+ */
+const SATURDAY = 7 + ((6 - new Date(Date.now() + 7 * 86_400_000).getUTCDay() + 7) % 7);
 
 const browser = await launchBrowser();
 let topology: TopologyHandle;
@@ -30,7 +36,7 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
     await topology?.dispose();
   }, TIMEOUT_MS);
 
-  for (const [locale, bought] of [["en-GB", "type=open_return&fare=SOR"], ["cy-GB", "type=single&fare=SDS"]] as const) {
+  for (const [locale, type] of [["en-GB", "open_return"], ["cy-GB", "single"]] as const) {
     const T = DICTIONARIES[locale];
 
     // admits: integration: quote, signature, ledger, wallet storage and focus after the pressed button goes only join up in a browser over all the Workers.
@@ -46,7 +52,13 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
         const tickets = main(page).getByRole("article");
         const press = (name: string | RegExp) => tickets.first().getByRole("button", typeof name === "string" ? { name, exact: true } : { name }).click();
 
-        await page.goto(`${topology.url}/results?from=PAD&to=CDF&date=${inDays(7)}&time=10:00&adults=1&children=0&${bought}`);
+        await page.goto(`${topology.url}/results?from=PAD&to=CDF&date=${inDays(SATURDAY)}&time=10:00&adults=1&children=0&type=${type}`);
+        // The cheapest single is an Advance, so the passenger takes the off-peak one. A return has no Advance.
+        if (type === "single") {
+          const offPeak = T["results.chooseFare"].replace("{band}", T["fare.offPeak"]).replace("{travelClass}", T["fare.standard"]);
+          await main(page).getByRole("button", { name: new RegExp(`^${until(offPeak.replace("{amount}", "{"))}£`) }).click();
+          await page.waitForURL(/[?&]fare=/);
+        }
         await main(page).getByRole("link", { name: T["results.continue"] }).click();
         await main(page).getByRole("button", { name: T["checkout.test"] }).click();
         await page.getByRole("dialog", { name: T["demo.modalTitle"] }).getByRole("button", { name: T["demo.confirm"] }).click();
@@ -55,7 +67,7 @@ describe.skipIf(browser === null)("refunding and changing a ticket in the wallet
 
         // A change: find a train on another day, see the cost, sign, and hold the new ticket above the old one.
         await press(T["change.heading"]);
-        await tickets.first().getByLabel(T["change.date"]).fill(inDays(8));
+        await tickets.first().getByLabel(T["change.date"]).fill(inDays(SATURDAY + 1));
         await press(T["change.find"]);
         await press(T["change.check"]);
         await tickets.first().getByText(T["change.youPay"], { exact: true }).waitFor();
