@@ -84,6 +84,7 @@ interface AskProps {
 }
 
 function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAgain }: AskProps) {
+  const { onReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: signers, error } = useQuery(signersQuery);
   const approving = useAction();
@@ -113,7 +114,7 @@ function Ask({ locale, account, intent, purchase, onDone, onRefused, onSignInAga
     });
   const add = () =>
     void adding.run(async () => {
-      await addPasskey(account.email ?? "Open GBR", "");
+      await addPasskey({ userId: account.userId, onReplaced }, account.email ?? "Open GBR", "");
       await queryClient.invalidateQueries({ queryKey: signersQuery.queryKey });
     });
 
@@ -235,7 +236,7 @@ function Done({ locale, intent, receipt }: { readonly locale: Locale; readonly i
 
 /** Where a passenger approves what another app asks them to buy, with a passkey that only this site can ask for. */
 export function CeremonyPage({ intent }: { readonly intent: string | null }) {
-  const { locale, saveTicket } = useApp();
+  const { locale, saveTicket, forgetReplaced } = useApp();
   const queryClient = useQueryClient();
   const { data: account, error: accountError } = useQuery(accountQuery);
   const signedIn = account !== undefined && account !== null;
@@ -246,6 +247,7 @@ export function CeremonyPage({ intent }: { readonly intent: string | null }) {
   const change = (ended: boolean) => {
     setOver(ended);
     setRefusal(null);
+    forgetReplaced();
     return sessionChanged(queryClient);
   };
   const onRefused = async (reason: unknown) => {

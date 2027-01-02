@@ -193,6 +193,9 @@ surfaces:
       W5. `/oauth/authorize` only redirects to `/oauth/consent`, `/ceremony/return` redirects only
       to the `back` URL returned by a settled intent, and `/api/live/*` strips `cookie` before
       forwarding.
+      W6. Every non-GET route on `/api/account*` requires `x-open-gbr-passenger` (`400
+      passenger_required`) and forwards it; the gateway answers `409 passenger_changed` when the
+      bearer claims another user, before any other Worker is called.
 
   live-and-feeds:
     paths:

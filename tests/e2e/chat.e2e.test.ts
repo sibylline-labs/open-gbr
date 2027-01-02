@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { freePort, startTopology, type OutboundHandler, type TopologyHandle } from "../../scripts/e2e/harness.ts";
+import { namedIn } from "./support/site.ts";
 
 const SESSION = "3f0c8f6e-2b0a-4a53-9d0e-5a1f6a1f0c11";
 const KEY = "open-gbr-e2e-model-key";
@@ -42,7 +43,7 @@ async function site(chat: { vars?: Record<string, string>; secrets?: Record<stri
   const send = async (path: string, body: unknown, method = "POST", from = origin) => {
     const response = await fetch(new URL(path, origin), {
       method,
-      headers: { origin: from, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }) },
+      headers: { origin: from, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }), ...namedIn(cookie) },
       body: JSON.stringify(body),
     });
     const [set] = response.headers.getSetCookie();

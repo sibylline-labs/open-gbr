@@ -299,6 +299,7 @@ export type ConsentedTicket = typeof ConsentedTicket.Type;
 
 export const AccountsCodes = HeraError.codes("open_gbr", {
   unauthenticated: { status: 401, publicMessage: "Sign in again" },
+  passenger_changed: { status: 409, publicMessage: "Someone else is signed in now. Nothing was changed" },
   sign_in_refused: { status: 401, publicMessage: "That sign-in did not work. Start again" },
   consent_required: { status: 409, publicMessage: "Agree to keep this first" },
   too_many_commutes: { status: 409, publicMessage: "This account holds as many commutes as it can" },

@@ -12,6 +12,7 @@ import type { TisLedgerSummary } from "../../apps/tis/src/contract.ts";
 import { softPasskey } from "../../apps/accounts/test/support/passkey.ts";
 import { startTopology, type TopologyWorkerHandle } from "../../scripts/e2e/harness.ts";
 import { insideGateway, internalGateway } from "./support/drivers.ts";
+import { namedIn } from "./support/site.ts";
 
 const OPEN_GBR_DEFAULT_ORG_ID = "org_01JGBR00000000000000000000";
 const RP_ID = "open-gbr.example";
@@ -80,10 +81,10 @@ async function pollUntil<T>(
 /** One browser: it keeps the session cookie, and sends it and its own origin with every request. */
 function browser(web: TopologyWorkerHandle, siteUrl: string) {
   let cookie = "";
-  const ask = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
+  const ask = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST", shown = cookie) => {
     const response = await web.fetch(path, {
       method,
-      headers: { origin: new URL(siteUrl).origin, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }) },
+      headers: { origin: new URL(siteUrl).origin, "content-type": "application/json", ...(cookie === "" ? {} : { cookie }), ...namedIn(shown) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const [set] = response.headers.getSetCookie();
@@ -141,6 +142,11 @@ async function signsPassengersIn(web: TopologyWorkerHandle, siteUrl: string): Pr
     { code: "DIS", label: "", expiresOn: null, isDefault: true },
   ]);
   expect((await ask("/api/account/commutes", { originCrs: "RDG", destCrs: "PAD" }, "PUT")).status).toBe(200);
+  // A page that still shows the passenger who signed up first changes nothing in this one's vault, and ends nothing.
+  const misdirected = { status: 409, body: { code: "passenger_changed" } };
+  expect(await ask("/api/account/railcards", { code: "YNG", isDefault: true }, "PUT", session)).toMatchObject(misdirected);
+  expect(await ask("/api/account", undefined, "DELETE", session)).toMatchObject(misdirected);
+  expect((await ask("/api/account/railcards")).body.data).toMatchObject([{ code: "DIS" }]);
   const assist = { wheelchair: false, rampNeeded: true, visualAid: false, hearingAid: false, notes: "" };
   expect(await ask("/api/account/assist-profile", assist, "PUT")).toMatchObject({ status: 409, body: { code: "consent_required" } });
   const agreed = { purpose: "assist_profile", action: "granted", documentVersion: "e2e" };

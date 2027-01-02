@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { PASSENGER_HEADER } from "../../accounts/src/passenger-header.ts";
 import { createWebFetchHandler } from "../src/server/gateway.ts";
 
 const SITE = "https://open-gbr.example";
-const BEARER = `gbr_01JGBR00000000000000000000_${"s".repeat(43)}`;
+const USER = "01JGBR00000000000000000000";
+const BEARER = `gbr_${USER}_${"s".repeat(43)}`;
 const COOKIE = `__Host-open-gbr-session=${BEARER}`;
 const problem = (status: number, code: string) => Response.json({ code, status }, { status });
 
@@ -11,11 +13,11 @@ function site(answer: () => Response) {
   const seen: Request[] = [];
   const GATEWAY = { fetch: async (request: Request) => (seen.push(request), answer()) } as unknown as Fetcher;
   const worker = createWebFetchHandler(() => new Response(null, { status: 404 }));
-  const ask = (path: string, { origin = SITE, method = "POST", label = "Old phone", ...headers }: Record<string, string> = {}) =>
+  const ask = (path: string, { origin = SITE, method = "POST", label = "Old phone", shown = USER, ...headers }: Record<string, string> = {}) =>
     worker.fetch(
       new Request(`${SITE}${path}`, {
         method,
-        headers: { ...(origin === "" ? {} : { origin }), ...headers },
+        headers: { ...(origin === "" ? {} : { origin }), ...(shown === "" ? {} : { [PASSENGER_HEADER]: shown }), ...headers },
         ...(method === "POST" ? { body: "{}" } : method === "PATCH" ? { body: JSON.stringify({ label }) } : {}),
       }),
       { GATEWAY },
@@ -177,6 +179,29 @@ describe("the profile, the export and the deletion", () => {
       "DELETE /v1/account/passkeys/AQID-_9",
       "PATCH /v1/account/passkeys/AQID-_9",
     ]);
+  });
+});
+
+describe("the passenger a page was showing", () => {
+  // admits: boundary-io: the gateway is sent only the headers copied by hand, so a name that is not copied, or not asked for, lets a write land in whichever account the cookie opens by then.
+  test("is asked of every account write and passed on, and of nothing else", async () => {
+    const { ask, seen } = site(() => Response.json({ data: [] }));
+    for (const [path, method] of [
+      ["/api/account", "DELETE"],
+      ["/api/account/railcards", "PUT"],
+      ["/api/account/apps/01JGBR0000000000000000000A", "DELETE"],
+      ["/api/account/passkeys/start", "POST"],
+    ] as const) {
+      for (const shown of ["", "someone"]) {
+        const refused = await ask(path, { method, cookie: COOKIE, shown });
+        expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([400, "passenger_required"]);
+      }
+    }
+    expect(seen).toEqual([]);
+    expect((await ask("/api/account/railcards", { method: "PUT", cookie: COOKIE })).status).toBe(200);
+    expect((await ask("/api/account/railcards", { method: "GET", cookie: COOKIE, shown: "" })).status).toBe(200);
+    expect((await ask("/api/auth/sign-out", { cookie: COOKIE, shown: "" })).status).toBe(200);
+    expect(seen.map(({ headers }) => headers.get(PASSENGER_HEADER))).toEqual([USER, null, null]);
   });
 });
 
