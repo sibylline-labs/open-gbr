@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { Hera, HeraError, type HeraRpcInvokeMeta } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import service from "../pragma.ts";
+import { isAttestationKeyConfigured } from "../../tis/src/attestation.ts";
 import { BoardQuery, type DarwinBoardBinding } from "./contract.ts";
 import { makeLogger } from "./events.ts";
 import { type DarwinIngestEnv, makeDarwin, makeDelaysDoor } from "./service.ts";
@@ -39,6 +40,7 @@ export default Hera.worker(
           ok: true,
           service: service.name,
           darwinConfigured: Boolean(env.RDM_DARWIN_API_KEY),
+          attestationConfigured: isAttestationKeyConfigured(env.TIS_ATTESTATION_KEY),
           timetableBound: Boolean(env.TIMETABLE_R2),
           liveBound: Boolean(env.LIVE_INGEST),
           queueBound: Boolean(env.RAIL_EVENTS),

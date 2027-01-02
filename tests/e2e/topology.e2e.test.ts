@@ -206,6 +206,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         { appDir: "apps/journey" },
         {
           appDir: "apps/darwin-ingest",
+          secrets: { TIS_ATTESTATION_KEY: "open-gbr-e2e-tis-attestation-key-32b" },
           queueConsumerMaxBatchTimeout: 0,
         },
         {
@@ -254,6 +255,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
         ok: true,
         service: "open-gbr-gateway",
         signingConfigured: true,
+        attestationConfigured: true,
         darwinBound: true,
         journeyBound: true,
         tisBound: true,
@@ -265,6 +267,7 @@ describe("8-Worker workerd/Miniflare unmocked topology E2E", () => {
       expect(darwinHealth).toMatchObject({
         ok: true,
         service: "open-gbr-darwin-ingest",
+        attestationConfigured: true,
         queueBound: true,
         tisBound: true,
       });

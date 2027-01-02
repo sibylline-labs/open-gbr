@@ -22,6 +22,7 @@ const {
   TisDelayRepayEntrypoint,
   TisEntrypoint,
   TisLedger,
+  attestTicketRequest,
   getTisLedgerStub,
   usNamespace,
 } = await import("../src/index.ts");
@@ -36,7 +37,7 @@ function makeMandate(overrides?: Partial<VerifiedSpendMandate>): VerifiedSpendMa
   };
 }
 
-const sale: IssueTicketRequest = {
+const rawSale: IssueTicketRequest = {
   quote: {
     reconcileKey: "sale-shape-01",
     sequence9: "000000001",
@@ -50,7 +51,8 @@ const sale: IssueTicketRequest = {
   },
   mandate: makeMandate(),
 };
-const claim: DelayRepayClaimRequest = {
+const sale: Attested<IssueTicketRequest> = { ...rawSale, attestation: "unsigned" };
+const rawClaim: DelayRepayClaimRequest = {
   claimReconcileKey: "claim-shape-01",
   utn: "ZZ000000001",
   legIndex: 0,
@@ -58,6 +60,7 @@ const claim: DelayRepayClaimRequest = {
   delayedToc: "GW",
   mandate: makeMandate(),
 };
+const claim: Attested<DelayRepayClaimRequest> = { ...rawClaim, attestation: "unsigned" };
 const batch: ExportNightlyLennonRequest = {
   batchId: "batch-shape-01",
   reconcileKey: "export-shape-01",
@@ -66,7 +69,7 @@ const batch: ExportNightlyLennonRequest = {
 };
 
 const seatReservation = { holdId: "rars2:000000001", trainKey: "GW:2027-01-08:09:18:PAD-CDF", seats: 1 };
-const darwinClaim: DarwinDelayEventClaimRequest = {
+const rawDarwinClaim: DarwinDelayEventClaimRequest = {
   kind: "darwin_event",
   eventId: "fixture/shape-01",
   boardingCrs: "PAD",
@@ -78,22 +81,23 @@ const darwinClaim: DarwinDelayEventClaimRequest = {
   observedAt: "2027-01-08T11:46:00Z",
   source: "fixture",
 };
+const darwinClaim: Attested<DarwinDelayEventClaimRequest> = { ...rawDarwinClaim, attestation: "unsigned" };
 const ticketMandate = { mandateId: "mnd_test_01", maxPence: 25_000, ticketUtn: "ZZ000000001" };
-const change: Attested<ChangeTicketRequest> = {
+const rawChange: ChangeTicketRequest = {
   utn: "ZZ000000001",
   circumstance: "passenger_choice",
   departed: false,
-  quote: sale.quote,
+  quote: rawSale.quote,
   mandate: { ...ticketMandate, allowedOriginCrs: "PAD", allowedDestinationCrs: "CDF" },
-  attestation: "unsigned",
 };
-const refund: Attested<RefundTicketRequest> = {
+const change: Attested<ChangeTicketRequest> = { ...rawChange, attestation: "unsigned" };
+const rawRefund: RefundTicketRequest = {
   utn: "ZZ000000001",
   circumstance: "passenger_choice",
   refundReconcileKey: "refund-shape-01",
   mandate: ticketMandate,
-  attestation: "unsigned",
 };
+const refund: Attested<RefundTicketRequest> = { ...rawRefund, attestation: "unsigned" };
 
 describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
   // admits: algorithmic: verifies exact integer-pence conservation on multi-TOC split tickets with non-divisible prime/odd fares.
@@ -584,53 +588,59 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     >;
 
     // Uninitialized DO handles Darwin delay event without initializing or writing.
-    const emptyBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, {
-      kind: "darwin_event",
-      eventId: "fixture/2027-01-12/PAD/svc-1/30",
-      boardingCrs: "PAD",
-      alightingCrs: "CDF",
-      delayMinutes: 35,
-      delayedToc: "GW",
-      serviceId: "svc-1",
-      scheduledDeparture: "09:18",
-      observedAt: "2027-01-12T11:42:00Z",
-      source: "fixture",
-    });
+    const emptyEvent = await Effect.runPromise(
+      attestTicketRequest(tisEnv.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, {
+        kind: "darwin_event",
+        eventId: "fixture/2027-01-12/PAD/svc-1/30",
+        boardingCrs: "PAD",
+        alightingCrs: "CDF",
+        delayMinutes: 35,
+        delayedToc: "GW",
+        serviceId: "svc-1",
+        scheduledDeparture: "09:18",
+        observedAt: "2027-01-12T11:42:00Z",
+        source: "fixture",
+      }),
+    );
+    const emptyBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, emptyEvent);
     expect(emptyBatch.ok).toBe(true);
     if (!emptyBatch.ok) return;
     expect(emptyBatch.value.matchedTickets).toBe(0);
     expect(harness.instance.isInitialized()).toBe(false);
 
     // Issue real ticket via TisEntrypoint.issue (no Effect Layer passed over RPC).
-    const issued = await tisEntrypoint.issue(OPEN_GBR_DEFAULT_ORG_ID, {
-      quote: {
-        reconcileKey: "rk-rpc-e2e-01",
-        sequence9: "RPC000001",
-        couponType: "single",
-        validDate: "2027-01-12",
-        fulfilmentMethod: "eticket",
-        retailerId: "open-gbr-ref",
-        isReturnTicket: false,
-        delayRepayScheme: "dr15",
-        legs: [
-          {
-            originCrs: "PAD",
-            destinationCrs: "SWI",
-            farePence: 8790,
-            ticketType: "SDS",
-            tocShares: [{ tocCode: "GW", weight: 1 }],
-          },
-          {
-            originCrs: "SWI",
-            destinationCrs: "CDF",
-            farePence: 2410,
-            ticketType: "SSS",
-            tocShares: [{ tocCode: "GW", weight: 1 }],
-          },
-        ],
-      },
-      mandate: makeMandate({ maxPence: 12_000 }),
-    });
+    const signedIssue = await Effect.runPromise(
+      attestTicketRequest(tisEnv.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, {
+        quote: {
+          reconcileKey: "rk-rpc-e2e-01",
+          sequence9: "RPC000001",
+          couponType: "single",
+          validDate: "2027-01-12",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-ref",
+          isReturnTicket: false,
+          delayRepayScheme: "dr15",
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "SWI",
+              farePence: 8790,
+              ticketType: "SDS",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+            {
+              originCrs: "SWI",
+              destinationCrs: "CDF",
+              farePence: 2410,
+              ticketType: "SSS",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+          ],
+        },
+        mandate: makeMandate({ maxPence: 12_000 }),
+      }),
+    );
+    const issued = await tisEntrypoint.issue(OPEN_GBR_DEFAULT_ORG_ID, signedIssue);
     expect(issued.ok).toBe(true);
     if (!issued.ok) return;
     expect(issued.value.utn).toBe("ZZRPC000001");
@@ -653,18 +663,20 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     expect(verified.value.utn).toBe("ZZRPC000001");
 
     // Darwin Delay Repay 30m band settles 50% of 11200p = 5600p once, and replays idempotently.
-    const drEvent = {
-      kind: "darwin_event" as const,
-      eventId: "fixture/2027-01-12/PAD/svc-1/30",
-      boardingCrs: "PAD",
-      alightingCrs: "CDF",
-      delayMinutes: 39,
-      delayedToc: "GW",
-      serviceId: "svc-1",
-      scheduledDeparture: "09:18",
-      observedAt: "2027-01-12T11:46:00Z",
-      source: "fixture" as const,
-    };
+    const drEvent = await Effect.runPromise(
+      attestTicketRequest(tisEnv.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, {
+        kind: "darwin_event" as const,
+        eventId: "fixture/2027-01-12/PAD/svc-1/30",
+        boardingCrs: "PAD",
+        alightingCrs: "CDF",
+        delayMinutes: 39,
+        delayedToc: "GW",
+        serviceId: "svc-1",
+        scheduledDeparture: "09:18",
+        observedAt: "2027-01-12T11:46:00Z",
+        source: "fixture" as const,
+      }),
+    );
     const firstBatch = await drEntrypoint.delayRepay(OPEN_GBR_DEFAULT_ORG_ID, drEvent);
     expect(firstBatch.ok).toBe(true);
     if (!firstBatch.ok) return;
@@ -717,13 +729,136 @@ describe("apps/tis FinancialWorker TisLedger & LENNON exporter", () => {
     const repay = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
     const reply = await repay.delayRepay(
       OPEN_GBR_DEFAULT_ORG_ID,
-      claim as unknown as DarwinDelayEventClaimRequest,
+      claim as unknown as Attested<DarwinDelayEventClaimRequest>,
     );
     expect(reply.ok).toBe(false);
     if (!reply.ok) {
       expect(reply.status).toBe(400);
     }
     expect(opened).toBe(0);
+  });
+
+  // admits: boundary-io: RPC erases TypeScript types across Worker boundaries and HMAC verification is cryptographic runtime behaviour that no type or lint rule holds.
+  test("refuses unsigned, forged, cross-door, tampered, or weak-key calls on issue, delayRepay (both entrypoints), change, and refund before opening TisLedger", async () => {
+    let opened = 0;
+    const TisLedgerNs = { jurisdiction: () => void opened++ } as unknown as TisEnv["TisLedger"];
+    const key = "test-attestation-key";
+    const org = OPEN_GBR_DEFAULT_ORG_ID;
+    const stranger = HeraTest.SAMPLE_IDS.orgId;
+    const env: TisEnv = { TIS_ATTESTATION_KEY: key, TisLedger: TisLedgerNs };
+    const ep = Reflect.construct(TisEntrypoint, [{}, env]) as InstanceType<typeof TisEntrypoint>;
+    const dr = Reflect.construct(TisDelayRepayEntrypoint, [{}, env]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+
+    const [signedSale, signedClaim, signedDarwin, signedChange, signedRefund] = await Promise.all([
+      Effect.runPromise(attestTicketRequest(key, "issue", org, rawSale)),
+      Effect.runPromise(attestTicketRequest(key, "delayRepay", org, rawClaim)),
+      Effect.runPromise(attestTicketRequest(key, "delayRepay", org, rawDarwinClaim)),
+      Effect.runPromise(attestTicketRequest(key, "change", org, rawChange)),
+      Effect.runPromise(attestTicketRequest(key, "refund", org, rawRefund)),
+    ]);
+
+    const [
+      foreignSale,
+      foreignClaim,
+      foreignDarwin,
+      foreignChange,
+      foreignRefund,
+      wrongDoorSale,
+      wrongDoorClaim,
+      wrongDoorDarwin,
+      wrongDoorChange,
+      wrongDoorRefund,
+      wrongTenantSale,
+      wrongTenantClaim,
+      wrongTenantDarwin,
+    ] = await Promise.all([
+      Effect.runPromise(attestTicketRequest("another-attestation-key", "issue", org, rawSale)),
+      Effect.runPromise(attestTicketRequest("another-attestation-key", "delayRepay", org, rawClaim)),
+      Effect.runPromise(attestTicketRequest("another-attestation-key", "delayRepay", org, rawDarwinClaim)),
+      Effect.runPromise(attestTicketRequest("another-attestation-key", "change", org, rawChange)),
+      Effect.runPromise(attestTicketRequest("another-attestation-key", "refund", org, rawRefund)),
+      Effect.runPromise(attestTicketRequest(key, "change", org, rawSale as never)),
+      Effect.runPromise(attestTicketRequest(key, "issue", org, rawClaim as never)),
+      Effect.runPromise(attestTicketRequest(key, "issue", org, rawDarwinClaim as never)),
+      Effect.runPromise(attestTicketRequest(key, "refund", org, rawChange as never)),
+      Effect.runPromise(attestTicketRequest(key, "change", org, rawRefund as never)),
+      Effect.runPromise(attestTicketRequest(key, "issue", stranger, rawSale)),
+      Effect.runPromise(attestTicketRequest(key, "delayRepay", stranger, rawClaim)),
+      Effect.runPromise(attestTicketRequest(key, "delayRepay", stranger, rawDarwinClaim)),
+    ]);
+
+    // 1. Missing attestation field or non-object input -> 400 decode failure before ledger open.
+    const missing = await Promise.all([
+      ep.issue(org, rawSale as never),
+      ep.delayRepay(org, rawClaim as never),
+      ep.delayRepay(org, rawDarwinClaim as never),
+      dr.delayRepay(org, rawDarwinClaim as never),
+      ep.change(org, rawChange as never),
+      ep.refund(org, rawRefund as never),
+      ep.issue(org, null as never),
+      ep.delayRepay(org, undefined as never),
+      dr.delayRepay(org, "delay" as never),
+    ]);
+    expect(missing.map((r) => !r.ok && r.status)).toEqual(Array(9).fill(400));
+
+    // 2. Empty signature, wrong key, cross-door replay, wrong tenant, or tampered payload -> 403 before ledger open.
+    const forbidden = await Promise.all([
+      ep.issue(org, { ...signedSale, attestation: "" }),
+      ep.issue(org, foreignSale),
+      ep.issue(org, wrongDoorSale as never),
+      ep.issue(org, wrongTenantSale),
+      ep.issue(org, { ...signedSale, mandate: { ...signedSale.mandate, maxPence: 99_999 } }),
+      ep.delayRepay(org, { ...signedClaim, attestation: "" }),
+      ep.delayRepay(org, foreignClaim),
+      ep.delayRepay(org, wrongDoorClaim as never),
+      ep.delayRepay(org, wrongTenantClaim),
+      ep.delayRepay(org, { ...signedClaim, delayMinutes: 120 }),
+      ep.delayRepay(org, { ...signedDarwin, delayMinutes: 120 }),
+      dr.delayRepay(org, { ...signedDarwin, attestation: "" }),
+      dr.delayRepay(org, foreignDarwin),
+      dr.delayRepay(org, wrongDoorDarwin as never),
+      dr.delayRepay(org, wrongTenantDarwin),
+      dr.delayRepay(org, { ...signedDarwin, delayMinutes: 120 }),
+      ep.change(org, foreignChange),
+      ep.change(org, wrongDoorChange as never),
+      ep.change(org, { ...signedChange, departed: true }),
+      ep.refund(org, foreignRefund),
+      ep.refund(org, wrongDoorRefund as never),
+      ep.refund(org, { ...signedRefund, circumstance: "disruption" }),
+    ]);
+    expect(forbidden.map((r) => !r.ok && r.status)).toEqual(Array(22).fill(403));
+
+    // 3. Blank or short (< 16 trimmed chars) TIS_ATTESTATION_KEY -> 503 secret_unconfigured before ledger open.
+    for (const weak of [undefined, "", " ".repeat(32), "k", `${" ".repeat(16)}short`]) {
+      const weakEp = Reflect.construct(TisEntrypoint, [{}, { TIS_ATTESTATION_KEY: weak, TisLedger: TisLedgerNs }]) as InstanceType<typeof TisEntrypoint>;
+      const weakDr = Reflect.construct(TisDelayRepayEntrypoint, [{}, { TIS_ATTESTATION_KEY: weak, TisLedger: TisLedgerNs }]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+      const weakReplies = await Promise.all([
+        weakEp.issue(org, signedSale),
+        weakEp.delayRepay(org, signedClaim),
+        weakDr.delayRepay(org, signedDarwin),
+        weakEp.change(org, signedChange),
+        weakEp.refund(org, signedRefund),
+      ]);
+      expect(weakReplies.map((r) => !r.ok && [r.status, r.code])).toEqual(
+        Array.from({ length: 5 }, () => [503, "secret_unconfigured"]),
+      );
+    }
+    expect(opened).toBe(0);
+
+    // 4. Positive control with reordered keys passes attestation and reaches ledgerOf (503 tis ledger unbound).
+    const noLedgerEp = Reflect.construct(TisEntrypoint, [{}, { TIS_ATTESTATION_KEY: key }]) as InstanceType<typeof TisEntrypoint>;
+    const noLedgerDr = Reflect.construct(TisDelayRepayEntrypoint, [{}, { TIS_ATTESTATION_KEY: key }]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+    const reorderedSale = { attestation: signedSale.attestation, mandate: signedSale.mandate, quote: signedSale.quote };
+    const reorderedClaim = { attestation: signedClaim.attestation, ...Object.fromEntries(Object.entries(rawClaim).toReversed()) };
+    const reorderedDarwin = { attestation: signedDarwin.attestation, ...Object.fromEntries(Object.entries(rawDarwinClaim).toReversed()) };
+    const passed = await Promise.all([
+      noLedgerEp.issue(org, reorderedSale as never),
+      noLedgerEp.delayRepay(org, reorderedClaim as never),
+      noLedgerDr.delayRepay(org, reorderedDarwin as never),
+    ]);
+    expect(passed.map((r) => !r.ok && [r.status, r.code])).toEqual(
+      Array.from({ length: 3 }, () => [503, "service_unavailable"]),
+    );
   });
 
   // admits: boundary-io: a caller's extra key must be refused at every level of a money request, never dropped before the ledger.

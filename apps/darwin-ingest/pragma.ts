@@ -11,7 +11,10 @@ export const DarwinBoardQuery = defineObject({
 export default defineService("open-gbr-darwin-ingest", {
   archetype: IngestWorker,
   owns: { objects: [DarwinEvent, DarwinBoardQuery] },
-  keys: [defineKey({ name: "RDM_DARWIN_API_KEY", category: "vendor" })],
+  keys: [
+    defineKey({ name: "RDM_DARWIN_API_KEY", category: "vendor" }),
+    defineKey({ name: "TIS_ATTESTATION_KEY", category: "signing" }),
+  ],
   vendors: ["national-rail/service/darwin"],
   doors: {
     poll: defineDoor({

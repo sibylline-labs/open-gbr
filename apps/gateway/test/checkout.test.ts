@@ -53,6 +53,7 @@ async function site(
   const spent: unknown[] = [];
   const env = {
     SESSION_SIGNING_KEY: "test-gateway-session-signing-key-32bytes-min",
+    TIS_ATTESTATION_KEY: "test-tis-attestation-key",
     ...PINS,
     SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
     ORDER_LIMIT: { limit: async () => ({ success: true }) },
@@ -152,7 +153,15 @@ describe("approving a purchase", () => {
 
   // admits: algorithmic: the order of the checks decides whether our own fault costs a passenger their purchase.
   test("spends nothing when this site is not set up for it", async () => {
-    for (const settings of [{ PASSKEY_RP_ID: "" }, { PASSKEY_ORIGIN: " " }, { TIS: undefined }, { DARWIN: undefined }, { SESSION_SIGNING_KEY: "" }]) {
+    for (const settings of [
+      { PASSKEY_RP_ID: "" },
+      { PASSKEY_ORIGIN: " " },
+      { TIS: undefined },
+      { DARWIN: undefined },
+      { SESSION_SIGNING_KEY: "" },
+      { TIS_ATTESTATION_KEY: "" },
+      { TIS_ATTESTATION_KEY: "short" },
+    ]) {
       const { passkey, approve, spent } = await site({ settings });
       expect((await approve(await passkey.signRootProof(terms()))).status).toBe(503);
       expect(spent).toHaveLength(0);

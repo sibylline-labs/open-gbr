@@ -565,7 +565,10 @@ describe("the entrypoint", () => {
     const { ledger } = open();
     const namespace = { jurisdiction: () => namespace, idFromName: (name: string) => name, get: () => ledger };
     const tis = entry({ ...ENV, TisLedger: namespace });
-    const sold = await tis.issue(OPEN_GBR_DEFAULT_ORG_ID, sale("ENT000001"));
+    const signedSale = await Effect.runPromise(
+      attestTicketRequest(ENV.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, sale("ENT000001")),
+    );
+    const sold = await tis.issue(OPEN_GBR_DEFAULT_ORG_ID, signedSale);
     if (!sold.ok) throw new Error(sold.message);
     const barcode233 = sold.value.barcode.payload;
     const drawn = { barcode233, originCrs: "PAD", destinationCrs: "CDF" };

@@ -4,6 +4,7 @@ import { fixtureBoard } from "../src/fixture.ts";
 import type { DarwinSourceEnv } from "../src/source.ts";
 
 // Loaded after the preload has registered its stub: static imports would resolve first.
+const { Effect } = await import("effect");
 const { Hera } = await import("@sibylline-labs/hera");
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const {
@@ -11,6 +12,7 @@ const {
   TisDelayRepayEntrypoint,
   TisEntrypoint,
   TisLedger,
+  attestTicketRequest,
 } = await import("../../tis/src/index.ts");
 const { makeLogger, publishDelays } = await import("../src/events.ts");
 const { makeDarwin, makeDelaysDoor } = await import("../src/service.ts");
@@ -149,33 +151,36 @@ describe("rail-events queue", () => {
     >;
 
     // Issue a real PAD -> CDF £60.20 (6020p) ticket into TisLedger DO.
-    const issued = await tisIssue.issue(OPEN_GBR_DEFAULT_ORG_ID, {
-      quote: {
-        reconcileKey: "rk-darwin-e2e-01",
-        sequence9: "DRW000001",
-        couponType: "single",
-        validDate: "2027-01-12",
-        fulfilmentMethod: "eticket",
-        retailerId: "open-gbr-gateway",
-        isReturnTicket: false,
-        delayRepayScheme: "dr15",
-        legs: [
-          {
-            originCrs: "PAD",
-            destinationCrs: "CDF",
-            farePence: 6020,
-            ticketType: "SSS",
-            tocShares: [{ tocCode: "GW", weight: 1 }],
-          },
-        ],
-      },
-      mandate: {
-        mandateId: "mnd_darwin_e2e",
-        maxPence: 6500,
-        allowedOriginCrs: "PAD",
-        allowedDestinationCrs: "CDF",
-      },
-    });
+    const signedIssue = await Effect.runPromise(
+      attestTicketRequest(tisEnv.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, {
+        quote: {
+          reconcileKey: "rk-darwin-e2e-01",
+          sequence9: "DRW000001",
+          couponType: "single",
+          validDate: "2027-01-12",
+          fulfilmentMethod: "eticket",
+          retailerId: "open-gbr-gateway",
+          isReturnTicket: false,
+          delayRepayScheme: "dr15",
+          legs: [
+            {
+              originCrs: "PAD",
+              destinationCrs: "CDF",
+              farePence: 6020,
+              ticketType: "SSS",
+              tocShares: [{ tocCode: "GW", weight: 1 }],
+            },
+          ],
+        },
+        mandate: {
+          mandateId: "mnd_darwin_e2e",
+          maxPence: 6500,
+          allowedOriginCrs: "PAD",
+          allowedDestinationCrs: "CDF",
+        },
+      }),
+    );
+    const issued = await tisIssue.issue(OPEN_GBR_DEFAULT_ORG_ID, signedIssue);
     expect(issued.ok).toBe(true);
 
     // Poll fixture PAD departures onto rail-events queue.
@@ -199,7 +204,7 @@ describe("rail-events queue", () => {
     const messages = queue.sent.map((body, i) => ({ id: `m${i}`, timestamp: new Date(0), attempts: 1, body }));
     await door(
       { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
-      { RAIL_EVENTS: queue as never, TIS: tisDelayRepay },
+      { RAIL_EVENTS: queue as never, TIS: tisDelayRepay, TIS_ATTESTATION_KEY: tisEnv.TIS_ATTESTATION_KEY },
     );
 
     expect(acked).toBe(1);
@@ -217,7 +222,7 @@ describe("rail-events queue", () => {
     settledLogs.length = 0;
     await door(
       { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
-      { RAIL_EVENTS: queue as never, TIS: tisDelayRepay },
+      { RAIL_EVENTS: queue as never, TIS: tisDelayRepay, TIS_ATTESTATION_KEY: tisEnv.TIS_ATTESTATION_KEY },
     );
     expect(acked).toBe(2);
     expect(settledLogs.reduce((sum, l) => sum + Number(l["totalDeltaPence"] ?? 0), 0)).toBe(0);
@@ -234,6 +239,7 @@ describe("rail-events queue", () => {
       { queue: "rail-events", messages, ackAll: () => void failAck++, retryAll: () => void failRetry++ } as never,
       {
         RAIL_EVENTS: queue as never,
+        TIS_ATTESTATION_KEY: tisEnv.TIS_ATTESTATION_KEY,
         TIS: {
           delayRepay: async () => ({
             ok: false as const,
@@ -247,5 +253,50 @@ describe("rail-events queue", () => {
     );
     expect(failAck).toBe(0);
     expect(failRetry).toBe(1);
+  });
+
+  // admits: integration: proves queue consumer never acks unattested or rejected Delay Repay batches and aligns /healthz with isAttestationKeyConfigured.
+  test("retries rail-events batch fail-closed when TIS_ATTESTATION_KEY is missing or mismatched and reports attestationConfigured on /healthz", async () => {
+    const queue = recordingQueue();
+    const scheduled = worker.scheduled as (...args: ReadonlyArray<unknown>) => Promise<void>;
+    await scheduled({}, { RAIL_EVENTS: queue }, { waitUntil() {} });
+    const messages = queue.sent.map((body, i) => ({ id: `m${i}`, timestamp: new Date(0), attempts: 1, body }));
+    const door = makeDelaysDoor(makeDarwin(makeLogger(() => {})));
+
+    let tisCalls = 0;
+    const spyTis = {
+      delayRepay: async () => {
+        tisCalls += 1;
+        return { ok: false as const, status: 503 as const, code: "tis_unavailable" as const, error: "tis_unavailable" as const, message: "should not be called" };
+      },
+    };
+    for (const weak of [undefined, "", "short", " ".repeat(32)]) {
+      let acked = 0;
+      let retried = 0;
+      await door(
+        { queue: "rail-events", messages, ackAll: () => void acked++, retryAll: () => void retried++ } as never,
+        { RAIL_EVENTS: queue as never, TIS: spyTis, ...(weak === undefined ? {} : { TIS_ATTESTATION_KEY: weak }) },
+      );
+      expect([acked, retried, tisCalls]).toEqual([0, 1, 0]);
+    }
+
+    // Mismatched key reaches real TisDelayRepayEntrypoint, which refuses 403 and causes queueDoor to retry.
+    const realTis = Reflect.construct(TisDelayRepayEntrypoint, [{}, { TIS_ATTESTATION_KEY: "test-attestation-key" }]) as InstanceType<typeof TisDelayRepayEntrypoint>;
+    let wrongAck = 0;
+    let wrongRetry = 0;
+    await door(
+      { queue: "rail-events", messages, ackAll: () => void wrongAck++, retryAll: () => void wrongRetry++ } as never,
+      { RAIL_EVENTS: queue as never, TIS: realTis, TIS_ATTESTATION_KEY: "different-attestation-key" },
+    );
+    expect([wrongAck, wrongRetry]).toEqual([0, 1]);
+
+    for (const [key, expected] of [[undefined, false], ["", false], ["short", false], [" ".repeat(32), false], ["test-attestation-key", true]] as const) {
+      const response = await (Reflect.apply(worker.fetch, worker, [
+        new Request("https://open-gbr-darwin-ingest/healthz"),
+        { TIS_ATTESTATION_KEY: key },
+        { waitUntil() {}, passThroughOnException() {} },
+      ]) as Promise<Response>);
+      expect(((await response.json()) as { attestationConfigured: boolean }).attestationConfigured).toBe(expected);
+    }
   });
 });

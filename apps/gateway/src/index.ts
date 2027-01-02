@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import { Hera, type HeraCtxShape, resolveRequestId } from "@sibylline-labs/hera";
 import service from "../pragma.ts";
+import { isAttestationKeyConfigured } from "../../tis/src/attestation.ts";
 import { authenticateToken } from "./access.ts";
 import { type AccountsEnv, isAccountsPath, makeAccountsRoutes } from "./accounts.ts";
 import { type AftercareEnv, isAftercarePath, makeAftercareRoutes } from "./aftercare.ts";
@@ -163,7 +164,7 @@ export function createGatewayFetch(options: MandateOptions = {}) {
         ok: true,
         service: service.name,
         signingConfigured: Boolean(env.SESSION_SIGNING_KEY),
-        attestationConfigured: Boolean(env.TIS_ATTESTATION_KEY),
+        attestationConfigured: isAttestationKeyConfigured(env.TIS_ATTESTATION_KEY),
         darwinBound: Boolean(env.DARWIN),
         journeyBound: Boolean(env.JOURNEY),
         tisBound: Boolean(env.TIS),

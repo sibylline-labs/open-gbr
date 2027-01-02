@@ -140,8 +140,8 @@ function unwrapDoRpcResult<T>(
 }
 
 function isDarwinDelayEventRequest(
-  request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest,
-): request is DarwinDelayEventClaimRequest {
+  request: Attested<DelayRepayClaimRequest> | Attested<DarwinDelayEventClaimRequest>,
+): request is Attested<DarwinDelayEventClaimRequest> {
   return "kind" in request && request.kind === "darwin_event";
 }
 
@@ -152,17 +152,35 @@ const ledgerOf = (env: TisEnv): Effect.Effect<DurableObjectStub<TisLedger>, Hera
 
 const settleDarwinDelayEvent = (
   env: TisEnv,
-  request: DarwinDelayEventClaimRequest,
-): Effect.Effect<DarwinDelayRepayBatchReceipt, HeraError> =>
-  Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.processDarwinDelayEventRpc(request)));
+  request: Attested<DarwinDelayEventClaimRequest>,
+): Effect.Effect<DarwinDelayRepayBatchReceipt, HeraError | TisMandateError> =>
+  Effect.andThen(
+    requireAttestation(env.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, request),
+    Effect.flatMap(ledgerOf(env), (ledger) => {
+      const { attestation: _attestation, ...unsigned } = request;
+      return unwrapDoRpcResult(() => ledger.processDarwinDelayEventRpc(unsigned));
+    }),
+  );
+
+const settlePassengerDelayRepay = (
+  env: TisEnv,
+  request: Attested<DelayRepayClaimRequest>,
+): Effect.Effect<DelayRepayClaimReceipt, HeraError | TisMandateError> =>
+  Effect.andThen(
+    requireAttestation(env.TIS_ATTESTATION_KEY, "delayRepay", OPEN_GBR_DEFAULT_ORG_ID, request),
+    Effect.flatMap(ledgerOf(env), (ledger) => {
+      const { attestation: _attestation, ...unsigned } = request;
+      return unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(unsigned));
+    }),
+  );
 
 const settleDelayRepay = (
   env: TisEnv,
-  request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest,
-): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError> =>
+  request: Attested<DelayRepayClaimRequest> | Attested<DarwinDelayEventClaimRequest>,
+): Effect.Effect<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt, HeraError | TisMandateError> =>
   isDarwinDelayEventRequest(request)
     ? settleDarwinDelayEvent(env, request)
-    : Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.claimDelayRepayRpc(request)));
+    : settlePassengerDelayRepay(env, request);
 
 /** A good signature is not enough: the ledger says whether that ticket was refunded or changed since. */
 const verifyLiveTicket = (env: TisEnv, barcode233: string) =>
@@ -192,9 +210,16 @@ const ticketInHand = (env: TisEnv, barcode233: string) =>
 
 /** What a caller admitted at the `issue` door may ask for. */
 const issueOperations = (env: TisEnv) => ({
-  issue: (request: IssueTicketRequest): Effect.Effect<IssuedTicketPayload, HeraError> =>
-    Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.issueTicketRpc(request))),
-  delayRepay: (request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest) => settleDelayRepay(env, request),
+  issue: (request: Attested<IssueTicketRequest>): Effect.Effect<IssuedTicketPayload, HeraError | TisMandateError> =>
+    Effect.andThen(
+      requireAttestation(env.TIS_ATTESTATION_KEY, "issue", OPEN_GBR_DEFAULT_ORG_ID, request),
+      Effect.flatMap(ledgerOf(env), (ledger) => {
+        const { attestation: _attestation, ...unsigned } = request;
+        return unwrapDoRpcResult(() => ledger.issueTicketRpc(unsigned));
+      }),
+    ),
+  delayRepay: (request: Attested<DelayRepayClaimRequest> | Attested<DarwinDelayEventClaimRequest>) =>
+    settleDelayRepay(env, request),
   exportNightlyLennon: (request: ExportNightlyLennonRequest): Effect.Effect<LennonNightlyExport, HeraError> =>
     Effect.flatMap(ledgerOf(env), (ledger) => unwrapDoRpcResult(() => ledger.exportNightlyLennonRpc(request))),
   fulfilEticket: (request: FulfilEticketRpcRequest) =>
@@ -272,7 +297,7 @@ const tis = Hera.createWorker<TisEnv>()(
   service,
   {
     issue: ({ env }) => Effect.succeed(issueOperations(env)),
-    delayRepay: ({ env }, request: DarwinDelayEventClaimRequest) =>
+    delayRepay: ({ env }, request: Attested<DarwinDelayEventClaimRequest>) =>
       settleDarwinDelayEvent(env, request),
     change: ({ env }, request: Attested<ChangeTicketRequest>): Effect.Effect<TicketExchangeReceipt, HeraError | TisMandateError> =>
       Effect.andThen(
@@ -352,7 +377,7 @@ const callIssue = <T>(
 export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBinding {
   issue(
     orgId: OrgId,
-    request: IssueTicketRequest,
+    request: Attested<IssueTicketRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<IssuedTicketPayload>> {
     return Hera.rpcMethod({
@@ -365,17 +390,17 @@ export class TisEntrypoint extends WorkerEntrypoint<TisEnv> implements TisBindin
 
   delayRepay(
     orgId: OrgId,
-    request: DelayRepayClaimRequest,
+    request: Attested<DelayRepayClaimRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DelayRepayClaimReceipt>>;
   delayRepay(
     orgId: OrgId,
-    request: DarwinDelayEventClaimRequest,
+    request: Attested<DarwinDelayEventClaimRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>>;
   delayRepay(
     orgId: OrgId,
-    request: DelayRepayClaimRequest | DarwinDelayEventClaimRequest,
+    request: Attested<DelayRepayClaimRequest> | Attested<DarwinDelayEventClaimRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DelayRepayClaimReceipt | DarwinDelayRepayBatchReceipt>> {
     return Hera.rpcMethod({
@@ -537,7 +562,7 @@ export class TisDelayRepayEntrypoint
 {
   delayRepay(
     orgId: OrgId,
-    request: DarwinDelayEventClaimRequest,
+    request: Attested<DarwinDelayEventClaimRequest>,
     meta?: HeraRpcInvokeMeta,
   ): Promise<HeraRpcResult<DarwinDelayRepayBatchReceipt>> {
     return Hera.rpcMethod({

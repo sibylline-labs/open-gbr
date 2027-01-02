@@ -29,8 +29,8 @@ surfaces:
       `/oauth/token`, API discovery docs, and operator routes, and never exposes `/mcp` or
       direct ticket issuance routes.
       G2. `verifyMandate` + `checkCeremonyProof` fail closed (`403` / JSON-RPC `-32003`) before
-      `TIS` is ever called; `SESSION_SIGNING_KEY` (< 16 bytes -> `503`) signs the gateway HMAC
-      attestation.
+      `TIS` is ever called; `SESSION_SIGNING_KEY` and `TIS_ATTESTATION_KEY` (< 16 bytes -> `503`)
+      sign the response attestation and the TIS RPC request attestation respectively.
       G3. `Access-Control-Allow-Origin` is written only by Hera's `withCors` (`@sibylline-labs/hera/edge`) from a
       branded `RegisteredOrigin` verified against `open-gbr-clients`, applied last after the edge
       cache and every refusal, never `*` (Pragma's `EdgeGateway` rules).
@@ -137,8 +137,9 @@ surfaces:
 
       Load-bearing invariants:
       T1. `issue`, `delayRepay`, `change` and `refund` are RPC-only money doors on `TisEntrypoint` and
-      `TisDelayRepayEntrypoint` with no HTTP money routes; `fetch()` serves only `/healthz` and
-      discovery JSON.
+      `TisDelayRepayEntrypoint` with no HTTP money routes; every money door verifies the caller's
+      `TIS_ATTESTATION_KEY` HMAC (`requireAttestation`) before opening `TisLedger`, and `fetch()` serves
+      only `/healthz` and discovery JSON.
       T2. Every fare, discount, split saving, settlement entry, and Delay Repay payout uses
       integer minor units (`Pence` from `packages/rail-core/src/money.ts`) with zero floats or
       raw casts (`no-float-currency-literal`, `no-raw-pence-cast`).
