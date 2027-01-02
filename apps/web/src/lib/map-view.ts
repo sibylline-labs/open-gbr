@@ -18,7 +18,7 @@ import landUrl from "../assets/map/gb-land.json?url";
 import railUrl from "../assets/map/gb-rail.json?url";
 import { t, type Locale } from "./i18n.ts";
 import { bandOf, type Band } from "./live-trains.ts";
-import { coverOf } from "./panel-cover.ts";
+import { mapCoverOf as coverOf } from "./panel-cover.ts";
 import type { Bounds } from "./map-scope.ts";
 import type { Position } from "./polyline.ts";
 import { createRailMap, metresBetween, placeTrain, type RailMap, type RailMapFiles } from "./rail-map.ts";

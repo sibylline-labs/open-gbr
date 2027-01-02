@@ -15,7 +15,7 @@ import { t, type Locale, type TranslationKey } from "../lib/i18n.ts";
 import { londonNow } from "../lib/journey-search.ts";
 import { bandOf, delayText, minutesLateAt, refundsFor, stopsAhead, type LiveCall } from "../lib/live-trains.ts";
 import { operatorName } from "../lib/operators.ts";
-import { stationName } from "../lib/stations.ts";
+import { localiseStationName, stationName } from "../lib/stations.ts";
 import { useTrainDetail, type UsedFeed } from "../lib/use-live-feed.ts";
 import { DEFAULT_FARE, FareFields } from "./FareFields.tsx";
 import { FeedBadge, FeedWarning } from "./FeedStatus.tsx";
@@ -244,7 +244,7 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
   // The picture is newer than the detail, which is read less often.
   const train = data ? { ...data, ...only } : null;
   const summary = train ?? only;
-  const destination = summary?.destination ?? t(locale, "trains.noRoute");
+  const destination = summary?.destination ? localiseStationName(summary.destination, locale) : t(locale, "trains.noRoute");
   const shownName = name ?? "";
   const area = summary?.berths[0]?.area;
 
@@ -261,14 +261,14 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
             : "h-[min(55dvh,var(--available-height,100dvh))] w-full rounded-t-lg border-t",
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-hairline-strong py-2 pr-2 pl-5">
+        <div className="flex items-start justify-between gap-4 border-b border-hairline-strong py-3 pr-4 pl-5">
           <div className="grid gap-0.5 py-1.5">
             <DrawerTitle className="type-h3 lining-nums">
               {summary ? t(locale, "train.title", { headcode: summary.headcode, to: destination }) : shownName}
             </DrawerTitle>
             <DrawerDescription className="type-ui text-ink-2">
               {summary?.operator && summary.origin
-                ? t(locale, "train.from", { operator: operatorName(summary.operator), from: summary.origin })
+                ? t(locale, "train.from", { operator: operatorName(summary.operator), from: localiseStationName(summary.origin, locale) })
                 : t(locale, "live.heading")}
             </DrawerDescription>
             {/* On a phone the panel hides the one on the page. */}
@@ -276,7 +276,10 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
               <FeedBadge locale={locale} live={live} />
             </div>
           </div>
-          <DrawerClose aria-label={t(locale, "train.close")} className={buttonVariants({ variant: "ghost", size: "icon" })}>
+          <DrawerClose
+            aria-label={t(locale, "train.close")}
+            className={buttonVariants({ variant: "ghost", size: "icon", className: "focus-visible:-outline-offset-2" })}
+          >
             <X aria-hidden="true" />
           </DrawerClose>
         </div>
@@ -307,8 +310,16 @@ export function LiveTrainPanel({ locale, live, name, named, id, isFollowed, onFo
               {summary.reason !== null && <p className="text-row text-ink-2">{summary.reason}.</p>}
               <p className="text-row text-ink-2">{whereText(summary, locale)}</p>
               <div className="flex flex-wrap gap-2">
+                {/* Both labels hold their room, so toggling the button never shifts the controls beside it. */}
                 <Button size="sm" variant={isFollowed ? "primary" : "secondary"} aria-pressed={isFollowed} onClick={() => onFollow(!isFollowed)}>
-                  {t(locale, "train.follow")}
+                  <span className="grid">
+                    <span className={cn("col-start-1 row-start-1", isFollowed && "invisible")} aria-hidden={isFollowed}>
+                      {t(locale, "train.follow")}
+                    </span>
+                    <span className={cn("col-start-1 row-start-1", !isFollowed && "invisible")} aria-hidden={!isFollowed}>
+                      {t(locale, "train.following")}
+                    </span>
+                  </span>
                 </Button>
                 {!isOnMap && (
                   <Button size="sm" onClick={() => onMap(summary)}>

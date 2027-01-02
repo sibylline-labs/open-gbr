@@ -4,7 +4,7 @@ import { calculateDelayRepay, getGbStation, type DelayRepayResult, type DelayRep
 import { t, type Locale } from "./i18n.ts";
 import { londonNow } from "./journey-search.ts";
 import { operatorName } from "./operators.ts";
-import { stationName } from "./stations.ts";
+import { localiseStationName, stationName } from "./stations.ts";
 
 export const BANDS = ["on-time", "late", "very-late", "cancelled", "unknown"] as const;
 /** How a train is running, as the map colours it. */
@@ -31,11 +31,17 @@ export interface TrainFilter {
 
 export const NO_FILTER: TrainFilter = { operator: null, band: null, text: "" };
 
-export function matchesFilter(train: LiveTrain, { operator, band, text }: TrainFilter): boolean {
+export function matchesFilter(train: LiveTrain, { operator, band, text }: TrainFilter, locale: Locale = "en-GB"): boolean {
   if (operator !== null && train.operator !== operator) return false;
   if (band !== null && bandOf(train) !== band) return false;
   const wanted = text.trim().toLowerCase();
-  return wanted === "" || [train.headcode, train.origin, train.destination].some((part) => part?.toLowerCase().includes(wanted));
+  if (wanted === "") return true;
+  const names = [train.headcode, train.origin, train.destination];
+  if (locale !== "en-GB") {
+    if (train.origin !== null) names.push(localiseStationName(train.origin, locale));
+    if (train.destination !== null) names.push(localiseStationName(train.destination, locale));
+  }
+  return names.some((part) => part?.toLowerCase().includes(wanted));
 }
 
 /** The latest first, then by headcode so the list keeps still. */

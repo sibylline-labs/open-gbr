@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { matchOptions } from "../src/lib/sibylline-match.ts";
-import { stationAndCityOptions, stationOptions } from "../src/lib/stations.ts";
+import { localiseStationName, stationAndCityOptions, stationOptions } from "../src/lib/stations.ts";
 
 const codes = (query: string) => matchOptions(stationOptions("en-GB"), query).map((option) => option.value);
 
@@ -34,4 +34,13 @@ test("a city stands above its stations, and its name finds it first", () => {
   }
   expect(first("man")).toBe("MAN");
   expect(matchOptions(stationAndCityOptions("cy-GB"), "llundain")[0]).toMatchObject({ value: "GRP:LONDON", label: "Llundain", hint: "Unrhyw orsaf" });
+});
+
+// admits: algorithmic: live feeds emit English station text without CRS codes, so Welsh display must reverse-lookup exact names case-insensitively and leave unknown text untouched.
+test("localiseStationName translates known station text in Welsh and leaves unknown text or English untouched", () => {
+  expect(localiseStationName("Cardiff Central", "cy-GB")).toBe("Caerdydd Canolog");
+  expect(localiseStationName("CARDIFF CENTRAL", "cy-GB")).toBe("Caerdydd Canolog");
+  expect(localiseStationName("London Paddington", "cy-GB")).toBe("Llundain Paddington");
+  expect(localiseStationName("Cardiff Central", "en-GB")).toBe("Cardiff Central");
+  expect(localiseStationName("Unknown Sidings", "cy-GB")).toBe("Unknown Sidings");
 });
